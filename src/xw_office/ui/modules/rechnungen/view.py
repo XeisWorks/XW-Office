@@ -11,7 +11,6 @@ import re
 import time
 from tempfile import TemporaryDirectory
 from pathlib import Path
-from urllib.parse import quote
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -130,6 +129,7 @@ from xw_office.services.sendungen.service import OffeneSendungenService
 from xw_office.services.drucke.service import OffeneDruckeService
 from xw_office.services.sevdesk.invoice_client import InvoiceSummary
 from xw_office.services.sevdesk.part_client import PartClient
+from xw_office.services.sevdesk.urls import sevdesk_document_url
 from xw_office.ui.modules.rechnungen.offene_ueberweisungen_dialog import OffeneUeberweisungenDialog
 from xw_office.services.wix.client import WixOrdersClient
 from xw_office.ui.modules.rechnungen.customer_aftercare_manager_dialog import (
@@ -7258,12 +7258,7 @@ class RechnungenView(QWidget):
             )
 
     def _sevdesk_invoice_url(self, invoice_id: str) -> str:
-        base = str(
-            self._container.config.sevdesk.base_url or "https://my.sevdesk.de/api/v1"
-        ).strip().rstrip("/")
-        if base.endswith("/api/v1"):
-            base = base[:-7]
-        return f"{base}/fi/detail/type/RE/id/{quote(str(invoice_id or '').strip(), safe='')}"
+        return sevdesk_document_url(self._container.config.sevdesk.base_url, "Invoice", invoice_id)
 
     def _open_customer_mail(self, summary: InvoiceSummary) -> None:
         if self._customer_mail_worker is not None and self._customer_mail_worker.isRunning():

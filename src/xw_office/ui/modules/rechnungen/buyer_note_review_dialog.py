@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from html import escape
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -34,6 +34,7 @@ from xw_office.services.invoice_processing.buyer_notes import (
 )
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
 from xw_office.services.invoice_processing.order_mail import safe_outlook_url
+from xw_office.services.sevdesk.urls import sevdesk_document_url
 from xw_office.ui.modules.rechnungen.start_hold_dialog import StartHoldDialog
 
 
@@ -131,6 +132,10 @@ class BuyerNoteReviewDialog(QDialog):
         self._mail.setAccessibleName("Kundenmail zur Käufernotiz")
         self._mail.clicked.connect(self._open_customer_mail)
         actions.addWidget(self._mail)
+        self._sevdesk = QPushButton()
+        self._sevdesk.setEnabled(False)
+        self._sevdesk.clicked.connect(self._open_sevdesk_invoice)
+        actions.addWidget(self._sevdesk)
         self._skip = QPushButton("↷ SKIP")
         self._skip.setToolTip("Jetzt überspringen; nächster START fragt erneut")
         self._skip.setAccessibleName("Diese Rechnung überspringen")
@@ -153,8 +158,9 @@ class BuyerNoteReviewDialog(QDialog):
         self._ack.setStyleSheet("color: #22c55e; font-weight: bold")
         self._ack.clicked.connect(lambda: self._choose(BUYER_NOTE_ACK))
         actions.addWidget(self._ack)
-        for button in (self._delivery, self._mail, self._skip, self._defer, cancel, self._ack):
+        for button in (self._delivery, self._mail, self._sevdesk, self._skip, self._defer, cancel, self._ack):
             button.setMinimumHeight(38)
+        self._sevdesk.setAutoDefault(False)
         root.addLayout(actions)
 
     def reject(self) -> None:
@@ -206,8 +212,17 @@ class BuyerNoteReviewDialog(QDialog):
         self._save_editor_values()
         self._current_index = index
         case = self._case()
+        self._sevdesk.setEnabled(bool(case and case.invoice_id.strip() and self._container is not None))
         if case is None:
             return
+        if case.resume_only:
+            self._sevdesk.setText("IN SEVDESK ÖFFNEN")
+            self._sevdesk.setToolTip("Rechnung in sevDesk öffnen")
+        else:
+            self._sevdesk.setText("SEVDESK BEARBEITEN")
+            self._sevdesk.setToolTip(
+                "Rechnung in sevDesk bearbeiten und speichern, dann hier mit ERLEDIGT fortfahren"
+            )
         self._headline.setText(f"{case.customer_name or 'Unbekannter Kunde'} · {self._item_label(case)}")
         self._note.setPlainText(case.note_text)
         show_buyer_note = bool(case.note_text) or not case.order_mail
@@ -333,7 +348,7 @@ class BuyerNoteReviewDialog(QDialog):
 
     def _set_hold_busy(self, busy: bool) -> None:
         for widget in (
-            self._case_list, self._delivery, self._mail, self._skip, self._defer,
+            self._case_list, self._delivery, self._mail, self._sevdesk, self._skip, self._defer,
             self._cancel, self._ack,
         ):
             if widget is not None:
@@ -349,6 +364,16 @@ class BuyerNoteReviewDialog(QDialog):
         self._show_case(self._current_index)
         if self._hold_error is not None:
             QMessageBox.warning(self, "Rechnung zurückstellen", str(self._hold_error))
+
+    def _open_sevdesk_invoice(self) -> None:
+        case = self._case()
+        if case is None or self._container is None or not case.invoice_id.strip():
+            return
+        url = sevdesk_document_url(self._container.config.sevdesk.base_url, "Invoice", case.invoice_id)
+        if not QDesktopServices.openUrl(QUrl(url)):
+            QMessageBox.warning(
+                self, "sevDesk öffnen", "Die Rechnung konnte nicht in sevDesk geöffnet werden."
+            )
 
     def _open_customer_mail(self) -> None:
         case = self._case()

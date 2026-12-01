@@ -4,8 +4,11 @@ from __future__ import annotations
 from dataclasses import replace
 from threading import Event
 
+from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QPlainTextEdit, QPushButton
 
+from xw_office.core.config import AppConfig
+from xw_office.core.container import Container
 from xw_office.services.invoice_processing.buyer_notes import (
     BUYER_NOTE_ACK, BUYER_NOTE_DELIVERY_NOTE, BUYER_NOTE_SKIP,
     BuyerNoteCase, BuyerNoteProduct, BuyerNoteSource,
@@ -92,9 +95,66 @@ def test_actions_share_one_row_with_cancel_before_done(qtbot: object) -> None:
     buttons = [row.itemAt(index).widget() for index in range(row.count())]
     buttons = [button for button in buttons if isinstance(button, QPushButton)]
     assert [button.text() for button in buttons] == [
-        "▤ LS", "✉ MAIL", "↷ SKIP", "⏸ ZURÜCKSTELLEN", "✕ CANCEL", "✓ ERLEDIGT",
+        "▤ LS", "✉ MAIL", "SEVDESK BEARBEITEN", "↷ SKIP", "⏸ ZURÜCKSTELLEN", "✕ CANCEL", "✓ ERLEDIGT",
     ]
     assert all(button.toolTip() for button in buttons)
+
+
+def test_sevdesk_opens_the_selected_invoice_and_keeps_start_review_open(
+    qtbot: object, monkeypatch: object,
+) -> None:
+    container = Container(AppConfig())
+    object.__setattr__(container.config.sevdesk, "base_url", "https://tenant.example/api/v1/")
+    mail = (OrderMailNotice("match", 1, "Bitte Rechnungsadresse korrigieren"),)
+    draft = replace(_case("123"), invoice_number="RE-456", order_reference="789", sources=(), order_mail=mail)
+    resume = replace(_case("987"), order_mail=mail, resume_only=True)
+    dialog = BuyerNoteReviewDialog([draft, resume], allow_delivery_note=False, container=container)
+    qtbot.addWidget(dialog)
+    opened: list[str] = []
+
+    def open_url(url: QUrl) -> bool:
+        opened.append(url.toString())
+        return True
+
+    monkeypatch.setattr(buyer_note_review_dialog.QDesktopServices, "openUrl", open_url)
+    dialog.show()
+    dialog._address.setPlainText("Geprüfte Lieferadresse")  # noqa: SLF001
+    assert dialog._sevdesk.text() == "SEVDESK BEARBEITEN"  # noqa: SLF001
+    dialog._sevdesk.click()  # noqa: SLF001
+
+    assert opened == ["https://tenant.example/ex/detail/id/123"]
+    assert dialog.isVisible()
+    assert dialog._case_list.currentRow() == 0  # noqa: SLF001
+    assert dialog._address.toPlainText() == "Geprüfte Lieferadresse"  # noqa: SLF001
+    assert dialog.selections() == {}
+
+    dialog._ack.click()  # noqa: SLF001
+    assert dialog._sevdesk.text() == "IN SEVDESK ÖFFNEN"  # noqa: SLF001
+    dialog._sevdesk.click()  # noqa: SLF001
+    assert opened[-1] == "https://tenant.example/ex/detail/id/987"
+    assert set(dialog.selections()) == {"123"}
+    dialog._ack.click()  # noqa: SLF001
+    assert dialog.result() == QDialog.DialogCode.Accepted
+
+
+def test_sevdesk_browser_failure_keeps_the_case_pending(
+    qtbot: object, monkeypatch: object,
+) -> None:
+    dialog = BuyerNoteReviewDialog(
+        [_case("1")], allow_delivery_note=False, container=Container(AppConfig())
+    )
+    qtbot.addWidget(dialog)
+    warnings: list[str] = []
+    monkeypatch.setattr(buyer_note_review_dialog.QDesktopServices, "openUrl", lambda _url: False)
+    monkeypatch.setattr(
+        buyer_note_review_dialog.QMessageBox, "warning",
+        lambda _parent, _title, message: warnings.append(message),
+    )
+    dialog.show()
+    dialog._sevdesk.click()  # noqa: SLF001
+    assert warnings == ["Die Rechnung konnte nicht in sevDesk geöffnet werden."]
+    assert dialog.isVisible()
+    assert dialog.selections() == {}
 
 
 def test_delivery_preview_can_schedule_without_printing(qtbot: object) -> None:

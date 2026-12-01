@@ -11,6 +11,6 @@ def sevdesk_document_url(base_url: str, resource_type: str, external_id: str) ->
     current sevDesk UI to the dashboard.  ``/ex/detail/id/...`` works for
     invoices, vouchers and credit notes alike, so no type fragment is needed.
     """
-    base = (base_url or "https://my.sevdesk.de/api/v1").rstrip("/")
+    base = (base_url or "https://my.sevdesk.de/api/v1").strip().rstrip("/")
     base = base.removesuffix("/api/v1")
-    return f"{base}/ex/detail/id/{quote(str(external_id).strip())}"
+    return f"{base}/ex/detail/id/{quote(str(external_id).strip(), safe='')}"
