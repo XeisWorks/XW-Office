@@ -25,9 +25,9 @@ class ShippingDateDialog(QDialog):
         self.setWindowTitle("Voraussichtlicher Versand")
         self.setMinimumWidth(550)
         self._today = today or datetime.now(ZoneInfo("Europe/Vienna")).date()
-        self._at_date = ""
-        self._abroad_count = 0
-        self._pending_count = 0
+        self._at_date: date | None = None
+        self._shipments_ready = False
+        self._has_abroad = False
         layout = QVBoxLayout(self)
         self._info = QLabel("Sendungen werden ermittelt …")
         self._info.setWordWrap(True)
@@ -37,6 +37,7 @@ class ShippingDateDialog(QDialog):
         self._at_buttons = self._calendar_row(layout, self._choose_at)
         self._together = QCheckBox("Ausland mit Österreich/PLC versenden")
         self._together.setToolTip("Bei weniger als drei EU/CH-Sendungen ist getrennt voreingestellt.")
+        self._together.clicked.connect(self._apply_at_date)
         self._together.hide()
         layout.addWidget(self._together)
         self._abroad_label = QLabel("Versanddatum für Ausland wählen:")
@@ -45,8 +46,6 @@ class ShippingDateDialog(QDialog):
         self._abroad_buttons = self._calendar_row(layout, self._choose_abroad)
         for button in self._abroad_buttons:
             button.hide()
-        for button in self._at_buttons:
-            button.setEnabled(False)
 
     def _calendar_row(self, layout: QVBoxLayout, callback: object) -> list[QPushButton]:
         row = QHBoxLayout()
@@ -67,37 +66,47 @@ class ShippingDateDialog(QDialog):
         pending: list[dict[str, str]],
     ) -> None:
         at_count = sum(row.lane == "at" for row in candidates)
-        self._abroad_count = sum(row.lane == "abroad" for row in candidates)
-        self._pending_count = len(pending)
+        abroad_count = sum(row.lane == "abroad" for row in candidates)
         digital_count = sum(row.lane == "digital" for row in candidates)
         eu_count = sum(row.eu_ch for row in candidates if row.lane == "abroad")
-        third_country_count = self._abroad_count - eu_count
+        third_country_count = abroad_count - eu_count
         plc_count = sum(row.plc and row.lane == "at" for row in candidates)
         self._info.setText(
             f"Dieser Lauf: {at_count} Österreich/PLC (davon {plc_count} PLC), "
-            f"{self._abroad_count} Ausland (davon {eu_count} EU/CH, "
+            f"{abroad_count} Ausland (davon {eu_count} EU/CH, "
             f"{third_country_count} übriges Ausland). "
-            f"Aus früheren Läufen warten {self._pending_count} Auslandssendungen. "
+            f"Aus früheren Läufen warten {len(pending)} Auslandssendungen. "
             f"{digital_count} rein digitale Lieferungen sind ausgenommen."
         )
-        self._together.setVisible(bool(self._abroad_count or self._pending_count))
+        self._has_abroad = bool(abroad_count or pending)
+        self._together.setVisible(self._has_abroad)
         self._together.setChecked(abroad_with_at_default(candidates, pending))
-        for button in self._at_buttons:
-            button.setEnabled(True)
+        self._shipments_ready = True
+        self._apply_at_date()
 
     def _choose_at(self, day: date) -> None:
-        self._at_date = day.isoformat()
-        if (self._abroad_count or self._pending_count) and not self._together.isChecked():
+        self._at_date = day
+        self._apply_at_date()
+
+    def _apply_at_date(self) -> None:
+        day = self._at_date
+        if day is None:
+            return
+        if not self._shipments_ready:
+            self._at_label.setText(f"Österreich/PLC: {day:%d.%m.%Y} vorgemerkt")
+            return
+        if self._has_abroad and not self._together.isChecked():
             self._at_label.setText(f"Österreich/PLC: {day:%d.%m.%Y}")
             self._abroad_label.show()
             for button in self._abroad_buttons:
                 button.show()
             return
-        self._finish(self._at_date)
+        self._finish(day, day)
 
     def _choose_abroad(self, day: date) -> None:
-        self._finish(day.isoformat())
+        if self._at_date is not None and self._shipments_ready:
+            self._finish(self._at_date, day)
 
-    def _finish(self, abroad_date: str) -> None:
-        self.dates_chosen.emit(self._at_date, abroad_date)
+    def _finish(self, at_date: date, abroad_date: date) -> None:
+        self.dates_chosen.emit(at_date.isoformat(), abroad_date.isoformat())
         self.accept()

@@ -1,6 +1,8 @@
 # Versandplanung beim START-Lauf
 
-Nach START öffnet sich sofort die Datumsauswahl. Die Vorschau zählt nur physische
+Nach START lässt sich das Datum für Österreich/PLC sofort vormerken. Die
+Versandvorschau erscheint, sobald die Sendungen klassifiziert sind. Die übrigen
+START-Prüfungen laufen im Hintergrund weiter. Die Vorschau zählt nur physische
 Rechnungen, die für diesen Lauf freigegeben sind. Die Klassifizierung verwendet
 zuerst das Wix-Lieferland, sonst das sevDesk-Land. Rein digitale Lieferungen zählen
 nicht. PLC-Hinweise und bereits erstellte PLC-Labels werden der Österreich-Gruppe
@@ -11,9 +13,10 @@ Auslandssendungen aus älteren Läufen bleiben bis zur Erfassung des tatsächlic
 Versanddatums offen. Ab insgesamt drei EU/CH-Sendungen ist „Ausland mit Österreich/PLC
 versenden“ voreingestellt; bei weniger als drei wird ein eigenes Auslandsdatum
 gewählt. Die fünf Kalendertage beginnen mit dem heutigen Tag in Europe/Vienna.
-Ein Klick auf das Datum schließt die Auswahl, bei getrennter Planung ein zweiter
-Klick auf das Auslandsdatum. Beim nächsten START wird das geplante Datum wartender
-Auslandssendungen auf die neue Auswahl verschoben.
+Sobald die Versandvorschau vorliegt, übernimmt der Dialog das vorgemerkte Datum
+automatisch oder fragt bei getrennter Planung nach dem Auslandsdatum. Beim
+nächsten START wird das geplante Datum wartender Auslandssendungen auf die neue
+Auswahl verschoben.
 
 Das geplante Datum ist eine Prognose. Das tatsächliche Datum wird in „KUNDEN
 (last run)“ über das Häkchen bei der Sendung auf heute gesetzt; ein Klick auf ein

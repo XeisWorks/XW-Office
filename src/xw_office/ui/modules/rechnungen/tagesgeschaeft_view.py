@@ -10,7 +10,7 @@ import time
 from datetime import date
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QTimer, QSize, Qt
+from PySide6.QtCore import QTimer, QSize, Qt, Signal, Slot
 from PySide6.QtGui import QCloseEvent, QHideEvent, QIcon, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -341,6 +341,8 @@ class _StartDialog(QDialog):
 class TagesgeschaeftView(QWidget):
     """Daily-Business hub for Rechnungen with top action bar."""
 
+    _start_shipments_ready = Signal(object, object)
+
     def __init__(self, container: Container, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._container = container
@@ -386,6 +388,9 @@ class TagesgeschaeftView(QWidget):
         self._start_shipping_candidates: list[ShippingCandidate] = []
         self._start_shipping_pending: list[dict[str, str]] = []
         self._start_shipping_dates: tuple[str, str] | None = None
+        self._start_shipments_ready.connect(
+            self._on_start_shipments_ready, Qt.ConnectionType.QueuedConnection,
+        )
         self._shipping_save_worker: BackgroundWorker | None = None
         self._start_product_preflight_started_at = 0.0
         self._start_abort_requested = False
@@ -446,6 +451,7 @@ class TagesgeschaeftView(QWidget):
         self._badge_timer.stop()
         self._shutdown_requested = True
         self._start_abort_requested = True
+        self._close_start_shipping_dialog()
         if self._rechnungen_view is not None:
             request_shutdown = getattr(self._rechnungen_view, "request_shutdown", None)
             if callable(request_shutdown):
@@ -1163,7 +1169,7 @@ class TagesgeschaeftView(QWidget):
         selected_only: bool = False,
         include_product_print: bool = False,
     ) -> None:
-        if self.has_active_flow() or (self._start_worker is not None and self._start_worker.isRunning()):
+        if self._shutdown_requested or self._start_shipping_dialog is not None or self.has_active_flow():
             return
         self._start_requested_mode = requested_mode
         self._start_include_product_print = bool(include_product_print)
@@ -1171,6 +1177,9 @@ class TagesgeschaeftView(QWidget):
         self._start_selected_invoice_ids = []
         self._start_selected_summaries = []
         self._start_buyer_note_actions = {}
+        self._pending_start_preflight = None
+        self._start_shipping_candidates = []
+        self._start_shipping_pending = []
         self._start_shipping_dates = None
         if selected_only:
             if self._rechnungen_view is None:
@@ -1210,7 +1219,7 @@ class TagesgeschaeftView(QWidget):
             )
         signals.status_message.emit("Pre-Flight wird erstellt…", 2500)
 
-        def job() -> tuple[StartPreflight, list[ShippingCandidate], list[dict[str, str]]]:
+        def job() -> StartPreflight | None:
             invoice_service: InvoiceProcessingService = self._container.resolve(InvoiceProcessingService)
             order_mail = self._configured_order_mail()
             if self._start_selected_only and order_mail is not None:
@@ -1223,6 +1232,8 @@ class TagesgeschaeftView(QWidget):
                 summaries = invoice_service.load_invoice_summaries(status=100, limit=1000, offset=0)
             if order_mail is None:
                 summaries = invoice_service.filter_start_ready(summaries)
+            if self._start_abort_requested:
+                return None
             plc_repository: PlcShipmentRepository | None = None
             if (self._container.config.database_url or "").strip():
                 try:
@@ -1256,9 +1267,15 @@ class TagesgeschaeftView(QWidget):
                 and row.get("planned_date")
                 and not row.get("shipped_date")
             ]
+            if self._start_abort_requested:
+                return None
+            self._start_shipments_ready.emit(shipping_candidates, pending)
+
             open_count = len(summaries)
             credit_service: B2bCreditService = self._container.resolve(B2bCreditService)
             b2b_holds = [hold.as_dict() for hold in credit_service.evaluate(summaries)]
+            if self._start_abort_requested:
+                return None
             resume_scope = None
             if order_mail is not None and not self._start_selected_only:
                 resume_scope = tuple(invoice_service.load_start_resume_review_scope())
@@ -1282,7 +1299,7 @@ class TagesgeschaeftView(QWidget):
                     order_mail_scope=mail_scope,
                     order_mail_resume_scope=resume_scope,
                     order_mail_scan_failed=mail_scan_failed,
-                ), shipping_candidates, pending
+                )
             inventory_service: InventoryService = self._container.resolve(InventoryService)
             invoice_requirements = invoice_service.build_invoice_inventory_requirements(
                 invoice_ids=(
@@ -1308,11 +1325,11 @@ class TagesgeschaeftView(QWidget):
                 invoice_requirements=invoice_requirements,
                 order_mail_scope=mail_scope,
                 order_mail_scan_failed=mail_scan_failed,
-            ), shipping_candidates, pending
+            )
 
         self._start_worker = BackgroundWorker(job)
-        self._start_worker.signals.result.connect(self._on_start_preflight_payload)
-        self._start_worker.signals.error.connect(self._on_start_preflight_error)
+        self._start_worker.signals.result.connect(self._on_start_preflight_ready)
+        self._start_worker.signals.error.connect(self._on_initial_start_preflight_error)
         self._start_worker.start()
 
     def _configured_order_mail(self) -> OrderMailService | None:
@@ -1357,13 +1374,22 @@ class TagesgeschaeftView(QWidget):
             self._set_start_running(False)
         return False
 
-    def _on_start_preflight_payload(self, result: object) -> None:
-        if isinstance(result, tuple) and len(result) == 3:
-            preflight, candidates, pending = result
-            self._start_shipping_candidates = candidates
-            self._start_shipping_pending = pending
-            result = preflight
-        self._on_start_preflight_ready(result)
+    @Slot(object, object)
+    def _on_start_shipments_ready(
+        self, candidates: list[ShippingCandidate], pending: list[dict[str, str]],
+    ) -> None:
+        dialog = self._start_shipping_dialog
+        if self._start_abort_requested or dialog is None:
+            return
+        self._start_shipping_candidates = candidates
+        self._start_shipping_pending = pending
+        dialog.set_shipments(candidates, pending)
+
+    def _close_start_shipping_dialog(self) -> None:
+        dialog = self._start_shipping_dialog
+        if dialog is not None:
+            self._start_shipping_dialog = None
+            dialog.accept()
 
     def _stop_for_missing_stock(self, preflight: StartPreflight) -> bool:
         if self._start_include_product_print or not self._container.config.inventory.start_stock_booking_enabled:
@@ -1371,9 +1397,7 @@ class TagesgeschaeftView(QWidget):
         missing_skus = sorted(decision.sku for decision in preflight.decisions if decision.will_print)
         if not missing_skus:
             return False
-        if self._start_shipping_dialog is not None:
-            self._start_shipping_dialog.accept()
-            self._start_shipping_dialog = None
+        self._close_start_shipping_dialog()
         self._pending_start_preflight = None
         self._set_start_running(False)
         shown = ", ".join(missing_skus[:10])
@@ -1390,33 +1414,30 @@ class TagesgeschaeftView(QWidget):
         QMessageBox.warning(self, "START: Bestand fehlt", message)
         return True
 
+    @Slot(object)
     def _on_start_preflight_ready(self, result: object) -> None:
+        if self._shutdown_requested:
+            return
         if self._start_abort_requested:
-            if self._start_shipping_dialog is not None:
-                self._start_shipping_dialog.accept()
-                self._start_shipping_dialog = None
+            self._close_start_shipping_dialog()
             self._pending_start_preflight = None
             self._set_start_running(False)
             stop_signals: AppSignals = self._container.resolve(AppSignals)
             stop_signals.status_message.emit("START gestoppt", 2500)
             return
         if not isinstance(result, StartPreflight):
+            self._close_start_shipping_dialog()
             self._set_start_running(False)
             return
         if result.b2b_holds:
-            if self._start_shipping_dialog is not None:
-                self._start_shipping_dialog.accept()
-                self._start_shipping_dialog = None
+            self._close_start_shipping_dialog()
             self._set_start_running(False)
             self._show_b2b_credit_holds(result.b2b_holds)
             return
         if result.order_mail_scope is None and self._stop_for_missing_stock(result):
             return
-        if self._start_shipping_dialog is not None and self._start_shipping_dates is None:
+        if self._start_shipping_dialog is not None:
             self._pending_start_preflight = result
-            self._start_shipping_dialog.set_shipments(
-                self._start_shipping_candidates, self._start_shipping_pending
-            )
             return
         signals: AppSignals = self._container.resolve(AppSignals)
         self._start_selected_mode = StartMode.INVOICES_AND_PRINT
@@ -1526,13 +1547,26 @@ class TagesgeschaeftView(QWidget):
         self._start_shipping_dialog = None
         preflight = self._pending_start_preflight
         if preflight is not None:
-            QTimer.singleShot(0, lambda: self._on_start_preflight_ready(preflight))
+            self._pending_start_preflight = None
+            QTimer.singleShot(0, self, lambda: self._on_start_preflight_ready(preflight))
+        else:
+            signals: AppSignals = self._container.resolve(AppSignals)
+            signals.status_message.emit("Versandtermin vorgemerkt. START-Prüfung läuft …", 4000)
 
     def _on_shipping_dialog_rejected(self) -> None:
         self._start_shipping_dialog = None
         self._start_abort_requested = True
-        self._pending_start_preflight = None
-        self._set_start_running(False)
+        if self._pending_start_preflight is None:
+            self._btn_stop.setEnabled(False)
+        else:
+            self._pending_start_preflight = None
+            self._set_start_running(False)
+
+    def _on_initial_start_preflight_error(self, exc: Exception) -> None:
+        if self._start_abort_requested:
+            self._on_start_preflight_ready(None)
+            return
+        self._on_start_preflight_error(exc)
 
     def _start_missing_product_check(self) -> None:
         if (
@@ -2232,9 +2266,7 @@ class TagesgeschaeftView(QWidget):
             self._refresh_badges()
 
     def _on_start_preflight_error(self, exc: Exception) -> None:
-        if self._start_shipping_dialog is not None:
-            self._start_shipping_dialog.accept()
-            self._start_shipping_dialog = None
+        self._close_start_shipping_dialog()
         self._set_start_running(False)
         logger.error("Preflight failed: %s", exc)
         self._pending_start_preflight = None

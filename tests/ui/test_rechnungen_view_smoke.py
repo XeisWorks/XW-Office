@@ -33,6 +33,7 @@ from xw_office.services.inventory.service import StartDecision, StartMode, Start
 from xw_office.services.invoice_processing.buyer_notes import BuyerNoteCase, OrderMailNotice
 from xw_office.services.invoice_processing.context import InvoiceWorkContext, InvoiceWorkPosition
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
+from xw_office.services.invoice_processing.shipping_plan import candidate_from_summary
 from xw_office.services.invoice_processing.start_holds import StartHold
 from xw_office.services.plc.label_archive import PlcLabelArchive
 from xw_office.services.products.catalog import Product, ProductCatalogService, StockStatus
@@ -1625,6 +1626,8 @@ def test_plain_start_checks_stock_in_preflight(qtbot: QtBot, monkeypatch: Monkey
     monkeypatch.setattr(invoice_service, "load_invoice_summaries", lambda **_kw: [summary])
     monkeypatch.setattr(invoice_service, "filter_start_ready", lambda rows: rows)
     monkeypatch.setattr(invoice_service, "load_buyer_note_cases", lambda _rows: [])
+    monkeypatch.setattr(invoice_service, "read_shipping_dates", dict)
+    monkeypatch.setattr(view, "_configured_order_mail", lambda: None)
     monkeypatch.setattr(
         invoice_service,
         "build_invoice_inventory_requirements",
@@ -1653,6 +1656,12 @@ def test_plain_start_ignores_stock_when_booking_switch_is_off(
     monkeypatch.setattr(invoice_service, "load_invoice_summaries", lambda **_kw: [summary])
     monkeypatch.setattr(invoice_service, "filter_start_ready", lambda rows: rows)
     monkeypatch.setattr(invoice_service, "load_buyer_note_cases", lambda _rows: [])
+    monkeypatch.setattr(invoice_service, "read_shipping_dates", dict)
+    monkeypatch.setattr(
+        invoice_service, "classify_shipping_candidate",
+        lambda row: candidate_from_summary(row, wix_country="AT"),
+    )
+    monkeypatch.setattr(view, "_configured_order_mail", lambda: None)
     monkeypatch.setattr(
         invoice_service,
         "build_invoice_inventory_requirements",
@@ -1660,14 +1669,118 @@ def test_plain_start_ignores_stock_when_booking_switch_is_off(
     )
     monkeypatch.setattr(credit_service, "evaluate", lambda _rows: [])
     results: list[StartPreflight] = []
-    monkeypatch.setattr(view, "_on_start_preflight_ready", results.append)
+    monkeypatch.setattr(view, "_continue_after_note_review", results.append)
 
     view._on_start_clicked(include_product_print=False)  # noqa: SLF001
+    qtbot.waitUntil(lambda: view._pending_start_preflight is not None, timeout=3000)
+    assert not results
+    dialog = view._start_shipping_dialog
+    assert dialog is not None
+    dialog._at_buttons[0].click()
     qtbot.waitUntil(lambda: bool(results), timeout=3000)
 
+    assert len(results) == 1
     assert results[0].decisions == []
     assert results[0].invoice_requirements == {}
     assert results[0].missing_position_data is True
+
+
+def test_start_shipping_dates_can_be_chosen_during_preflight(
+    qtbot: QtBot, monkeypatch: MonkeyPatch,
+) -> None:
+    container = _build_container()
+    view = TagesgeschaeftView(container)
+    qtbot.addWidget(view)
+    invoices = container.resolve(InvoiceProcessingService)
+    credit = container.resolve(B2bCreditService)
+    summary = InvoiceSummary(id="foreign", status_code=100)
+    release_invoices = Event()
+    credit_entered = Event()
+    release_credit = Event()
+    continued: list[StartPreflight] = []
+
+    def load_invoices(**_kwargs: object) -> list[InvoiceSummary]:
+        assert release_invoices.wait(timeout=5)
+        return [summary]
+
+    def evaluate_credit(_summaries: list[InvoiceSummary]) -> list[object]:
+        credit_entered.set()
+        assert release_credit.wait(timeout=5)
+        return []
+
+    monkeypatch.setattr(view, "_configured_order_mail", lambda: None)
+    monkeypatch.setattr(invoices, "load_invoice_summaries", load_invoices)
+    monkeypatch.setattr(invoices, "filter_start_ready", lambda rows: rows)
+    monkeypatch.setattr(
+        invoices, "classify_shipping_candidate",
+        lambda row: candidate_from_summary(row, wix_country="DE"),
+    )
+    monkeypatch.setattr(invoices, "read_shipping_dates", dict)
+    monkeypatch.setattr(invoices, "load_buyer_note_cases", lambda _rows: [])
+    monkeypatch.setattr(credit, "evaluate", evaluate_credit)
+    monkeypatch.setattr(view, "_continue_after_note_review", continued.append)
+
+    view._on_start_clicked()
+    try:
+        dialog = view._start_shipping_dialog
+        assert dialog is not None
+        assert dialog._at_buttons[0].isEnabled()
+        dialog._at_buttons[0].click()
+        assert "vorgemerkt" in dialog._at_label.text()
+        assert view._start_shipping_dates is None
+        release_invoices.set()
+
+        qtbot.waitUntil(credit_entered.is_set)
+        qtbot.waitUntil(dialog._abroad_buttons[1].isVisible)
+        dialog._abroad_buttons[1].click()
+        dates = view._start_shipping_dates
+        assert dates is not None and dates[0] < dates[1]
+        assert not dialog.isVisible()
+        assert not continued
+    finally:
+        release_invoices.set()
+        release_credit.set()
+
+    qtbot.waitUntil(lambda: len(continued) == 1)
+    assert continued[0].open_invoice_count == 1
+    assert view._start_shipping_dates == dates
+
+
+def test_start_shipping_cancel_discards_date_and_ignores_late_preflight_error(
+    qtbot: QtBot, monkeypatch: MonkeyPatch,
+) -> None:
+    container = _build_container()
+    view = TagesgeschaeftView(container)
+    qtbot.addWidget(view)
+    invoices = container.resolve(InvoiceProcessingService)
+    release = Event()
+    continued: list[StartPreflight] = []
+    warnings: list[str] = []
+
+    def fail_invoice_load(**_kwargs: object) -> list[InvoiceSummary]:
+        assert release.wait(timeout=5)
+        raise RuntimeError("Rechnungsliste nicht verfügbar")
+
+    monkeypatch.setattr(view, "_configured_order_mail", lambda: None)
+    monkeypatch.setattr(invoices, "load_invoice_summaries", fail_invoice_load)
+    monkeypatch.setattr(view, "_continue_after_note_review", continued.append)
+    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, text: warnings.append(text))
+
+    view._on_start_clicked()
+    try:
+        dialog = view._start_shipping_dialog
+        assert dialog is not None
+        dialog._at_buttons[0].click()
+        dialog.reject()
+        assert not view._btn_start.isEnabled()
+    finally:
+        release.set()
+
+    qtbot.waitUntil(view._btn_start.isEnabled)
+    assert view._start_shipping_dates is None
+    assert view._start_shipping_dialog is None
+    assert not continued
+    assert not warnings
 
 
 def test_plain_start_stops_before_invoice_release_for_missing_stock(

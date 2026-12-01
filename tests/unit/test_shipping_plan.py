@@ -109,3 +109,22 @@ def test_shipping_date_dialog_one_click_and_separate_calendar(qtbot: object) -> 
     assert chosen == []
     separate._abroad_buttons[3].click()
     assert chosen == [("2026-11-18", "2026-11-20")]
+
+
+def test_shipping_date_dialog_keeps_the_latest_click_before_shipments_arrive(qtbot: object) -> None:
+    from xw_office.ui.modules.rechnungen.shipping_date_dialog import ShippingDateDialog
+
+    dialog = ShippingDateDialog(today=date(2026, 11, 17))
+    qtbot.addWidget(dialog)
+    chosen: list[tuple[str, str]] = []
+    dialog.dates_chosen.connect(lambda at_day, abroad_day: chosen.append((at_day, abroad_day)))
+    dialog.show()
+    dialog._at_buttons[0].click()
+    dialog._at_buttons[1].click()
+    assert "18.11.2026 vorgemerkt" in dialog._at_label.text()
+    assert not chosen
+
+    at = candidate_from_summary(InvoiceSummary(id="1"), wix_country="AT")
+    dialog.set_shipments([at], [])
+    assert chosen == [("2026-11-18", "2026-11-18")]
+    assert not dialog.isVisible()
