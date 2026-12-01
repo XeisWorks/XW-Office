@@ -22,6 +22,7 @@ from xw_office.core.app_paths import state_dir
 from xw_office.core.config import AppConfig
 from xw_office.services.draft_invoice.service import DraftInvoiceService
 from xw_office.services.invoice_processing.buyer_notes import (
+    BUYER_NOTE_SKIP,
     BuyerNoteCase,
     BuyerNoteProduct,
     BuyerNoteReviewSelection,
@@ -844,7 +845,8 @@ class InvoiceProcessingService:
         mail_recipient_override: str | None = None,
         invoice_ids: list[str] | None = None,
         buyer_note_actions: dict[str, tuple[BuyerNoteCase, BuyerNoteReviewSelection]] | None = None,
-        reviewed_draft_ids: frozenset[str] | None = None,
+        reviewed_drafts: Sequence[InvoiceSummary] | None = None,
+        reviewed_resumes: Sequence[InvoiceSummary] | None = None,
     ) -> dict[str, object]:
         """Execute invoice processing flow for all open drafts (status=100)."""
         started = time.perf_counter()
@@ -856,14 +858,18 @@ class InvoiceProcessingService:
         summaries = self.filter_start_ready(
             self._load_start_target_summaries(invoice_ids=invoice_ids)
         )
-        if reviewed_draft_ids is not None:
-            summaries = [summary for summary in summaries if summary.id in reviewed_draft_ids]
+        reviewed_by_id = None
+        if reviewed_drafts is not None:
+            reviewed_by_id = {summary.id: summary for summary in reviewed_drafts}
+            summaries = [summary for summary in summaries if summary.id in reviewed_by_id]
         if full_mode:
             if invoice_ids is None:
                 resume_result = self._resume_incomplete_fulfillment(
                     should_abort=should_abort,
                     progress_callback=progress_callback,
                     mail_recipient_override=mail_recipient_override,
+                    buyer_note_actions=buyer_note_actions,
+                    reviewed_resumes=reviewed_resumes,
                 )
             else:
                 resume_result = {
@@ -904,6 +910,7 @@ class InvoiceProcessingService:
                 progress_callback=progress_callback,
                 mail_recipient_override=mail_recipient_override,
                 buyer_note_actions=buyer_note_actions,
+                reviewed_by_id=reviewed_by_id,
             )
             result["processed"] = int(cast(int, result["processed"])) + int(
                 cast(int, resume_result["processed"])
@@ -917,6 +924,11 @@ class InvoiceProcessingService:
             result["aborted"] = bool(result["aborted"]) or bool(resume_result["aborted"])
             result["resumed"] = int(cast(int, resume_result["processed"]))
             result["resume_failures"] = int(cast(int, resume_result["failures"]))
+            result["successful_resume_ids"] = resume_result.get("successful_invoice_ids", [])
+            result["changed_review_invoice_ids"] = [
+                *cast(list[str], result.get("changed_review_invoice_ids", [])),
+                *cast(list[str], resume_result.get("changed_review_invoice_ids", [])),
+            ]
             result["blocked_mail_claim_ids"] = list(
                 cast(list[str], resume_result.get("blocked_mail_claim_ids", []))
             )
@@ -933,6 +945,7 @@ class InvoiceProcessingService:
         successful = 0
         skipped = 0
         skipped_invoice_ids: list[str] = []
+        changed_review_invoice_ids: list[str] = []
         aborted = False
         pending_manual_license_ids: list[str] = []
         invoice_print_ids: list[str] = []
@@ -945,14 +958,27 @@ class InvoiceProcessingService:
                 logger.info("START aborted before invoice %s", summary.id)
                 break
             processed += 1
+            original_id = summary.id
+            note_action = (buyer_note_actions or {}).get(original_id)
+            if note_action is not None and note_action[1].action == BUYER_NOTE_SKIP:
+                skipped += 1
+                skipped_invoice_ids.append(original_id)
+                continue
             summary = self._resolve_current_start_summary(summary)
+            if reviewed_by_id is not None and not self._matches_reviewed_draft(
+                summary, reviewed_by_id[original_id],
+            ):
+                skipped += 1
+                skipped_invoice_ids.append(original_id)
+                changed_review_invoice_ids.append(original_id)
+                continue
             run_summaries.append(summary)
             if self.get_start_hold(str(summary.id)) is not None:
                 skipped += 1
                 skipped_invoice_ids.append(str(summary.id))
                 continue
             note_action = (buyer_note_actions or {}).get(str(summary.id))
-            if note_action is not None and note_action[1].action == "skip":
+            if note_action is not None and note_action[1].action == BUYER_NOTE_SKIP:
                 skipped += 1
                 skipped_invoice_ids.append(str(summary.id))
                 continue
@@ -1071,6 +1097,7 @@ class InvoiceProcessingService:
             "successful": successful,
             "skipped": skipped,
             "skipped_invoice_ids": skipped_invoice_ids,
+            "changed_review_invoice_ids": changed_review_invoice_ids,
             "full_mode": full_mode,
             "print_products": bool(print_products),
             "aborted": aborted,
@@ -1092,6 +1119,7 @@ class InvoiceProcessingService:
         progress_callback: Callable[[str], None] | None,
         mail_recipient_override: str | None,
         buyer_note_actions: dict[str, tuple[BuyerNoteCase, BuyerNoteReviewSelection]] | None,
+        reviewed_by_id: dict[str, InvoiceSummary] | None = None,
     ) -> dict[str, object]:
         """Execute full START with all physical output before Wix/mail follow-up."""
         updates: dict[str, FulfillmentFlags] = {}
@@ -1100,6 +1128,7 @@ class InvoiceProcessingService:
         failed_ids: set[str] = set()
         successful_ids: set[str] = set()
         skipped_ids: set[str] = set()
+        changed_review_ids: set[str] = set()
         pending_manual_license_ids: list[str] = []
         invoice_print_ids: list[str] = []
         label_print_ids: list[str] = []
@@ -1144,13 +1173,26 @@ class InvoiceProcessingService:
                 logger.info("START aborted before invoice %s", original_summary.id)
                 break
 
+            original_id = original_summary.id
+            note_action = (buyer_note_actions or {}).get(original_id)
+            if note_action is not None and note_action[1].action == BUYER_NOTE_SKIP:
+                processed_ids.add(original_id)
+                skipped_ids.add(original_id)
+                continue
             summary = self._resolve_current_start_summary(original_summary)
+            if reviewed_by_id is not None and not self._matches_reviewed_draft(
+                summary, reviewed_by_id[original_id],
+            ):
+                processed_ids.add(original_id)
+                skipped_ids.add(original_id)
+                changed_review_ids.add(original_id)
+                continue
             processed_ids.add(str(summary.id))
             if self.get_start_hold(str(summary.id)) is not None:
                 skipped_ids.add(str(summary.id))
                 continue
             note_action = (buyer_note_actions or {}).get(str(summary.id))
-            if note_action is not None and note_action[1].action == "skip":
+            if note_action is not None and note_action[1].action == BUYER_NOTE_SKIP:
                 skipped_ids.add(str(summary.id))
                 continue
             label = summary.invoice_number or summary.order_reference or summary.id
@@ -1433,6 +1475,7 @@ class InvoiceProcessingService:
             "successful": successful,
             "skipped": len(skipped_ids),
             "skipped_invoice_ids": sorted(skipped_ids),
+            "changed_review_invoice_ids": sorted(changed_review_ids),
             "full_mode": True,
             "print_products": bool(print_products),
             "aborted": aborted,
@@ -1442,6 +1485,17 @@ class InvoiceProcessingService:
             "stock_consumed_invoice_ids": stock_consumed_invoice_ids,
             "successful_invoice_ids": sorted(successful_ids),
         }
+
+    @staticmethod
+    def _matches_reviewed_invoice(current: InvoiceSummary, reviewed: InvoiceSummary) -> bool:
+        return (
+            current.id == reviewed.id
+            and current.order_reference.strip() == reviewed.order_reference.strip()
+            and current.invoice_number.strip() == reviewed.invoice_number.strip()
+        )
+
+    def _matches_reviewed_draft(self, current: InvoiceSummary, reviewed: InvoiceSummary) -> bool:
+        return current.status_code in {None, 100} and self._matches_reviewed_invoice(current, reviewed)
 
     def _run_product_step_compat(
         self, summary: InvoiceSummary, flags: FulfillmentFlags
@@ -1621,6 +1675,7 @@ class InvoiceProcessingService:
     def load_buyer_note_cases(
         self, summaries: list[InvoiceSummary],
         *, order_mail: dict[str, tuple[OrderMailNotice, ...]] | None = None,
+        resuming: Sequence[InvoiceSummary] = (),
     ) -> list[BuyerNoteCase]:
         """Resolve source-aware buyer notes for one exact START scope."""
         cases: list[BuyerNoteCase] = []
@@ -1721,6 +1776,14 @@ class InvoiceProcessingService:
                     order_mail=mail_notices,
                 )
             )
+        for summary in resuming:
+            mail_notices = (order_mail or {}).get(summary.id, ())
+            if mail_notices:
+                cases.append(BuyerNoteCase(
+                    invoice_id=summary.id, invoice_number=summary.invoice_number,
+                    order_reference=summary.order_reference, customer_name=summary.contact_name,
+                    order_mail=mail_notices, resume_only=True,
+                ))
         return cases
 
     def _prefetch_wix_order_context(self, summaries: list[InvoiceSummary]) -> None:
@@ -2441,21 +2504,14 @@ class InvoiceProcessingService:
             ]
         return summaries
 
-    def _resume_incomplete_fulfillment(
-        self,
-        *,
-        should_abort: Callable[[], bool] | None,
-        progress_callback: Callable[[str], None] | None,
-        mail_recipient_override: str | None,
-    ) -> dict[str, object]:
-        """Resume recent finalized invoices from the fulfillment journal.
+    def load_start_resume_review_scope(self) -> list[InvoiceSummary]:
+        """Return the existing recovery scope without writing its journal."""
+        _, candidates, _, _ = self._prepare_start_resume(record_load_errors=False)
+        return [summary for summary, _kind in candidates]
 
-        START normally selects sevDesk drafts only. Once ``sendBy`` succeeds,
-        any later failure would otherwise make the invoice disappear from the
-        next run.  Missing physical output is replayed strictly from persisted
-        print flags; completed paper documents are never printed twice.
-        Manual-license deliveries remain manual by design.
-        """
+    def _prepare_start_resume(
+        self, *, record_load_errors: bool,
+    ) -> tuple[dict[str, FulfillmentFlags], list[tuple[InvoiceSummary, str]], list[str], int]:
         states = self._load_fulfillment_flags_map()
         now = datetime.now(timezone.utc)
 
@@ -2505,20 +2561,17 @@ class InvoiceProcessingService:
             )
         candidate_ids.sort(key=lambda invoice_id: states[invoice_id].last_run_iso, reverse=True)
         if not candidate_ids:
-            return {"processed": 0, "failures": 0, "successful": 0, "aborted": False}
+            return states, [], [], 0
 
-        processed = 0
-        processed_summaries: list[InvoiceSummary] = []
         failures = 0
-        successful = 0
-        aborted = False
         summaries: list[InvoiceSummary] = []
         for invoice_id in candidate_ids[:100]:
             try:
                 summary = self._load_summary_by_id(invoice_id)
             except Exception as exc:
                 failures += 1
-                self.write_fulfillment_flags(invoice_id, self._with_error(states[invoice_id], exc))
+                if record_load_errors:
+                    self.write_fulfillment_flags(invoice_id, self._with_error(states[invoice_id], exc))
                 logger.warning("START resume invoice=%s load failed: %s", invoice_id, exc)
                 continue
             # Only active accounting states are eligible. In particular, never
@@ -2588,6 +2641,27 @@ class InvoiceProcessingService:
                 delivery_kind=item[1],
             )
         )
+        return states, resumable, blocked_mail_claim_ids, failures
+
+    def _resume_incomplete_fulfillment(
+        self,
+        *,
+        should_abort: Callable[[], bool] | None,
+        progress_callback: Callable[[str], None] | None,
+        mail_recipient_override: str | None,
+        buyer_note_actions: dict[str, tuple[BuyerNoteCase, BuyerNoteReviewSelection]] | None = None,
+        reviewed_resumes: Sequence[InvoiceSummary] | None = None,
+    ) -> dict[str, object]:
+        """Resume finalized invoices using the existing output and operation journal."""
+        states, resumable, blocked_mail_claim_ids, failures = self._prepare_start_resume(
+            record_load_errors=True,
+        )
+        reviewed_by_id = None if reviewed_resumes is None else {item.id: item for item in reviewed_resumes}
+        processed = 0
+        processed_summaries: list[InvoiceSummary] = []
+        successful_ids: list[str] = []
+        changed_review_ids: list[str] = []
+        aborted = False
         persist_lock = Lock()
 
         def persist(summary: InvoiceSummary, flags: FulfillmentFlags) -> FulfillmentFlags:
@@ -2602,6 +2676,14 @@ class InvoiceProcessingService:
                 break
             if self.get_start_hold(str(summary.id)) is not None:
                 continue
+            note_action = (buyer_note_actions or {}).get(summary.id)
+            if note_action is not None and note_action[1].action == BUYER_NOTE_SKIP:
+                continue
+            if reviewed_by_id is not None:
+                reviewed = reviewed_by_id.get(summary.id)
+                if reviewed is None or not self._matches_reviewed_invoice(summary, reviewed):
+                    changed_review_ids.append(summary.id)
+                    continue
             flags = states[str(summary.id)]
             label = summary.invoice_number or summary.order_reference or summary.id
             processed += 1
@@ -2748,7 +2830,7 @@ class InvoiceProcessingService:
                 for future in as_completed(futures):
                     _invoice_id, ok = future.result()
                     if ok is True:
-                        successful += 1
+                        successful_ids.append(_invoice_id)
                     elif ok == "blocked":
                         blocked_mail_claim_ids.append(_invoice_id)
                     elif ok is None:
@@ -2760,7 +2842,7 @@ class InvoiceProcessingService:
             "START resume metric processed=%s failures=%s successful=%s blocked_mail=%s aborted=%s",
             processed,
             failures,
-            successful,
+            len(successful_ids),
             len(blocked_mail_claim_ids),
             aborted,
         )
@@ -2768,7 +2850,9 @@ class InvoiceProcessingService:
             "processed": processed,
             "run_summaries": processed_summaries,
             "failures": failures,
-            "successful": successful,
+            "successful": len(successful_ids),
+            "successful_invoice_ids": successful_ids,
+            "changed_review_invoice_ids": changed_review_ids,
             "blocked_mail_claim_ids": blocked_mail_claim_ids,
             "aborted": aborted,
         }

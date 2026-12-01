@@ -85,6 +85,7 @@ class StartPreflight:
     buyer_note_cases: list[BuyerNoteCase] = field(default_factory=list)
     invoice_requirements: dict[str, dict[str, int]] = field(default_factory=dict)
     order_mail_scope: tuple[InvoiceSummary, ...] | None = None
+    order_mail_resume_scope: tuple[InvoiceSummary, ...] | None = None
     order_mail_scan_failed: bool = False
 
 

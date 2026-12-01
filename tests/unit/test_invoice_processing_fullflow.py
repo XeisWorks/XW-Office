@@ -2,8 +2,15 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
+from datetime import datetime, timezone
+
+import pytest
 
 from xw_office.core.config import AppConfig
+from xw_office.services.invoice_processing.buyer_notes import (
+    BUYER_NOTE_ACK, BUYER_NOTE_SKIP, BuyerNoteCase, BuyerNoteReviewSelection, OrderMailNotice,
+)
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
 from xw_office.services.invoice_processing.service import FulfillmentFlags
 from xw_office.services.sevdesk.invoice_client import InvoiceSummary
@@ -88,6 +95,94 @@ def test_recovery_rows_do_not_enter_new_start_history(monkeypatch) -> None:
     assert [row.id for row in result["run_summaries"]] == ["new"]
     assert [row.id for row in result["resumed_summaries"]] == ["old"]
     assert result["blocked_mail_claim_ids"] == ["uncertain-mail"]
+
+
+@pytest.mark.parametrize("full_mode", [False, True])
+def test_start_skip_survives_a_recreated_sevdesk_draft(monkeypatch, full_mode) -> None:
+    service = InvoiceProcessingService(AppConfig(), _InvoiceClientStub(), _RepoStub(), None)
+    original = InvoiceSummary(id="1", invoiceNumber="RE-262433", order_reference="21427", status=100)
+    replacement = original.model_copy(update={"id": "2"})
+    case = BuyerNoteCase("1", "RE-262433", "21427", "Kundin")
+    monkeypatch.setattr(service, "_load_start_target_summaries", lambda **_kwargs: [original])
+    monkeypatch.setattr(service, "_resolve_current_start_summary", lambda _row: replacement)
+    monkeypatch.setattr(service, "_prefetch_wix_order_context", lambda _rows: None)
+    monkeypatch.setattr(service, "_start_delivery_kind", lambda _row: "physical")
+    monkeypatch.setattr(service, "_start_processing_priority", lambda _row, **_kwargs: (0,))
+    attempted = []
+    monkeypatch.setattr(service, "_repair_draft_products", lambda row: attempted.append(row.id))
+    result = service.run_start_fullflow(
+        full_mode=full_mode, invoice_ids=["1"],
+        buyer_note_actions={"1": (case, BuyerNoteReviewSelection(BUYER_NOTE_SKIP))},
+    )
+    assert attempted == []
+    assert result["skipped_invoice_ids"] == ["1"]
+
+
+@pytest.mark.parametrize("full_mode", [False, True])
+@pytest.mark.parametrize("changes", [{"id": "2"}, {"order_reference": "21428"}, {"status_code": 200}])
+def test_start_rechecks_draft_identity_after_mail_review(monkeypatch, full_mode, changes) -> None:
+    service = InvoiceProcessingService(AppConfig(), _InvoiceClientStub(), _RepoStub(), None)
+    original = InvoiceSummary(id="1", invoiceNumber="RE-262433", order_reference="21427", status=100)
+    monkeypatch.setattr(service, "_load_start_target_summaries", lambda **_kwargs: [original])
+    monkeypatch.setattr(service, "_resolve_current_start_summary", lambda _row: original.model_copy(update=changes))
+    monkeypatch.setattr(service, "_prefetch_wix_order_context", lambda _rows: None)
+    monkeypatch.setattr(service, "_start_delivery_kind", lambda _row: "physical")
+    monkeypatch.setattr(service, "_start_processing_priority", lambda _row, **_kwargs: (0,))
+    attempted = []
+    monkeypatch.setattr(service, "_repair_draft_products", lambda row: attempted.append(row.id))
+    result = service.run_start_fullflow(
+        full_mode=full_mode, invoice_ids=["1"], reviewed_drafts=(original,),
+    )
+    assert attempted == []
+    assert result["changed_review_invoice_ids"] == ["1"]
+
+
+def test_customer_mail_is_reviewed_before_resuming_finalized_order(monkeypatch) -> None:
+    service = InvoiceProcessingService(AppConfig(), _InvoiceClientStub(), _RepoStub(), None)
+    summary = InvoiceSummary(id="1", invoiceNumber="RE-262433", order_reference="21427", status=200)
+    flags = FulfillmentFlags(
+        invoice_printed=True, label_printed=True, mail_sent=True, wix_fulfilled=True,
+        payment_applicable=True, last_run_iso=datetime.now(timezone.utc).isoformat(),
+    )
+    monkeypatch.setattr(service, "_load_fulfillment_flags_map", lambda: {summary.id: flags})
+    monkeypatch.setattr(service, "_load_summary_by_id", lambda _invoice_id: summary)
+    monkeypatch.setattr(service, "_prefetch_wix_order_context", lambda _rows: None)
+    monkeypatch.setattr(service, "_start_delivery_kind", lambda _row: "digital")
+    monkeypatch.setattr(service, "_start_processing_priority", lambda _row, **_kwargs: (0,))
+    monkeypatch.setattr(service, "_refresh_finalized_start_summary", lambda row: row)
+    payments = []
+
+    def book_payment(row, state):
+        payments.append(row.id)
+        return replace(state, payment_booked=True)
+
+    monkeypatch.setattr(service, "_run_payment_step", book_payment)
+    resuming = service.load_start_resume_review_scope()
+    assert resuming == [summary]
+    (case,) = service.load_buyer_note_cases(
+        [], resuming=resuming,
+        order_mail={"1": (OrderMailNotice("fixture", 1, "Bitte warten"),)},
+    )
+    assert case.resume_only
+
+    result = service.run_start_fullflow(full_mode=True, reviewed_drafts=(), reviewed_resumes=())
+    assert payments == []
+    assert result["changed_review_invoice_ids"] == ["1"]
+
+    result = service.run_start_fullflow(
+        full_mode=True, reviewed_drafts=(), reviewed_resumes=resuming,
+        buyer_note_actions={"1": (case, BuyerNoteReviewSelection(BUYER_NOTE_SKIP))},
+    )
+    assert payments == []
+    assert result["successful_resume_ids"] == []
+
+    result = service.run_start_fullflow(
+        full_mode=True, reviewed_drafts=(), reviewed_resumes=resuming,
+        buyer_note_actions={"1": (case, BuyerNoteReviewSelection(BUYER_NOTE_ACK))},
+    )
+    assert payments == ["1"]
+    assert result["successful_resume_ids"] == ["1"]
+    assert result["successful_invoice_ids"] == []
 
 
 def test_start_refresh_preserves_embedded_contact_name(monkeypatch) -> None:

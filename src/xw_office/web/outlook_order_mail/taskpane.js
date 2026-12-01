@@ -5,6 +5,8 @@ const assignment = document.getElementById("assignment");
 const lookup = document.getElementById("lookup");
 const status = document.getElementById("status");
 const orders = document.getElementById("orders");
+const note = document.getElementById("note");
+const query = document.getElementById("query");
 const storageKey = "xw-order-mail-session-token";
 const root = "/api/v1/order-mail";
 let token = "";
@@ -84,7 +86,7 @@ function outlookLink(context, item) {
 async function readMessage(expectedMailbox) {
   const context = Office.context.mailbox;
   const item = context.item;
-  if (!item?.internetMessageId || !item.dateTimeCreated) {
+  if (!item?.itemId || !item.internetMessageId || !item.dateTimeCreated) {
     throw new Error("Öffne eine empfangene Nachricht in Outlook.");
   }
   const shared = await sharedMailbox(item);
@@ -99,6 +101,7 @@ async function readMessage(expectedMailbox) {
   }
   const body = await readBody(item);
   return {
+    item_id: item.itemId,
     thread: body.slice(0, 100000),
     subject: (item.subject || "").slice(0, 512),
     internet_message_id: item.internetMessageId,
@@ -130,19 +133,34 @@ async function findOrders(query = "") {
 }
 
 async function connect() {
+  message = null;
+  lookup.hidden = true;
+  assignment.hidden = true;
+  note.value = "";
+  query.value = "";
   showStatus("Kundenmail wird gelesen …");
   const { mailbox } = await request("/mailbox");
   rememberToken(token);
   access.hidden = true;
   message = await readMessage(mailbox);
-  lookup.hidden = false;
-  await findOrders();
+  try {
+    await findOrders();
+  } finally {
+    lookup.hidden = !token;
+  }
+}
+
+async function reloadChangedMessage() {
+  if (message?.item_id === Office.context.mailbox.item?.itemId) return false;
+  await connect();
+  return true;
 }
 
 function submit(form, operation) {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const button = form.querySelector("button");
+    if (form.hidden || button.disabled) return;
     button.disabled = true;
     try {
       await operation();
@@ -160,16 +178,20 @@ submit(access, async () => {
   input.value = "";
   await connect();
 });
-submit(lookup, () => findOrders(document.getElementById("query").value));
+submit(lookup, async () => {
+  if (await reloadChangedMessage()) return;
+  await findOrders(query.value);
+});
 submit(assignment, async () => {
+  if (await reloadChangedMessage()) return;
   const order = candidates[Number(orders.value)];
   if (!orders.value || !order) return;
-  const { thread, ...mail } = message;
+  const { thread, item_id, ...mail } = message;
   const result = await request("/assign", {
     ...mail,
     wix_number: order.wix_number,
     wix_id: order.wix_id,
-    note: document.getElementById("note").value,
+    note: note.value,
   });
   assignment.hidden = true;
   lookup.hidden = true;

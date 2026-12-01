@@ -43,6 +43,7 @@ class BuyerNoteCase:
     products: tuple[BuyerNoteProduct, ...] = ()
     customer_email: str = ""
     order_mail: tuple[OrderMailNotice, ...] = ()
+    resume_only: bool = False
 
     @property
     def note_text(self) -> str:

@@ -181,7 +181,8 @@ class BuyerNoteReviewDialog(QDialog):
     @staticmethod
     def _item_label(case: BuyerNoteCase) -> str:
         ref = f" · Wix {case.order_reference}" if case.order_reference else ""
-        return f"{case.invoice_number or case.invoice_id}{ref}"
+        resume = " · Fortsetzung" if case.resume_only else ""
+        return f"{case.invoice_number or case.invoice_id}{ref}{resume}"
 
     def _case(self) -> BuyerNoteCase | None:
         if 0 <= self._current_index < len(self._cases):
@@ -239,13 +240,14 @@ class BuyerNoteReviewDialog(QDialog):
         is_digital = case.physical_delivery is False
         self._delivery.setEnabled(
             self._allow_delivery_note and not is_digital and self._container is not None
+            and not case.resume_only
             and case.invoice_id not in self._printed_cases
         )
         self._mail.setEnabled(
             bool(case.customer_email) and self._container is not None
             and (bool(case.note_text) or not case.order_mail)
         )
-        self._defer.setEnabled(self._container is not None)
+        self._defer.setEnabled(self._container is not None and not case.resume_only)
 
     def _choose(self, action: str) -> None:
         case = self._case()

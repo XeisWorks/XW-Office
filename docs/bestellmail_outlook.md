@@ -11,7 +11,9 @@ Beim **START** prüft XW-Office die seit dem letzten erfolgreichen Abgleich
 eingegangenen Nachrichten, unabhängig vom Gelesen-Status. Beim ersten Mal
 geht der Abgleich drei Tage zurück. Eindeutige Referenzen aus Betreff und Text
 werden mit den Rechnungen des konkreten Laufs abgeglichen. Der Prüfdialog zeigt
-die Mail intern neben einer vorhandenen Wix-Käufernotiz. Übersprungene Fälle
+die Mail intern neben einer vorhandenen Wix-Käufernotiz. Auch offene
+Fortsetzungen bereits freigegebener Rechnungen gehen in diese Prüfung ein.
+Übersprungene Fälle
 bleiben offen. Nach erfolgreicher Abarbeitung gilt die angezeigte Nachricht
 als geprüft. Neu zugeordnete Nachrichten erscheinen beim nächsten passenden
 Lauf. Bei einem fehlgeschlagenen Postfachabruf bietet START eine Wiederholung

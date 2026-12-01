@@ -1259,9 +1259,14 @@ class TagesgeschaeftView(QWidget):
             open_count = len(summaries)
             credit_service: B2bCreditService = self._container.resolve(B2bCreditService)
             b2b_holds = [hold.as_dict() for hold in credit_service.evaluate(summaries)]
-            mail_check = order_mail.check(summaries) if order_mail is not None else None
+            resume_scope = None
+            if order_mail is not None and not self._start_selected_only:
+                resume_scope = tuple(invoice_service.load_start_resume_review_scope())
+            mail_check = order_mail.check([*summaries, *(resume_scope or ())]) if order_mail else None
             buyer_note_cases = (
-                invoice_service.load_buyer_note_cases(summaries, order_mail=mail_check.by_invoice)
+                invoice_service.load_buyer_note_cases(
+                    summaries, order_mail=mail_check.by_invoice, resuming=resume_scope or (),
+                )
                 if mail_check and mail_check.by_invoice
                 else invoice_service.load_buyer_note_cases(summaries)
             )
@@ -1275,6 +1280,7 @@ class TagesgeschaeftView(QWidget):
                     b2b_holds=b2b_holds,
                     buyer_note_cases=buyer_note_cases,
                     order_mail_scope=mail_scope,
+                    order_mail_resume_scope=resume_scope,
                     order_mail_scan_failed=mail_scan_failed,
                 ), shipping_candidates, pending
             inventory_service: InventoryService = self._container.resolve(InventoryService)
@@ -1334,9 +1340,12 @@ class TagesgeschaeftView(QWidget):
 
             def job() -> StartPreflight:
                 service = self._container.resolve(OrderMailService)
-                check = service.check(summaries)
+                resuming = preflight.order_mail_resume_scope or ()
+                check = service.check([*summaries, *resuming])
                 invoices = self._container.resolve(InvoiceProcessingService)
-                cases = invoices.load_buyer_note_cases(summaries, order_mail=check.by_invoice)
+                cases = invoices.load_buyer_note_cases(
+                    summaries, order_mail=check.by_invoice, resuming=resuming,
+                )
                 return replace(preflight, buyer_note_cases=cases, order_mail_scan_failed=check.scan_failed)
 
             self._start_worker = BackgroundWorker(job)
@@ -1773,17 +1782,15 @@ class TagesgeschaeftView(QWidget):
 
         def job() -> dict[str, object]:
             order_mail = None
-            reviewed_draft_ids: frozenset[str] | None = None
             if preflight.order_mail_scope is not None:
                 order_mail = self._container.resolve(OrderMailService)
-                summaries = list(preflight.order_mail_scope)
+                summaries = [*preflight.order_mail_scope, *(preflight.order_mail_resume_scope or ())]
                 pending = order_mail.pending(summaries)
                 for invoice_id, notices in pending.items():
                     selection = self._start_buyer_note_actions.get(invoice_id)
                     reviewed = {(mail.id, mail.revision) for mail in selection[0].order_mail} if selection else set()
                     if any((mail.id, mail.revision) not in reviewed for mail in notices):
                         raise RuntimeError("Seit der START-Prüfung wurde eine Kundenmail zugeordnet. Bitte START erneut starten.")
-                reviewed_draft_ids = frozenset(summary.id for summary in summaries)
             draft_service: DraftInvoiceService = self._container.resolve(DraftInvoiceService)
             product_apply_started = time.perf_counter()
             apply_result = (
@@ -1862,7 +1869,8 @@ class TagesgeschaeftView(QWidget):
                 progress_callback=lambda message: signals.status_message.emit(message, 5000),
                 invoice_ids=list(self._start_selected_invoice_ids) if self._start_selected_only else None,
                 buyer_note_actions=dict(self._start_buyer_note_actions),
-                reviewed_draft_ids=reviewed_draft_ids,
+                reviewed_drafts=preflight.order_mail_scope,
+                reviewed_resumes=preflight.order_mail_resume_scope,
             )
             inventory_report: StartExecutionReport | None = None
             inventory_warning = ""
@@ -1903,10 +1911,11 @@ class TagesgeschaeftView(QWidget):
                             )
             successful_ids = set(_string_items(batch_result.get("successful_invoice_ids", [])))
             if order_mail is not None:
+                reviewed_successes = successful_ids.union(_string_items(batch_result.get("successful_resume_ids", [])))
                 reviewed_notices = {
                     (mail.id, mail.revision)
                     for invoice_id, (case, selection) in self._start_buyer_note_actions.items()
-                    if invoice_id in successful_ids and selection.action != BUYER_NOTE_SKIP
+                    if invoice_id in reviewed_successes and selection.action != BUYER_NOTE_SKIP
                     for mail in case.order_mail
                 }
                 try:
@@ -1988,6 +1997,7 @@ class TagesgeschaeftView(QWidget):
             if "successful" in batch else max(0, processed - failures)
         )
         blocked_mail_claim_ids = _string_items(batch.get("blocked_mail_claim_ids", []))
+        changed_review_ids = _string_items(batch.get("changed_review_invoice_ids", []))
         full_mode = bool(batch.get("full_mode"))
         print_products = bool(batch.get("print_products"))
         aborted = bool(batch.get("aborted"))
@@ -2024,6 +2034,11 @@ class TagesgeschaeftView(QWidget):
                 "Ungeklärte Rechnungs-Mails: "
                 + ", ".join(blocked_mail_claim_ids)
                 + " (Postausgang prüfen und Claims manuell abgleichen)"
+            )
+        if changed_review_ids:
+            lines.append(
+                "Seit der Mail-Prüfung hinzugekommene oder geänderte Rechnungen wurden übersprungen. "
+                "Bitte START für diese Rechnungen erneut ausführen (" + ", ".join(changed_review_ids) + ")."
             )
         if pending_license_ids:
             lines.append(f"Digitale Lieferungen offen: {len(pending_license_ids)}")
