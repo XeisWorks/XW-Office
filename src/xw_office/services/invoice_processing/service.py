@@ -30,6 +30,7 @@ from xw_office.services.invoice_processing.buyer_notes import (
     OrderMailNotice,
     normalized_lines,
 )
+from xw_office.services.invoice_processing.run_history import merge_start_history
 from xw_office.services.invoice_processing.start_holds import START_HOLDS_KEY, StartHold
 from xw_office.services.invoice_processing.shipping_plan import (
     ShippingCandidate, candidate_from_summary, valid_iso_date,
@@ -115,6 +116,7 @@ _FULFILLMENT_MAIL_TEMPLATE_KEY = "rechnungen.fulfillment_mail_template_html"
 _FULFILLMENT_MAIL_SUBJECT_KEY = "rechnungen.fulfillment_mail_subject"
 _LAST_START_OVERVIEW_KEY = "rechnungen.last_start_overview_v1"
 _LAST_START_OVERVIEW_PATH = state_dir() / "rechnungen_last_start_overview.json"
+_LAST_START_OVERVIEW_LOCK = Lock()
 _SHIPPING_DATES_KEY = "rechnungen.shipping_dates_v1"
 _SHIPPING_DATES_PATH = state_dir() / "rechnungen_shipping_dates.json"
 _BATCH_CACHE_TTL_SECONDS = 30.0
@@ -672,7 +674,7 @@ class InvoiceProcessingService:
         )
 
     def read_last_start_overview(self) -> dict[str, object]:
-        """Return the persisted PRINT/UNRELEASED snapshot from the last START run."""
+        """Return the persisted PRINT/UNRELEASED history for recent START runs."""
         if self._settings_repo is not None:
             raw = self._settings_repo.get_value_json(_LAST_START_OVERVIEW_KEY)
         else:
@@ -683,6 +685,10 @@ class InvoiceProcessingService:
             except OSError as exc:
                 logger.warning("Last START overview file could not be read: %s", exc)
                 return {}
+        return self._decode_start_overview(raw)
+
+    @staticmethod
+    def _decode_start_overview(raw: str | None) -> dict[str, object]:
         if not raw:
             return {}
         try:
@@ -692,16 +698,23 @@ class InvoiceProcessingService:
             return {}
         return dict(payload) if isinstance(payload, dict) else {}
 
-    def write_last_start_overview(self, payload: dict[str, object]) -> None:
-        """Persist the immutable dashboard snapshot produced by a completed START run."""
-        encoded = json.dumps(dict(payload), ensure_ascii=False)
+    def write_last_start_overview(self, payload: dict[str, object]) -> dict[str, object]:
+        """Merge completed START runs and return the persisted dashboard history."""
         if self._settings_repo is not None:
-            self._settings_repo.set_value_json(_LAST_START_OVERVIEW_KEY, encoded)
-            return
-        _LAST_START_OVERVIEW_PATH.parent.mkdir(parents=True, exist_ok=True)
-        temporary = _LAST_START_OVERVIEW_PATH.with_suffix(".tmp")
-        temporary.write_text(encoded, encoding="utf-8")
-        temporary.replace(_LAST_START_OVERVIEW_PATH)
+            def merge(raw: str | None) -> str:
+                result = merge_start_history(self._decode_start_overview(raw), payload)
+                return json.dumps(result, ensure_ascii=False)
+
+            encoded = self._settings_repo.mutate_value_json(_LAST_START_OVERVIEW_KEY, merge)
+            return self._decode_start_overview(encoded)
+
+        with _LAST_START_OVERVIEW_LOCK:
+            result = merge_start_history(self.read_last_start_overview(), payload)
+            _LAST_START_OVERVIEW_PATH.parent.mkdir(parents=True, exist_ok=True)
+            temporary = _LAST_START_OVERVIEW_PATH.with_suffix(".tmp")
+            temporary.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+            temporary.replace(_LAST_START_OVERVIEW_PATH)
+            return result
 
     def read_shipping_dates(self) -> dict[str, dict[str, str]]:
         """Read per-invoice planned and actual dispatch dates, independent of run retention."""

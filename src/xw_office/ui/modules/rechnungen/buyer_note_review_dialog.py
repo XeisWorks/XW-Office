@@ -34,7 +34,7 @@ from xw_office.services.invoice_processing.buyer_notes import (
 )
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
 from xw_office.services.invoice_processing.order_mail import safe_outlook_url
-from xw_office.services.sevdesk.urls import sevdesk_document_url
+from xw_office.services.sevdesk.urls import sevdesk_invoice_url
 from xw_office.ui.modules.rechnungen.start_hold_dialog import StartHoldDialog
 
 
@@ -369,7 +369,9 @@ class BuyerNoteReviewDialog(QDialog):
         case = self._case()
         if case is None or self._container is None or not case.invoice_id.strip():
             return
-        url = sevdesk_document_url(self._container.config.sevdesk.base_url, "Invoice", case.invoice_id)
+        url = sevdesk_invoice_url(
+            self._container.config.sevdesk.base_url, case.invoice_id, edit=not case.resume_only,
+        )
         if not QDesktopServices.openUrl(QUrl(url)):
             QMessageBox.warning(
                 self, "sevDesk öffnen", "Die Rechnung konnte nicht in sevDesk geöffnet werden."

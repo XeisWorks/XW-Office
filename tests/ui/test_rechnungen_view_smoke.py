@@ -33,6 +33,7 @@ from xw_office.services.inventory.service import StartDecision, StartMode, Start
 from xw_office.services.invoice_processing.buyer_notes import BuyerNoteCase, OrderMailNotice
 from xw_office.services.invoice_processing.context import InvoiceWorkContext, InvoiceWorkPosition
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
+from xw_office.services.invoice_processing.run_history import merge_start_history
 from xw_office.services.invoice_processing.shipping_plan import candidate_from_summary
 from xw_office.services.invoice_processing.start_holds import StartHold
 from xw_office.services.plc.label_archive import PlcLabelArchive
@@ -655,8 +656,9 @@ class _FakeInvoiceProcessingService:
     def read_last_start_overview(self) -> dict[str, object]:
         return dict(self.last_start_overview)
 
-    def write_last_start_overview(self, payload: dict[str, object]) -> None:
-        self.last_start_overview = dict(payload)
+    def write_last_start_overview(self, payload: dict[str, object]) -> dict[str, object]:
+        self.last_start_overview = merge_start_history(self.last_start_overview, payload)
+        return dict(self.last_start_overview)
 
     def print_run_documents(self, invoice_ids: list[str], *, labels: bool) -> dict[str, object]:
         self.run_print_calls.append((list(invoice_ids), labels))
@@ -1951,8 +1953,9 @@ def test_selected_invoice_opens_its_sevdesk_deep_link(qtbot: object, monkeypatch
     view = RechnungenView(container)
     qtbot.addWidget(view)
     summary = invoice_service._draft  # noqa: SLF001
-    view._summaries = [summary]  # noqa: SLF001
-    view._table.set_data([summary.as_table_row()])  # noqa: SLF001
+    open_invoice = invoice_service._open  # noqa: SLF001
+    view._summaries = [summary, open_invoice]  # noqa: SLF001
+    view._table.set_data([row.as_table_row() for row in (summary, open_invoice)])  # noqa: SLF001
     view._table.select_source_row(0)  # noqa: SLF001
     opened: list[str] = []
 
@@ -1964,8 +1967,11 @@ def test_selected_invoice_opens_its_sevdesk_deep_link(qtbot: object, monkeypatch
 
     view._on_open_sevdesk_invoice_clicked()  # noqa: SLF001
 
-    assert opened == ["https://tenant.example/ex/detail/id/draft-1"]
+    assert opened == ["https://tenant.example/fi/edit/type/RE/id/draft-1"]
     assert view._btn_open_sevdesk_invoice.text() == "Rechnung bearbeiten"  # noqa: SLF001
+    view._table.select_source_row(1)  # noqa: SLF001
+    view._btn_open_sevdesk_invoice.click()  # noqa: SLF001
+    assert opened[-1] == "https://tenant.example/fi/detail/type/RE/id/open-1"
 
 
 def test_invoice_send_requires_confirmation(qtbot: object, monkeypatch: object) -> None:
@@ -2793,6 +2799,54 @@ def test_start_history_keeps_five_exact_runs_with_customers(qtbot: object) -> No
         lambda: view._print_history_worker is None  # noqa: SLF001
         and restarted._print_history_worker is None  # noqa: SLF001
     )
+
+
+def test_slow_start_history_restore_keeps_existing_runs_when_start_finishes(
+    qtbot: QtBot, monkeypatch: MonkeyPatch,
+) -> None:
+    container, invoice_service = _build_rechnungen_test_container()
+    invoice_service.last_start_overview = {
+        "schema_version": 4,
+        "runs": [
+            {"saved_at": f"2026-11-{day:02d}", "print_products": [{"title": f"Tag {day}"}]}
+            for day in range(5, 0, -1)
+        ],
+    }
+    entered, release = Event(), Event()
+    read_history = invoice_service.read_last_start_overview
+
+    def slow_read() -> dict[str, object]:
+        previous = read_history()
+        entered.set()
+        assert release.wait(5)
+        return previous
+
+    monkeypatch.setattr(invoice_service, "read_last_start_overview", slow_read)
+    view = RechnungenView(container)
+    qtbot.addWidget(view)
+    tabs = view._print_products_tabs
+    assert tabs is not None
+    assert tabs.count() == 6
+    assert tabs.tabText(5) == "RUN −5"
+    assert not tabs.isTabEnabled(5)
+    view.set_start_workflow_running(True)
+    view._restore_last_start_overview()  # noqa: SLF001
+    try:
+        qtbot.waitUntil(entered.is_set)
+        view.mark_print_products_last_run(invoice_print_ids=["new-invoice"])
+        assert tabs.currentIndex() == 1
+    finally:
+        release.set()
+
+    qtbot.waitUntil(lambda: view._print_history_worker is None)  # noqa: SLF001
+    assert tabs.currentIndex() == 1
+    assert tabs.isTabEnabled(5)
+    assert view._active_run_output_ids(labels=False) == ["new-invoice"]  # noqa: SLF001
+    assert [run["saved_at"] for run in invoice_service.last_start_overview["runs"][1:]] == [
+        "2026-11-05", "2026-11-04", "2026-11-03", "2026-11-02",
+    ]
+    tabs.setCurrentIndex(5)
+    assert "Tag 2" in view._open_products_text.toPlainText()  # noqa: SLF001
 
 
 def test_run_customer_shows_planned_and_actual_shipping_date(qtbot: object, monkeypatch: MonkeyPatch) -> None:

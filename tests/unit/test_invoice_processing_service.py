@@ -199,8 +199,9 @@ class _RepoStub:
 
 
 class _ClaimRepoStub(_RepoStub):
-    def mutate_value_json(self, key: str, mutator: object) -> None:
+    def mutate_value_json(self, key: str, mutator: object) -> str:
         self._data[key] = mutator(self._data.get(key))  # type: ignore[operator]
+        return self._data[key]
 
 
 class _UnavailableRepoStub(_RepoStub):
@@ -212,7 +213,7 @@ class _UnavailableRepoStub(_RepoStub):
 
 
 def test_last_start_overview_round_trips_through_settings_repository() -> None:
-    repo = _RepoStub({})
+    repo = _ClaimRepoStub({})
     service = InvoiceProcessingService(AppConfig(), _InvoiceClientStub([]), repo)  # type: ignore[arg-type]
     payload = {
         "schema_version": 1,
@@ -226,6 +227,23 @@ def test_last_start_overview_round_trips_through_settings_repository() -> None:
     service.write_last_start_overview(payload)
 
     assert service.read_last_start_overview() == payload
+
+
+def test_last_start_overview_preserves_runs_across_stale_settings_writes() -> None:
+    repo = _ClaimRepoStub({})
+    first_pc = InvoiceProcessingService(AppConfig(), _InvoiceClientStub([]), repo)  # type: ignore[arg-type]
+    second_pc = InvoiceProcessingService(AppConfig(), _InvoiceClientStub([]), repo)  # type: ignore[arg-type]
+    legacy = {"schema_version": 1, "saved_at": "2026-11-15T20:00:00+01:00", "processed": 2}
+    first_pc.write_last_start_overview(legacy)
+    early = {"run_id": "early", "saved_at": "2026-11-16T19:00:00+01:00"}
+    late = {"run_id": "late", "saved_at": "2026-11-16T18:30:00+00:00"}
+    second_pc.write_last_start_overview({"schema_version": 4, "runs": [late]})
+    merged = first_pc.write_last_start_overview({"schema_version": 4, "runs": [early]})
+
+    assert merged == first_pc.read_last_start_overview()
+    assert [run.get("run_id") for run in merged["runs"]] == ["late", "early", None]
+    assert merged["runs"][-1]["products_complete"] is False
+    assert merged["runs"][-1]["processed"] == 2
 
 
 def test_last_start_overview_uses_local_fallback_without_database(monkeypatch, tmp_path) -> None:

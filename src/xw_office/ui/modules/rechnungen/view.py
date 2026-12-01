@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 from pathlib import Path
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from PySide6.QtCore import (
     QAbstractItemModel,
@@ -93,6 +94,9 @@ from xw_office.services.draft_invoice.service import (
     UnreleasedTitleIssue,
 )
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
+from xw_office.services.invoice_processing.run_history import (
+    START_HISTORY_LIMIT, merge_start_history, start_run_identity,
+)
 from xw_office.services.invoice_processing.shipping_plan import (
     compact_customer_name,
     missing_customer_name,
@@ -129,7 +133,7 @@ from xw_office.services.sendungen.service import OffeneSendungenService
 from xw_office.services.drucke.service import OffeneDruckeService
 from xw_office.services.sevdesk.invoice_client import InvoiceSummary
 from xw_office.services.sevdesk.part_client import PartClient
-from xw_office.services.sevdesk.urls import sevdesk_document_url
+from xw_office.services.sevdesk.urls import sevdesk_invoice_url
 from xw_office.ui.modules.rechnungen.offene_ueberweisungen_dialog import OffeneUeberweisungenDialog
 from xw_office.services.wix.client import WixOrdersClient
 from xw_office.ui.modules.rechnungen.customer_aftercare_manager_dialog import (
@@ -200,6 +204,7 @@ class _PrintRunSnapshot:
     saved_at: str
     invoice_print_ids: list[str]
     label_print_ids: list[str]
+    run_id: str = ""
     mode_label: str = "START"
     processed: int = 0
     failures: int = 0
@@ -1827,6 +1832,7 @@ class RechnungenView(QWidget):
         current_layout.addWidget(self._gb_unreleased)
         self._print_product_tab_pages = [current_page]
         self._print_products_tabs.addTab(current_page, "AKTUELL")
+        self._rebuild_print_product_tabs()
         detail_main.addWidget(self._print_products_tabs)
 
         self._detail_invoice_header = QWidget()
@@ -2267,7 +2273,9 @@ class RechnungenView(QWidget):
                 worker.cancel()
 
     def shutdown_complete(self) -> bool:
-        return not any(worker.isRunning() for worker in self._shutdown_workers())
+        return self._pending_print_history_payload is None and not any(
+            worker.isRunning() for worker in self._shutdown_workers()
+        )
 
     def _shutdown_workers(self) -> tuple[BackgroundWorker, ...]:
         return tuple(
@@ -3761,9 +3769,10 @@ class RechnungenView(QWidget):
             unreleased_assignments=assignments if exact_run else list(self._session_unreleased),
             customers=customers,
             products_complete=not exact_run or bool(overview and overview.complete),
-            saved_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+            saved_at=datetime.now().astimezone().isoformat(timespec="microseconds"),
             invoice_print_ids=list(dict.fromkeys(invoice_print_ids or [])),
             label_print_ids=list(dict.fromkeys(label_print_ids or [])),
+            run_id=uuid4().hex,
             mode_label=mode_label,
             processed=max(0, int(processed or 0)),
             failures=max(0, int(failures or 0)),
@@ -3771,7 +3780,7 @@ class RechnungenView(QWidget):
             selected_only=bool(selected_only),
         )
         self._print_run_history.insert(0, snapshot)
-        self._print_run_history = self._print_run_history[:5]
+        self._print_run_history = self._print_run_history[:START_HISTORY_LIMIT]
         self._last_run_print_products = list(snapshot.print_products)
         self._last_run_buyer_notes = list(snapshot.buyer_notes)
         self._last_run_unreleased = list(snapshot.unreleased_assignments)
@@ -3791,10 +3800,13 @@ class RechnungenView(QWidget):
     def _print_tab_tooltip(self, index: int) -> str:
         if index == 0:
             return "Aktuell geladene Rechnungsentwürfe mit Status 100"
+        if index > len(self._print_run_history):
+            return "Für diesen Platz ist noch kein START-Lauf gespeichert."
         snapshot = self._print_run_history[index - 1]
         scope = "SELECTED" if snapshot.selected_only else "ALL DRAFTS"
+        saved_at = snapshot.saved_at.split(".", 1)[0] if "." in snapshot.saved_at else snapshot.saved_at
         tooltip = (
-            f"{snapshot.saved_at} · {snapshot.mode_label} · {scope} · "
+            f"{saved_at} · {snapshot.mode_label} · {scope} · "
             f"{snapshot.processed} verarbeitet, {snapshot.failures} Fehler"
         )
         if snapshot.blocked_mail_claims:
@@ -3805,27 +3817,25 @@ class RechnungenView(QWidget):
         tabs = self._print_products_tabs
         if tabs is None:
             return
-        while tabs.count() < 1 + len(self._print_run_history):
+        while tabs.count() <= START_HISTORY_LIMIT:
             page = QWidget()
             layout = QVBoxLayout(page)
             layout.setContentsMargins(0, 0, 0, 0)
             self._print_product_tab_pages.append(page)
             tabs.addTab(page, "")
-        while tabs.count() > 1 + len(self._print_run_history):
-            removed_page = tabs.widget(tabs.count() - 1)
-            tabs.removeTab(tabs.count() - 1)
-            if removed_page is not None:
-                removed_page.deleteLater()
-            if self._print_product_tab_pages:
-                self._print_product_tab_pages.pop()
         for index in range(tabs.count()):
             tabs.setTabText(index, self._print_tab_label(index))
             tabs.setTabToolTip(index, self._print_tab_tooltip(index))
+            tabs.setTabEnabled(index, index <= len(self._print_run_history))
         if select_history and self._print_run_history:
             tabs.setCurrentIndex(1)
 
     def _on_print_products_tab_changed(self, index: int) -> None:
         if not hasattr(self, "_gb_unreleased") or not hasattr(self, "_gb_buyer_notes"):
+            return
+        if index > len(self._print_run_history):
+            if self._print_products_tabs is not None:
+                self._print_products_tabs.setCurrentIndex(0)
             return
         if self._print_products_tabs is not None and 0 <= index < len(self._print_product_tab_pages):
             page = self._print_product_tab_pages[index]
@@ -4134,6 +4144,7 @@ class RechnungenView(QWidget):
 
     def _snapshot_payload(self, snapshot: _PrintRunSnapshot) -> dict[str, object]:
         return {
+            "run_id": snapshot.run_id,
             "saved_at": snapshot.saved_at,
             "mode_label": snapshot.mode_label,
             "processed": snapshot.processed,
@@ -4184,6 +4195,8 @@ class RechnungenView(QWidget):
         schema_version = _int_or_default(payload.get("schema_version"), 0)
         raw_runs = payload.get("runs")
         if not isinstance(raw_runs, list):
+            if not str(payload.get("saved_at") or "").strip():
+                return payload
             raw_runs = [payload]
         repaired: list[object] = []
         changed = False
@@ -4193,7 +4206,7 @@ class RechnungenView(QWidget):
                 repaired.append(raw)
                 continue
             run = dict(raw)
-            if schema_version >= 3 and _list_payload(run.get("print_products")):
+            if schema_version >= 3 and run.get("products_complete", True) and _list_payload(run.get("print_products")):
                 repaired.append(run)
                 continue
             raw_ids = _list_payload(run.get("invoice_print_ids")) or _list_payload(
@@ -4367,7 +4380,7 @@ class RechnungenView(QWidget):
             "saved_at": self._print_run_history[0].saved_at if self._print_run_history else "",
             "runs": [self._snapshot_payload(snapshot) for snapshot in self._print_run_history],
         }
-        if self._print_history_worker is not None and self._print_history_worker.isRunning():
+        if self._print_history_worker is not None:
             self._pending_print_history_payload = payload
             return
         self._start_print_history_write(payload)
@@ -4375,14 +4388,14 @@ class RechnungenView(QWidget):
     def _start_print_history_write(self, payload: dict[str, object]) -> None:
         container = self._container
 
-        def write() -> None:
+        def write() -> dict[str, object] | None:
             service: InvoiceProcessingService = container.resolve(InvoiceProcessingService)
             writer = getattr(service, "write_last_start_overview", None)
-            if callable(writer):
-                writer(payload)
+            return writer(payload) if callable(writer) else None
 
         worker = BackgroundWorker(write)
         self._print_history_worker = worker
+        worker.signals.result.connect(self._apply_print_run_history)
         worker.signals.error.connect(
             lambda exc: logger.warning("PRINT run history persistence failed: %s", exc)
         )
@@ -4401,19 +4414,22 @@ class RechnungenView(QWidget):
             self._start_print_history_write(pending)
 
     def _restore_last_start_overview(self, payload: object | None = None) -> None:
-        if self._shutting_down or self._start_workflow_running or self._print_run_history:
+        if self._shutting_down:
             return
-        if payload is None:
-            if self._print_history_worker is not None and self._print_history_worker.isRunning():
-                return
-            container = self._container
+        if payload is not None:
+            self._apply_print_run_history(payload)
+            return
+        if self._print_history_worker is not None:
+            return
+        container = self._container
 
-            def read() -> object:
-                service: InvoiceProcessingService = container.resolve(InvoiceProcessingService)
-                reader = getattr(service, "read_last_start_overview", None)
-                result = reader() if callable(reader) else {}
-                if not isinstance(result, dict):
-                    return {}
+        def read() -> dict[str, object]:
+            service: InvoiceProcessingService = container.resolve(InvoiceProcessingService)
+            reader = getattr(service, "read_last_start_overview", None)
+            result = reader() if callable(reader) else {}
+            if not isinstance(result, dict):
+                return {}
+            try:
                 wix_client: WixOrdersClient = container.resolve(WixOrdersClient)
                 shipping_reader = getattr(service, "read_shipping_dates", None)
                 ledger = shipping_reader() if callable(shipping_reader) else {}
@@ -4422,34 +4438,49 @@ class RechnungenView(QWidget):
                     repaired, service, wix_client, ledger if isinstance(ledger, dict) else {},
                 )
                 return {**repaired, "_shipping_dates": ledger}
+            except Exception as exc:
+                logger.warning("PRINT run history enrichment failed: %s", exc)
+                return result
 
-            worker = BackgroundWorker(read)
-            self._print_history_worker = worker
-            worker.signals.result.connect(self._restore_last_start_overview)
-            worker.signals.error.connect(
-                lambda exc: logger.warning("PRINT run history restore failed: %s", exc)
-            )
-            worker.signals.finished.connect(
-                lambda current=worker: self._on_print_history_worker_finished(current)
-            )
-            worker.start()
+        worker = BackgroundWorker(read)
+        self._print_history_worker = worker
+        worker.signals.result.connect(self._apply_print_run_history)
+        worker.signals.error.connect(
+            lambda exc: logger.warning("PRINT run history restore failed: %s", exc)
+        )
+        worker.signals.finished.connect(
+            lambda current=worker: self._on_print_history_worker_finished(current)
+        )
+        worker.start()
+
+    def _apply_print_run_history(self, payload: object) -> None:
+        if self._shutting_down or not isinstance(payload, dict):
             return
-        if not isinstance(payload, dict):
-            return
+        legacy_repaired = payload.get("_legacy_repaired")
+        local_runs = [self._snapshot_payload(run) for run in self._print_run_history]
+        selected = self._active_print_history_index
+        selected_id = start_run_identity(local_runs[selected]) if selected is not None and local_runs else None
         ledger_payload = payload.get("_shipping_dates")
         if isinstance(ledger_payload, dict):
-            self._shipping_dates_cache = {
+            incoming_dates = {
                 str(key): row for key, row in ledger_payload.items() if isinstance(row, dict)
             }
+            for key, row in self._shipping_dates_cache.items():
+                incoming_dates.setdefault(key, {}).update(row)
+            self._shipping_dates_cache = incoming_dates
             self._render_detail_shipping_date()
+        if local_runs:
+            payload = merge_start_history(payload, {"schema_version": 4, "runs": local_runs})
+            if not legacy_repaired and not isinstance(ledger_payload, dict) and payload["runs"] == local_runs:
+                return
         raw_runs = payload.get("runs")
         if not isinstance(raw_runs, list):
             raw_runs = [payload] if str(payload.get("saved_at") or "").strip() else []
         restored: list[_PrintRunSnapshot] = []
-        ledger = payload.get("_shipping_dates")
-        shipping_dates = ledger if isinstance(ledger, dict) else {}
-        for raw in raw_runs[:5]:
-            if not isinstance(raw, dict):
+        shipping_dates = self._shipping_dates_cache
+        selected_tab = 0
+        for raw in raw_runs[:START_HISTORY_LIMIT]:
+            if not isinstance(raw, dict) or not raw:
                 continue
             products: list[PrintProductAggregate] = []
             for row in _list_payload(raw.get("print_products")):
@@ -4528,6 +4559,7 @@ class RechnungenView(QWidget):
                     _int_or_default(payload.get("schema_version"), 0) >= 3,
                 )),
                 saved_at=str(raw.get("saved_at") or ""),
+                run_id=str(raw.get("run_id") or ""),
                 invoice_print_ids=[
                     str(item).strip()
                     for item in (_list_payload(raw.get("invoice_print_ids")))
@@ -4544,20 +4576,23 @@ class RechnungenView(QWidget):
                 blocked_mail_claims=max(0, _int_or_default(raw.get("blocked_mail_claims"), 0)),
                 selected_only=bool(raw.get("selected_only")),
             ))
+            if selected_id == start_run_identity(raw):
+                selected_tab = len(restored)
         if not restored:
             return
         self._print_run_history = restored
         self._last_run_print_products = list(restored[0].print_products)
         self._last_run_buyer_notes = list(restored[0].buyer_notes)
         self._last_run_unreleased = list(restored[0].unreleased_assignments)
-        # The async restore must not replace a populated current work list
-        # that the user has already seen while the history was loading.
-        keep_current = bool(self._open_overview_products)
-        self._active_print_history_index = None if keep_current else 0
-        self._print_products_last_run = not keep_current
-        self._rebuild_print_product_tabs(select_history=not keep_current)
+        if not local_runs and not self._start_workflow_running and not self._open_overview_products:
+            selected_tab = 1
+        self._rebuild_print_product_tabs()
+        if self._print_products_tabs is not None:
+            self._print_products_tabs.setCurrentIndex(selected_tab)
+        self._active_print_history_index = selected_tab - 1 if selected_tab else None
+        self._print_products_last_run = bool(selected_tab)
         self._render_active_print_tab()
-        if payload.get("_legacy_repaired"):
+        if legacy_repaired:
             self._persist_print_run_history()
 
     def _clear_unreleased_rows(self) -> None:
@@ -7249,7 +7284,7 @@ class RechnungenView(QWidget):
         summary = self._require_selected_invoice()
         if summary is None:
             return
-        url = self._sevdesk_invoice_url(summary.id)
+        url = self._sevdesk_invoice_url(summary.id, edit=summary.status_code == _DRAFT_STATUS)
         if not QDesktopServices.openUrl(QUrl(url)):
             QMessageBox.warning(
                 self,
@@ -7257,8 +7292,8 @@ class RechnungenView(QWidget):
                 "Die Rechnung konnte nicht in sevDesk geoeffnet werden.",
             )
 
-    def _sevdesk_invoice_url(self, invoice_id: str) -> str:
-        return sevdesk_document_url(self._container.config.sevdesk.base_url, "Invoice", invoice_id)
+    def _sevdesk_invoice_url(self, invoice_id: str, *, edit: bool = False) -> str:
+        return sevdesk_invoice_url(self._container.config.sevdesk.base_url, invoice_id, edit=edit)
 
     def _open_customer_mail(self, summary: InvoiceSummary) -> None:
         if self._customer_mail_worker is not None and self._customer_mail_worker.isRunning():
@@ -8392,7 +8427,7 @@ class RechnungenView(QWidget):
             "\n".join(message_lines),
         )
         if self._open_draft_after_create and invoice_id:
-            QDesktopServices.openUrl(QUrl(self._sevdesk_invoice_url(invoice_id)))
+            QDesktopServices.openUrl(QUrl(self._sevdesk_invoice_url(invoice_id, edit=True)))
         self._reload_first_page()
 
     def _on_create_draft_error(self, exc: Exception) -> None:

@@ -122,7 +122,7 @@ def test_sevdesk_opens_the_selected_invoice_and_keeps_start_review_open(
     assert dialog._sevdesk.text() == "SEVDESK BEARBEITEN"  # noqa: SLF001
     dialog._sevdesk.click()  # noqa: SLF001
 
-    assert opened == ["https://tenant.example/ex/detail/id/123"]
+    assert opened == ["https://tenant.example/fi/edit/type/RE/id/123"]
     assert dialog.isVisible()
     assert dialog._case_list.currentRow() == 0  # noqa: SLF001
     assert dialog._address.toPlainText() == "Geprüfte Lieferadresse"  # noqa: SLF001
@@ -131,7 +131,7 @@ def test_sevdesk_opens_the_selected_invoice_and_keeps_start_review_open(
     dialog._ack.click()  # noqa: SLF001
     assert dialog._sevdesk.text() == "IN SEVDESK ÖFFNEN"  # noqa: SLF001
     dialog._sevdesk.click()  # noqa: SLF001
-    assert opened[-1] == "https://tenant.example/ex/detail/id/987"
+    assert opened[-1] == "https://tenant.example/fi/detail/type/RE/id/987"
     assert set(dialog.selections()) == {"123"}
     dialog._ack.click()  # noqa: SLF001
     assert dialog.result() == QDialog.DialogCode.Accepted
