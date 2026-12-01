@@ -1,6 +1,8 @@
 """START confirmation dialog for source-aware buyer notes."""
 from __future__ import annotations
 
+from html import escape
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
@@ -12,6 +14,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -30,6 +33,7 @@ from xw_office.services.invoice_processing.buyer_notes import (
     normalized_lines,
 )
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
+from xw_office.services.invoice_processing.order_mail import safe_outlook_url
 from xw_office.ui.modules.rechnungen.start_hold_dialog import StartHoldDialog
 
 
@@ -45,7 +49,10 @@ class BuyerNoteReviewDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("START – Käufernotizen und Lieferschein")
+        self.setWindowTitle(
+            "START – Käufernotizen und Kundenmails" if any(case.order_mail for case in cases)
+            else "START – Käufernotizen und Lieferschein"
+        )
         self.resize(940, 620)
         self._cases = list(cases)
         self._allow_delivery_note = bool(allow_delivery_note)
@@ -80,11 +87,18 @@ class BuyerNoteReviewDialog(QDialog):
         self._headline = QLabel()
         self._headline.setStyleSheet("font-size: 15px; font-weight: bold;")
         detail.addWidget(self._headline)
-        detail.addWidget(QLabel("Käufernotiz"))
+        self._note_label = QLabel("Käufernotiz")
+        detail.addWidget(self._note_label)
         self._note = QPlainTextEdit()
         self._note.setReadOnly(True)
         self._note.setPlaceholderText("Keine Käufernotiz")
         detail.addWidget(self._note, stretch=2)
+
+        self._order_mail = QTextBrowser()
+        self._order_mail.setOpenExternalLinks(True)
+        self._order_mail.setAccessibleName("Kundenmail an office@")
+        self._order_mail.hide()
+        detail.addWidget(self._order_mail, stretch=2)
 
         detail_columns = QHBoxLayout()
         address_column = QVBoxLayout()
@@ -195,6 +209,24 @@ class BuyerNoteReviewDialog(QDialog):
             return
         self._headline.setText(f"{case.customer_name or 'Unbekannter Kunde'} · {self._item_label(case)}")
         self._note.setPlainText(case.note_text)
+        show_buyer_note = bool(case.note_text) or not case.order_mail
+        self._note_label.setVisible(show_buyer_note)
+        self._note.setVisible(show_buyer_note)
+        entries = []
+        for mail in case.order_mail:
+            url = safe_outlook_url(mail.outlook_url)
+            parts = [f"<b>{escape(mail.subject or '(Ohne Betreff)')}</b>"]
+            if mail.sender:
+                parts.append(escape(mail.sender))
+            if mail.note:
+                parts.append(f"<b>Interner Hinweis</b> {escape(mail.note)}")
+            if mail.preview:
+                parts.append(escape(mail.preview))
+            if url:
+                parts.append(f'<a href="{escape(url, quote=True)}">Original in Outlook öffnen</a>')
+            entries.append("<p>" + "<br>".join(parts).replace("\n", "<br>") + "</p>")
+        self._order_mail.setHtml("<b>Kundenmail an office@</b>" + "".join(entries))
+        self._order_mail.setVisible(bool(entries))
         selection = self._selections.get(case.invoice_id)
         self._address.setPlainText("\n".join(selection.address_lines if selection else case.address_lines))
         self._manual_note_text = selection.manual_note if selection else ""
@@ -209,7 +241,10 @@ class BuyerNoteReviewDialog(QDialog):
             self._allow_delivery_note and not is_digital and self._container is not None
             and case.invoice_id not in self._printed_cases
         )
-        self._mail.setEnabled(bool(case.customer_email) and self._container is not None)
+        self._mail.setEnabled(
+            bool(case.customer_email) and self._container is not None
+            and (bool(case.note_text) or not case.order_mail)
+        )
         self._defer.setEnabled(self._container is not None)
 
     def _choose(self, action: str) -> None:

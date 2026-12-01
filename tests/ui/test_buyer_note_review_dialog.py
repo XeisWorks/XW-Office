@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QDialog, QHBoxLayout, QPlainTextEdit, QPushButton
 from xw_office.services.invoice_processing.buyer_notes import (
     BUYER_NOTE_ACK, BUYER_NOTE_DELIVERY_NOTE, BUYER_NOTE_SKIP,
     BuyerNoteCase, BuyerNoteProduct, BuyerNoteSource,
+    OrderMailNotice,
 )
 from xw_office.ui.modules.rechnungen import buyer_note_review_dialog
 from xw_office.ui.modules.rechnungen.buyer_note_review_dialog import BuyerNoteReviewDialog
@@ -65,6 +66,22 @@ def test_cancel_rejects_without_start_decision(qtbot: object) -> None:
     dialog.reject()
     assert dialog.result() == QDialog.DialogCode.Rejected
     assert dialog.selections() == {}
+
+
+def test_customer_mail_is_visible_only_in_the_internal_review_section(qtbot: object) -> None:
+    case = replace(_case("1"), order_mail=(
+        OrderMailNotice("match", 1, "<Bestellung>", preview="Interner Mailtext",
+                        outlook_url="https://outlook.office.com/mail/deeplink/read/fixture"),
+    ))
+    dialog = BuyerNoteReviewDialog([case, _case("2")], allow_delivery_note=False)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    assert "<Bestellung>" in dialog._order_mail.toPlainText()  # noqa: SLF001
+    assert "Original in Outlook öffnen" in dialog._order_mail.toPlainText()  # noqa: SLF001
+    assert "Interner Mailtext" not in dialog._note.toPlainText()  # noqa: SLF001
+    assert dialog._order_mail.isVisible()  # noqa: SLF001
+    dialog._skip.click()  # noqa: SLF001
+    assert not dialog._order_mail.isVisible()  # noqa: SLF001
 
 
 def test_actions_share_one_row_with_cancel_before_done(qtbot: object) -> None:

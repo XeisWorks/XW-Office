@@ -25,6 +25,7 @@ from xw_office.content import BrandProfile, BrandProfileCatalog
 from xw_office.core.config import load_config
 from xw_office.core.database import session_scope
 from xw_office.models.product_hub_sync import OutboxEvent
+from xw_office.repositories.order_mail import OrderMailRepository
 from xw_office.repositories.product_hub import ProductHubRepository
 from xw_office.repositories.product_hub_drafts import ProductDraftRepository
 from xw_office.repositories.product_hub_inventory import InventoryRepository
@@ -58,7 +59,8 @@ from xw_office.services.product_hub.sharing import SharingService
 from xw_office.services.product_hub.wix_push import WixPushService, wix_push_handler
 from xw_office.services.product_hub.wix_snapshot import WixSnapshotService
 from xw_office.services.sevdesk.part_client import PartClient
-from xw_office.services.wix.client import WixProductsClient
+from xw_office.services.sevdesk.invoice_client import InvoiceClient
+from xw_office.services.wix.client import WixOrdersClient, WixProductsClient
 from xw_office.services.wix.product_details_client import WixProductDetailsClient
 from xw_office.web.routers.conflicts import build_conflicts_router
 from xw_office.web.routers.copyright_catalog import build_copyright_catalog_router
@@ -71,6 +73,8 @@ from xw_office.web.routers.share_public import build_share_public_router
 from xw_office.web.routers.sharing_admin import build_sharing_admin_router
 from xw_office.web.routers.sync import build_sync_router
 from xw_office.web.routers.payment_clearing import ClearingRunCoordinator, build_clearing_router
+from xw_office.web.routers.order_mail import build_order_mail_router
+from xw_office.services.invoice_processing.order_mail import ORDER_MAILBOX
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 _bearer = HTTPBearer(auto_error=False)
@@ -144,6 +148,8 @@ class ContentWebSettings:
     flow_clearing_database_url: str = ""
     flow_clearing_read_enabled: bool = False
     flow_clearing_write_enabled: bool = False
+    order_mail_token: str = ""
+    order_mail_mailbox: str = ORDER_MAILBOX
 
     @classmethod
     def from_environment(cls) -> "ContentWebSettings":
@@ -179,6 +185,8 @@ class ContentWebSettings:
             flow_clearing_database_url=os.getenv("XW_FLOW_CLEARING_DATABASE_URL", "").strip(),
             flow_clearing_read_enabled=_env_flag("XW_FLOW_CLEARING_READ_ENABLED", default=False),
             flow_clearing_write_enabled=_env_flag("XW_FLOW_CLEARING_WRITE_ENABLED", default=False),
+            order_mail_token=os.getenv("XW_ORDER_MAIL_ADDIN_TOKEN", "").strip(),
+            order_mail_mailbox=os.getenv("MS_GRAPH_ORDER_MAILBOX", ORDER_MAILBOX).strip().lower(),
         )
 
 
@@ -678,6 +686,15 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
         read_enabled=resolved.flow_clearing_read_enabled,
         write_enabled=resolved.flow_clearing_write_enabled,
     ))
+    if resolved.order_mail_token:
+        app.include_router(build_order_mail_router(
+            OrderMailRepository(_session_factory) if _session_factory is not None else None,
+            WixOrdersClient(secret_service=_EnvSecretSource()),  # type: ignore[arg-type]
+            InvoiceClient(build_sevdesk_connection(_runtime_config)),
+            token=resolved.order_mail_token,
+            public_url=resolved.public_url,
+            mailbox=resolved.order_mail_mailbox,
+        ))
 
     return app
 

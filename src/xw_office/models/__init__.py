@@ -25,6 +25,7 @@ from xw_office.models.inventory_document_booking import InventoryDocumentBooking
 from xw_office.models.inventory_count import InventoryCountLine, InventoryCountSession
 from xw_office.models.inventory_alert_task import InventoryAlertTask
 from xw_office.models.inventory_external_mirror import InventoryExternalMirror
+from xw_office.models.order_mail import OrderMail
 from xw_office.models.pc_registry import PcRegistry
 from xw_office.models.plc_shipment import PlcParcelManifest, PlcShipment, PlcTrackingEvent
 from xw_office.models.product_hub import (
@@ -132,6 +133,7 @@ __all__ = [
     "InventoryAlertTask",
     "InventoryExternalMirror",
     "OutboxEvent",
+    "OrderMail",
     "ProductAssetJob",
     "PcRegistry",
     "PlcShipment",

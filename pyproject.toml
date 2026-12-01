@@ -76,6 +76,9 @@ xw-inventory-worker = "xw_office.services.product_hub.inventory_worker_cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"xw_office.web" = ["outlook_order_mail/*.html", "outlook_order_mail/*.js", "outlook_order_mail/*.xml", "outlook_order_mail/*.png"]
+
 [tool.mypy]
 strict = true
 python_version = "3.11"

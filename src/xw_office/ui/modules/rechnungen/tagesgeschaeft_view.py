@@ -53,7 +53,8 @@ from xw_office.services.inventory.service import (
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
 from xw_office.services.invoice_processing.shipping_plan import ShippingCandidate
 from xw_office.repositories.plc_shipment import PlcShipmentRepository
-from xw_office.services.invoice_processing.buyer_notes import BuyerNoteCase, BuyerNoteReviewSelection
+from xw_office.services.invoice_processing.buyer_notes import BUYER_NOTE_SKIP, BuyerNoteCase, BuyerNoteReviewSelection
+from xw_office.services.invoice_processing.order_mail import OrderMailService
 from xw_office.services.b2b_credit import B2bCreditService
 from xw_office.models.customer_aftercare import CustomerAftercareCase, CustomerAftercareItem
 from xw_office.services.customer_aftercare.service import CustomerAftercareService
@@ -1211,11 +1212,17 @@ class TagesgeschaeftView(QWidget):
 
         def job() -> tuple[StartPreflight, list[ShippingCandidate], list[dict[str, str]]]:
             invoice_service: InvoiceProcessingService = self._container.resolve(InvoiceProcessingService)
-            if self._start_selected_only:
+            order_mail = self._configured_order_mail()
+            if self._start_selected_only and order_mail is not None:
+                summaries = invoice_service.load_start_review_scope(invoice_ids=self._start_selected_invoice_ids)
+            elif self._start_selected_only:
                 summaries = list(self._start_selected_summaries)
+            elif order_mail is not None:
+                summaries = invoice_service.load_start_review_scope()
             else:
                 summaries = invoice_service.load_invoice_summaries(status=100, limit=1000, offset=0)
-            summaries = invoice_service.filter_start_ready(summaries)
+            if order_mail is None:
+                summaries = invoice_service.filter_start_ready(summaries)
             plc_repository: PlcShipmentRepository | None = None
             if (self._container.config.database_url or "").strip():
                 try:
@@ -1252,14 +1259,23 @@ class TagesgeschaeftView(QWidget):
             open_count = len(summaries)
             credit_service: B2bCreditService = self._container.resolve(B2bCreditService)
             b2b_holds = [hold.as_dict() for hold in credit_service.evaluate(summaries)]
-            buyer_note_cases = invoice_service.load_buyer_note_cases(summaries)
-            if not self._container.config.inventory.start_stock_booking_enabled:
+            mail_check = order_mail.check(summaries) if order_mail is not None else None
+            buyer_note_cases = (
+                invoice_service.load_buyer_note_cases(summaries, order_mail=mail_check.by_invoice)
+                if mail_check and mail_check.by_invoice
+                else invoice_service.load_buyer_note_cases(summaries)
+            )
+            mail_scope = tuple(summaries) if order_mail is not None else None
+            mail_scan_failed = bool(mail_check and mail_check.scan_failed)
+            if order_mail is not None or not self._container.config.inventory.start_stock_booking_enabled:
                 return StartPreflight(
                     open_invoice_count=open_count,
                     decisions=[],
                     missing_position_data=True,
                     b2b_holds=b2b_holds,
                     buyer_note_cases=buyer_note_cases,
+                    order_mail_scope=mail_scope,
+                    order_mail_scan_failed=mail_scan_failed,
                 ), shipping_candidates, pending
             inventory_service: InventoryService = self._container.resolve(InventoryService)
             invoice_requirements = invoice_service.build_invoice_inventory_requirements(
@@ -1284,12 +1300,53 @@ class TagesgeschaeftView(QWidget):
                 b2b_holds=b2b_holds,
                 buyer_note_cases=buyer_note_cases,
                 invoice_requirements=invoice_requirements,
+                order_mail_scope=mail_scope,
+                order_mail_scan_failed=mail_scan_failed,
             ), shipping_candidates, pending
 
         self._start_worker = BackgroundWorker(job)
         self._start_worker.signals.result.connect(self._on_start_preflight_payload)
         self._start_worker.signals.error.connect(self._on_start_preflight_error)
         self._start_worker.start()
+
+    def _configured_order_mail(self) -> OrderMailService | None:
+        try:
+            service = self._container.resolve(OrderMailService)
+        except KeyError:
+            return None
+        return service if service.mailbox() else None
+
+    def _confirm_order_mail_scan_failure(self, preflight: StartPreflight) -> bool:
+        warning = QMessageBox(QMessageBox.Icon.Warning, "START – Mail-Check", (
+            "Der Posteingang konnte nicht vollständig geprüft werden. "
+            "Bereits gespeicherte Kundenmails werden weiterhin berücksichtigt."
+        ), parent=self)
+        retry = warning.addButton("Erneut prüfen", QMessageBox.ButtonRole.AcceptRole)
+        proceed = warning.addButton("Ohne aktuellen Check fortfahren", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = warning.addButton(QMessageBox.StandardButton.Cancel)
+        warning.setDefaultButton(cancel)
+        warning.setEscapeButton(cancel)
+        warning.exec()
+        if warning.clickedButton() is proceed:
+            return True
+        if warning.clickedButton() is retry:
+            summaries = list(preflight.order_mail_scope or ())
+
+            def job() -> StartPreflight:
+                service = self._container.resolve(OrderMailService)
+                check = service.check(summaries)
+                invoices = self._container.resolve(InvoiceProcessingService)
+                cases = invoices.load_buyer_note_cases(summaries, order_mail=check.by_invoice)
+                return replace(preflight, buyer_note_cases=cases, order_mail_scan_failed=check.scan_failed)
+
+            self._start_worker = BackgroundWorker(job)
+            self._start_worker.signals.result.connect(self._on_start_preflight_ready)
+            self._start_worker.signals.error.connect(self._on_start_preflight_error)
+            self._start_worker.start()
+        else:
+            self._pending_start_preflight = None
+            self._set_start_running(False)
+        return False
 
     def _on_start_preflight_payload(self, result: object) -> None:
         if isinstance(result, tuple) and len(result) == 3:
@@ -1298,6 +1355,31 @@ class TagesgeschaeftView(QWidget):
             self._start_shipping_pending = pending
             result = preflight
         self._on_start_preflight_ready(result)
+
+    def _stop_for_missing_stock(self, preflight: StartPreflight) -> bool:
+        if self._start_include_product_print or not self._container.config.inventory.start_stock_booking_enabled:
+            return False
+        missing_skus = sorted(decision.sku for decision in preflight.decisions if decision.will_print)
+        if not missing_skus:
+            return False
+        if self._start_shipping_dialog is not None:
+            self._start_shipping_dialog.accept()
+            self._start_shipping_dialog = None
+        self._pending_start_preflight = None
+        self._set_start_running(False)
+        shown = ", ".join(missing_skus[:10])
+        if len(missing_skus) > 10:
+            shown += f" und {len(missing_skus) - 10} weitere"
+        message = (
+            "START wurde vor der Rechnungsfreigabe angehalten. "
+            f"Fuer diese Produkte fehlt Bestand: {shown}. "
+            "Bitte unter PRINT-PRODUKTE drucken oder den Bestand korrigieren "
+            "und START danach erneut ausfuehren."
+        )
+        if self._rechnungen_view is not None:
+            self._rechnungen_view.show_start_summary([message])
+        QMessageBox.warning(self, "START: Bestand fehlt", message)
+        return True
 
     def _on_start_preflight_ready(self, result: object) -> None:
         if self._start_abort_requested:
@@ -1319,28 +1401,8 @@ class TagesgeschaeftView(QWidget):
             self._set_start_running(False)
             self._show_b2b_credit_holds(result.b2b_holds)
             return
-        if self._container.config.inventory.start_stock_booking_enabled and not self._start_include_product_print:
-            missing_skus = sorted(
-                decision.sku for decision in result.decisions if decision.will_print
-            )
-            if missing_skus:
-                if self._start_shipping_dialog is not None:
-                    self._start_shipping_dialog.accept()
-                    self._start_shipping_dialog = None
-                self._set_start_running(False)
-                shown = ", ".join(missing_skus[:10])
-                if len(missing_skus) > 10:
-                    shown += f" und {len(missing_skus) - 10} weitere"
-                message = (
-                    "START wurde vor der Rechnungsfreigabe angehalten. "
-                    f"Fuer diese Produkte fehlt Bestand: {shown}. "
-                    "Bitte unter PRINT-PRODUKTE drucken oder den Bestand korrigieren "
-                    "und START danach erneut ausfuehren."
-                )
-                if self._rechnungen_view is not None:
-                    self._rechnungen_view.show_start_summary([message])
-                QMessageBox.warning(self, "START: Bestand fehlt", message)
-                return
+        if result.order_mail_scope is None and self._stop_for_missing_stock(result):
+            return
         if self._start_shipping_dialog is not None and self._start_shipping_dates is None:
             self._pending_start_preflight = result
             self._start_shipping_dialog.set_shipments(
@@ -1350,6 +1412,8 @@ class TagesgeschaeftView(QWidget):
         signals: AppSignals = self._container.resolve(AppSignals)
         self._start_selected_mode = StartMode.INVOICES_AND_PRINT
         self._pending_start_preflight = result
+        if result.order_mail_scan_failed and not self._confirm_order_mail_scan_failure(result):
+            return
         if result.buyer_note_cases:
             review = BuyerNoteReviewDialog(
                 result.buyer_note_cases,
@@ -1370,6 +1434,50 @@ class TagesgeschaeftView(QWidget):
                 signals.status_message.emit("START abgebrochen – Käufernotizen nicht bestätigt", 3500)
                 return
             self._start_buyer_note_actions = review.selections()
+        skipped_ids = {
+            invoice_id for invoice_id, (_, selection) in self._start_buyer_note_actions.items()
+            if selection.action == BUYER_NOTE_SKIP
+        }
+        if result.order_mail_scope is not None and self._container.config.inventory.start_stock_booking_enabled:
+            self._plan_stock_after_review(result, skipped_ids)
+            return
+        self._continue_after_note_review(result)
+
+    def _plan_stock_after_review(self, preflight: StartPreflight, skipped_ids: set[str]) -> None:
+        def job() -> StartPreflight:
+            summaries = [
+                summary for summary in preflight.order_mail_scope or ()
+                if summary.id not in skipped_ids
+            ]
+            invoices = self._container.resolve(InvoiceProcessingService)
+            per_invoice = invoices.build_invoice_inventory_requirements(summaries=summaries)
+            requirements: dict[str, int] = {}
+            for positions in per_invoice.values():
+                for sku, qty in positions.items():
+                    requirements[sku] = requirements.get(sku, 0) + qty
+            inventory = self._container.resolve(InventoryService)
+            plan = inventory.build_start_preflight(
+                len(summaries), requirements=requirements,
+            )
+            return replace(
+                preflight, open_invoice_count=plan.open_invoice_count, decisions=plan.decisions,
+                missing_position_data=plan.missing_position_data, invoice_requirements=per_invoice,
+            )
+
+        self._start_worker = BackgroundWorker(job)
+        self._start_worker.signals.result.connect(self._continue_after_note_review)
+        self._start_worker.signals.error.connect(self._on_start_preflight_error)
+        self._start_worker.start()
+
+    def _continue_after_note_review(self, result: StartPreflight) -> None:
+        if self._start_abort_requested:
+            self._pending_start_preflight = None
+            self._set_start_running(False)
+            return
+        self._pending_start_preflight = result
+        if result.order_mail_scope is not None and self._stop_for_missing_stock(result):
+            return
+        signals: AppSignals = self._container.resolve(AppSignals)
         if not self._start_include_product_print:
             logger.info(
                 "Tagesgeschaeft START: direct invoice flow selected_only=%s",
@@ -1430,7 +1538,14 @@ class TagesgeschaeftView(QWidget):
         def job() -> ProductPreflightPlan:
             invoice_service: InvoiceProcessingService = self._container.resolve(InvoiceProcessingService)
             draft_service: DraftInvoiceService = self._container.resolve(DraftInvoiceService)
-            if self._start_selected_only:
+            preflight = self._pending_start_preflight
+            if preflight is not None and preflight.order_mail_scope is not None:
+                summaries = [
+                    summary for summary in preflight.order_mail_scope
+                    if self._start_buyer_note_actions.get(summary.id) is None
+                    or self._start_buyer_note_actions[summary.id][1].action != BUYER_NOTE_SKIP
+                ]
+            elif self._start_selected_only:
                 summaries = list(self._start_selected_summaries)
             else:
                 summaries = invoice_service.load_invoice_summaries(status=100, limit=1000, offset=0)
@@ -1657,6 +1772,18 @@ class TagesgeschaeftView(QWidget):
         signals.status_message.emit("START wird ausgefuehrt…", 2500)
 
         def job() -> dict[str, object]:
+            order_mail = None
+            reviewed_draft_ids: frozenset[str] | None = None
+            if preflight.order_mail_scope is not None:
+                order_mail = self._container.resolve(OrderMailService)
+                summaries = list(preflight.order_mail_scope)
+                pending = order_mail.pending(summaries)
+                for invoice_id, notices in pending.items():
+                    selection = self._start_buyer_note_actions.get(invoice_id)
+                    reviewed = {(mail.id, mail.revision) for mail in selection[0].order_mail} if selection else set()
+                    if any((mail.id, mail.revision) not in reviewed for mail in notices):
+                        raise RuntimeError("Seit der START-Prüfung wurde eine Kundenmail zugeordnet. Bitte START erneut starten.")
+                reviewed_draft_ids = frozenset(summary.id for summary in summaries)
             draft_service: DraftInvoiceService = self._container.resolve(DraftInvoiceService)
             product_apply_started = time.perf_counter()
             apply_result = (
@@ -1735,6 +1862,7 @@ class TagesgeschaeftView(QWidget):
                 progress_callback=lambda message: signals.status_message.emit(message, 5000),
                 invoice_ids=list(self._start_selected_invoice_ids) if self._start_selected_only else None,
                 buyer_note_actions=dict(self._start_buyer_note_actions),
+                reviewed_draft_ids=reviewed_draft_ids,
             )
             inventory_report: StartExecutionReport | None = None
             inventory_warning = ""
@@ -1774,6 +1902,18 @@ class TagesgeschaeftView(QWidget):
                                 ],
                             )
             successful_ids = set(_string_items(batch_result.get("successful_invoice_ids", [])))
+            if order_mail is not None:
+                reviewed_notices = {
+                    (mail.id, mail.revision)
+                    for invoice_id, (case, selection) in self._start_buyer_note_actions.items()
+                    if invoice_id in successful_ids and selection.action != BUYER_NOTE_SKIP
+                    for mail in case.order_mail
+                }
+                try:
+                    order_mail.mark_reviewed(reviewed_notices)
+                except Exception:
+                    logger.warning("START customer mail review status could not be saved")
+                    signals.status_message.emit("Mail-Prüfstatus konnte nicht gespeichert werden.", 6000)
             raw_run_summaries = batch_result.get("run_summaries", [])
             run_summaries = [
                 summary for summary in (raw_run_summaries if isinstance(raw_run_summaries, list) else [])

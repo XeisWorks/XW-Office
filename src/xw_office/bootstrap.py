@@ -17,6 +17,7 @@ from xw_office.repositories import (
     TaxFollowupDispatchRepository,
 )
 from xw_office.repositories.invoice_search_index import InvoiceSearchIndexRepository
+from xw_office.repositories.order_mail import OrderMailRepository
 from xw_office.services.b2b_credit import B2bCreditService
 from xw_office.services.background_jobs.service import BackgroundJobManager
 from xw_office.services.calculation.service import CalculationService
@@ -74,6 +75,7 @@ from xw_office.services.ideas.stores import (
 )
 from xw_office.services.inventory.service import InventoryService
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
+from xw_office.services.invoice_processing.order_mail import OrderMailService
 from xw_office.services.layout.sample_pages_service import SamplePageExportService
 from xw_office.services.layout.service import LayoutToolsService
 from xw_office.services.mailing.service import MailDeliveryService
@@ -256,6 +258,15 @@ def register_default_services(container: Container) -> None:
         DeliveryNoteService,
         lambda c: DeliveryNoteService(),
     )
+    if (container.config.database_url or "").strip():
+        container.register(
+            OrderMailService,
+            lambda c: OrderMailService(
+                OrderMailRepository(c.resolve(SessionMaker)),
+                c.resolve(SettingKvRepository),
+                c.resolve(SecretService),
+            ),
+        )
     container.register(
         InvoiceProcessingService,
         lambda c: InvoiceProcessingService(

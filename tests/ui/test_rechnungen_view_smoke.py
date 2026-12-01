@@ -30,6 +30,7 @@ from xw_office.services.daily_business.service import DailyBusinessService
 from xw_office.services.digital_licenses import DigitalLicenseCase, DigitalLicenseService
 from xw_office.services.draft_invoice.service import DraftInvoiceService, ProductPreflightPlan
 from xw_office.services.inventory.service import StartDecision, StartMode, StartPreflight
+from xw_office.services.invoice_processing.buyer_notes import BuyerNoteCase, OrderMailNotice
 from xw_office.services.invoice_processing.context import InvoiceWorkContext, InvoiceWorkPosition
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
 from xw_office.services.invoice_processing.start_holds import StartHold
@@ -46,6 +47,7 @@ from xw_office.services.transfers.service import OffeneUeberweisungenService
 from xw_office.services.sevdesk.invoice_client import InvoiceSummary
 from xw_office.services.wix.client import WixOrdersClient
 from xw_office.ui.main_window import MainWindow
+from xw_office.ui.modules.rechnungen.buyer_note_review_dialog import BuyerNoteReviewDialog
 from xw_office.ui.modules.rechnungen.open_invoice_overview import (
     BuyerNote,
     OpenInvoiceOverview,
@@ -1690,6 +1692,42 @@ def test_plain_start_stops_before_invoice_release_for_missing_stock(
     assert "XW-STOCK" in warnings[0]
     assert "PRINT-PRODUKTE" in warnings[0]
     assert view._btn_start.isEnabled()  # noqa: SLF001
+
+
+def test_start_mail_skip_excludes_the_order_from_stock_preflight(
+    qtbot: QtBot, monkeypatch: MonkeyPatch,
+) -> None:
+    container = _build_container(start_stock_booking_enabled=True)
+    view = TagesgeschaeftView(container)
+    qtbot.addWidget(view)
+    held = InvoiceSummary(id="1", invoiceNumber="RE-262433", order_reference="21427")
+    other = InvoiceSummary(id="2", invoiceNumber="RE-262434", order_reference="21428")
+    case = BuyerNoteCase(
+        "1", "RE-262433", "21427", "Kundin",
+        order_mail=(OrderMailNotice("fixture", 1, "Bitte später versenden"),),
+    )
+    preflight = StartPreflight(2, [], True, buyer_note_cases=[case], order_mail_scope=(held, other))
+    confirmed = []
+    stock_ids = []
+    continued = []
+
+    def skip_in_existing_dialog(dialog: BuyerNoteReviewDialog) -> int:
+        confirmed.append(dialog._order_mail.toPlainText())  # noqa: SLF001
+        dialog._skip.click()  # noqa: SLF001
+        return dialog.result()
+
+    def stock_requirements(*, summaries) -> dict[str, dict[str, int]]:
+        stock_ids.extend(summary.id for summary in summaries)
+        return {}
+
+    invoice_service = container.resolve(InvoiceProcessingService)
+    monkeypatch.setattr(BuyerNoteReviewDialog, "exec", skip_in_existing_dialog)
+    monkeypatch.setattr(invoice_service, "build_invoice_inventory_requirements", stock_requirements)
+    monkeypatch.setattr(view, "_start_missing_product_check", lambda: continued.append(True))
+    view._on_start_preflight_ready(preflight)  # noqa: SLF001
+    qtbot.waitUntil(lambda: bool(continued), timeout=3000)
+    assert "Bitte später versenden" in confirmed[0]
+    assert stock_ids == ["2"]
 
 
 def test_rechnungen_toolbar_controls_exist(qtbot: object) -> None:

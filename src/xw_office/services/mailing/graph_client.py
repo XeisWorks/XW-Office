@@ -10,7 +10,9 @@ import os
 from pathlib import Path
 import re
 import threading
+import time
 from typing import Any
+from urllib.parse import quote, urlsplit
 
 import msal  # type: ignore[import-untyped]  # MSAL does not publish typing metadata.
 import requests
@@ -273,6 +275,69 @@ class GraphMailClient:
         if _looks_like_html(content, content_type):
             return html_to_text(content)
         return content
+
+    def list_order_mail(
+        self, start: datetime, end: datetime, *, folders: tuple[str, ...] = ("inbox",)
+    ) -> list[dict[str, Any]]:
+        """Read a complete, bounded window without showing a sign-in prompt during START."""
+        auth = self._acquire_token_silent()
+        if not auth:
+            raise RuntimeError("Microsoft-Anmeldung für den Mail-Check fehlt.")
+        self._save_cache()
+        headers = {
+            "Authorization": f"Bearer {auth['access_token']}",
+            "Prefer": 'outlook.body-content-type="text"',
+        }
+        fields = "id,internetMessageId,subject,from,receivedDateTime,bodyPreview,body,webLink"
+        lower = start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        upper = end.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        query = {
+            "$select": fields,
+            "$filter": f"receivedDateTime ge {lower} and receivedDateTime lt {upper}",
+            "$top": "25",
+        }
+        deadline = time.monotonic() + 15
+        messages: list[dict[str, Any]] = []
+        with requests.Session() as session:
+            for folder in folders:
+                scope = self._mailbox_segment
+                url = f"https://graph.microsoft.com/v1.0/{scope}/mailFolders/{quote(folder, safe='')}/messages"
+                params: dict[str, str] | None = query
+                while url:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise RuntimeError("Zeitlimit für den Mail-Check erreicht.")
+                    target = urlsplit(url)
+                    if target.scheme != "https" or target.netloc.lower() != "graph.microsoft.com":
+                        raise RuntimeError("Unerwartete Adresse beim Microsoft-Graph-Seitenabruf.")
+                    response = session.get(
+                        url, headers=headers, params=params, timeout=min(remaining, 6),
+                        allow_redirects=False,
+                    )
+                    if response.status_code != 200:
+                        raise RuntimeError(f"Microsoft Graph meldet HTTP {response.status_code}.")
+                    payload = response.json()
+                    rows = payload.get("value") if isinstance(payload, dict) else None
+                    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+                        raise RuntimeError("Microsoft Graph lieferte eine unvollständige Mail-Liste.")
+                    messages.extend(rows)
+                    url = str(payload.get("@odata.nextLink") or "")
+                    params = None
+        return messages
+
+    def verify_mailbox_access(self, *, allow_interactive_auth: bool = False) -> None:
+        """Check mailbox access with a metadata-only request."""
+        auth = self._acquire_token() if allow_interactive_auth else (self._acquire_token_silent() or {}).get("access_token")
+        if not auth:
+            raise RuntimeError("Microsoft-Anmeldung für den Mail-Check fehlt.")
+        response = requests.get(
+            f"https://graph.microsoft.com/v1.0/{self._mailbox_segment}/mailFolders/inbox/messages",
+            headers={"Authorization": f"Bearer {auth}"},
+            params={"$select": "id", "$top": "1"},
+            timeout=10,
+        )
+        if response.status_code != 200:
+            raise RuntimeError(f"Microsoft Graph meldet HTTP {response.status_code}.")
 
     def list_attachments(self, message_id: str) -> list[dict[str, Any]]:
         message_id = str(message_id or "").strip()

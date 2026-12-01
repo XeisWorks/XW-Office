@@ -26,6 +26,7 @@ from xw_office.services.invoice_processing.buyer_notes import (
     BuyerNoteProduct,
     BuyerNoteReviewSelection,
     BuyerNoteSource,
+    OrderMailNotice,
     normalized_lines,
 )
 from xw_office.services.invoice_processing.start_holds import START_HOLDS_KEY, StartHold
@@ -843,6 +844,7 @@ class InvoiceProcessingService:
         mail_recipient_override: str | None = None,
         invoice_ids: list[str] | None = None,
         buyer_note_actions: dict[str, tuple[BuyerNoteCase, BuyerNoteReviewSelection]] | None = None,
+        reviewed_draft_ids: frozenset[str] | None = None,
     ) -> dict[str, object]:
         """Execute invoice processing flow for all open drafts (status=100)."""
         started = time.perf_counter()
@@ -854,6 +856,8 @@ class InvoiceProcessingService:
         summaries = self.filter_start_ready(
             self._load_start_target_summaries(invoice_ids=invoice_ids)
         )
+        if reviewed_draft_ids is not None:
+            summaries = [summary for summary in summaries if summary.id in reviewed_draft_ids]
         if full_mode:
             if invoice_ids is None:
                 resume_result = self._resume_incomplete_fulfillment(
@@ -1530,9 +1534,11 @@ class InvoiceProcessingService:
         self,
         *,
         invoice_ids: list[str] | None = None,
+        summaries: Sequence[InvoiceSummary] | None = None,
     ) -> dict[str, dict[str, int]]:
         """Return physical invoice demand grouped by invoice and SKU."""
-        summaries = self._load_start_target_summaries(invoice_ids=invoice_ids)
+        if summaries is None:
+            summaries = self._load_start_target_summaries(invoice_ids=invoice_ids)
         requirements: dict[str, dict[str, int]] = {}
         wix_available = self._wix_orders is not None and self._wix_orders.has_credentials()
         for summary in summaries:
@@ -1608,10 +1614,18 @@ class InvoiceProcessingService:
         """Public classification used by START pre-flight UI components."""
         return self._is_manual_licensed_delivery(summary)
 
-    def load_buyer_note_cases(self, summaries: list[InvoiceSummary]) -> list[BuyerNoteCase]:
+    def load_start_review_scope(self, *, invoice_ids: list[str] | None = None) -> list[InvoiceSummary]:
+        """Use the same draft loader as the normal START execution."""
+        return self.filter_start_ready(self._load_start_target_summaries(invoice_ids=invoice_ids))
+
+    def load_buyer_note_cases(
+        self, summaries: list[InvoiceSummary],
+        *, order_mail: dict[str, tuple[OrderMailNotice, ...]] | None = None,
+    ) -> list[BuyerNoteCase]:
         """Resolve source-aware buyer notes for one exact START scope."""
         cases: list[BuyerNoteCase] = []
         for summary in summaries:
+            mail_notices = (order_mail or {}).get(summary.id, ())
             sources: list[BuyerNoteSource] = []
             if str(summary.buyer_note or "").strip():
                 sources.append(
@@ -1632,7 +1646,7 @@ class InvoiceProcessingService:
                 if wix_note:
                     sources.append(BuyerNoteSource("wix_order", "Wix-Bestellung", wix_note))
 
-            if not sources:
+            if not sources and not mail_notices:
                 continue
 
             address = self._get_wix_address_lines_cached(ref) if ref else []
@@ -1704,6 +1718,7 @@ class InvoiceProcessingService:
                     address_lines=normalized_lines(address),
                     products=tuple(products),
                     customer_email=customer_email,
+                    order_mail=mail_notices,
                 )
             )
         return cases

@@ -15,6 +15,7 @@ from xw_office.repositories.settings_kv import SettingKvRepository
 from xw_office.services.printing.planned_pdf_printer import print_pdf_by_plan
 from xw_office.services.printing.print_queue import PrintQueueService
 from xw_office.services.invoice_processing.buyer_notes import BuyerNoteCase
+from xw_office.services.sevdesk.invoice_client import InvoiceSummary
 
 try:
     import fitz  # type: ignore[import-untyped]
@@ -83,6 +84,8 @@ class StartPreflight:
     b2b_holds: list[dict[str, str]] = field(default_factory=list)
     buyer_note_cases: list[BuyerNoteCase] = field(default_factory=list)
     invoice_requirements: dict[str, dict[str, int]] = field(default_factory=dict)
+    order_mail_scope: tuple[InvoiceSummary, ...] | None = None
+    order_mail_scan_failed: bool = False
 
 
 class StartMode(str, Enum):

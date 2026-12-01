@@ -21,6 +21,17 @@ class BuyerNoteProduct:
 
 
 @dataclass(frozen=True)
+class OrderMailNotice:
+    id: str
+    revision: int
+    subject: str
+    sender: str = ""
+    preview: str = ""
+    note: str = ""
+    outlook_url: str = ""
+
+
+@dataclass(frozen=True)
 class BuyerNoteCase:
     invoice_id: str
     invoice_number: str
@@ -31,6 +42,7 @@ class BuyerNoteCase:
     address_lines: tuple[str, ...] = ()
     products: tuple[BuyerNoteProduct, ...] = ()
     customer_email: str = ""
+    order_mail: tuple[OrderMailNotice, ...] = ()
 
     @property
     def note_text(self) -> str:
