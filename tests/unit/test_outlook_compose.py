@@ -4,6 +4,8 @@ import types
 import sys
 from pathlib import Path
 
+import pytest
+
 from xw_office.services.mailing import outlook_compose
 
 
@@ -41,12 +43,13 @@ def test_open_classic_outlook_draft_uses_interactive_classic_cli(
     assert result["pid"] == "4711"
     assert result["sender"] == "office@xeisworks.at"
     command = calls[0]["command"]
-    assert command == [str(executable)]
+    assert command == [str(executable), "/recycle"]
     assert calls[0]["stdin"] is outlook_compose.subprocess.DEVNULL
     assert "creationflags" not in calls[0]
     assert helper_calls
     assert '"operation": "compose"' in str(helper_calls[0]["input"])
-    assert '"attach_only": true' in str(helper_calls[0]["input"])
+    assert '"wait_for_startup": true' in str(helper_calls[0]["input"])
+    assert helper_calls[0]["timeout"] > outlook_compose._OUTLOOK_STARTUP_TIMEOUT
     assert '"sender": "office@xeisworks.at"' in str(helper_calls[0]["input"])
 
 
@@ -74,15 +77,94 @@ def test_open_classic_outlook_draft_passes_reply_and_attachment(monkeypatch: obj
     assert data["attachments"] == ["C:/test/lieferschein.pdf"]
 
 
-def test_wait_for_running_outlook_never_dispatches_hidden_instance(monkeypatch: object) -> None:
-    outlook = object()
-    win32 = types.SimpleNamespace(GetActiveObject=lambda _name: outlook)
+def _ready_outlook() -> types.SimpleNamespace:
+    return types.SimpleNamespace(Session=types.SimpleNamespace(Accounts=types.SimpleNamespace(Count=1)))
+
+
+def _fake_startup_clock(monkeypatch: object) -> None:
+    now = [0.0]
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    monkeypatch.setattr(outlook_compose.time, "monotonic", lambda: now[0])  # type: ignore[attr-defined]
+    monkeypatch.setattr(outlook_compose.time, "sleep", sleep)  # type: ignore[attr-defined]
+
+
+def test_wait_for_running_outlook_uses_existing_ready_instance() -> None:
+    outlook = _ready_outlook()
+
+    def unexpected_dispatch(_name: str) -> object:
+        raise AssertionError("Ready Outlook must not need COM activation")
+
+    win32 = types.SimpleNamespace(GetActiveObject=lambda _name: outlook, Dispatch=unexpected_dispatch)
 
     assert outlook_compose._wait_for_running_outlook(win32, wait_seconds=1) is outlook  # noqa: SLF001
 
 
-def test_attached_com_draft_sets_requested_sender_before_and_after_display(
+def test_wait_for_running_outlook_falls_back_when_active_object_is_unregistered(monkeypatch: object) -> None:
+    _fake_startup_clock(monkeypatch)
+    outlook = _ready_outlook()
+    dispatch_times: list[float] = []
+
+    def unavailable(_name: str) -> object:
+        raise OSError("Outlook is not registered in the ROT")
+
+    def dispatch(_name: str) -> object:
+        dispatch_times.append(outlook_compose.time.monotonic())
+        return outlook
+
+    win32 = types.SimpleNamespace(GetActiveObject=unavailable, Dispatch=dispatch)
+    assert outlook_compose._wait_for_running_outlook(win32, wait_seconds=10) is outlook  # noqa: SLF001
+    assert len(dispatch_times) == 1
+    assert dispatch_times[0] >= outlook_compose._OUTLOOK_ATTACH_GRACE
+
+
+def test_wait_for_running_outlook_retries_until_profile_is_ready(monkeypatch: object) -> None:
+    _fake_startup_clock(monkeypatch)
+    outlook = _ready_outlook()
+    not_ready = types.SimpleNamespace(Session=types.SimpleNamespace(Accounts=types.SimpleNamespace(Count=0)))
+    attempts = iter([not_ready, not_ready, outlook])
+    win32 = types.SimpleNamespace(GetActiveObject=lambda _name: next(attempts))
+
+    assert outlook_compose._wait_for_running_outlook(win32, wait_seconds=10) is outlook  # noqa: SLF001
+
+
+def test_wait_for_running_outlook_retries_dispatch_during_cold_start(monkeypatch: object) -> None:
+    _fake_startup_clock(monkeypatch)
+    outlook = _ready_outlook()
+    attempts = 0
+
+    def unavailable(_name: str) -> object:
+        raise OSError("Not registered yet")
+
+    def dispatch(_name: str) -> object:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise OSError("Outlook is still starting")
+        return outlook
+
+    win32 = types.SimpleNamespace(GetActiveObject=unavailable, Dispatch=dispatch)
+    assert outlook_compose._wait_for_running_outlook(win32, wait_seconds=10) is outlook  # noqa: SLF001
+    assert attempts == 2
+
+
+def test_wait_for_running_outlook_has_a_bounded_timeout(monkeypatch: object) -> None:
+    _fake_startup_clock(monkeypatch)
+
+    def unavailable(_name: str) -> object:
+        raise OSError("Not ready")
+
+    win32 = types.SimpleNamespace(GetActiveObject=unavailable, Dispatch=unavailable)
+    with pytest.raises(outlook_compose.OutlookComposeError, match="Mailprofil ist noch nicht bereit"):
+        outlook_compose._wait_for_running_outlook(win32, wait_seconds=1)  # noqa: SLF001
+
+
+@pytest.mark.parametrize("active_object_available", [True, False])
+def test_connected_com_draft_sets_requested_sender_before_and_after_display(
     monkeypatch: object,
+    active_object_available: bool,
 ) -> None:
     events: list[str] = []
     account = types.SimpleNamespace(
@@ -113,13 +195,22 @@ def test_attached_com_draft_sets_requested_sender_before_and_after_display(
     account.DeliveryStore = types.SimpleNamespace(
         GetDefaultFolder=lambda _folder_id: types.SimpleNamespace(Items=items)
     )
-    outlook = types.SimpleNamespace(Session=types.SimpleNamespace(Accounts=[account]))
+    accounts = types.SimpleNamespace(Count=1, Item=lambda _index: account)
+    outlook = types.SimpleNamespace(Session=types.SimpleNamespace(Accounts=accounts))
 
     pythoncom = types.ModuleType("pythoncom")
     pythoncom.CoInitialize = lambda: None  # type: ignore[attr-defined]
     pythoncom.CoUninitialize = lambda: None  # type: ignore[attr-defined]
     win32_client = types.ModuleType("win32com.client")
-    win32_client.GetActiveObject = lambda _name: outlook  # type: ignore[attr-defined]
+
+    def get_active_object(_name: str) -> object:
+        if not active_object_available:
+            raise OSError("Not registered in the ROT")
+        return outlook
+
+    _fake_startup_clock(monkeypatch)
+    win32_client.GetActiveObject = get_active_object  # type: ignore[attr-defined]
+    win32_client.Dispatch = lambda _name: outlook  # type: ignore[attr-defined]
     win32 = types.ModuleType("win32com")
     win32.client = win32_client  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "pythoncom", pythoncom)  # type: ignore[attr-defined]
@@ -130,7 +221,7 @@ def test_attached_com_draft_sets_requested_sender_before_and_after_display(
         to_email="kunde@example.test",
         subject="Kundenmail",
         sender_smtp="office@xeisworks.at",
-        attach_only=True,
+        wait_for_startup=True,
         wait_seconds=1,
     )
 

@@ -19,6 +19,8 @@ from typing import Any
 _OL_MAIL_ITEM = 0
 _OL_FOLDER_DRAFTS = 16
 _DISPID_SEND_USING_ACCOUNT = 64209
+_OUTLOOK_STARTUP_TIMEOUT = 45
+_OUTLOOK_ATTACH_GRACE = 3
 
 
 class OutlookComposeError(RuntimeError):
@@ -37,9 +39,9 @@ def open_classic_outlook_draft(
 ) -> dict[str, str]:
     """Start Outlook Classic normally, then create a draft for one account.
 
-    Outlook is started as an interactive application before the bounded COM
-    helper attaches. This avoids both the hidden ``-Embedding`` startup and a
-    CLI-created draft that would be stuck on Outlook's default account.
+    Outlook is started interactively (or its existing window is reused) before
+    the bounded COM helper connects. This avoids starting Outlook solely as a
+    hidden ``-Embedding`` server or creating a draft on the default account.
     """
     recipient = str(to_email or "").strip()
     if not recipient:
@@ -60,7 +62,7 @@ def open_classic_outlook_draft(
 
     try:
         process = subprocess.Popen(  # noqa: S603 - resolved executable is validated above
-            [str(executable)],
+            [str(executable), "/recycle"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -99,8 +101,8 @@ def _compose_in_running_outlook_helper(
             "body": body,
             "body_after_signature": body_after_signature,
             "attachments": attachments or [],
-            "attach_only": True,
-            "wait_seconds": 30,
+            "wait_for_startup": True,
+            "wait_seconds": _OUTLOOK_STARTUP_TIMEOUT,
         },
         ensure_ascii=False,
     )
@@ -116,15 +118,16 @@ def _compose_in_running_outlook_helper(
             input=payload,
             text=True,
             capture_output=True,
-            timeout=35,
+            timeout=_OUTLOOK_STARTUP_TIMEOUT + 15,
             env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
         raise OutlookComposeError(
-            "Outlook Classic reagiert nicht auf die Kontoauswahl. Bitte Outlook einmal "
-            "vollständig schließen, normal starten und erneut versuchen."
+            "Outlook Classic reagiert nicht rechtzeitig. Bitte offene Anmelde- oder "
+            "Profildialoge in Outlook prüfen und vor einem erneuten Versuch kontrollieren, "
+            "ob der Entwurf bereits geöffnet wurde."
         ) from exc
 
     try:
@@ -205,7 +208,7 @@ def compose_outlook_mail(
     body_after_signature: str = "",
     html_body: str = "",
     attachments: list[str] | None = None,
-    attach_only: bool = False,
+    wait_for_startup: bool = False,
     wait_seconds: float = 30,
 ) -> dict[str, str]:
     """Open an editable Outlook mail draft from *sender_smtp*."""
@@ -223,7 +226,7 @@ def compose_outlook_mail(
     try:
         outlook = (
             _wait_for_running_outlook(win32, wait_seconds=wait_seconds)
-            if attach_only
+            if wait_for_startup
             else win32.Dispatch("Outlook.Application")
         )
         account = _find_account(outlook.Session.Accounts, sender)
@@ -264,16 +267,35 @@ def compose_outlook_mail(
 
 
 def _wait_for_running_outlook(win32: Any, *, wait_seconds: float) -> Any:
-    deadline = time.monotonic() + max(1.0, float(wait_seconds))
+    """Connect after interactive launch, even if Outlook has not registered in the ROT.
+
+    Office can defer Running Object Table registration until it loses focus.
+    Outlook is single-instance, so Dispatch can also connect to the existing
+    application. Give the interactive launch a head start before using it.
+    Retry only connection/profile readiness, never draft creation itself.
+    """
+    started = time.monotonic()
+    deadline = started + max(1.0, float(wait_seconds))
+    fallback_at = started + min(_OUTLOOK_ATTACH_GRACE, max(0.0, float(wait_seconds) / 2))
+    last_error: Exception | None = None
     while time.monotonic() < deadline:
-        try:
-            return win32.GetActiveObject("Outlook.Application")
-        except Exception:
-            time.sleep(0.2)
+        methods = [win32.GetActiveObject]
+        if time.monotonic() >= fallback_at:
+            methods.append(win32.Dispatch)
+        for connect in methods:
+            try:
+                outlook = connect("Outlook.Application")
+                # Outlook can expose Application before the profile is ready.
+                # Do not report a missing sender until accounts can be read.
+                if outlook.Session.Accounts.Count > 0:
+                    return outlook
+            except Exception as exc:
+                last_error = exc
+        time.sleep(0.2)
     raise OutlookComposeError(
-        "Outlook Classic wurde nicht vollständig gestartet. Bitte Outlook einmal "
-        "vollständig schließen, normal starten und erneut versuchen."
-    )
+        "Outlook Classic oder das Mailprofil ist noch nicht bereit. Bitte offene "
+        "Anmelde- oder Profildialoge in Outlook prüfen und erneut versuchen."
+    ) from last_error
 
 
 def reopen_outlook_mail(*, entry_id: str, store_id: str = "") -> None:
@@ -425,7 +447,7 @@ def main() -> int:
                 for item in (payload.get("attachments") or [])
                 if str(item or "").strip()
             ],
-            attach_only=bool(payload.get("attach_only")),
+            wait_for_startup=bool(payload.get("wait_for_startup") or payload.get("attach_only")),
             wait_seconds=float(payload.get("wait_seconds") or 30),
         )
         print(json.dumps({"ok": True, **result}))
