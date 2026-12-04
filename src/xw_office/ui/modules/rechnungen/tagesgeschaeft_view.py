@@ -79,6 +79,7 @@ from xw_office.ui.modules.rechnungen.product_preflight_dialog import ProductPref
 from xw_office.ui.modules.rechnungen.reprint_dialog import ReprintPreviewDialog
 from xw_office.ui.modules.rechnungen.buyer_note_review_dialog import BuyerNoteReviewDialog
 from xw_office.ui.modules.rechnungen.shipping_date_dialog import ShippingDateDialog
+from xw_office.ui.modules.rechnungen.prepayment_action_dialog import PrepaymentActionDialog
 from xw_office.ui.modules.rechnungen.view import RechnungenView
 from xw_office.ui.widgets.data_table import DataTable
 from xw_office.ui.widgets.search_bar import SearchBar
@@ -959,22 +960,18 @@ class TagesgeschaeftView(QWidget):
             data, selected, contacts = cast(tuple[dict[str, Any], tuple[str, str, str] | None, list[tuple[str, str, str]]], payload)
             lines = [f"{key}: {row['name']} · {'Vorkasse' if row['required'] else 'Auf Rechnung'}" for key, row in data["policies"].items()]
             lines.extend(f"{c['order_number']} / {c.get('invoice_number', 'Entwurf')}: {c['state']} · {c['due_date']}" for c in data["cases"].values() if c["state"] != "COMPLETED")
-            dialog = QMessageBox(self)
-            dialog.setWindowTitle("B2B-Zahlungsregeln")
             last_scan = data.get("last_scan_at") or "noch nicht erfolgt"
             lines.append(f"Letzte erfolgreiche sevdesk-Umsatzabfrage: {last_scan}")
-            dialog.setText("\n".join(lines))
-            edit = dialog.addButton("Ausgewählten Kunden bearbeiten", QMessageBox.ButtonRole.ActionRole)
-            edit.setEnabled(bool(selected or data["policies"] or contacts))
-            recovery = dialog.addButton("Unklaren Versand abgleichen", QMessageBox.ButtonRole.ActionRole)
             recovery_cases = {f"{c['order_number']} / {key}": c for key, c in data["cases"].items() if c["state"] in {"PREPARING", "SEND_UNKNOWN"}}
-            recovery.setEnabled(bool(recovery_cases))
-            config_button = dialog.addButton("Vorkasse konfigurieren", QMessageBox.ButtonRole.ActionRole)
-            bank = dialog.addButton("Bank in sevdesk öffnen", QMessageBox.ButtonRole.ActionRole)
-            check = dialog.addButton("Zahlungen erneut prüfen (START)", QMessageBox.ButtonRole.ActionRole)
-            dialog.addButton(QMessageBox.StandardButton.Close)
+            dialog = PrepaymentActionDialog(self, "B2B-Zahlungsregeln", "\n".join(lines))
+            dialog.add_action("edit", "Kundenregel bearbeiten", enabled=bool(selected or data["policies"] or contacts))
+            dialog.add_action("recovery", "Unklaren Versand abgleichen", enabled=bool(recovery_cases))
+            dialog.add_action("config", "Vorkasse konfigurieren")
+            dialog.add_action("bank", "Bank in sevdesk öffnen")
+            dialog.add_action("check", "Zahlungen erneut prüfen (START)")
+            dialog.add_action("close", "Schließen")
             dialog.exec()
-            if dialog.clickedButton() is recovery:
+            if dialog.selected_action == "recovery":
                 chosen, ok = QInputDialog.getItem(self, "Versandabgleich", "Vorkasse-Fall", list(recovery_cases), 0, False)
                 if not ok:
                     return
@@ -993,7 +990,7 @@ class TagesgeschaeftView(QWidget):
                     QMessageBox.information(self, "Vorkasse", "Versandabgleich gespeichert.")
                 QTimer.singleShot(100, self, lambda: self._start_b2b_credit_action(lambda: service.reconcile_prepayment_mail(case["invoice_id"], sent=outcome == "Versand nachgewiesen", evidence=evidence, no_active_processes=inactive), reconciled, busy_text="Versandabgleich", error_title="Vorkasse"))
                 return
-            if dialog.clickedButton() is config_button:
+            if dialog.selected_action == "config":
                 sample, ok = QInputDialog.getText(self, "Vorkasse-Methode", "sevdesk-ID eines Belegs mit der Zahlungsmethode Vorkasse:")
                 if not ok:
                     return
@@ -1008,13 +1005,13 @@ class TagesgeschaeftView(QWidget):
                     QMessageBox.information(self, "Vorkasse", "Zentrale Konfiguration gespeichert.")
                 QTimer.singleShot(100, self, lambda: self._start_b2b_credit_action(lambda: service.configure_prepayment(sample.strip(), account, approved, verified_method_id=verified_id or None), configured, busy_text="Konfiguration pruefen", error_title="Vorkasse"))
                 return
-            if dialog.clickedButton() is bank:
+            if dialog.selected_action == "bank":
                 QDesktopServices.openUrl(QUrl(self._container.config.sevdesk.base_url.rstrip("/").removesuffix("/api/v1")))
                 return
-            if dialog.clickedButton() is check:
+            if dialog.selected_action == "check":
                 QTimer.singleShot(100, self, lambda: self._on_start_clicked())
                 return
-            if dialog.clickedButton() is not edit:
+            if dialog.selected_action != "edit":
                 return
             options = {f"{name} ({key})": (key, name, wix_id) for key, name, wix_id in contacts}
             options.update({f"{row['name']} ({key})": (key, str(row['name']), str(row.get('wix_contact_id') or '')) for key, row in data["policies"].items()})
@@ -1055,18 +1052,14 @@ class TagesgeschaeftView(QWidget):
         self._start_b2b_credit_action(job, show, busy_text="Vorkasse-Regeln laden", error_title="Vorkasse")
 
     def _confirm_prepayment_bank_dialog(self, case: dict[str, Any], text: str, *, linked: bool) -> bool:
-        dialog = QMessageBox(self)
-        dialog.setWindowTitle("Vorkasse - Zahlung gefunden")
-        dialog.setText(text)
-        confirm = dialog.addButton("Bereits gebuchte Zahlung bestaetigen & freigeben" if linked else "Zahlung buchen & fuer START freigeben", QMessageBox.ButtonRole.AcceptRole)
-        open_invoice = dialog.addButton("In sevdesk oeffnen", QMessageBox.ButtonRole.ActionRole)
-        later = dialog.addButton("Spaeter pruefen", QMessageBox.ButtonRole.RejectRole)
-        dialog.setDefaultButton(later)
-        dialog.setEscapeButton(later)
+        dialog = PrepaymentActionDialog(self, "Vorkasse - Zahlung gefunden", text)
+        dialog.add_action("confirm", "Gebuchte Zahlung bestätigen und freigeben" if linked else "Zahlung buchen und für START freigeben")
+        dialog.add_action("open", "In sevdesk öffnen")
+        dialog.add_action("later", "Später prüfen")
         dialog.exec()
-        if dialog.clickedButton() is open_invoice:
+        if dialog.selected_action == "open":
             QDesktopServices.openUrl(QUrl(sevdesk_invoice_url(self._container.config.sevdesk.base_url, case["invoice_id"])))
-        return dialog.clickedButton() is confirm
+        return dialog.selected_action == "confirm"
 
     def _review_prepayment(self, result: StartPreflight) -> bool:
         """Show explicit actions; no external write on dismiss/skip."""
@@ -1101,19 +1094,17 @@ class TagesgeschaeftView(QWidget):
         for case in result.prepayment_cases:
             if str(case["invoice_id"]) in self._prepayment_skips:
                 continue
-            dialog = QMessageBox(self)
-            dialog.setWindowTitle("Vorkasse erforderlich")
-            dialog.setText(f"{case.get('customer', '')}\nWix {case['order_number']} | {case['amount']} {case['currency']}\n"
+            dialog = PrepaymentActionDialog(self, "Vorkasse erforderlich", f"{case.get('customer', '')}\nWix {case['order_number']} | {case['amount']} {case['currency']}\n"
                 f"Bestellt: {case['order_date']} | fällig: {case['due_date']}\n"
                 f"Grund: {case.get('reason', '')}\nKäufernotiz: {case.get('buyer_note', '')}")
-            send = dialog.addButton("Vorkasse-Rechnung vorbereiten", QMessageBox.ButtonRole.ActionRole)
-            open_invoice = dialog.addButton("Rechnung öffnen", QMessageBox.ButtonRole.ActionRole)
-            dialog.addButton("Später bearbeiten", QMessageBox.ButtonRole.RejectRole)
+            dialog.add_action("send", "Vorkasse-Rechnung vorbereiten")
+            dialog.add_action("open", "Rechnung öffnen")
+            dialog.add_action("later", "Später bearbeiten")
             dialog.exec()
-            if dialog.clickedButton() is open_invoice:
+            if dialog.selected_action == "open":
                 QDesktopServices.openUrl(QUrl(sevdesk_invoice_url(self._container.config.sevdesk.base_url, case["invoice_id"], edit=True)))
                 continue
-            if dialog.clickedButton() is send:
+            if dialog.selected_action == "send":
                 if date.fromisoformat(case["due_date"]) < vienna_today():
                     suggested = (vienna_today() + timedelta(days=7)).isoformat()
                     new_date, ok = QInputDialog.getText(self, "Frist abgelaufen", "Neue Zahlungsfrist (JJJJ-MM-TT):", text=suggested)

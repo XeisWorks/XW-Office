@@ -46,3 +46,7 @@ npm exec -- figma connect publish
 `FIGMA_ACCESS_TOKEN`, PATs, OAuth-Antworten und Browserdaten dürfen nie committed oder geloggt
 werden. Ohne veröffentlichte Komponenten oder ohne berechtigten Seat bleibt MCP für
 Designkontext nutzbar; Code Connect wird dann einfach nicht veröffentlicht.
+
+## Weitere UI- und Testwerkzeuge
+
+Die MCP-Konfigurationen enthalten zusätzlich BrowserStack und Playwright. Verbindliche Auswahl, sichere Doppler-Variablen, lokale Prüfungen und die Beschränkung der BrowserStack-Tests auf Windows und Android: [TEST_TOOLS.md](TEST_TOOLS.md).

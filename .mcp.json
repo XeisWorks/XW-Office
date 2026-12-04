@@ -1,11 +1,53 @@
 {
-	"mcpServers": {
-		"figma": {
-			"type": "http",
-			"url": "https://mcp.figma.com/mcp",
-			"tools": [
-				"*"
-			]
-		}
-	}
+  "mcpServers": {
+    "figma": {
+      "type": "http",
+      "url": "https://mcp.figma.com/mcp",
+      "tools": [
+        "*"
+      ]
+    },
+    "browserstack": {
+      "type": "stdio",
+      "command": "doppler",
+      "args": [
+        "run",
+        "--project",
+        "xw-office-desktop",
+        "--config",
+        "dev",
+        "--only-secrets",
+        "BROWSERSTACK_USERNAME,BROWSERSTACK_ACCESS_KEY",
+        "--no-fallback",
+        "--",
+        "cmd.exe",
+        "/d",
+        "/c",
+        "npx",
+        "-y",
+        "@browserstack/mcp-server@2.9.1"
+      ],
+      "env": {
+        "NODE_USE_SYSTEM_CA": "1"
+      }
+    },
+    "playwright": {
+      "type": "stdio",
+      "command": "cmd.exe",
+      "args": [
+        "/d",
+        "/c",
+        "npx",
+        "-y",
+        "@playwright/mcp@0.0.86",
+        "--browser",
+        "chromium",
+        "--headless",
+        "--isolated"
+      ],
+      "env": {
+        "NODE_USE_SYSTEM_CA": "1"
+      }
+    }
+  }
 }

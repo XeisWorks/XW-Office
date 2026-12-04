@@ -24,3 +24,19 @@ jobs:
         run: pytest tests/ -v
       - name: mypy (type check)
         run: mypy src/
+
+  web-e2e:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: web/product-hub
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/product-hub/package-lock.json
+      - run: npm ci
+      - run: npx playwright install chromium
+      - run: npm run test:e2e
