@@ -457,3 +457,24 @@ def test_invoice_summary_wix_order_column_uses_order_number_not_uuid() -> None:
 
     assert numeric_ref.as_table_row()["WIX"] == "10023"
     assert uuid_ref.as_table_row()["WIX"] == "—"
+
+
+def test_prepayment_api_uses_documented_account_and_paginates_transactions() -> None:
+    offsets = []
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/Invoice/1"):
+            assert request.url.params.get("embed") == "paymentMethod"
+            return httpx.Response(200, json={"objects": [{"paymentMethod": {"id": "77", "name": "Vorkasse"}}]})
+        if request.url.path.endswith("/CheckAccount/5"):
+            return httpx.Response(200, json={"objects": [{"id": 5, "type": "online", "status": "100", "currency": "EUR", "iban": "TEST"}]})
+        assert request.url.path.endswith("/CheckAccountTransaction")
+        offset = int(request.url.params["offset"])
+        offsets.append(offset)
+        assert request.url.params["checkAccount[id]"] == "5"
+        return httpx.Response(200, json={"objects": [{"id": i + 1} for i in range(offset, 100 if offset == 0 else 101)]})
+    client = httpx.Client(transport=httpx.MockTransport(handler), base_url="https://example.test/api/v1")
+    invoice_client = InvoiceClient(SevdeskConnection(client=client, config=AppConfig()))
+    assert invoice_client.read_prepayment_method_id("1") == 77
+    assert invoice_client.get_prepayment_bank_account(5)["currency"] == "EUR"
+    assert len(invoice_client.list_prepayment_transactions(5, datetime(2026, 12, 1, tzinfo=timezone.utc))) == 101
+    assert offsets == [0, 100]

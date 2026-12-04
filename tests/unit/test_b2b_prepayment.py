@@ -251,3 +251,36 @@ def test_paid_case_full_resume_does_not_finalize_mail_or_book_again(monkeypatch)
     invoices.send_invoice_document.assert_not_called()
     service._run_payment_step.assert_not_called()
     service._run_mail_step.assert_not_called()
+
+
+def test_fully_paid_linked_installments_release_without_any_new_booking():
+    store = PrepaymentStore(Settings())
+    make_case(store)
+    invoices = Mock()
+    invoices.get_prepayment_bank_account.return_value = {"currency": "EUR", "iban": "TEST-IBAN"}
+    invoices.fetch_invoice_by_id.return_value = {"status": "1000", "invoiceNumber": "RE-261234", "sumGross": "120", "currency": "EUR"}
+    invoices.get_invoice_check_account_transactions.return_value = [{"id": 9}, {"id": 10}]
+    rows = {9: {"id": 9, "amount": "50", "status": "400", "checkAccount": {"id": 5}}, 10: {"id": 10, "amount": "70", "status": "400", "checkAccount": {"id": 5}}}
+    invoices.get_check_account_transaction_by_id.side_effect = lambda tx_id: rows[tx_id]
+    invoices.list_prepayment_transactions.return_value = list(rows.values())
+    service = PrepaymentService(store, invoices, Mock())
+    candidate, = service.payment_candidates(5)
+    assert candidate["exact"] and candidate["already_linked"] and candidate["unique"]
+    service.confirm_linked_payments("1", [9, 10], 5)
+    stored = store.snapshot()["cases"]["1"]
+    assert stored["state"] == "PAID_READY"
+    service.verify_paid_case(stored)
+    invoices.book_invoice_with_transaction.assert_not_called()
+
+
+def test_corrupt_policy_or_case_fails_closed():
+    from xw_office.services.b2b_credit.prepayment import KEY
+    from xw_office.services.sevdesk.invoice_client import InvoiceSummary
+
+    repo = Settings()
+    repo.values[KEY] = '{"policies":{"c1":{"required":"false"}},"cases":{}}'
+    with pytest.raises(RuntimeError):
+        PrepaymentService(PrepaymentStore(repo), Mock(), Mock()).discover([InvoiceSummary(id="1")])
+    repo.values[KEY] = '{"policies":{},"cases":{"1":{"state":"not-a-state"}}}'
+    with pytest.raises(RuntimeError):
+        PrepaymentService(PrepaymentStore(repo), Mock(), Mock()).discover([InvoiceSummary(id="1")])

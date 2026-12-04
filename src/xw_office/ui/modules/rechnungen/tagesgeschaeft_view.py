@@ -692,6 +692,7 @@ class TagesgeschaeftView(QWidget):
             self._btn_special_order,
             self._btn_start,
             self._btn_b2b_credit_alert,
+            self._btn_prepayment,
         ):
             button.setEnabled(ready)
 
@@ -821,6 +822,8 @@ class TagesgeschaeftView(QWidget):
                 counts["b2b_credit"] = (
                     len(b2b_service.evaluate(b2b_summaries)) + b2b_service.count_due_plans()
                 )
+                if invoice_service.prepayment:
+                    counts["prepayment"] = sum(c["state"] not in {"COMPLETED", "CANCELLED"} for c in invoice_service.prepayment.store.snapshot()["cases"].values())
             except Exception as exc:  # noqa: BLE001
                 logger.warning("B2B credit badge refresh failed: %s", exc)
                 counts["b2b_credit"] = 0
@@ -845,6 +848,8 @@ class TagesgeschaeftView(QWidget):
         transfer_count = _count_or_zero(counts.get("transfer", counts.get("refunds", 0)))
         transfer_login_required = bool(counts.get("transfer_login_required"))
         self._b2b_credit_count = _count_or_zero(counts.get("b2b_credit", 0))
+        pending_prepayment = _count_or_zero(counts.get("prepayment", 0))
+        self._btn_prepayment.setText(f"VORKASSE ({pending_prepayment})" if pending_prepayment else "VORKASSE")
 
         self._sendungen_count = sendungen_count
         self._drucke_count = drucke_count
@@ -992,13 +997,16 @@ class TagesgeschaeftView(QWidget):
                 sample, ok = QInputDialog.getText(self, "Vorkasse-Methode", "sevdesk-ID eines Belegs mit der Zahlungsmethode Vorkasse:")
                 if not ok:
                     return
+                verified_id, ok = QInputDialog.getInt(self, "Zahlungsmethoden-ID", "Optional: manuell verifizierte Vorkasse-ID (0 = automatische Namenspruefung):", 0, 0, 2147483647)
+                if not ok:
+                    return
                 account, ok = QInputDialog.getInt(self, "Bankkonto", "sevdesk-ID des echten Geschaeftsbankkontos:", 1, 1, 2147483647)
                 if not ok:
                     return
                 approved = QMessageBox.question(self, "Buchhalterische Freigabe", "Ist die Belegart fuer Vorkasse vor Lieferung buchhalterisch freigegeben? Bei Nein bleibt der Versand gesperrt.") == QMessageBox.StandardButton.Yes
                 def configured(_: object) -> None:
                     QMessageBox.information(self, "Vorkasse", "Zentrale Konfiguration gespeichert.")
-                QTimer.singleShot(100, self, lambda: self._start_b2b_credit_action(lambda: service.configure_prepayment(sample.strip(), account, approved), configured, busy_text="Konfiguration pruefen", error_title="Vorkasse"))
+                QTimer.singleShot(100, self, lambda: self._start_b2b_credit_action(lambda: service.configure_prepayment(sample.strip(), account, approved, verified_method_id=verified_id or None), configured, busy_text="Konfiguration pruefen", error_title="Vorkasse"))
                 return
             if dialog.clickedButton() is bank:
                 QDesktopServices.openUrl(QUrl(self._container.config.sevdesk.base_url.rstrip("/").removesuffix("/api/v1")))
@@ -1046,6 +1054,20 @@ class TagesgeschaeftView(QWidget):
             return data, contact, contacts
         self._start_b2b_credit_action(job, show, busy_text="Vorkasse-Regeln laden", error_title="Vorkasse")
 
+    def _confirm_prepayment_bank_dialog(self, case: dict[str, Any], text: str, *, linked: bool) -> bool:
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Vorkasse - Zahlung gefunden")
+        dialog.setText(text)
+        confirm = dialog.addButton("Bereits gebuchte Zahlung bestaetigen & freigeben" if linked else "Zahlung buchen & fuer START freigeben", QMessageBox.ButtonRole.AcceptRole)
+        open_invoice = dialog.addButton("In sevdesk oeffnen", QMessageBox.ButtonRole.ActionRole)
+        later = dialog.addButton("Spaeter pruefen", QMessageBox.ButtonRole.RejectRole)
+        dialog.setDefaultButton(later)
+        dialog.setEscapeButton(later)
+        dialog.exec()
+        if dialog.clickedButton() is open_invoice:
+            QDesktopServices.openUrl(QUrl(sevdesk_invoice_url(self._container.config.sevdesk.base_url, case["invoice_id"])))
+        return dialog.clickedButton() is confirm
+
     def _review_prepayment(self, result: StartPreflight) -> bool:
         """Show explicit actions; no external write on dismiss/skip."""
         if result.prepayment_error:
@@ -1059,12 +1081,20 @@ class TagesgeschaeftView(QWidget):
             if not item.get("unique") or not item.get("exact"):
                 QMessageBox.warning(self, "Vorkasse – Klärung", f"{case['order_number']}: {tx.get('amount')} / {case['amount']} {case['currency']} – nicht eindeutig oder abweichend.")
                 continue
+            if item.get("transactions"):
+                details = "\n".join(f"{row.get('valueDate')} | {row.get('amount')} | {row.get('paymtPurpose', '')}" for row in item["transactions"])
+                if self._confirm_prepayment_bank_dialog(case, f"Rechnung {case.get('invoice_number')} / Wix {case['order_number']}\n{details}\n\nVollstaendige Zahlung bestaetigen und freigeben?", linked=True):
+                    self._execute_prepayment_review(lambda: prepayment.confirm_linked_payments(case["invoice_id"], [int(row["id"]) for row in item["transactions"]], service.prepayment_configuration()[1]))
+                    return True
+                continue
             prompt = (f"Rechnung {case.get('invoice_number')} / Wix {case['order_number']}\n"
                 f"Erwartet: {case['amount']} {case['currency']}\n"
-                f"Zahlung: {tx.get('amount')} am {tx.get('valueDate')}\n"
+                f"Kunde: {case.get('customer', '')} | faellig: {case.get('due_date', '')}\n"
+                f"Zahlung: {tx.get('amount')} | Buchung: {tx.get('entryDate')} | Wertstellung: {tx.get('valueDate')}\n"
+                f"Konto: {(tx.get('checkAccount') or {}).get('id', '')}\n"
                 f"Zahler: {tx.get('payeePayerName', '')}\nZweck: {tx.get('paymtPurpose', '')}\n"
                 f"Transaktion: {tx.get('id')}\nBereits verbucht: {'Ja' if item.get('already_linked') else 'Nein'}\n\nZahlung buchen bzw. bestaetigen und freigeben?")
-            if QMessageBox.question(self, "Vorkasse – Zahlung gefunden", prompt) == QMessageBox.StandardButton.Yes:
+            if self._confirm_prepayment_bank_dialog(case, prompt, linked=bool(item.get("already_linked"))):
                 self._execute_prepayment_review(lambda: prepayment.confirm_payment(
                     case["invoice_id"], int(tx["id"]), service.prepayment_configuration()[1]))
                 return True

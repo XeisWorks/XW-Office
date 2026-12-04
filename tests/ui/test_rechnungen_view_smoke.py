@@ -4859,3 +4859,5 @@ def test_prepayment_rows_group_between_drafts_and_history(qtbot: object) -> None
     rows, summaries = view._sort_rows_by_actuality([recent.as_table_row(), pending_row, draft.as_table_row(), pending_row], [recent, pending, draft, pending])
     assert [row.id for row in summaries] == ["11", "22", "33"]
     assert len(rows) == 3
+    view.request_shutdown()
+    qtbot.waitUntil(view.shutdown_complete, timeout=3000)

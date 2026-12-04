@@ -43,6 +43,18 @@ def _decode(raw: str | None) -> dict[str, Any]:
     data = json.loads(raw)
     if not isinstance(data, dict) or not all(isinstance(data.get(k), dict) for k in ("policies", "cases")):
         raise RuntimeError("Vorkasse-Daten sind ungültig")
+    for key, policy in data["policies"].items():
+        if not key or not isinstance(policy, dict) or type(policy.get("required")) is not bool:
+            raise RuntimeError("Vorkasse-Kundenregel ist ungueltig")
+    allowed_states = set(TRANSITIONS) | {"COMPLETED", "CANCELLED"}
+    for key, case in data["cases"].items():
+        if (not isinstance(case, dict) or case.get("invoice_id") != key or case.get("state") not in allowed_states
+                or not all(case.get(field) for field in ("contact_id", "order_id", "order_number", "order_date", "due_date", "amount", "currency"))
+                or not isinstance(case.get("history"), list)):
+            raise RuntimeError("Vorkasse-Fall ist ungueltig")
+        if money(case["amount"]) <= 0:
+            raise RuntimeError("Vorkasse-Betrag ist ungueltig")
+        date.fromisoformat(case["due_date"])
     return data
 
 
@@ -119,7 +131,10 @@ class PrepaymentStore:
             raise ValueError("sevdesk-Kontakt-ID fehlt")
 
         def change(data: dict[str, Any]) -> None:
-            data["policies"][contact_id] = {"name": name, "required": required, "wix_contact_id": wix_contact_id, "reason": reason, "updated_at": _now()}
+            previous = data["policies"].get(contact_id) or {}
+            history = list(previous.get("history") or [])
+            history.append({"from": previous.get("required"), "to": required, "at": _now(), "reason": reason})
+            data["policies"][contact_id] = {"name": name, "required": required, "wix_contact_id": wix_contact_id or previous.get("wix_contact_id", ""), "reason": reason, "updated_at": _now(), "history": history}
 
         self._change(change)
 
@@ -163,9 +178,17 @@ class PrepaymentStore:
             case = data["cases"][invoice_id]
             if case["state"] != expected:
                 raise RuntimeError("Vorkasse-Fall wurde inzwischen geändert")
-            tx = details.get("transaction_id")
-            if tx and any(str(c.get("transaction_id")) == str(tx) for key, c in data["cases"].items() if key != invoice_id):
-                raise RuntimeError("Banktransaktion ist bereits einer anderen Rechnung zugeordnet")
+            requested = {str(tx) for tx in details.get("transaction_ids", [])}
+            if details.get("transaction_id"):
+                requested.add(str(details["transaction_id"]))
+            for key, other in data["cases"].items():
+                if key == invoice_id:
+                    continue
+                assigned = {str(tx) for tx in other.get("transaction_ids", [])}
+                if other.get("transaction_id"):
+                    assigned.add(str(other["transaction_id"]))
+                if requested.intersection(assigned):
+                    raise RuntimeError("Banktransaktion ist bereits einer anderen Rechnung zugeordnet")
             case.update(details, state=target, updated_at=_now())
             case["history"].append({"from": expected, "to": target, "at": case["updated_at"]})
             return cast(dict[str, Any], case)
@@ -257,11 +280,24 @@ class PrepaymentService:
                         rows.append(tx)
                         existing_ids.add(tx_id)
         candidates = []
+        grouped_ids = set()
+        for case in active_cases:
+            linked_ids = externally_linked.get(case["invoice_id"], set())
+            if len(linked_ids) < 2:
+                continue
+            linked_rows = [tx for tx in rows if str(tx.get("id")) in linked_ids]
+            if (len(linked_rows) == len(linked_ids) and all(money(tx.get("amount")) > 0 for tx in linked_rows)
+                    and sum((money(tx["amount"]) for tx in linked_rows), Decimal(0)) == money(case["amount"])):
+                candidates.append({"case": case, "transactions": linked_rows, "transaction": {"id": ", ".join(sorted(linked_ids)), "amount": case["amount"]},
+                    "unique": True, "exact": True, "already_linked": True})
+                grouped_ids.add(case["invoice_id"])
         for tx in rows:
             if money(tx.get("amount")) <= 0:
                 continue
             matches = [c for c in active_cases if references(str(tx.get("paymtPurpose") or ""), str(c.get("invoice_number") or ""), c["order_number"]) or str(tx.get("id")) in externally_linked.get(c["invoice_id"], set())]
             for case in matches:
+                if case["invoice_id"] in grouped_ids:
+                    continue
                 candidates.append({"case": case, "transaction": tx, "unique": len(matches) == 1,
                     "exact": money(tx["amount"]) == money(case["amount"]), "already_linked": str(tx.get("id")) in externally_linked.get(case["invoice_id"], set())})
         counts: dict[str, int] = {}
@@ -338,11 +374,42 @@ class PrepaymentService:
         self.store.transition(invoice_id, "PAYMENT_REVIEW", "PAID_READY", transaction_id=transaction_id, payment_confirmed_at=_now())
 
 
+    def confirm_linked_payments(self, invoice_id: str, transaction_ids: list[int], account_id: int) -> None:
+        """Accept a fully paid invoice with multiple real linked bank credits; never book again."""
+        with self.store._settings.advisory_lock(f"b2b-prepayment-booking:{account_id}"):
+            case = self.store.snapshot()["cases"][invoice_id]
+            if case["state"] not in {"AWAITING_PAYMENT", "PAYMENT_REVIEW"}:
+                raise RuntimeError("Vorkasse-Fall nicht zur Zahlungspruefung bereit")
+            account = self.invoices.get_prepayment_bank_account(account_id)
+            if str(account.get("currency") or "").upper() != case["currency"]:
+                raise RuntimeError("Waehrung des Kontos stimmt nicht")
+            ids = {str(tx) for tx in transaction_ids}
+            if len(ids) < 2:
+                raise ValueError("Mehrere eindeutig verknuepfte Zahlungen erforderlich")
+            raw = self.invoices.fetch_invoice_by_id(invoice_id)
+            links = self.invoices.get_invoice_check_account_transactions(int(invoice_id))
+            if (str(raw.get("status")) != "1000" or str(raw.get("invoiceNumber")) != case.get("invoice_number")
+                    or money(raw.get("sumGross")) != money(case["amount"]) or str(raw.get("currency")) != case["currency"]
+                    or ids != {str(tx.get("id")) for tx in links}):
+                raise RuntimeError("Verknuepfte Zahlung stimmt nicht mit Rechnung ueberein")
+            total = Decimal(0)
+            for tx_id in ids:
+                tx = self.invoices.get_check_account_transaction_by_id(int(tx_id))
+                amount = money(tx.get("amount"))
+                if (str(tx.get("id")) != tx_id or str((tx.get("checkAccount") or {}).get("id")) != str(account_id)
+                        or amount <= 0 or str(tx.get("status")) not in {"200", "400"}):
+                    raise RuntimeError("Bankumsatz nicht als verknuepfte Gutschrift bestaetigt")
+                total += amount
+            if total != money(case["amount"]):
+                raise RuntimeError("Summe der Bankgutschriften stimmt nicht")
+            self.store.transition(invoice_id, case["state"], "PAID_READY", transaction_ids=sorted(ids), payment_confirmed_at=_now())
+
     def verify_paid_case(self, case: dict[str, Any]) -> None:
         raw = self.invoices.fetch_invoice_by_id(case["invoice_id"])
         links = self.invoices.get_invoice_check_account_transactions(int(case["invoice_id"]))
+        ids = {str(tx) for tx in case.get("transaction_ids", [])} or {str(case.get("transaction_id"))}
         if (str(raw.get("status")) != "1000" or str(raw.get("invoiceNumber")) != case.get("invoice_number")
                 or money(raw.get("sumGross")) != money(case["amount"])
                 or str(raw.get("currency") or "").upper() != case["currency"]
-                or str(case.get("transaction_id")) not in {str(row.get("id")) for row in links}):
+                or not ids.issubset({str(row.get("id")) for row in links})):
             raise RuntimeError("Vorkasse-Zahlungsnachweis hat sich geändert")

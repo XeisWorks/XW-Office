@@ -3793,10 +3793,10 @@ class InvoiceProcessingService:
             return int(data["method_id"]), int(data["bank_account_id"]), bool(data["invoice_approved"])
         return base.prepayment_method_id, base.prepayment_bank_account_id, base.prepayment_invoice_approved
 
-    def configure_prepayment(self, sample_invoice_id: str, account_id: int, approved: bool) -> None:
+    def configure_prepayment(self, sample_invoice_id: str, account_id: int, approved: bool, *, verified_method_id: int | None = None) -> None:
         if not self.prepayment:
             raise RuntimeError("Vorkasse nicht konfiguriert")
-        method_id = self._invoices.read_prepayment_method_id(sample_invoice_id)
+        method_id = self._invoices.read_prepayment_method_id(sample_invoice_id, verified_method_id=verified_method_id)
         self._invoices.get_prepayment_bank_account(account_id)
         self.prepayment.store.set_configuration(method_id, account_id, approved)
 

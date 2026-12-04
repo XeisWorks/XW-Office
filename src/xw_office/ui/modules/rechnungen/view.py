@@ -6402,7 +6402,10 @@ class RechnungenView(QWidget):
             self._start_hold_error = RuntimeError("Ung\u00fcltige START-Haltepunkt-Antwort")
             return
         holds = payload
+        existing_rows = self._table.source_rows_data()
         for row_index, summary in enumerate(self._summaries):
+            if row_index < len(existing_rows) and existing_rows[row_index].get("__prepayment__"):
+                continue
             hold = holds.get(str(summary.id))
             selectable = int(summary.status_code or 0) == 100 or hold is not None
             if hold is not None:

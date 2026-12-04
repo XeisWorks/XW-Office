@@ -977,7 +977,7 @@ class InvoiceClient:
             if str(item.get("paymtPurpose") or "").strip().casefold() == exact_purpose
         ]
 
-    def read_prepayment_method_id(self, sample_invoice_id: str) -> int:
+    def read_prepayment_method_id(self, sample_invoice_id: str, *, verified_method_id: int | None = None) -> int:
         """Resolve the actual Vorkasse reference from a user-selected sample invoice."""
         if not str(sample_invoice_id).isdigit():
             raise ValueError("sevdesk-Rechnungs-ID ist erforderlich")
@@ -986,9 +986,13 @@ class InvoiceClient:
         objects = payload.get("objects") if isinstance(payload, dict) else None
         invoice = objects[0] if isinstance(objects, list) and len(objects) == 1 else objects
         method = invoice.get("paymentMethod") if isinstance(invoice, dict) else None
-        if not isinstance(method, dict) or not method.get("id") or str(method.get("name") or "").strip().casefold() != "vorkasse":
-            raise RuntimeError("Zahlungsmethode Vorkasse ist im Beispielbeleg nicht eindeutig auslesbar")
-        return int(method["id"])
+        if not isinstance(method, dict) or not method.get("id"):
+            raise RuntimeError("Zahlungsmethode fehlt im Beispielbeleg")
+        method_id = int(method["id"])
+        name = str(method.get("name") or "").strip().casefold()
+        if name == "vorkasse" or (not name and verified_method_id is not None and method_id == verified_method_id):
+            return method_id
+        raise RuntimeError("Zahlungsmethode Vorkasse ist im Beispielbeleg nicht eindeutig auslesbar")
 
     def get_prepayment_bank_account(self, account_id: int) -> dict[str, Any]:
         """Read and validate the configured real bank/payment-import account."""
@@ -1016,7 +1020,7 @@ class InvoiceClient:
             payload = response.json()
             page = payload.get("objects") if isinstance(payload, dict) else None
             if not isinstance(page, list):
-                raise RuntimeError("Bankumsatz-Antwort ung?ltig")
+                raise RuntimeError("Bankumsatz-Antwort ungültig")
             for row in page:
                 if not isinstance(row, dict) or not row.get("id") or str(row["id"]) in seen:
                     raise RuntimeError("Bankumsatz-Pagination nicht eindeutig")
