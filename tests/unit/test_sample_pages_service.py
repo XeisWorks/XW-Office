@@ -39,6 +39,10 @@ def test_parse_page_numbers_rejects_empty_and_garbage() -> None:
         parse_page_numbers("", page_count=10)
     with pytest.raises(SamplePageExportError):
         parse_page_numbers("abc", page_count=10)
+    with pytest.raises(SamplePageExportError):
+        parse_page_numbers(",,,", page_count=10)
+    with pytest.raises(SamplePageExportError, match="außerhalb"):
+        parse_page_numbers("1-999999999", page_count=10)
 
 
 def test_export_renders_expected_height_and_filenames(tmp_path) -> None:

@@ -55,12 +55,18 @@ def parse_page_numbers(raw: str, *, page_count: int) -> tuple[int, ...]:
             start, end = int(start_raw), int(end_raw)
             if start > end:
                 start, end = end, start
+            if start < 1 or end > page_count:
+                raise SamplePageExportError(
+                    f"Seitenbereich {start}-{end} liegt außerhalb von 1..{page_count}."
+                )
             pages.update(range(start, end + 1))
         else:
             if not part.isdigit():
                 raise SamplePageExportError(f'Ungültige Seitenzahl: "{part}".')
             pages.add(int(part))
 
+    if not pages:
+        raise SamplePageExportError("Bitte mindestens eine Seitenzahl angeben (z. B. 1,5,7).")
     invalid = sorted(page for page in pages if page < 1 or page > page_count)
     if invalid:
         raise SamplePageExportError(

@@ -87,7 +87,14 @@ class SamplePageExportService:
                 watermark_rgba = watermark_image.convert("RGBA")
 
         output_folder = settings.output_folder.expanduser()
-        output_folder.mkdir(parents=True, exist_ok=True)
+        try:
+            output_folder.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise SamplePageExportError(
+                f'Der Ausgabeordner "{output_folder}" kann nicht erstellt werden. '
+                "Bitte OneDrive-Synchronisierung und Schreibrechte prüfen oder "
+                f"einen anderen Ordner wählen. ({exc})"
+            ) from exc
 
         total_pages = sum(len(job.pages) + len(job.watermarked_pages) for job in jobs)
         if total_pages == 0:
@@ -179,7 +186,20 @@ class SamplePageExportService:
                 break
             quality -= _QUALITY_STEP
 
-        target_path.write_bytes(buffer.getvalue())
+        try:
+            # Exclusive creation avoids overwriting a file created meanwhile.
+            while True:
+                try:
+                    with target_path.open("xb") as output:
+                        output.write(buffer.getvalue())
+                    break
+                except FileExistsError:
+                    target_path = _next_available_path(output_folder / f"{stem}_S{page_number}.jpg")
+        except OSError as exc:
+            raise SamplePageExportError(
+                f'JPG konnte nicht in "{output_folder}" gespeichert werden. '
+                f"Bitte Schreibrechte und verfügbaren Speicher prüfen. ({exc})"
+            ) from exc
         return SamplePageExportResult(
             pdf_path=pdf_path,
             page_number=page_number,
