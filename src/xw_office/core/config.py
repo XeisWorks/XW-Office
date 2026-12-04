@@ -216,6 +216,9 @@ class B2bCreditSection:
     enabled: bool = True
     default_net_limit: float = 1000.0
     payment_account_name: str = ""
+    prepayment_method_id: int = 0
+    prepayment_bank_account_id: int = 0
+    prepayment_invoice_approved: bool = False
     reminder_days_before_due: int = 7
     first_due_days: int = 7
     second_send_after_days: int = 14

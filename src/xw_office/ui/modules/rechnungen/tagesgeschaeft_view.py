@@ -7,11 +7,11 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 import time
-from datetime import date
-from typing import TYPE_CHECKING
+from datetime import date, timedelta
+from typing import TYPE_CHECKING, Any, cast
 
-from PySide6.QtCore import QTimer, QSize, Qt, Signal, Slot
-from PySide6.QtGui import QCloseEvent, QHideEvent, QIcon, QShowEvent
+from PySide6.QtCore import QTimer, QSize, Qt, Signal, Slot, QUrl
+from PySide6.QtGui import QCloseEvent, QHideEvent, QIcon, QShowEvent, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QToolButton,
@@ -56,6 +56,7 @@ from xw_office.repositories.plc_shipment import PlcShipmentRepository
 from xw_office.services.invoice_processing.buyer_notes import BUYER_NOTE_SKIP, BuyerNoteCase, BuyerNoteReviewSelection
 from xw_office.services.invoice_processing.order_mail import OrderMailService
 from xw_office.services.b2b_credit import B2bCreditService
+from xw_office.services.b2b_credit.prepayment import vienna_today
 from xw_office.models.customer_aftercare import CustomerAftercareCase, CustomerAftercareItem
 from xw_office.services.customer_aftercare.service import CustomerAftercareService
 from xw_office.services.digital_licenses import DigitalLicenseCase, DigitalLicenseService
@@ -67,6 +68,8 @@ from xw_office.ui.modules.rechnungen.customer_aftercare_review_dialog import (
 )
 from xw_office.services.transfers.service import OffeneUeberweisungenService
 from xw_office.services.sevdesk.invoice_client import InvoiceSummary
+from xw_office.services.sevdesk.contact_client import ContactClient
+from xw_office.services.sevdesk.urls import sevdesk_invoice_url
 from xw_office.services.wix.client import WixOrdersClient
 from xw_office.ui.modules.rechnungen.open_invoice_overview import (
     OpenInvoiceOverview,
@@ -652,6 +655,10 @@ class TagesgeschaeftView(QWidget):
         self._btn_b2b_credit_alert.hide()
         alerts_lay.addWidget(self._btn_b2b_credit_alert)
 
+        self._btn_prepayment = self._build_alert_button("VORKASSE")
+        self._btn_prepayment.clicked.connect(self._open_prepayment_rules)
+        alerts_lay.addWidget(self._btn_prepayment)
+
         bar_lay.addStretch()
         bar_lay.addWidget(self._btn_start)
         bar_lay.addWidget(self._btn_stop)
@@ -937,6 +944,184 @@ class TagesgeschaeftView(QWidget):
         )
         self._refresh_badges()
 
+    def _open_prepayment_rules(self) -> None:
+        service = self._container.resolve(InvoiceProcessingService)
+        prepayment = getattr(service, "prepayment", None)
+        if prepayment is None:
+            QMessageBox.warning(self, "Vorkasse", "Zentrale Datenbank fehlt.")
+            return
+        def show(payload: object) -> None:
+            data, selected, contacts = cast(tuple[dict[str, Any], tuple[str, str, str] | None, list[tuple[str, str, str]]], payload)
+            lines = [f"{key}: {row['name']} · {'Vorkasse' if row['required'] else 'Auf Rechnung'}" for key, row in data["policies"].items()]
+            lines.extend(f"{c['order_number']} / {c.get('invoice_number', 'Entwurf')}: {c['state']} · {c['due_date']}" for c in data["cases"].values() if c["state"] != "COMPLETED")
+            dialog = QMessageBox(self)
+            dialog.setWindowTitle("B2B-Zahlungsregeln")
+            last_scan = data.get("last_scan_at") or "noch nicht erfolgt"
+            lines.append(f"Letzte erfolgreiche sevdesk-Umsatzabfrage: {last_scan}")
+            dialog.setText("\n".join(lines))
+            edit = dialog.addButton("Ausgewählten Kunden bearbeiten", QMessageBox.ButtonRole.ActionRole)
+            edit.setEnabled(bool(selected or data["policies"] or contacts))
+            recovery = dialog.addButton("Unklaren Versand abgleichen", QMessageBox.ButtonRole.ActionRole)
+            recovery_cases = {f"{c['order_number']} / {key}": c for key, c in data["cases"].items() if c["state"] in {"PREPARING", "SEND_UNKNOWN"}}
+            recovery.setEnabled(bool(recovery_cases))
+            config_button = dialog.addButton("Vorkasse konfigurieren", QMessageBox.ButtonRole.ActionRole)
+            bank = dialog.addButton("Bank in sevdesk öffnen", QMessageBox.ButtonRole.ActionRole)
+            check = dialog.addButton("Zahlungen erneut prüfen (START)", QMessageBox.ButtonRole.ActionRole)
+            dialog.addButton(QMessageBox.StandardButton.Close)
+            dialog.exec()
+            if dialog.clickedButton() is recovery:
+                chosen, ok = QInputDialog.getItem(self, "Versandabgleich", "Vorkasse-Fall", list(recovery_cases), 0, False)
+                if not ok:
+                    return
+                case = recovery_cases[chosen]
+                QMessageBox.information(self, "Versandnachweis", f"Empfaenger: {case.get('mail_recipient', '')}\n\n{case.get('mail_text', '')}\n\nBitte den Graph-Postausgang und den sevdesk-Beleg kontrollieren.")
+                outcome, ok = QInputDialog.getItem(self, "Versandabgleich", "Tatsaechlich versendet?", ["Versand nachgewiesen", "Nicht versendet"], 0, False)
+                if not ok:
+                    return
+                evidence, ok = QInputDialog.getText(self, "Nachweis", "Nachweis aus Postausgang/Beleg (mindestens 8 Zeichen):")
+                if not ok:
+                    return
+                inactive = QMessageBox.question(self, "Workstations", "Ist ausgeschlossen, dass noch ein anderer PC diese Aktion ausfuehrt?") == QMessageBox.StandardButton.Yes
+                if not inactive:
+                    return
+                def reconciled(_: object) -> None:
+                    QMessageBox.information(self, "Vorkasse", "Versandabgleich gespeichert.")
+                QTimer.singleShot(100, self, lambda: self._start_b2b_credit_action(lambda: service.reconcile_prepayment_mail(case["invoice_id"], sent=outcome == "Versand nachgewiesen", evidence=evidence, no_active_processes=inactive), reconciled, busy_text="Versandabgleich", error_title="Vorkasse"))
+                return
+            if dialog.clickedButton() is config_button:
+                sample, ok = QInputDialog.getText(self, "Vorkasse-Methode", "sevdesk-ID eines Belegs mit der Zahlungsmethode Vorkasse:")
+                if not ok:
+                    return
+                account, ok = QInputDialog.getInt(self, "Bankkonto", "sevdesk-ID des echten Geschaeftsbankkontos:", 1, 1, 2147483647)
+                if not ok:
+                    return
+                approved = QMessageBox.question(self, "Buchhalterische Freigabe", "Ist die Belegart fuer Vorkasse vor Lieferung buchhalterisch freigegeben? Bei Nein bleibt der Versand gesperrt.") == QMessageBox.StandardButton.Yes
+                def configured(_: object) -> None:
+                    QMessageBox.information(self, "Vorkasse", "Zentrale Konfiguration gespeichert.")
+                QTimer.singleShot(100, self, lambda: self._start_b2b_credit_action(lambda: service.configure_prepayment(sample.strip(), account, approved), configured, busy_text="Konfiguration pruefen", error_title="Vorkasse"))
+                return
+            if dialog.clickedButton() is bank:
+                QDesktopServices.openUrl(QUrl(self._container.config.sevdesk.base_url.rstrip("/").removesuffix("/api/v1")))
+                return
+            if dialog.clickedButton() is check:
+                QTimer.singleShot(100, self, lambda: self._on_start_clicked())
+                return
+            if dialog.clickedButton() is not edit:
+                return
+            options = {f"{name} ({key})": (key, name, wix_id) for key, name, wix_id in contacts}
+            options.update({f"{row['name']} ({key})": (key, str(row['name']), str(row.get('wix_contact_id') or '')) for key, row in data["policies"].items()})
+            if selected:
+                options[f"{selected[1]} ({selected[0]})"] = (selected[0], selected[1], selected[2] or str(data["policies"].get(selected[0], {}).get("wix_contact_id") or ""))
+            if not options:
+                return
+            chosen, ok = QInputDialog.getItem(self, "B2B-Kunde", "Kunde", list(options), 0, False)
+            if not ok:
+                return
+            contact_id, name, wix_contact_id = options[chosen]
+            choice, ok = QInputDialog.getItem(self, "Zahlungsregel", name, ["Vorkasse", "Auf Rechnung"], 0, False)
+            if not ok:
+                return
+            reason, ok = QInputDialog.getText(self, "Interner Grund", "Grund (optional):")
+            if ok:
+                def saved(_: object) -> None:
+                    QMessageBox.information(self, "Vorkasse", "Zahlungsregel gespeichert.")
+                QTimer.singleShot(100, self, lambda: self._start_b2b_credit_action(
+                    lambda: prepayment.store.set_policy(contact_id, name, choice == "Vorkasse", wix_contact_id=wix_contact_id, reason=reason),
+                    saved, busy_text="Regel speichern", error_title="Vorkasse"))
+        selected = self._rechnungen_view.selected_summaries() if self._rechnungen_view is not None else []
+        def job() -> object:
+            data = prepayment.store.snapshot()
+            contact = None
+            if len(selected) == 1:
+                raw = prepayment.invoices.fetch_invoice_by_id(selected[0].id)
+                cid = str((raw.get("contact") or {}).get("id") or "")
+                if cid:
+                    wix_id = ""
+                    if selected[0].order_reference:
+                        order = prepayment.wix.resolve_order(selected[0].order_reference)
+                        if isinstance(order, dict):
+                            wix_id = str((order.get("buyerInfo") or {}).get("contactId") or "")
+                    contact = (cid, selected[0].contact_name or cid, wix_id)
+            contacts = [(c.id, c.name or c.id, "") for c in self._container.resolve(ContactClient).list_contacts() if c.id]
+            return data, contact, contacts
+        self._start_b2b_credit_action(job, show, busy_text="Vorkasse-Regeln laden", error_title="Vorkasse")
+
+    def _review_prepayment(self, result: StartPreflight) -> bool:
+        """Show explicit actions; no external write on dismiss/skip."""
+        if result.prepayment_error:
+            QMessageBox.warning(self, "Vorkasse – Bankabgleich", "Umsätze nicht aktualisiert. Fälle bleiben gesperrt.\n" + result.prepayment_error)
+        service = self._container.resolve(InvoiceProcessingService)
+        prepayment = service.prepayment
+        if prepayment is None:
+            return False
+        for item in result.prepayment_candidates:
+            case, tx = item["case"], item["transaction"]
+            if not item.get("unique") or not item.get("exact"):
+                QMessageBox.warning(self, "Vorkasse – Klärung", f"{case['order_number']}: {tx.get('amount')} / {case['amount']} {case['currency']} – nicht eindeutig oder abweichend.")
+                continue
+            prompt = (f"Rechnung {case.get('invoice_number')} / Wix {case['order_number']}\n"
+                f"Erwartet: {case['amount']} {case['currency']}\n"
+                f"Zahlung: {tx.get('amount')} am {tx.get('valueDate')}\n"
+                f"Zahler: {tx.get('payeePayerName', '')}\nZweck: {tx.get('paymtPurpose', '')}\n"
+                f"Transaktion: {tx.get('id')}\nBereits verbucht: {'Ja' if item.get('already_linked') else 'Nein'}\n\nZahlung buchen bzw. bestaetigen und freigeben?")
+            if QMessageBox.question(self, "Vorkasse – Zahlung gefunden", prompt) == QMessageBox.StandardButton.Yes:
+                self._execute_prepayment_review(lambda: prepayment.confirm_payment(
+                    case["invoice_id"], int(tx["id"]), service.prepayment_configuration()[1]))
+                return True
+        for case in result.prepayment_cases:
+            if str(case["invoice_id"]) in self._prepayment_skips:
+                continue
+            dialog = QMessageBox(self)
+            dialog.setWindowTitle("Vorkasse erforderlich")
+            dialog.setText(f"{case.get('customer', '')}\nWix {case['order_number']} | {case['amount']} {case['currency']}\n"
+                f"Bestellt: {case['order_date']} | fällig: {case['due_date']}\n"
+                f"Grund: {case.get('reason', '')}\nKäufernotiz: {case.get('buyer_note', '')}")
+            send = dialog.addButton("Vorkasse-Rechnung vorbereiten", QMessageBox.ButtonRole.ActionRole)
+            open_invoice = dialog.addButton("Rechnung öffnen", QMessageBox.ButtonRole.ActionRole)
+            dialog.addButton("Später bearbeiten", QMessageBox.ButtonRole.RejectRole)
+            dialog.exec()
+            if dialog.clickedButton() is open_invoice:
+                QDesktopServices.openUrl(QUrl(sevdesk_invoice_url(self._container.config.sevdesk.base_url, case["invoice_id"], edit=True)))
+                continue
+            if dialog.clickedButton() is send:
+                if date.fromisoformat(case["due_date"]) < vienna_today():
+                    suggested = (vienna_today() + timedelta(days=7)).isoformat()
+                    new_date, ok = QInputDialog.getText(self, "Frist abgelaufen", "Neue Zahlungsfrist (JJJJ-MM-TT):", text=suggested)
+                    if not ok:
+                        continue
+                    self._execute_prepayment_review(lambda: prepayment.store.extend_expired_deadline(case["invoice_id"], new_date))
+                    return True
+                service = self._container.resolve(InvoiceProcessingService)
+                self._set_start_running(False)
+                self._pending_start_preflight = None
+                def preview(payload: object, invoice_id: str = str(case["invoice_id"])) -> None:
+                    _, recipient, body = cast(tuple[InvoiceSummary, str, str], payload)
+                    if QMessageBox.question(self, "Vorkasse-Rechnung & Zahlungsaufforderung senden", f"An: {recipient}\n\n{body}\n\nRechnung finalisieren und senden?") == QMessageBox.StandardButton.Yes:
+                        QTimer.singleShot(100, self, lambda: self._execute_prepayment_review(lambda: service.send_prepayment(invoice_id, recipient, body)))
+                    else:
+                        self._prepayment_skips.add(invoice_id)
+                        self._restart_after_prepayment()
+                self._start_b2b_credit_action(lambda: service.prepare_prepayment(case["invoice_id"]), preview,
+                    busy_text="Vorkasse-Vorschau", error_title="Vorkasse")
+                return True
+            self._prepayment_skips.add(str(case["invoice_id"]))
+        return False
+
+    def _execute_prepayment_review(self, job: Callable[[], object]) -> None:
+        if self._b2b_credit_action_worker is not None and self._b2b_credit_action_worker.isRunning():
+            QTimer.singleShot(100, self, lambda: self._execute_prepayment_review(job))
+            return
+        self._set_start_running(False)
+        self._pending_start_preflight = None
+        self._start_b2b_credit_action(job, lambda _: QTimer.singleShot(0, self, self._restart_after_prepayment),
+            busy_text="Vorkasse-Aktion", error_title="Vorkasse")
+
+    def _restart_after_prepayment(self) -> None:
+        if self._b2b_credit_action_worker is not None and self._b2b_credit_action_worker.isRunning():
+            QTimer.singleShot(100, self, self._restart_after_prepayment)
+            return
+        self._on_start_clicked(self._start_requested_mode, selected_only=self._start_selected_only, include_product_print=self._start_include_product_print, _prepayment_skips=self._prepayment_skips)
+
     def _on_b2b_credit_alert_clicked(self) -> None:
         """Re-run the read-only gate in a worker and show its result on the UI thread."""
         if self._rechnungen_view is None or self._shutdown_requested:
@@ -1168,9 +1353,11 @@ class TagesgeschaeftView(QWidget):
         *,
         selected_only: bool = False,
         include_product_print: bool = False,
+        _prepayment_skips: set[str] | None = None,
     ) -> None:
         if self._shutdown_requested or self._start_shipping_dialog is not None or self.has_active_flow():
             return
+        self._prepayment_skips = set(_prepayment_skips or ())
         self._start_requested_mode = requested_mode
         self._start_include_product_print = bool(include_product_print)
         self._start_selected_only = bool(selected_only)
@@ -1232,6 +1419,29 @@ class TagesgeschaeftView(QWidget):
                 summaries = invoice_service.load_invoice_summaries(status=100, limit=1000, offset=0)
             if order_mail is None:
                 summaries = invoice_service.filter_start_ready(summaries)
+            prepayment_cases = []
+            prepayment_candidates = []
+            prepayment_error = ""
+            prepayment = getattr(invoice_service, "prepayment", None)
+            if prepayment is not None:
+                data = prepayment.store.snapshot()
+                scope = set(self._start_selected_invoice_ids) if self._start_selected_only else None
+                prepayment_cases = [c for c in data["cases"].values()
+                    if c["state"] == "REVIEW_REQUIRED" and (scope is None or c["invoice_id"] in scope)]
+                try:
+                    prepayment_candidates = [c for c in prepayment.payment_candidates(invoice_service.prepayment_configuration()[1])
+                        if scope is None or c["case"]["invoice_id"] in scope]
+                except Exception as exc:
+                    prepayment_error = str(exc)
+            resume_scope = None
+            if (order_mail is not None and not self._start_selected_only) or prepayment is not None:
+                all_resumes = invoice_service.load_start_resume_review_scope()
+                if self._start_selected_only:
+                    all_resumes = [summary for summary in all_resumes if summary.id in self._start_selected_invoice_ids]
+                resume_scope = tuple(all_resumes)
+            paid_ids = {key for key, case in data["cases"].items() if case["state"] in {"PAID_READY", "FULFILLING"}} if prepayment is not None else set()
+            paid_resumes = [summary for summary in (resume_scope or ()) if summary.id in paid_ids]
+            shipping_scope = [*summaries, *paid_resumes]
             if self._start_abort_requested:
                 return None
             plc_repository: PlcShipmentRepository | None = None
@@ -1255,10 +1465,10 @@ class TagesgeschaeftView(QWidget):
                         logger.warning("PLC evidence check failed invoice=%s: %s", summary.id, exc)
                 return candidate
 
-            with ThreadPoolExecutor(max_workers=min(4, max(1, len(summaries)))) as executor:
-                shipping_candidates = list(executor.map(classify, summaries))
+            with ThreadPoolExecutor(max_workers=min(4, max(1, len(shipping_scope)))) as executor:
+                shipping_candidates = list(executor.map(classify, shipping_scope))
             existing = invoice_service.read_shipping_dates()
-            current_ids = {str(summary.id) for summary in summaries}
+            current_ids = {str(summary.id) for summary in shipping_scope}
             pending = [
                 {**row, "invoice_id": invoice_id}
                 for invoice_id, row in existing.items()
@@ -1276,16 +1486,14 @@ class TagesgeschaeftView(QWidget):
             b2b_holds = [hold.as_dict() for hold in credit_service.evaluate(summaries)]
             if self._start_abort_requested:
                 return None
-            resume_scope = None
-            if order_mail is not None and not self._start_selected_only:
-                resume_scope = tuple(invoice_service.load_start_resume_review_scope())
             mail_check = order_mail.check([*summaries, *(resume_scope or ())]) if order_mail else None
             buyer_note_cases = (
                 invoice_service.load_buyer_note_cases(
                     summaries, order_mail=mail_check.by_invoice, resuming=resume_scope or (),
                 )
                 if mail_check and mail_check.by_invoice
-                else invoice_service.load_buyer_note_cases(summaries)
+                else invoice_service.load_buyer_note_cases(summaries, resuming=resume_scope)
+                if resume_scope else invoice_service.load_buyer_note_cases(summaries)
             )
             mail_scope = tuple(summaries) if order_mail is not None else None
             mail_scan_failed = bool(mail_check and mail_check.scan_failed)
@@ -1299,6 +1507,7 @@ class TagesgeschaeftView(QWidget):
                     order_mail_scope=mail_scope,
                     order_mail_resume_scope=resume_scope,
                     order_mail_scan_failed=mail_scan_failed,
+                    prepayment_cases=prepayment_cases, prepayment_candidates=prepayment_candidates, prepayment_error=prepayment_error,
                 )
             inventory_service: InventoryService = self._container.resolve(InventoryService)
             invoice_requirements = invoice_service.build_invoice_inventory_requirements(
@@ -1324,7 +1533,9 @@ class TagesgeschaeftView(QWidget):
                 buyer_note_cases=buyer_note_cases,
                 invoice_requirements=invoice_requirements,
                 order_mail_scope=mail_scope,
+                order_mail_resume_scope=resume_scope,
                 order_mail_scan_failed=mail_scan_failed,
+                prepayment_cases=prepayment_cases, prepayment_candidates=prepayment_candidates, prepayment_error=prepayment_error,
             )
 
         self._start_worker = BackgroundWorker(job)
@@ -1428,6 +1639,8 @@ class TagesgeschaeftView(QWidget):
         if not isinstance(result, StartPreflight):
             self._close_start_shipping_dialog()
             self._set_start_running(False)
+            return
+        if self._start_shipping_dialog is None and self._review_prepayment(result):
             return
         if result.b2b_holds:
             self._close_start_shipping_dialog()
@@ -1592,6 +1805,12 @@ class TagesgeschaeftView(QWidget):
                 summaries = list(self._start_selected_summaries)
             else:
                 summaries = invoice_service.load_invoice_summaries(status=100, limit=1000, offset=0)
+            if preflight is not None and invoice_service.prepayment is not None:
+                cases = invoice_service.prepayment.store.snapshot()["cases"]
+                known = {summary.id for summary in summaries}
+                summaries.extend(summary for summary in (preflight.order_mail_resume_scope or ())
+                    if summary.id not in known and cases.get(summary.id, {}).get("state") in {"PAID_READY", "FULFILLING"}
+                    and (self._start_buyer_note_actions.get(summary.id) is None or self._start_buyer_note_actions[summary.id][1].action != BUYER_NOTE_SKIP))
             summaries = invoice_service.filter_start_ready(summaries)
             targets_by_reference: dict[str, list[ProductIssueTarget]] = {}
             refs: list[str] = []

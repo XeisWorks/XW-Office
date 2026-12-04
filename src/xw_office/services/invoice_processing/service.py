@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from xw_office.services.b2b_credit.prepayment import PrepaymentService, money, vienna_today
+
 import html
 import hashlib
 import json
@@ -12,7 +14,7 @@ from collections.abc import Sequence
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock, RLock
 from typing import TYPE_CHECKING, Any, Callable, cast
@@ -289,6 +291,7 @@ class _StartPostTask:
 
 
 class InvoiceProcessingService:
+    prepayment: PrepaymentService | None = None
     """Facade over sevDesk invoice clients for the Rechnungen module."""
 
     def __init__(
@@ -307,8 +310,11 @@ class InvoiceProcessingService:
         search_index: InvoiceSearchIndexService | None = None,
         print_decision: Any | None = None,
         invoice_inventory: InvoiceInventoryBookingService | None = None,
+        prepayment: PrepaymentService | None = None,
     ) -> None:
         self._invoices = invoice_client
+        self.prepayment = prepayment
+        self._prepayment_config = config.b2b_credit
         self._search_index = search_index
         self._settings_repo = settings_repo
         self._operation_claims = InvoiceOperationClaimStore(settings_repo)
@@ -473,6 +479,16 @@ class InvoiceProcessingService:
             request_timeout=request_timeout,
             max_retries=max_retries,
         )
+        injected: set[str] = set()
+        if offset == 0 and self.prepayment:
+            seen = {summary.id for summary in summaries}
+            for key, case in self.prepayment.store.snapshot()["cases"].items():
+                if key in seen or case["state"] in {"COMPLETED", "CANCELLED"}:
+                    continue
+                summary = self._load_summary_by_id(key)
+                if summary.status_code != 100:
+                    summaries.append(summary)
+                    injected.add(key)
         load_ms = int((time.perf_counter() - load_started) * 1000)
         flags_started = time.perf_counter()
         self._apply_sensitive_country_flags(summaries)
@@ -483,6 +499,9 @@ class InvoiceProcessingService:
         rows_ms = int((time.perf_counter() - rows_started) * 1000)
         fulfillment_started = time.perf_counter()
         final_rows = self._rows_with_fulfillment(summaries, rows)
+        for summary, row in zip(summaries, final_rows):
+            if summary.id in injected:
+                row["__prepayment_injected__"] = True
         fulfillment_ms = int((time.perf_counter() - fulfillment_started) * 1000)
         total_ms = int((time.perf_counter() - load_started) * 1000)
         if total_ms >= 250:
@@ -659,7 +678,8 @@ class InvoiceProcessingService:
 
     def filter_start_ready(self, summaries: list[InvoiceSummary]) -> list[InvoiceSummary]:
         held_ids = self.list_start_holds()
-        return [summary for summary in summaries if str(summary.id) not in held_ids]
+        blocked = self.prepayment.discover(summaries) if self.prepayment else {}
+        return [summary for summary in summaries if str(summary.id) not in held_ids and str(summary.id) not in blocked]
 
     def write_fulfillment_flags(self, invoice_id: str, flags: FulfillmentFlags) -> None:
         if self._settings_repo is None:
@@ -876,13 +896,14 @@ class InvoiceProcessingService:
             reviewed_by_id = {summary.id: summary for summary in reviewed_drafts}
             summaries = [summary for summary in summaries if summary.id in reviewed_by_id]
         if full_mode:
-            if invoice_ids is None:
+            if invoice_ids is None or self.prepayment:
                 resume_result = self._resume_incomplete_fulfillment(
                     should_abort=should_abort,
                     progress_callback=progress_callback,
                     mail_recipient_override=mail_recipient_override,
                     buyer_note_actions=buyer_note_actions,
                     reviewed_resumes=reviewed_resumes,
+                    **({"selected_prepayment_ids": invoice_ids} if invoice_ids is not None else {}),
                 )
             else:
                 resume_result = {
@@ -1606,6 +1627,8 @@ class InvoiceProcessingService:
         """Return physical invoice demand grouped by invoice and SKU."""
         if summaries is None:
             summaries = self._load_start_target_summaries(invoice_ids=invoice_ids)
+        if self.prepayment:
+            summaries = self.filter_start_ready(list(summaries))
         requirements: dict[str, dict[str, int]] = {}
         wix_available = self._wix_orders is not None and self._wix_orders.has_credentials()
         for summary in summaries:
@@ -1910,6 +1933,7 @@ class InvoiceProcessingService:
     def finalize_invoice_without_delivery(self, summary: InvoiceSummary) -> InvoiceSummary:
         """Finalize a sevDesk invoice without printing or sending an email."""
         current = self._resolve_current_start_summary(summary)
+        self._assert_prepayment_allowed(current)
         if int(current.status_code or 0) == 100:
             self._send_invoice_document_once(current.id, send_type="VPDF")
             current = self._resolve_current_start_summary(current)
@@ -2000,6 +2024,7 @@ class InvoiceProcessingService:
     ) -> FulfillmentFlags:
         """Retry one fulfillment step for a single invoice and persist state."""
         summary = self._load_summary_by_id(invoice_id)
+        self._assert_prepayment_allowed(summary)
         flags = self.read_fulfillment_flags(summary.id)
         if step == "label_printed":
             next_flags = self._run_label_print_step(summary, flags)
@@ -2034,6 +2059,7 @@ class InvoiceProcessingService:
         """
         summary = self._load_summary_by_id(invoice_id)
         flags = self.read_fulfillment_flags(summary.id)
+        self._assert_prepayment_allowed(summary)
         lines = [
             str(line or "").strip() for line in (override_lines or []) if str(line or "").strip()
         ]
@@ -2044,7 +2070,7 @@ class InvoiceProcessingService:
             raise RuntimeError("Keine Lieferadresse für Labeldruck")
         if not wait:
             raise ValueError("Labeldruck muss vor der Statusspeicherung bestaetigt sein")
-        self._label_printer.print_address(lines, wait=True)
+        self._prepayment_output_once(summary.id, "prepayment_label_print", lambda: self._label_printer.print_address(lines, wait=True))
         next_flags = self._next_flags(flags, label_printed=True)
         self.write_fulfillment_flags(summary.id, next_flags)
         return next_flags
@@ -2103,6 +2129,7 @@ class InvoiceProcessingService:
         recipient_override: str | None = None,
     ) -> tuple[FulfillmentFlags, str, str]:
         """Send one invoice manually or through START using a shared durable claim."""
+        self._assert_prepayment_allowed(summary)
         flags = self.read_fulfillment_flags(summary.id)
         invoice = self._fetch_invoice_detail(
             summary.id,
@@ -2542,10 +2569,11 @@ class InvoiceProcessingService:
             return now - stamp <= max_age
 
         held_ids = self.list_start_holds()
+        blocked = self.prepayment.discover([]) if self.prepayment else {}
         candidate_ids = [
             invoice_id
             for invoice_id, flags in states.items()
-            if invoice_id not in held_ids
+            if invoice_id not in held_ids and invoice_id not in blocked
             if flags.last_run_iso
             and (
                 is_recent(
@@ -2572,7 +2600,17 @@ class InvoiceProcessingService:
                 stale_count,
                 int(_PHYSICAL_FULFILLMENT_RESUME_MAX_AGE.total_seconds() // 3600),
             )
-        candidate_ids.sort(key=lambda invoice_id: states[invoice_id].last_run_iso, reverse=True)
+        paid_cases = {}
+        if self.prepayment:
+            paid_cases = {key: case for key, case in self.prepayment.store.snapshot()["cases"].items()
+                if case["state"] in {"PAID_READY", "FULFILLING"} and key not in held_ids}
+            for key in paid_cases:
+                if key not in candidate_ids:
+                    candidate_ids.append(key)
+                prior = states.get(key, FulfillmentFlags())
+                states[key] = self._next_flags(prior, mail_sent=True, payment_booked=True, payment_applicable=True,
+                    wix_applicable=True, product_applicable=True)
+        candidate_ids.sort(key=lambda invoice_id: (invoice_id in paid_cases, states[invoice_id].last_run_iso), reverse=True)
         if not candidate_ids:
             return states, [], [], 0
 
@@ -2590,7 +2628,8 @@ class InvoiceProcessingService:
             # Only active accounting states are eligible. In particular, never
             # revive a cancelled invoice (1001) from an old journal.
             if (
-                int(summary.status_code or 0) in {200, 300, 1000}
+                (invoice_id not in paid_cases or int(summary.status_code or 0) == 1000)
+                and int(summary.status_code or 0) in {200, 300, 1000}
                 and summary.order_reference.strip()
             ):
                 summaries.append(summary)
@@ -2603,6 +2642,9 @@ class InvoiceProcessingService:
             if delivery_kind == "manual-license":
                 continue
             flags = states[str(summary.id)]
+            if str(summary.id) in paid_cases:
+                resumable.append((summary, delivery_kind))
+                continue
             if delivery_kind == "digital":
                 if not is_recent(
                     flags.last_run_iso,
@@ -2664,11 +2706,17 @@ class InvoiceProcessingService:
         mail_recipient_override: str | None,
         buyer_note_actions: dict[str, tuple[BuyerNoteCase, BuyerNoteReviewSelection]] | None = None,
         reviewed_resumes: Sequence[InvoiceSummary] | None = None,
+        selected_prepayment_ids: list[str] | None = None,
     ) -> dict[str, object]:
         """Resume finalized invoices using the existing output and operation journal."""
         states, resumable, blocked_mail_claim_ids, failures = self._prepare_start_resume(
             record_load_errors=True,
         )
+        prepayment = self.prepayment
+        paid_cases = {key: case for key, case in prepayment.store.snapshot()["cases"].items()
+            if case["state"] in {"PAID_READY", "FULFILLING"}} if prepayment else {}
+        if selected_prepayment_ids is not None:
+            resumable = [(summary, kind) for summary, kind in resumable if summary.id in selected_prepayment_ids and summary.id in paid_cases]
         reviewed_by_id = None if reviewed_resumes is None else {item.id: item for item in reviewed_resumes}
         processed = 0
         processed_summaries: list[InvoiceSummary] = []
@@ -2698,6 +2746,17 @@ class InvoiceProcessingService:
                     changed_review_ids.append(summary.id)
                     continue
             flags = states[str(summary.id)]
+            case = paid_cases.get(str(summary.id))
+            if case is not None and prepayment is not None:
+                try:
+                    prepayment.verify_paid_case(case)
+                    if case["state"] == "PAID_READY":
+                        prepayment.store.transition(str(summary.id), "PAID_READY", "FULFILLING")
+                    persist(summary, flags)
+                except Exception as exc:
+                    failures += 1
+                    persist(summary, self._with_error(flags, exc))
+                    continue
             label = summary.invoice_number or summary.order_reference or summary.id
             processed += 1
             processed_summaries.append(summary)
@@ -2826,6 +2885,12 @@ class InvoiceProcessingService:
                 elif flags.last_error:
                     flags = self._next_flags(flags)
                 persist(summary, flags)
+                if str(summary.id) in paid_cases and prepayment is not None:
+                    if not (flags.mail_sent and flags.payment_booked and flags.wix_fulfilled
+                            and (task.digital_only or (flags.invoice_printed and flags.label_printed))):
+                        return str(summary.id), False
+                    prepayment.store.transition(str(summary.id), "FULFILLING", "COMPLETED")
+                    self.invalidate_invoice_batch_cache()
                 logger.info("START resume invoice=%s outcome=ok", summary.id)
                 return str(summary.id), True
             except Exception as exc:
@@ -3068,6 +3133,7 @@ class InvoiceProcessingService:
         digital_only: bool = False,
         printed_copy: bool = False,
     ) -> FulfillmentFlags:
+        self._assert_prepayment_allowed(summary)
         preflight_context = self.load_invoice_work_context(
             summary, load_positions=True, force=True
         )
@@ -3715,9 +3781,210 @@ class InvoiceProcessingService:
                     )
         return flags
 
+    @staticmethod
+    def _prepayment_position_signature(positions: list[dict[str, Any]]) -> list[tuple[str, ...]]:
+        fields = ("id", "name", "text", "quantity", "price", "priceNet", "taxRate", "discount", "positionNumber")
+        return sorted(tuple(str(row.get(key) or "") for key in fields) + (str((row.get("part") or {}).get("id") or ""), str((row.get("unity") or {}).get("id") or "")) for row in positions)
+
+    def prepayment_configuration(self) -> tuple[int, int, bool]:
+        base = self._prepayment_config
+        data = self.prepayment.store.snapshot().get("configuration") if self.prepayment else None
+        if data is not None:
+            return int(data["method_id"]), int(data["bank_account_id"]), bool(data["invoice_approved"])
+        return base.prepayment_method_id, base.prepayment_bank_account_id, base.prepayment_invoice_approved
+
+    def configure_prepayment(self, sample_invoice_id: str, account_id: int, approved: bool) -> None:
+        if not self.prepayment:
+            raise RuntimeError("Vorkasse nicht konfiguriert")
+        method_id = self._invoices.read_prepayment_method_id(sample_invoice_id)
+        self._invoices.get_prepayment_bank_account(account_id)
+        self.prepayment.store.set_configuration(method_id, account_id, approved)
+
+    def prepare_prepayment(self, invoice_id: str) -> tuple[InvoiceSummary, str, str]:
+        """Prepare a verified draft; caller reviews recipient/text before sending."""
+        method_id, account_id, approved = self.prepayment_configuration()
+        if not self.prepayment or not approved:
+            raise RuntimeError("Vorkasse-Belegart muss zuerst buchhalterisch freigegeben werden")
+        if method_id <= 0:
+            raise RuntimeError("Vorkasse-Zahlungsmethode ist nicht konfiguriert")
+        store = self.prepayment.store
+        case = store.snapshot()["cases"][invoice_id]
+        account = self._invoices.get_prepayment_bank_account(account_id)
+        if str(account.get("currency") or "").upper() != case["currency"]:
+            raise RuntimeError("Vorkasse-Kontowaehrung stimmt nicht ueberein")
+        if case["state"] != "REVIEW_REQUIRED":
+            raise RuntimeError("Vorkasse-Fall ist nicht zur Vorbereitung bereit")
+        raw = self._invoices.fetch_invoice_by_id(invoice_id)
+        if (str(raw.get("status")) != "100" or money(raw.get("sumGross")) != money(case["amount"])
+                or str(raw.get("currency") or "").upper() != case["currency"]
+                or str((raw.get("contact") or {}).get("id")) != case["contact_id"]):
+            raise RuntimeError("Rechnungsstatus, Kontakt, Betrag oder Währung hat sich geändert")
+        order = self.prepayment.wix.resolve_order(case["order_number"])
+        if not isinstance(order, dict) or str(order.get("id")) != case["order_id"] or str(order.get("status") or "").upper() in {"CANCELED", "CANCELLED"}:
+            raise RuntimeError("Wix-Bestellung geändert oder storniert")
+        payment = self.prepayment.wix.fetch_order_payment_details(case["order_id"])
+        if str(order.get("paymentStatus") or "").upper() != "NOT_PAID" or str((payment or {}).get("paymentStatus") or "").upper() not in {"NOT_PAID", ""}:
+            raise RuntimeError("Wix-Zahlungsstatus muss vor der Zahlungsaufforderung geklärt werden")
+        if self._mail_service is None or not self._mail_service.is_configured(shared_sender_mailbox=SHOP_MAILBOX):
+            raise RuntimeError("Microsoft Graph nicht konfiguriert")
+        date_value = str(raw.get("invoiceDate") or "")[:10]
+        days = (date.fromisoformat(case["due_date"]) - date.fromisoformat(date_value)).days
+        if days < 0 or date.fromisoformat(case["due_date"]) < vienna_today():
+            raise RuntimeError("Vorkasse-Frist ist abgelaufen; bitte zuerst klären")
+        summary = InvoiceSummary.from_api_object(raw)
+        recipient = self._resolve_customer_email(summary, raw)
+        if not recipient:
+            raise RuntimeError("Keine Kunden-E-Mail vorhanden")
+        text = (f"Vielen Dank für Ihre Bestellung {case['order_number']}. Bitte überweisen Sie "
+                f"{case['amount']} {case['currency']} bis {case['due_date']} auf unser Konto "
+                f"(IBAN: {account['iban']}). Bitte geben Sie die Rechnungsnummer oder die Bestellnummer als Verwendungszweck an. "
+                "Wir versenden Ihre Bestellung nach Zahlungseingang.")
+        return summary, recipient, text
+
+    def send_prepayment(self, invoice_id: str, recipient: str, text: str) -> None:
+        if not self.prepayment:
+            raise RuntimeError("Vorkasse nicht konfiguriert")
+        summary, current_recipient, current_text = self.prepare_prepayment(invoice_id)
+        if (recipient, text) != (current_recipient, current_text):
+            raise RuntimeError("Vorkasse-Vorschau hat sich geändert")
+        store = self.prepayment.store
+        method_id, account_id, _approved = self.prepayment_configuration()
+        case = store.transition(invoice_id, "REVIEW_REQUIRED", "PREPARING", method_id=method_id, bank_account_id=account_id, mail_recipient=recipient, mail_text=text)
+        claim = self._operation_claims.acquire(invoice_id, "invoice_mail")
+        if not claim.acquired:
+            store.transition(invoice_id, "PREPARING", "SEND_UNKNOWN")
+            raise RuntimeError("Rechnungsmail wurde bereits begonnen")
+        write_started = False
+        mail_started = False
+        try:
+            raw = self._invoices.fetch_invoice_by_id(invoice_id)
+            positions = self._invoices.fetch_invoice_positions(invoice_id)
+            if not positions or str(raw.get("status")) != "100":
+                raise RuntimeError("Keine vollständige Entwurfsrechnung")
+            context = self.load_invoice_work_context(summary, load_positions=True, force=True)
+            if not context.positions_loaded:
+                raise RuntimeError("Rechnungspositionen fehlen")
+            if self._start_stock_booking_enabled and self._invoice_inventory is not None:
+                self._invoice_inventory.validate_invoice_context(context.positions)
+            requirements = self._legacy_invoice_stock_requirements(context.positions)
+            if self._start_stock_booking_enabled and self._inventory is not None and requirements:
+                self._inventory.validate_invoice_stock(requirements)
+            current_method, current_account, approved = self.prepayment_configuration()
+            if not approved or (current_method, current_account) != (method_id, account_id):
+                raise RuntimeError("Vorkasse-Freigabe wurde geaendert")
+            days = (date.fromisoformat(case["due_date"]) - date.fromisoformat(str(raw["invoiceDate"])[:10])).days
+            expected_amount = money(raw.get("sumGross"))
+            updated = {**raw, "paymentMethod": {"id": method_id, "objectName": "PaymentMethod"}, "timeToPay": days}
+            write_started = True
+            self._invoices.update_invoice_draft(updated, positions)
+            checked = self._invoices.fetch_invoice_by_id(invoice_id)
+            checked_positions = self._invoices.fetch_invoice_positions(invoice_id)
+            if self._prepayment_position_signature(positions) != self._prepayment_position_signature(checked_positions):
+                raise RuntimeError("Rechnungspositionen wurden unerwartet geändert; kein Versand")
+            for key in ("sumNet", "sumGross", "sumTax", "currency", "invoiceType", "invoiceDate", "address", "taxType", "taxText", "discount", "deliveryDate"):
+                if raw.get(key) != checked.get(key):
+                    raise RuntimeError(f"Rechnungsfeld {key} wurde unerwartet geändert; kein Versand")
+            for key in ("contact", "taxRule", "taxSet", "costCentre", "addressCountry", "contactPerson"):
+                before = raw.get(key) or {}
+                after = checked.get(key) or {}
+                if str(before.get("id")) != str(after.get("id")):
+                    raise RuntimeError(f"Rechnungsreferenz {key} wurde geändert; kein Versand")
+            method = checked.get("paymentMethod") or {}
+            if (str(method.get("id")) != str(method_id) or int(checked.get("timeToPay", -1)) != days
+                    or money(checked.get("sumGross")) != expected_amount or str(checked.get("status")) != "100"):
+                raise RuntimeError("Vorkasse-Einstellungen nicht zuverlässig gespeichert")
+            self._send_invoice_document_once(invoice_id, send_type="VPDF")
+            final = self._invoices.fetch_invoice_by_id(invoice_id)
+            number = str(final.get("invoiceNumber") or "")
+            if not number or str(final.get("status")) not in {"200", "300"}:
+                raise RuntimeError("Finalisierter Vorkasse-Beleg nicht verifiziert")
+            if self._start_stock_booking_enabled and self._invoice_inventory is not None:
+                self._invoice_inventory.apply_invoice_context(document_id=invoice_id, positions=context.positions)
+            if self._start_stock_booking_enabled and self._inventory is not None and requirements:
+                self._inventory.execute_start_invoice_consumption({invoice_id: requirements}, [invoice_id],
+                    mirror_sales_to_hub=self._invoice_inventory is None)
+            if self._mail_service is None or not self._mail_service.is_configured(shared_sender_mailbox=SHOP_MAILBOX):
+                raise RuntimeError("Microsoft Graph nicht konfiguriert")
+            final_summary = InvoiceSummary.from_api_object(final)
+            rendered, html = render_invoice_mail(text)
+            mail_started = True
+            self._mail_service.send_mail(to_email=recipient, subject=f"Vorkasse – Rechnung {number}",
+                text_body=rendered, html_body=html, attachments=[self._build_invoice_attachment(final_summary, final)],
+                shared_sender_mailbox=SHOP_MAILBOX)
+            self._operation_claims.finish(claim, "succeeded")
+            flags = self.read_fulfillment_flags(invoice_id)
+            self.write_fulfillment_flags(invoice_id, self._next_flags(flags, mail_sent=True, payment_applicable=True))
+            store.transition(invoice_id, "PREPARING", "AWAITING_PAYMENT", invoice_number=number, mail_sent=True)
+            self.invalidate_invoice_batch_cache()
+        except Exception as exc:
+            self._operation_claims.finish(claim, "unknown" if mail_started else "failed", error=str(exc))
+            store.transition(invoice_id, "PREPARING", "SEND_UNKNOWN" if write_started else "REVIEW_REQUIRED", error=str(exc))
+            raise
+
+    def reconcile_prepayment_mail(self, invoice_id: str, *, sent: bool, evidence: str, no_active_processes: bool) -> None:
+        """Recover an interrupted Vorkasse action only from explicit operator evidence."""
+        if not self.prepayment or not no_active_processes or len(evidence.strip()) < 8:
+            raise ValueError("Vorkasse-Abgleich erfordert Nachweis und inaktive Workstations")
+        store = self.prepayment.store
+        case = store.snapshot()["cases"][invoice_id]
+        state = case["state"]
+        if state not in {"PREPARING", "SEND_UNKNOWN"}:
+            raise RuntimeError("Vorkasse-Fall ist nicht im Recovery-Status")
+        raw = self._invoices.fetch_invoice_by_id(invoice_id)
+        claim = self._operation_claims.get(invoice_id, "invoice_mail")
+        if sent:
+            number = str(raw.get("invoiceNumber") or "")
+            if not number or str(raw.get("status")) not in {"200", "300", "1000"}:
+                raise RuntimeError("Rechnung wurde nicht finalisiert")
+            if (money(raw.get("sumGross")) != money(case["amount"])
+                    or str(raw.get("currency") or "").upper() != case["currency"]):
+                raise RuntimeError("Vorkasse-Belegdaten stimmen nicht ueberein")
+            if claim is not None and claim.state in {"running", "unknown"}:
+                self._operation_claims.reconcile_open(invoice_id, "invoice_mail", claim.operation_id, "succeeded",
+                    reconciled_by="XW-Office", evidence=evidence, expected_state="running" if claim.state == "running" else "unknown", no_active_processes_confirmed=True)
+            flags = self.read_fulfillment_flags(invoice_id)
+            self.write_fulfillment_flags(invoice_id, self._next_flags(flags, mail_sent=True, payment_applicable=True))
+            store.transition(invoice_id, state, "AWAITING_PAYMENT", invoice_number=number, mail_sent=True, reconciliation=evidence)
+        else:
+            if claim is not None and claim.state == "succeeded":
+                raise RuntimeError("Versand wurde bereits als erfolgreich journalisiert")
+            if claim is not None and claim.state in {"running", "unknown"}:
+                self._operation_claims.reconcile_open(invoice_id, "invoice_mail", claim.operation_id, "failed",
+                    reconciled_by="XW-Office", evidence=evidence, expected_state="running" if claim.state == "running" else "unknown", no_active_processes_confirmed=True)
+            if str(raw.get("status")) == "100":
+                store.transition(invoice_id, state, "REVIEW_REQUIRED", reconciliation=evidence)
+            else:
+                raise RuntimeError("Finalisierter Beleg: Vorkasse-Rechnung manuell mit gespeicherter Zahlungsaufforderung senden und danach Versand bestaetigen")
+        self.invalidate_invoice_batch_cache()
+
+    def _assert_prepayment_allowed(self, summary: InvoiceSummary) -> None:
+        if self.prepayment:
+            self.prepayment.assert_allowed(summary)
+            case = self.prepayment.store.snapshot()["cases"].get(str(summary.id))
+            if case and case["state"] in {"PAID_READY", "FULFILLING"}:
+                self.prepayment.verify_paid_case(case)
+
+    def _prepayment_output_once(self, invoice_id: str, operation: str, action: Callable[[], None]) -> None:
+        case = self.prepayment.store.snapshot()["cases"].get(invoice_id) if self.prepayment else None
+        if case is None or case["state"] not in {"PAID_READY", "FULFILLING"}:
+            action()
+            return
+        claim = self._operation_claims.acquire(invoice_id, operation)
+        if not claim.acquired:
+            if claim.state == "succeeded":
+                return
+            raise RuntimeError(f"Vorkasse-Ausgabe nicht wiederholt: Claim {claim.state}")
+        try:
+            action()
+        except Exception as exc:
+            self._operation_claims.finish(claim, "unknown", error=str(exc))
+            raise
+        self._operation_claims.finish(claim, "succeeded")
+
     def _run_invoice_print_step(
         self, summary: InvoiceSummary, flags: FulfillmentFlags
     ) -> FulfillmentFlags:
+        self._assert_prepayment_allowed(summary)
         pdf_bytes = self._get_invoice_pdf_bytes(
             summary.id,
             expected_invoice_number=summary.invoice_number,
@@ -3725,7 +3992,7 @@ class InvoiceProcessingService:
         )
         if not pdf_bytes:
             raise RuntimeError("PDF nicht verfügbar")
-        self._invoice_printer.print_pdf_bytes(pdf_bytes, wait=True)
+        self._prepayment_output_once(summary.id, "prepayment_invoice_print", lambda: self._invoice_printer.print_pdf_bytes(pdf_bytes, wait=True))
         logger.info("Invoice %s printed", summary.invoice_number or summary.id)
         return self._next_flags(flags, invoice_printed=True)
 
@@ -3736,13 +4003,14 @@ class InvoiceProcessingService:
         *,
         shipping_lines_override: tuple[str, ...] = (),
     ) -> FulfillmentFlags:
+        self._assert_prepayment_allowed(summary)
         if not flags.invoice_printed:
             raise RuntimeError("Labeldruck erst nach Rechnungsdruck möglich")
         full = self._invoices.fetch_invoice_by_id(summary.id)
         lines = list(shipping_lines_override) or self._shipping_lines_from_invoice(full, summary)
         if not lines:
             raise RuntimeError("Keine Lieferadresse für Labeldruck")
-        self._label_printer.print_address(lines, wait=True)
+        self._prepayment_output_once(summary.id, "prepayment_label_print", lambda: self._label_printer.print_address(lines, wait=True))
         logger.info("Invoice %s label printed", summary.invoice_number or summary.id)
         return self._next_flags(flags, label_printed=True)
 
@@ -3753,6 +4021,7 @@ class InvoiceProcessingService:
         *,
         inventory_already_accounted: bool = False,
     ) -> FulfillmentFlags:
+        self._assert_prepayment_allowed(summary)
         if not summary.order_reference.strip() or self._wix_orders is None:
             return self._next_flags(flags, product_ready=False, wix_fulfilled=False)
 
@@ -4571,6 +4840,7 @@ class InvoiceProcessingService:
                 # Keep compatibility with lightweight repository fakes used by older callers.
                 states = self._load_fulfillment_flags_map()
                 start_holds = self.list_start_holds()
+        cases = self.prepayment.store.snapshot()["cases"] if self.prepayment else {}
         for summary, row in zip(summaries, row_list):
             flags = states.get(summary.id)
             if flags is None:
@@ -4609,6 +4879,15 @@ class InvoiceProcessingService:
                 row["__tooltip__START"] = f"Zurückgestellt: {hold.reason_label}{reminder}{detail}"
             elif selectable:
                 row["__tooltip__START"] = "Für START freigegeben"
+            case = cases.get(summary.id)
+            if case and case["state"] not in {"COMPLETED", "CANCELLED"}:
+                ready = case["state"] in {"PAID_READY", "FULFILLING"}
+                row["__prepayment__"] = case["state"]
+                row["sevDesk"] = ("\u2713 " if ready else "\u231b ") + str(row["sevDesk"])
+                row["__fg__sevDesk"] = "#16a34a" if ready else ("#dc2626" if case["due_date"] < vienna_today().isoformat() else "#d97706")
+                row["__tooltip__sevDesk"] = f"Vorkasse: {'zur Abwicklung bereit' if ready else 'wartet auf Zahlung'} | {case['amount']} {case['currency']} | fällig {case['due_date']}"
+                row["__start_selectable__"] = False
+                row["__start_checked__"] = False
         return row_list
 
     def get_cached_invoice_list_hints(self, reference: str) -> InvoiceListHintFlags | None:

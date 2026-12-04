@@ -163,6 +163,10 @@ b2b_credit:
   default_net_limit: 1000.0
   # Optional sevDesk online-account name used by the future payment monitor.
   payment_account_name: ""
+  # Verified account-specific IDs; do not enable until document handling is approved.
+  prepayment_method_id: 0
+  prepayment_bank_account_id: 0
+  prepayment_invoice_approved: false
   reminder_days_before_due: 7
   first_due_days: 7
   second_send_after_days: 14

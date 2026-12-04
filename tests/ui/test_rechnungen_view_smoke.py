@@ -4844,3 +4844,18 @@ def test_draft_preview_is_invalidated_when_order_number_changes(qtbot: QtBot) ->
     dialog.set_preview_result('Preview for second order', ok=True)
     dialog._accept_if_valid()
     assert dialog.result() == QDialog.DialogCode.Accepted
+
+
+def test_prepayment_rows_group_between_drafts_and_history(qtbot: object) -> None:
+    container = _build_container()
+    view = RechnungenView(container)
+    qtbot.addWidget(view)
+    draft = InvoiceSummary(id="11", invoiceNumber="RE-DRAFT", invoiceDate="2026-06-01", status=100)
+    pending = InvoiceSummary(id="22", invoiceNumber="RE-PENDING", invoiceDate="2026-01-01", status=200)
+    recent = InvoiceSummary(id="33", invoiceNumber="RE-RECENT", invoiceDate="2026-12-01", status=1000)
+    pending_row = pending.as_table_row()
+    pending_row["__prepayment__"] = "AWAITING_PAYMENT"
+    pending_row["__prepayment_injected__"] = True
+    rows, summaries = view._sort_rows_by_actuality([recent.as_table_row(), pending_row, draft.as_table_row(), pending_row], [recent, pending, draft, pending])
+    assert [row.id for row in summaries] == ["11", "22", "33"]
+    assert len(rows) == 3

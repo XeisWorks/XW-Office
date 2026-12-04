@@ -2640,7 +2640,7 @@ class RechnungenView(QWidget):
                         limit=page_limit,
                         offset=offset,
                     )
-            has_more = len(sums) >= page_limit
+            has_more = sum(not row.get("__prepayment_injected__") for row in rows) >= page_limit
             return rows, sums, has_more, status_filter
 
         self._worker = BackgroundWorker(job)
@@ -2771,7 +2771,7 @@ class RechnungenView(QWidget):
         elif status_filter == _OPEN_STATUS:
             self._open_loaded = True
             self._open_offset = sum(
-                1 for summary in self._summaries if summary.status_code != _DRAFT_STATUS
+                1 for row, summary in zip(self._loaded_rows, self._summaries) if summary.status_code != _DRAFT_STATUS and not row.get("__prepayment_injected__")
             )
             self._open_has_more = has_more
 
@@ -2825,9 +2825,13 @@ class RechnungenView(QWidget):
             return list(rows), list(summaries)
 
         count = min(len(rows), len(summaries))
-        paired = list(zip(rows[:count], summaries[:count], strict=False))
+        paired_by_id = {}
+        for row, summary in zip(rows[:count], summaries[:count], strict=False):
+            paired_by_id[summary.id] = (row, summary)
+        paired = list(paired_by_id.values())
+        has_pending = any(row.get("__prepayment__") for row, _ in paired)
         paired.sort(
-            key=lambda pair: self._summary_actuality_key(pair[1]),
+            key=lambda pair: ((2 if pair[1].status_code == _DRAFT_STATUS else 1 if pair[0].get("__prepayment__") else 0) if has_pending else 0, self._summary_actuality_key(pair[1])),
             reverse=True,
         )
 

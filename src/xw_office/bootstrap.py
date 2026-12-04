@@ -19,6 +19,7 @@ from xw_office.repositories import (
 from xw_office.repositories.invoice_search_index import InvoiceSearchIndexRepository
 from xw_office.repositories.order_mail import OrderMailRepository
 from xw_office.services.b2b_credit import B2bCreditService
+from xw_office.services.b2b_credit.prepayment import PrepaymentService, PrepaymentStore
 from xw_office.services.background_jobs.service import BackgroundJobManager
 from xw_office.services.calculation.service import CalculationService
 from xw_office.services.clearing.gateways import (
@@ -291,6 +292,8 @@ def register_default_services(container: Container) -> None:
                 else None
             ),
             print_decision=c.resolve(PrintDecisionEngine),
+            prepayment=(PrepaymentService(PrepaymentStore(c.resolve(SettingKvRepository)), c.resolve(InvoiceClient), c.resolve(WixOrdersClient))
+                        if (c.config.database_url or "").strip() else None),
             invoice_inventory=(
                 c.resolve(InvoiceInventoryBookingService)
                 if (c.config.database_url or "").strip()

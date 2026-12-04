@@ -7,7 +7,7 @@ import os
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from xw_office.core.config import AppConfig
 from xw_office.core.shared_paths import resolve_shared_path
@@ -87,6 +87,9 @@ class StartPreflight:
     order_mail_scope: tuple[InvoiceSummary, ...] | None = None
     order_mail_resume_scope: tuple[InvoiceSummary, ...] | None = None
     order_mail_scan_failed: bool = False
+    prepayment_cases: list[dict[str, Any]] = field(default_factory=list)
+    prepayment_candidates: list[dict[str, Any]] = field(default_factory=list)
+    prepayment_error: str = ""
 
 
 class StartMode(str, Enum):

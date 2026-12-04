@@ -977,6 +977,55 @@ class InvoiceClient:
             if str(item.get("paymtPurpose") or "").strip().casefold() == exact_purpose
         ]
 
+    def read_prepayment_method_id(self, sample_invoice_id: str) -> int:
+        """Resolve the actual Vorkasse reference from a user-selected sample invoice."""
+        if not str(sample_invoice_id).isdigit():
+            raise ValueError("sevdesk-Rechnungs-ID ist erforderlich")
+        response = self._conn.get(f"/Invoice/{sample_invoice_id}", params={"embed": "paymentMethod"})
+        payload = response.json()
+        objects = payload.get("objects") if isinstance(payload, dict) else None
+        invoice = objects[0] if isinstance(objects, list) and len(objects) == 1 else objects
+        method = invoice.get("paymentMethod") if isinstance(invoice, dict) else None
+        if not isinstance(method, dict) or not method.get("id") or str(method.get("name") or "").strip().casefold() != "vorkasse":
+            raise RuntimeError("Zahlungsmethode Vorkasse ist im Beispielbeleg nicht eindeutig auslesbar")
+        return int(method["id"])
+
+    def get_prepayment_bank_account(self, account_id: int) -> dict[str, Any]:
+        """Read and validate the configured real bank/payment-import account."""
+        if account_id <= 0:
+            raise RuntimeError("Vorkasse-Bankkonto fehlt")
+        response = self._conn.get(f"/CheckAccount/{account_id}")
+        payload = response.json()
+        objects = payload.get("objects") if isinstance(payload, dict) else None
+        account = objects[0] if isinstance(objects, list) and len(objects) == 1 else objects
+        if (not isinstance(account, dict) or str(account.get("id")) != str(account_id)
+                or str(account.get("type")) != "online" or str(account.get("status")) != "100"
+                or not account.get("currency") or not account.get("iban")):
+            raise RuntimeError("Vorkasse-Konto ist kein aktives Bankkonto mit verifizierter Waehrung und IBAN")
+        return account
+
+    def list_prepayment_transactions(self, account_id: int, start: datetime) -> list[dict[str, Any]]:
+        """Read all currently imported transactions, never initiate bank authentication."""
+        result: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for offset in range(0, 100000, 100):
+            response = self._conn.get("/CheckAccountTransaction", params={
+                "checkAccount[id]": account_id, "checkAccount[objectName]": "CheckAccount",
+                "startDate": start.isoformat(), "limit": 100, "offset": offset,
+            })
+            payload = response.json()
+            page = payload.get("objects") if isinstance(payload, dict) else None
+            if not isinstance(page, list):
+                raise RuntimeError("Bankumsatz-Antwort ung?ltig")
+            for row in page:
+                if not isinstance(row, dict) or not row.get("id") or str(row["id"]) in seen:
+                    raise RuntimeError("Bankumsatz-Pagination nicht eindeutig")
+                seen.add(str(row["id"]))
+                result.append(row)
+            if len(page) < 100:
+                return result
+        raise RuntimeError("Bankumsatz-Abfragegrenze erreicht")
+
     def create_check_account_transaction(
         self,
         check_account_id: int,

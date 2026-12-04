@@ -399,3 +399,29 @@ def test_parallel_part_stock_updates_are_serialized_by_postgres_advisory_lock(
 
     assert state["stock"] == 12
     assert state["reads"] == 2
+
+
+def test_prepayment_case_and_transaction_assignment_are_atomic(postgres_factory: sessionmaker[Session]) -> None:
+    from xw_office.services.b2b_credit.prepayment import PrepaymentStore
+
+    first = PrepaymentStore(SettingKvRepository(postgres_factory))
+    second = PrepaymentStore(SettingKvRepository(postgres_factory))
+    first.set_policy("test-contact", "Test", True)
+    for number in ("1", "2"):
+        first.ensure_case(number, "test-contact", f"order-{number}", f"1234{number}", "2026-12-01", "100", "EUR")
+        first.transition(number, "REVIEW_REQUIRED", "PREPARING")
+        first.transition(number, "PREPARING", "AWAITING_PAYMENT", invoice_number=f"RE-{number}")
+    barrier = threading.Barrier(2)
+
+    def reserve(store: PrepaymentStore, number: str) -> bool:
+        barrier.wait(timeout=10)
+        try:
+            store.transition(number, "AWAITING_PAYMENT", "PAYMENT_REVIEW", transaction_id=99)
+            return True
+        except RuntimeError:
+            return False
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = [pool.submit(reserve, first, "1"), pool.submit(reserve, second, "2")]
+        assert sorted(f.result(timeout=10) for f in outcomes) == [False, True]
+    assert len([case for case in first.snapshot()["cases"].values() if case.get("transaction_id") == 99]) == 1
