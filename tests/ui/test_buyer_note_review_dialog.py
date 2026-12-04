@@ -262,6 +262,106 @@ def test_customer_reply_puts_original_note_after_outlook_signature(
     assert "Ursprüngliche Käufernotiz" not in str(calls[0]["body"])
 
 
+def test_order_mail_only_opens_reply_to_actual_sender_and_keeps_case_pending(
+    qtbot: object, monkeypatch: object,
+) -> None:
+    monkeypatch.setattr(buyer_note_review_dialog, "BackgroundWorker", _RunningWorker)
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(buyer_note_review_dialog, "open_classic_outlook_draft", lambda **kwargs: calls.append(kwargs))
+
+    class _Container:
+        def resolve(self, _service: object) -> object:
+            return type("Secrets", (), {"get_secret": lambda _self, _name: "office@example.test"})()
+
+    mail = OrderMailNotice(
+        "match", 1, "Re: Bestellung bestätigt (#12345)", sender="sender@example.test",
+        preview="Kann ich die Ausgabe digital haben?\nDanke", note="Nur intern sichtbar",
+    )
+    case = replace(_case("1"), sources=(), order_mail=(mail,))
+    dialog = BuyerNoteReviewDialog([case, _case("2")], allow_delivery_note=False, container=_Container())
+    qtbot.addWidget(dialog)
+    dialog.show()
+    assert dialog._mail.isEnabled()
+    dialog._address.setPlainText("Geprüfte Lieferadresse")
+    dialog._mail.click()
+    assert not dialog._mail.isEnabled()
+    assert not dialog._ack.isEnabled()
+    assert not dialog._case_list.isEnabled()
+    dialog._mail_worker.job()
+    assert calls[0]["to_email"] == "sender@example.test"
+    assert calls[0]["sender_smtp"] == "office@example.test"
+    assert calls[0]["subject"] == mail.subject
+    assert "> Kann ich die Ausgabe digital haben?\n> Danke" in str(calls[0]["body_after_signature"])
+    assert "Nur intern sichtbar" not in str(calls[0])
+
+    dialog._mail_worker.running = False
+    dialog._mail_finished()
+    assert dialog._mail.isEnabled()
+    assert dialog._ack.isEnabled()
+    assert not dialog._delivery.isEnabled()
+    assert dialog._address.toPlainText() == "Geprüfte Lieferadresse"
+    assert dialog._case_list.currentRow() == 0
+    assert dialog.selections() == {}
+    dialog._case_list.setCurrentRow(1)
+    assert not dialog._mail.isEnabled()
+
+
+def test_multiple_order_mail_targets_can_be_selected_even_with_different_invoice_email(
+    qtbot: object, monkeypatch: object,
+) -> None:
+    monkeypatch.setattr(buyer_note_review_dialog, "BackgroundWorker", _RunningWorker)
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(buyer_note_review_dialog, "open_classic_outlook_draft", lambda **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(
+        buyer_note_review_dialog.QInputDialog, "getItem",
+        lambda _parent, _title, _label, labels, *_args: (labels[1], True),
+    )
+
+    class _Container:
+        def resolve(self, _service: object) -> object:
+            return type("Secrets", (), {"get_secret": lambda _self, _name: "office@example.test"})()
+
+    case = replace(_case("1"), customer_email="invoice@example.test", order_mail=(
+        OrderMailNotice("first", 1, "AW: Alte Frage", sender="first@example.test"),
+        OrderMailNotice("second", 1, "Neue Frage", sender="second@example.test", preview="Zweite Mail"),
+    ))
+    dialog = BuyerNoteReviewDialog([case], allow_delivery_note=False, container=_Container())
+    qtbot.addWidget(dialog)
+    dialog._mail.click()
+    dialog._mail_worker.job()
+    assert calls[0]["to_email"] == "second@example.test"
+    assert calls[0]["subject"] == "Re: Neue Frage"
+    assert "> Zweite Mail" in str(calls[0]["body_after_signature"])
+    assert "Bitte prüfen" not in str(calls[0])
+
+
+def test_order_mail_without_sender_opens_original_instead_of_guessing_recipient(
+    qtbot: object, monkeypatch: object,
+) -> None:
+    url = "https://outlook.office.com/mail/deeplink/read/fixture"
+    case = replace(_case("1"), sources=(), customer_email="invoice@example.test", order_mail=(
+        OrderMailNotice("match", 1, "Kundenmail", outlook_url=url),
+    ))
+    opened: list[str] = []
+    monkeypatch.setattr(buyer_note_review_dialog.QDesktopServices, "openUrl", lambda value: opened.append(value.toString()) or True)
+    dialog = BuyerNoteReviewDialog([case], allow_delivery_note=False, container=object())
+    qtbot.addWidget(dialog)
+    assert dialog._mail.isEnabled()
+    dialog._mail.click()
+    assert opened == [url]
+    assert dialog._mail_worker is None
+    assert dialog.selections() == {}
+
+
+def test_order_mail_without_reply_target_does_not_use_unrelated_invoice_address(qtbot: object) -> None:
+    case = replace(_case("1"), sources=(), customer_email="invoice@example.test", order_mail=(
+        OrderMailNotice("match", 1, "Kundenmail", sender="invalid", outlook_url="https://example.test/"),
+    ))
+    dialog = BuyerNoteReviewDialog([case], allow_delivery_note=False, container=object())
+    qtbot.addWidget(dialog)
+    assert not dialog._mail.isEnabled()
+
+
 def test_defer_one_buyer_note_persists_hold_and_continues_with_next_case(
     qtbot: object, monkeypatch: object,
 ) -> None:

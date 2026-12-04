@@ -19,6 +19,17 @@ als geprüft. Neu zugeordnete Nachrichten erscheinen beim nächsten passenden
 Lauf. Bei einem fehlgeschlagenen Postfachabruf bietet START eine Wiederholung
 oder eine bewusste Freigabe mit den bereits gespeicherten Zuordnungen an.
 
+Über **MAIL** im START-Prüfdialog lässt sich auch ohne Wix-Käufernotiz ein
+Outlook-Classic-Entwurf an den Absender einer Kundenmail öffnen. Der Entwurf
+übernimmt den Antwortbetreff und zitiert den gespeicherten Mailauszug unter
+der Outlook-Signatur; interne Hinweise werden nicht übernommen. Bei mehreren
+Nachrichten oder einer zusätzlichen Käufernotiz kann das Antwortziel gewählt
+werden. Der Versand erfolgt ausschließlich manuell in Outlook. START bleibt
+bis zur ausdrücklichen Entscheidung im Prüfdialog offen. Für eine Antwort im
+ursprünglichen Outlook-Nachrichtenverlauf steht weiterhin der Link
+**Original in Outlook öffnen** zur Verfügung. Fehlt der gespeicherte Absender,
+öffnet MAIL stattdessen dieses Original, sofern der Link verfügbar ist.
+
 ## Einrichten
 
 1. Auf der gemeinsamen Office-Datenbank die Migration `038_order_mail` über

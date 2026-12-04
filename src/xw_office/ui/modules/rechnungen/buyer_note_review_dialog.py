@@ -1,6 +1,8 @@
 """START confirmation dialog for source-aware buyer notes."""
 from __future__ import annotations
 
+from email.errors import HeaderParseError
+from email.headerregistry import Address
 from html import escape
 
 from PySide6.QtCore import Qt, QUrl
@@ -8,6 +10,7 @@ from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QListWidget,
     QListWidgetItem,
@@ -30,6 +33,7 @@ from xw_office.services.invoice_processing.buyer_notes import (
     BUYER_NOTE_SKIP,
     BuyerNoteCase,
     BuyerNoteReviewSelection,
+    OrderMailNotice,
     normalized_lines,
 )
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
@@ -212,8 +216,8 @@ class BuyerNoteReviewDialog(QDialog):
         self._save_editor_values()
         self._current_index = index
         case = self._case()
-        self._sevdesk.setEnabled(bool(case and case.invoice_id.strip() and self._container is not None))
         if case is None:
+            self._restore_case_actions()
             return
         if case.resume_only:
             self._sevdesk.setText("IN SEVDESK ÖFFNEN")
@@ -252,17 +256,19 @@ class BuyerNoteReviewDialog(QDialog):
                                    + (f" · {product.sku}" if product.sku and product.name else ""))
         if not case.products:
             self._products.addItem("Keine Positionen verfügbar")
-        is_digital = case.physical_delivery is False
+        self._restore_case_actions()
+
+    def _restore_case_actions(self) -> None:
+        case = self._case()
+        self._sevdesk.setEnabled(bool(case and case.invoice_id.strip() and self._container is not None))
         self._delivery.setEnabled(
-            self._allow_delivery_note and not is_digital and self._container is not None
+            case is not None and self._allow_delivery_note and case.physical_delivery is not False
+            and self._container is not None
             and not case.resume_only
             and case.invoice_id not in self._printed_cases
         )
-        self._mail.setEnabled(
-            bool(case.customer_email) and self._container is not None
-            and (bool(case.note_text) or not case.order_mail)
-        )
-        self._defer.setEnabled(self._container is not None and not case.resume_only)
+        self._update_mail_button()
+        self._defer.setEnabled(case is not None and self._container is not None and not case.resume_only)
 
     def _choose(self, action: str) -> None:
         case = self._case()
@@ -338,7 +344,7 @@ class BuyerNoteReviewDialog(QDialog):
 
         self._hold_saved = False
         self._hold_error = None
-        self._set_hold_busy(True)
+        self._set_actions_busy(True)
         worker = BackgroundWorker(job)
         worker.signals.result.connect(lambda _result: setattr(self, "_hold_saved", True))
         worker.signals.error.connect(lambda exc: setattr(self, "_hold_error", exc))
@@ -346,7 +352,7 @@ class BuyerNoteReviewDialog(QDialog):
         self._hold_worker = worker
         worker.start()
 
-    def _set_hold_busy(self, busy: bool) -> None:
+    def _set_actions_busy(self, busy: bool) -> None:
         for widget in (
             self._case_list, self._delivery, self._mail, self._sevdesk, self._skip, self._defer,
             self._cancel, self._ack,
@@ -357,10 +363,10 @@ class BuyerNoteReviewDialog(QDialog):
     def _hold_finished(self) -> None:
         self._hold_worker = None
         if self._hold_saved:
-            self._set_hold_busy(False)
+            self._set_actions_busy(False)
             self._choose(BUYER_NOTE_SKIP)
             return
-        self._set_hold_busy(False)
+        self._set_actions_busy(False)
         self._show_case(self._current_index)
         if self._hold_error is not None:
             QMessageBox.warning(self, "Rechnung zurückstellen", str(self._hold_error))
@@ -377,23 +383,79 @@ class BuyerNoteReviewDialog(QDialog):
                 self, "sevDesk öffnen", "Die Rechnung konnte nicht in sevDesk geöffnet werden."
             )
 
+    @staticmethod
+    def _mail_recipient(value: str) -> str:
+        # An incoming mail supplies one sender, not an Outlook recipient list.
+        try:
+            address = Address(addr_spec=value.strip())
+        except (ValueError, IndexError, HeaderParseError):
+            return ""
+        return address.addr_spec if address.username and address.domain else ""
+
+    def _mail_targets(self, case: BuyerNoteCase) -> list[OrderMailNotice | None]:
+        targets: list[OrderMailNotice | None] = [
+            mail for mail in case.order_mail
+            if self._mail_recipient(mail.sender) or safe_outlook_url(mail.outlook_url)
+        ]
+        if self._mail_recipient(case.customer_email) and (case.note_text or not case.order_mail):
+            targets.append(None)
+        return targets
+
+    def _update_mail_button(self) -> None:
+        case = self._case()
+        targets = self._mail_targets(case) if case is not None else []
+        self._mail.setEnabled(bool(targets) and self._container is not None and not self._worker_in_flight())
+        self._mail.setToolTip(
+            "Antwort auf Kundenmail in Outlook vorbereiten" if case and case.order_mail
+            else "Antwort zur Käufernotiz in Outlook öffnen"
+        )
+
     def _open_customer_mail(self) -> None:
         case = self._case()
-        if case is None or self._container is None or not case.customer_email:
+        if case is None or self._container is None or self._worker_in_flight():
             return
         container = self._container
-        if self._mail_worker is not None and self._mail_worker.isRunning():
+        targets = self._mail_targets(case)
+        if not targets:
             return
-        self._mail.setEnabled(False)
-        quoted_note = "\n".join(f"> {line}" for line in case.note_text.splitlines())
+        target = targets[0]
+        if len(targets) > 1:
+            labels = [
+                f"{index + 1}. {mail.sender or 'Outlook'} – {mail.subject or '(Ohne Betreff)'}"
+                if mail else f"{index + 1}. Käufernotiz – {case.customer_email}"
+                for index, mail in enumerate(targets)
+            ]
+            choice, ok = QInputDialog.getItem(self, "Kundenmail", "Worauf antworten?", labels, 0, False)
+            if not ok:
+                return
+            target = targets[labels.index(choice)]
+
+        recipient = self._mail_recipient(target.sender if target else case.customer_email)
+        if target and not recipient:
+            # Without a stored sender, Outlook itself must resolve the original
+            # reply address. Never substitute the invoice's contact address.
+            if not QDesktopServices.openUrl(QUrl(safe_outlook_url(target.outlook_url))):
+                QMessageBox.warning(self, "Kundenmail", "Original konnte nicht in Outlook geöffnet werden.")
+            return
+
         body = "Guten Tag,\n\n[Antwort hier eingeben]"
-        original_note = f"--- Ursprüngliche Käufernotiz ---\n{quoted_note}"
         subject = f"Ihre Nachricht zu Bestellung {case.order_reference or case.invoice_number or case.invoice_id}"
+        if target:
+            subject = target.subject.strip() or subject
+            if not subject.lower().startswith(("re:", "aw:")):
+                subject = f"Re: {subject}"
+            quoted_mail = "\n".join(f"> {line}" for line in target.preview.splitlines())
+            original_note = f"--- Auszug aus ursprünglicher Kundenmail ---\n{quoted_mail}"
+        else:
+            quoted_note = "\n".join(f"> {line}" for line in case.note_text.splitlines())
+            original_note = f"--- Ursprüngliche Käufernotiz ---\n{quoted_note}"
+
+        self._set_actions_busy(True)
 
         def job() -> object:
             sender = str(container.resolve(SecretService).get_secret("OUTLOOK_SENDER_EMAIL") or "")
             return open_classic_outlook_draft(
-                to_email=case.customer_email,
+                to_email=recipient,
                 subject=subject,
                 sender_smtp=sender,
                 body=body,
@@ -412,8 +474,8 @@ class BuyerNoteReviewDialog(QDialog):
 
     def _mail_finished(self) -> None:
         self._mail_worker = None
-        case = self._case()
-        self._mail.setEnabled(bool(case and case.customer_email))
+        self._set_actions_busy(False)
+        self._restore_case_actions()
         if self._cancel is not None:
             self._cancel.setToolTip("START abbrechen")
 
