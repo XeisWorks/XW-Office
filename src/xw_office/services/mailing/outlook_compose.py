@@ -19,12 +19,17 @@ from typing import Any
 _OL_MAIL_ITEM = 0
 _OL_FOLDER_DRAFTS = 16
 _DISPID_SEND_USING_ACCOUNT = 64209
-_OUTLOOK_STARTUP_TIMEOUT = 45
+_OUTLOOK_STARTUP_TIMEOUT = 90
 _OUTLOOK_ATTACH_GRACE = 3
+_OUTLOOK_HELPER_TIMEOUT = _OUTLOOK_STARTUP_TIMEOUT + 30
 
 
 class OutlookComposeError(RuntimeError):
     """Raised when Outlook cannot prepare the requested draft."""
+
+
+class _OutlookNotRunningError(OutlookComposeError):
+    """Raised by the attach-only probe when Classic is not registered in the ROT."""
 
 
 def open_classic_outlook_draft(
@@ -60,6 +65,18 @@ def open_classic_outlook_draft(
 
     clean_subject = str(subject or "").strip()
 
+    existing_result = _compose_in_running_outlook_helper(
+        to_email=recipient,
+        subject=clean_subject,
+        sender_smtp=sender,
+        body=body,
+        body_after_signature=body_after_signature,
+        attachments=attachments,
+        active_only=True,
+    )
+    if existing_result is not None:
+        return {"pid": "existing", "executable": str(executable), **existing_result}
+
     try:
         process = subprocess.Popen(  # noqa: S603 - resolved executable is validated above
             [str(executable), "/recycle"],
@@ -91,7 +108,8 @@ def _compose_in_running_outlook_helper(
     body: str = "",
     body_after_signature: str = "",
     attachments: list[str] | None = None,
-) -> dict[str, str]:
+    active_only: bool = False,
+) -> dict[str, str] | None:
     payload = json.dumps(
         {
             "operation": "compose",
@@ -103,6 +121,7 @@ def _compose_in_running_outlook_helper(
             "attachments": attachments or [],
             "wait_for_startup": True,
             "wait_seconds": _OUTLOOK_STARTUP_TIMEOUT,
+            "active_only": active_only,
         },
         ensure_ascii=False,
     )
@@ -118,14 +137,14 @@ def _compose_in_running_outlook_helper(
             input=payload,
             text=True,
             capture_output=True,
-            timeout=_OUTLOOK_STARTUP_TIMEOUT + 15,
+            timeout=_OUTLOOK_HELPER_TIMEOUT,
             env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
         raise OutlookComposeError(
-            "Outlook Classic reagiert nicht rechtzeitig. Bitte offene Anmelde- oder "
+            "Outlook Classic reagiert nicht innerhalb des Zeitlimits. Bitte offene Anmelde- oder "
             "Profildialoge in Outlook prüfen und vor einem erneuten Versuch kontrollieren, "
             "ob der Entwurf bereits geöffnet wurde."
         ) from exc
@@ -135,6 +154,8 @@ def _compose_in_running_outlook_helper(
     except json.JSONDecodeError:
         decoded = {}
     if completed.returncode != 0 or not decoded.get("ok"):
+        if decoded.get("type") == "_OutlookNotRunningError" and active_only:
+            return None
         error = str(decoded.get("error") or completed.stderr or completed.stdout or "").strip()
         raise OutlookComposeError(error or f"Outlook-Entwurf konnte nicht erstellt werden: {sender_smtp}")
     return {
@@ -209,6 +230,7 @@ def compose_outlook_mail(
     html_body: str = "",
     attachments: list[str] | None = None,
     wait_for_startup: bool = False,
+    active_only: bool = False,
     wait_seconds: float = 30,
 ) -> dict[str, str]:
     """Open an editable Outlook mail draft from *sender_smtp*."""
@@ -224,11 +246,15 @@ def compose_outlook_mail(
 
     pythoncom.CoInitialize()
     try:
-        outlook = (
-            _wait_for_running_outlook(win32, wait_seconds=wait_seconds)
-            if wait_for_startup
-            else win32.Dispatch("Outlook.Application")
-        )
+        if active_only:
+            try:
+                outlook = win32.GetActiveObject("Outlook.Application")
+            except Exception as exc:
+                raise _OutlookNotRunningError("Keine laufende Outlook-Classic-Instanz erreichbar.") from exc
+        elif wait_for_startup:
+            outlook = _wait_for_running_outlook(win32, wait_seconds=wait_seconds)
+        else:
+            outlook = win32.Dispatch("Outlook.Application")
         account = _find_account(outlook.Session.Accounts, sender)
         if account is None:
             raise OutlookComposeError(f"Outlook-Konto nicht gefunden: {sender}")
@@ -448,6 +474,7 @@ def main() -> int:
                 if str(item or "").strip()
             ],
             wait_for_startup=bool(payload.get("wait_for_startup") or payload.get("attach_only")),
+            active_only=bool(payload.get("active_only")),
             wait_seconds=float(payload.get("wait_seconds") or 30),
         )
         print(json.dumps({"ok": True, **result}))

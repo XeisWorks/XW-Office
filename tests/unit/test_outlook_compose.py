@@ -23,7 +23,14 @@ def test_open_classic_outlook_draft_uses_interactive_classic_cli(
         return types.SimpleNamespace(pid=4711)
 
     def fake_run(command: list[str], **kwargs: object) -> object:
-        helper_calls.append({"command": command, **kwargs})
+        call = {"command": command, **kwargs}
+        helper_calls.append(call)
+        if '"active_only": true' in str(kwargs.get("input")):
+            return types.SimpleNamespace(
+                returncode=1,
+                stdout='{"ok": false, "type": "_OutlookNotRunningError", "error": "not running"}',
+                stderr="",
+            )
         return types.SimpleNamespace(
             returncode=0,
             stdout='{"ok": true, "sender": "office@xeisworks.at", "entry_id": "draft-1"}',
@@ -46,11 +53,46 @@ def test_open_classic_outlook_draft_uses_interactive_classic_cli(
     assert command == [str(executable), "/recycle"]
     assert calls[0]["stdin"] is outlook_compose.subprocess.DEVNULL
     assert "creationflags" not in calls[0]
-    assert helper_calls
-    assert '"operation": "compose"' in str(helper_calls[0]["input"])
-    assert '"wait_for_startup": true' in str(helper_calls[0]["input"])
-    assert helper_calls[0]["timeout"] > outlook_compose._OUTLOOK_STARTUP_TIMEOUT
-    assert '"sender": "office@xeisworks.at"' in str(helper_calls[0]["input"])
+    assert len(helper_calls) == 2
+    assert '"active_only": true' in str(helper_calls[0]["input"])
+    assert '"operation": "compose"' in str(helper_calls[1]["input"])
+    assert '"wait_for_startup": true' in str(helper_calls[1]["input"])
+    assert helper_calls[1]["timeout"] > outlook_compose._OUTLOOK_STARTUP_TIMEOUT
+    assert '"sender": "office@xeisworks.at"' in str(helper_calls[1]["input"])
+
+
+def test_open_classic_outlook_draft_uses_an_already_running_instance_without_relaunch(
+    monkeypatch: object,
+    tmp_path: Path,
+) -> None:
+    executable = tmp_path / "OUTLOOK.EXE"
+    executable.write_bytes(b"test executable")
+    helper_calls: list[dict[str, object]] = []
+
+    def unexpected_popen(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("An existing Outlook instance must be reused")
+
+    def fake_run(command: list[str], **kwargs: object) -> object:
+        helper_calls.append({"command": command, **kwargs})
+        return types.SimpleNamespace(
+            returncode=0,
+            stdout='{"ok": true, "sender": "office@xeisworks.at", "entry_id": "draft-1"}',
+            stderr="",
+        )
+
+    monkeypatch.setattr(outlook_compose.subprocess, "Popen", unexpected_popen)  # type: ignore[attr-defined]
+    monkeypatch.setattr(outlook_compose.subprocess, "run", fake_run)  # type: ignore[attr-defined]
+
+    result = outlook_compose.open_classic_outlook_draft(
+        to_email="kunde@example.test",
+        subject="Antwort",
+        sender_smtp="office@xeisworks.at",
+        outlook_executable=executable,
+    )
+
+    assert result["pid"] == "existing"
+    assert result["entry_id"] == "draft-1"
+    assert '"active_only": true' in str(helper_calls[0]["input"])
 
 
 def test_open_classic_outlook_draft_passes_reply_and_attachment(monkeypatch: object, tmp_path: Path) -> None:
@@ -100,6 +142,46 @@ def test_wait_for_running_outlook_uses_existing_ready_instance() -> None:
     win32 = types.SimpleNamespace(GetActiveObject=lambda _name: outlook, Dispatch=unexpected_dispatch)
 
     assert outlook_compose._wait_for_running_outlook(win32, wait_seconds=1) is outlook  # noqa: SLF001
+
+
+def test_compose_uses_only_the_existing_outlook_instance_when_requested(monkeypatch: object) -> None:
+    account = types.SimpleNamespace(SmtpAddress="office@example.test")
+    outlook = types.SimpleNamespace(Session=types.SimpleNamespace(Accounts=[account]))
+    calls: list[str] = []
+    inspector = types.SimpleNamespace(WindowState=1, Activate=lambda: None)
+    mail = types.SimpleNamespace(
+        Display=lambda _modal: None,
+        Save=lambda: None,
+        GetInspector=inspector,
+        EntryID="draft-1",
+        Parent=types.SimpleNamespace(StoreID="store-1"),
+    )
+
+    pythoncom = types.ModuleType("pythoncom")
+    pythoncom.CoInitialize = lambda: None  # type: ignore[attr-defined]
+    pythoncom.CoUninitialize = lambda: None  # type: ignore[attr-defined]
+    win32_client = types.ModuleType("win32com.client")
+    win32_client.GetActiveObject = lambda _name: (calls.append("active") or outlook)  # type: ignore[attr-defined]
+    win32_client.Dispatch = lambda _name: (calls.append("dispatch") or outlook)  # type: ignore[attr-defined]
+    win32 = types.ModuleType("win32com")
+    win32.client = win32_client  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "pythoncom", pythoncom)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "win32com", win32)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "win32com.client", win32_client)  # type: ignore[attr-defined]
+
+    monkeypatch.setattr(outlook_compose, "_create_mail_item", lambda *_args: mail)  # type: ignore[attr-defined]
+    monkeypatch.setattr(outlook_compose, "_apply_sender", lambda *_args: None)  # type: ignore[attr-defined]
+    monkeypatch.setattr(outlook_compose, "_apply_body", lambda *_args, **_kwargs: None)  # type: ignore[attr-defined]
+
+    result = outlook_compose.compose_outlook_mail(
+        to_email="kunde@example.test",
+        subject="Antwort",
+        sender_smtp="office@example.test",
+        active_only=True,
+    )
+
+    assert calls == ["active"]
+    assert result == {"entry_id": "draft-1", "store_id": "store-1"}
 
 
 def test_wait_for_running_outlook_falls_back_when_active_object_is_unregistered(monkeypatch: object) -> None:
