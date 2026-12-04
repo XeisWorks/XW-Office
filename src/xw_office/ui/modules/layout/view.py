@@ -46,6 +46,7 @@ from xw_office.services.filename_generator.wix_media_upload import WixMediaUploa
 from xw_office.services.layout.service import LayoutToolsService, SplitLandscapeResult
 from xw_office.services.layout.sample_pages_service import SamplePageExportService
 from xw_office.services.qr_codes.service import QrCodeService
+from xw_office.ui.modules.layout.cover_designer_panel import CoverDesignerPanel
 from xw_office.ui.modules.layout.filename_rename_dialog import FilenameRenamePanel
 from xw_office.ui.modules.layout.qr_batch_dialog import QrCodeBatchDialog
 from xw_office.ui.modules.layout.qr_settings_dialog import QrSettingsDialog
@@ -87,6 +88,8 @@ class LayoutView(QWidget):
         tabs.addTab(self._build_sample_pages_tab(), "Beispielseiten")
         tabs.addTab(self._build_blank_tab(), "Leerseiten")
         tabs.addTab(self._build_cover_tab(), "Deckblatt")
+        self._cover_designer_panel = CoverDesignerPanel()
+        tabs.addTab(self._cover_designer_panel, "Cover")
         tabs.addTab(self._build_isbn_tab(), "ISBN")
         tabs.addTab(self._build_watermark_tab(), "Wasserzeichen seitlich A4")
         root.addWidget(tabs)
