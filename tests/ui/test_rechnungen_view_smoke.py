@@ -1627,7 +1627,7 @@ def test_plain_start_checks_stock_in_preflight(qtbot: QtBot, monkeypatch: Monkey
     summary = InvoiceSummary(id="stock-preflight", status_code=100)
     monkeypatch.setattr(invoice_service, "load_invoice_summaries", lambda **_kw: [summary])
     monkeypatch.setattr(invoice_service, "filter_start_ready", lambda rows: rows)
-    monkeypatch.setattr(invoice_service, "load_buyer_note_cases", lambda _rows: [])
+    monkeypatch.setattr(invoice_service, "load_buyer_note_cases", lambda _rows, **_kwargs: [])
     monkeypatch.setattr(invoice_service, "read_shipping_dates", dict)
     monkeypatch.setattr(view, "_configured_order_mail", lambda: None)
     monkeypatch.setattr(
@@ -1657,7 +1657,7 @@ def test_plain_start_ignores_stock_when_booking_switch_is_off(
     summary = InvoiceSummary(id="stock-disabled", status_code=100)
     monkeypatch.setattr(invoice_service, "load_invoice_summaries", lambda **_kw: [summary])
     monkeypatch.setattr(invoice_service, "filter_start_ready", lambda rows: rows)
-    monkeypatch.setattr(invoice_service, "load_buyer_note_cases", lambda _rows: [])
+    monkeypatch.setattr(invoice_service, "load_buyer_note_cases", lambda _rows, **_kwargs: [])
     monkeypatch.setattr(invoice_service, "read_shipping_dates", dict)
     monkeypatch.setattr(
         invoice_service, "classify_shipping_candidate",
@@ -1718,7 +1718,7 @@ def test_start_shipping_dates_can_be_chosen_during_preflight(
         lambda row: candidate_from_summary(row, wix_country="DE"),
     )
     monkeypatch.setattr(invoices, "read_shipping_dates", dict)
-    monkeypatch.setattr(invoices, "load_buyer_note_cases", lambda _rows: [])
+    monkeypatch.setattr(invoices, "load_buyer_note_cases", lambda _rows, **_kwargs: [])
     monkeypatch.setattr(credit, "evaluate", evaluate_credit)
     monkeypatch.setattr(view, "_continue_after_note_review", continued.append)
 

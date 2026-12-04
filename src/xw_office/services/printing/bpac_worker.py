@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
 
 from xw_office.services.printing.print_jobs import BrotherLbxLabelJob
@@ -9,6 +10,7 @@ from xw_office.services.printing.print_queue import _print_brother_lbx_direct
 
 
 def main() -> int:
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(message)s")
     try:
         payload = json.load(sys.stdin)
         if not isinstance(payload, dict):

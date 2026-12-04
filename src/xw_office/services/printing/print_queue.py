@@ -48,15 +48,31 @@ def _execute_brother_lbx_job(job: BrotherLbxLabelJob) -> None:
     try:
         result = subprocess.run(
             [sys.executable, "-m", "xw_office.services.printing.bpac_worker"],
-            input=json.dumps(payload, ensure_ascii=False),
+            # ASCII JSON preserves every Unicode address character regardless of
+            # the Windows console code page used by the GUI/worker.
+            input=json.dumps(payload, ensure_ascii=True),
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             capture_output=True,
             timeout=60,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
-        raise RuntimeError("Brother bPAC reagiert seit 60 Sekunden nicht") from exc
+        stderr = exc.stderr or b""
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", errors="replace")
+        stages = [line for line in stderr.splitlines() if "Brother bPAC stage=" in line]
+        logger.error("Brother bPAC timeout job=%s stages=%s", job.id, stages)
+        last_stage = stages[-1].split("stage=", 1)[-1] if stages else "worker_start"
+        raise RuntimeError(
+            f"Brother bPAC reagiert seit 60 Sekunden nicht (Schritt: {last_stage}). "
+            "Bitte vor erneutem Drucken die Druckwarteschlange pruefen."
+        ) from exc
+    if result.stderr:
+        logger.info("Brother bPAC job=%s: %s", job.id, result.stderr.strip())
     if result.returncode != 0:
         detail = (result.stderr or "").strip()[:300]
         raise RuntimeError(detail or f"Brother bPAC fehlgeschlagen (Code {result.returncode})")
@@ -74,6 +90,8 @@ def _print_brother_lbx_direct(job: BrotherLbxLabelJob) -> None:
 
     temp_path = ""
     doc = None
+    obj = None
+    overlay = None
     pythoncom_mod.CoInitialize()
     try:
         with tempfile.NamedTemporaryFile(delete=False, suffix=".lbx") as handle:
@@ -82,6 +100,13 @@ def _print_brother_lbx_direct(job: BrotherLbxLabelJob) -> None:
 
         logger.info("Brother bPAC stage=dispatch")
         doc = win32com.client.Dispatch("bpac.Document")
+        # Late-bound bPAC exposes no-argument methods as apparent properties.
+        # Merely looking up EndPrint/Close can invoke them, so mark them as
+        # methods before use and call each exactly once.
+        flag_as_method = getattr(doc, "_FlagAsMethod", None)
+        if callable(flag_as_method):
+            flag_as_method("Open", "GetObject", "SetPrinter", "StartPrint", "PrintOut", "EndPrint", "Close")
+        del flag_as_method
         logger.info("Brother bPAC stage=open")
         if not bool(doc.Open(temp_path)):
             raise RuntimeError("LBX konnte nicht geladen werden")
@@ -102,34 +127,32 @@ def _print_brother_lbx_direct(job: BrotherLbxLabelJob) -> None:
         logger.info("Brother bPAC stage=set_printer")
         if not doc.SetPrinter(job.printer_name, True):
             raise RuntimeError("Etikettendrucker nicht gefunden")
-        if hasattr(doc, "SetMediaByName"):
-            try:
-                doc.SetMediaByName("DK-11202")
-            except Exception:
-                pass
-        if hasattr(doc, "StartPrint") and callable(doc.StartPrint):
-            logger.info("Brother bPAC stage=start_print")
-            if not bool(doc.StartPrint(job.description or "Address Label", 0)):
-                raise RuntimeError("StartPrint fehlgeschlagen")
-        if not hasattr(doc, "PrintOut"):
-            raise RuntimeError("Etikettendruck fehlgeschlagen")
+        # The LBX template supplies the media; SetMediaByName requires a second
+        # argument and the former one-argument call always failed silently.
+        logger.info("Brother bPAC stage=start_print")
+        if not bool(doc.StartPrint(job.description or "Address Label", 0)):
+            raise RuntimeError("StartPrint fehlgeschlagen")
         logger.info("Brother bPAC stage=print_out")
-        ok = doc.PrintOut(1, 0) if callable(doc.PrintOut) else bool(doc.PrintOut)
+        ok = doc.PrintOut(1, 0)
         if not ok:
             raise RuntimeError("Etikettendruck fehlgeschlagen")
-        if hasattr(doc, "EndPrint") and callable(doc.EndPrint):
-            logger.info("Brother bPAC stage=end_print")
-            doc.EndPrint()
+        logger.info("Brother bPAC stage=end_print")
+        doc.EndPrint()
         logger.info("Brother bPAC stage=complete")
     finally:
-        if doc is not None and callable(getattr(doc, "Close", None)):
+        overlay = None
+        obj = None
+        if doc is not None:
             try:
+                logger.info("Brother bPAC stage=close")
                 doc.Close()
             except Exception:
                 pass
+            doc = None
         if temp_path:
             _delete_paths((temp_path,))
         if pythoncom_mod is not None:
+            logger.info("Brother bPAC stage=uninitialize")
             pythoncom_mod.CoUninitialize()
 
 
