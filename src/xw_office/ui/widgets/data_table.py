@@ -24,6 +24,7 @@ class SimpleTableModel(QAbstractTableModel):
     def __init__(self, columns: list[str], parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._columns = columns
+        self._header_labels: dict[str, str] = {}
         self._rows: list[dict[str, Any]] = []
 
     def set_data(self, rows: Sequence[dict[str, Any]]) -> None:
@@ -94,8 +95,14 @@ class SimpleTableModel(QAbstractTableModel):
         self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole
     ) -> Any:
         if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
-            return self._columns[section]
+            column = self._columns[section]
+            return self._header_labels.get(column, column)
         return None
+
+    def set_header_labels(self, labels: dict[str, str]) -> None:
+        self._header_labels = dict(labels)
+        if self._columns:
+            self.headerDataChanged.emit(Qt.Orientation.Horizontal, 0, len(self._columns) - 1)
 
     def row_data(self, row: int) -> dict[str, Any]:
         if 0 <= row < len(self._rows):
@@ -152,6 +159,9 @@ class DataTable(QTableView):
                 event.accept()
                 return
         super().keyPressEvent(event)
+
+    def set_header_labels(self, labels: dict[str, str]) -> None:
+        self._model.set_header_labels(labels)
 
     def set_data(self, rows: Sequence[dict[str, Any]]) -> None:
         self._model.set_data(rows)

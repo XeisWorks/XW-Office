@@ -435,6 +435,7 @@ class InvoiceSummary(BaseModel):
             ).strip(),
         }
 
+        row["__tooltip__Kunde"] = self.contact_name or "—"
         row["__align__Hinweise"] = "center"
         row["__align__BETRAG"] = "right"
         row["__icons__Hinweise"] = icon_keys

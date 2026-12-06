@@ -30,3 +30,12 @@ def test_simple_table_model_accepts_persistent_indexes() -> None:
     assert model.rowCount(index) == 0
     assert model.columnCount(index) == 0
     assert model.data(index) == "kept"
+
+def test_header_alias_keeps_data_and_sort_keys(qtbot) -> None:  # type: ignore[no-untyped-def]
+    table = DataTable(["StableKey"])
+    qtbot.addWidget(table)
+    table.set_header_labels({"StableKey": "Readable label"})
+    table.set_data([{"StableKey": "B"}, {"StableKey": "A"}])
+    table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+    assert table.model().headerData(0, Qt.Orientation.Horizontal) == "Readable label"
+    assert table.model().index(0, 0).data() == "A"

@@ -5,13 +5,12 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable
 from dataclasses import replace
-from pathlib import Path
 import time
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
-from PySide6.QtCore import QTimer, QSize, Qt, Signal, Slot, QUrl
-from PySide6.QtGui import QCloseEvent, QHideEvent, QIcon, QShowEvent, QDesktopServices
+from PySide6.QtCore import QTimer, Qt, Signal, Slot, QUrl
+from PySide6.QtGui import QCloseEvent, QHideEvent, QShowEvent, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QToolButton,
@@ -25,7 +24,6 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QInputDialog,
-    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -81,6 +79,7 @@ from xw_office.ui.modules.rechnungen.buyer_note_review_dialog import BuyerNoteRe
 from xw_office.ui.modules.rechnungen.shipping_date_dialog import ShippingDateDialog
 from xw_office.ui.modules.rechnungen.prepayment_action_dialog import PrepaymentActionDialog
 from xw_office.ui.modules.rechnungen.view import RechnungenView
+from xw_office.ui.modules.rechnungen.design import BORDER, SURFACE, action_icon, configure_button
 from xw_office.ui.widgets.data_table import DataTable
 from xw_office.ui.widgets.search_bar import SearchBar
 
@@ -506,157 +505,122 @@ class TagesgeschaeftView(QWidget):
 
         action_bar = QWidget()
         bar_lay = QHBoxLayout(action_bar)
-        bar_lay.setContentsMargins(12, 4, 12, 4)
-        bar_lay.setSpacing(8)
+        bar_lay.setContentsMargins(8, 5, 8, 5)
+        bar_lay.setSpacing(5)
         action_bar.setObjectName("invoiceActionBar")
+        action_bar.setStyleSheet(f"#invoiceActionBar {{ background: {SURFACE}; border-bottom: 1px solid {BORDER}; }}")
 
         self._btn_refresh = QToolButton()
-        self._btn_refresh.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_BrowserReload))
-        self._btn_refresh.setIconSize(QSize(19, 19))
-        self._btn_refresh.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
-        self._btn_refresh.setObjectName("invoiceRefreshButton")
-        self._btn_refresh.setStyleSheet(
-            "QToolButton { background: #c9a24d; color: #111827; border: 1px solid #e8c96f;"
-            " border-radius: 6px; } QToolButton:hover { background: #e8c96f; }"
-        )
+        self._btn_refresh.setText("Aktualisieren")
         self._btn_refresh.setToolTip("Rechnungen aktualisieren")
         self._btn_refresh.setAccessibleName("Rechnungen aktualisieren")
-        self._btn_refresh.setFixedHeight(34)
-        self._btn_refresh.setFixedWidth(38)
+        configure_button(self._btn_refresh, "refresh")
         self._btn_refresh.clicked.connect(self._reload_invoice_view)
         bar_lay.addWidget(self._btn_refresh)
 
         self._btn_draft = QPushButton("Entwurf")
         self._btn_draft.setToolTip("Neuen sevDesk-Rechnungsentwurf aus Wix-Order-Nr erstellen")
-        self._btn_draft.setFixedHeight(34)
+        configure_button(self._btn_draft, "draft")
         self._btn_draft.clicked.connect(self._create_invoice_draft)
         bar_lay.addWidget(self._btn_draft)
 
         self._btn_label_menu = QToolButton()
-        label_icon = Path(__file__).resolve().parents[5] / "icons" / "labelprint.png"
-        if label_icon.exists():
-            self._btn_label_menu.setIcon(QIcon(str(label_icon)))
-        self._btn_label_menu.setIconSize(QSize(19, 19))
-        self._btn_label_menu.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
-        self._btn_label_menu.setObjectName("invoiceLabelButton")
-        self._btn_label_menu.setStyleSheet(
-            "QToolButton { background: #c9a24d; color: #111827; border: 1px solid #e8c96f;"
-            " border-radius: 6px; } QToolButton:hover { background: #e8c96f; }"
-        )
+        self._btn_label_menu.setText("Labels")
         self._btn_label_menu.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self._btn_label_menu.setToolTip("Label drucken: Custom-Label oder PLC-Label")
         self._btn_label_menu.setAccessibleName("Label drucken")
-        self._btn_label_menu.setFixedSize(40, 34)
+        configure_button(self._btn_label_menu, "label")
         label_menu = QMenu(self._btn_label_menu)
-        label_menu.addAction("Custom-Label …").triggered.connect(self._open_custom_label)
-        label_menu.addAction("PLC-Label …").triggered.connect(self._open_manual_plc_label)
+        label_menu.setStyleSheet(
+            "QMenu { background: #272b32; color: #eef0f3; border: 1px solid #363c45; padding: 4px; }"
+            "QMenu::item { padding: 5px 20px 5px 8px; }"
+            "QMenu::item:selected { background: #394456; }"
+        )
+        label_menu.addAction(action_icon("label"), "Custom-Label …").triggered.connect(self._open_custom_label)
+        label_menu.addAction(action_icon("ship"), "PLC-Label …").triggered.connect(self._open_manual_plc_label)
         self._btn_label_menu.setMenu(label_menu)
         bar_lay.addWidget(self._btn_label_menu)
 
         self._btn_statistics = QToolButton()
-        self._btn_statistics.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_FileDialogDetailedView)
-        )
-        self._btn_statistics.setIconSize(QSize(19, 19))
-        self._btn_statistics.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
-        self._btn_statistics.setObjectName("invoiceStatisticsButton")
-        self._btn_statistics.setStyleSheet(
-            "QToolButton { background: #c9a24d; color: #111827; border: 1px solid #e8c96f;"
-            " border-radius: 6px; } QToolButton:hover { background: #e8c96f; }"
-        )
+        self._btn_statistics.setText("Statistik")
         self._btn_statistics.setToolTip("Statistik-Zentrale öffnen")
         self._btn_statistics.setAccessibleName("Statistik-Zentrale öffnen")
-        self._btn_statistics.setFixedSize(40, 34)
+        configure_button(self._btn_statistics, "chart")
         self._btn_statistics.clicked.connect(self._open_statistics)
         bar_lay.addWidget(self._btn_statistics)
 
         self._btn_special_order = QPushButton("Sonderauftrag")
         self._btn_special_order.setToolTip("Wix Payment Link fuer Sonderauftrag erstellen")
-        self._btn_special_order.setFixedHeight(34)
+        configure_button(self._btn_special_order, "order")
         self._btn_special_order.clicked.connect(self._open_special_order)
         bar_lay.addWidget(self._btn_special_order)
 
         self._btn_start = QToolButton()
         self._btn_start.setText("START")
-        self._btn_start.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay))
-        self._btn_start.setIconSize(QSize(18, 18))
-        self._btn_start.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self._btn_start.setToolTip("START: Rechnungen + Labels + Fulfillment + Mail")
-        self._btn_start.setFixedHeight(34)
-        self._btn_start.setFixedWidth(118)
-        self._btn_start.setStyleSheet(
-            "QToolButton { background-color: #15803d; color: white; border-radius: 6px;"
-            " font-weight: bold; font-size: 13px; }"
-            " QToolButton:hover { background-color: #166534; }"
-            " QToolButton:pressed { background-color: #14532d; }"
-            " QToolButton:disabled { background-color: #cbd5e1; color: #64748b; }"
-        )
+        configure_button(self._btn_start, "play", role="primary")
+        self._btn_start.setMinimumWidth(100)
         self._btn_start.clicked.connect(
             lambda: self._on_start_clicked(StartMode.INVOICES_AND_PRINT, include_product_print=False)
         )
         self._start_button_idle_text = self._btn_start.text()
 
         self._btn_stop = QPushButton("STOP")
-        self._btn_stop.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MediaStop))
-        self._btn_stop.setIconSize(QSize(18, 18))
         self._btn_stop.setToolTip("Laufenden START nach der aktuellen Rechnung anhalten")
-        self._btn_stop.setFixedHeight(34)
-        self._btn_stop.setFixedWidth(92)
+        configure_button(self._btn_stop, "stop", role="danger")
         self._btn_stop.setEnabled(False)
-        self._btn_stop.setStyleSheet(
-            "QPushButton { background-color: #dc2626; color: white; border-radius: 6px;"
-            " font-weight: bold; font-size: 13px; }"
-            " QPushButton:hover { background-color: #b91c1c; }"
-            " QPushButton:pressed { background-color: #991b1b; }"
-            " QPushButton:disabled { background-color: #4b1f24; color: #fca5a5; border: 1px solid #7f1d1d; }"
-        )
         self._btn_stop.clicked.connect(self._on_start_stop_clicked)
 
-        alerts_lay = bar_lay
+        alerts_bar = QWidget()
+        alerts_bar.setObjectName("invoiceAlertsBar")
+        alerts_bar.setStyleSheet(f"#invoiceAlertsBar {{ background: {SURFACE}; }}")
+        alerts_lay = QHBoxLayout(alerts_bar)
+        alerts_lay.setContentsMargins(8, 0, 8, 5)
+        alerts_lay.setSpacing(5)
 
-        self._btn_sendungen_alert = self._build_alert_button("OFFENE SENDUNGEN")
+        self._btn_sendungen_alert = self._build_alert_button("Sendungen")
         self._btn_sendungen_alert.clicked.connect(self._on_sendungen_alert_clicked)
         self._btn_sendungen_alert.hide()
         alerts_lay.addWidget(self._btn_sendungen_alert)
 
-        self._btn_drucke_alert = self._build_alert_button("OPEN PRINTS")
+        self._btn_drucke_alert = self._build_alert_button("Drucke")
         self._btn_drucke_alert.clicked.connect(self._on_drucke_alert_clicked)
         self._btn_drucke_alert.hide()
         alerts_lay.addWidget(self._btn_drucke_alert)
 
-        self._btn_digital_licenses_alert = self._build_alert_button("DIGITALE LIEFERUNG OFFEN")
+        self._btn_digital_licenses_alert = self._build_alert_button("Digital")
         self._btn_digital_licenses_alert.clicked.connect(self._on_digital_licenses_alert_clicked)
         self._btn_digital_licenses_alert.hide()
         alerts_lay.addWidget(self._btn_digital_licenses_alert)
 
-        self._btn_transfer_alert = self._build_alert_button("UEBERWEISUNG OFFEN")
+        self._btn_transfer_alert = self._build_alert_button("Überweisungen")
         self._btn_transfer_alert.clicked.connect(self._on_transfer_alert_clicked)
         self._btn_transfer_alert.hide()
         alerts_lay.addWidget(self._btn_transfer_alert)
 
-        self._btn_mollie_alert = self._build_alert_button("MOLLIE AUTH")
+        self._btn_mollie_alert = self._build_alert_button("Mollie")
         self._btn_mollie_alert.clicked.connect(self._on_mollie_alert_clicked)
         self._btn_mollie_alert.hide()
         alerts_lay.addWidget(self._btn_mollie_alert)
 
-        self._btn_lieferkorrektur_review_alert = self._build_alert_button("KORREKTUR ZU PRUEFEN")
+        self._btn_lieferkorrektur_review_alert = self._build_alert_button("Korrekturen")
         self._btn_lieferkorrektur_review_alert.clicked.connect(
             self._on_lieferkorrektur_review_alert_clicked
         )
         self._btn_lieferkorrektur_review_alert.hide()
         alerts_lay.addWidget(self._btn_lieferkorrektur_review_alert)
 
-        self._btn_lieferkorrektur_due_alert = self._build_alert_button("LIEFERKORREKTUR FAELLIG")
+        self._btn_lieferkorrektur_due_alert = self._build_alert_button("Nachlieferung")
         self._btn_lieferkorrektur_due_alert.clicked.connect(self._on_lieferkorrektur_due_alert_clicked)
         self._btn_lieferkorrektur_due_alert.hide()
         alerts_lay.addWidget(self._btn_lieferkorrektur_due_alert)
 
-        self._btn_b2b_credit_alert = self._build_alert_button("B2B ZAHLUNGEN")
+        self._btn_b2b_credit_alert = self._build_alert_button("B2B")
         self._btn_b2b_credit_alert.clicked.connect(self._on_b2b_credit_alert_clicked)
         self._btn_b2b_credit_alert.hide()
         alerts_lay.addWidget(self._btn_b2b_credit_alert)
 
-        self._btn_prepayment = self._build_alert_button("VORKASSE")
+        self._btn_prepayment = self._build_alert_button("Vorkasse")
         self._btn_prepayment.clicked.connect(self._open_prepayment_rules)
         alerts_lay.addWidget(self._btn_prepayment)
 
@@ -664,7 +628,9 @@ class TagesgeschaeftView(QWidget):
         bar_lay.addWidget(self._btn_start)
         bar_lay.addWidget(self._btn_stop)
 
+        alerts_lay.addStretch()
         self._main_layout.addWidget(action_bar)
+        self._main_layout.addWidget(alerts_bar)
 
         self._invoice_loading = QLabel("Rechnungen-Oberflaeche wird vorbereitet...")
         self._invoice_loading.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -727,15 +693,23 @@ class TagesgeschaeftView(QWidget):
 
     def _build_alert_button(self, label: str) -> QPushButton:
         button = QPushButton(label)
-        button.setFixedHeight(34)
-        button.setStyleSheet(
-            "QPushButton {"
-            "background-color: #b91c1c; color: white; border-radius: 6px;"
-            "font-weight: bold; padding: 0 14px;"
-            "}"
-            "QPushButton:hover { background-color: #991b1b; }"
-            "QPushButton:pressed { background-color: #7f1d1d; }"
-        )
+        icon = {
+            "Sendungen": "ship", "Drucke": "print",
+            "Digital": "file", "Überweisungen": "wallet",
+            "Mollie": "wallet", "B2B": "wallet", "Vorkasse": "wallet",
+        }.get(label, "alert")
+        configure_button(button, icon, role="secondary" if label == "Vorkasse" else "warning")
+        button.setToolTip({
+            "Sendungen": "Offene Sendungen und Versand-Mails",
+            "Drucke": "Offene Druckaufträge",
+            "Digital": "Offene digitale Lieferungen",
+            "Überweisungen": "Offene Überweisungen / Bank-Verbindung",
+            "Mollie": "Offene Mollie-Autorisierungen",
+            "Korrekturen": "Zu prüfende Lieferkorrekturen",
+            "Nachlieferung": "Fällige Lieferkorrekturen / Nachlieferungen",
+            "B2B": "B2B-Zahlungen prüfen",
+            "Vorkasse": "Vorkasse-Regeln und Freigaben",
+        }.get(label, label))
         return button
 
     def _refresh_badges(self) -> None:
@@ -850,41 +824,44 @@ class TagesgeschaeftView(QWidget):
         transfer_login_required = bool(counts.get("transfer_login_required"))
         self._b2b_credit_count = _count_or_zero(counts.get("b2b_credit", 0))
         pending_prepayment = _count_or_zero(counts.get("prepayment", 0))
-        self._btn_prepayment.setText(f"VORKASSE ({pending_prepayment})" if pending_prepayment else "VORKASSE")
+        self._btn_prepayment.setText(f"Vorkasse ({pending_prepayment})" if pending_prepayment else "Vorkasse")
+        prepayment_role = "warning" if pending_prepayment else "secondary"
+        if self._btn_prepayment.property("invoiceRole") != prepayment_role:
+            configure_button(self._btn_prepayment, "wallet", role=prepayment_role)
 
         self._sendungen_count = sendungen_count
         self._drucke_count = drucke_count
         self._digital_licenses_count = digital_licenses_count
         self._transfer_count = transfer_count
         self._mollie_count = mollie_count
-        self._update_alert_button(self._btn_sendungen_alert, "OFFENE SENDUNGEN", sendungen_count)
-        self._update_alert_button(self._btn_drucke_alert, "OPEN PRINTS", drucke_count)
+        self._update_alert_button(self._btn_sendungen_alert, "Sendungen", sendungen_count)
+        self._update_alert_button(self._btn_drucke_alert, "Drucke", drucke_count)
         self._update_alert_button(
             self._btn_digital_licenses_alert,
-            "DIGITALE LIEFERUNG OFFEN",
+            "Digital",
             digital_licenses_count,
         )
         if transfer_count > 0:
-            self._update_alert_button(self._btn_transfer_alert, "UEBERWEISUNG OFFEN", transfer_count)
+            self._update_alert_button(self._btn_transfer_alert, "Überweisungen", transfer_count)
         elif transfer_login_required:
-            self._btn_transfer_alert.setText("UEBERWEISUNG LOGIN")
+            self._btn_transfer_alert.setText("Bank-Login")
             self._btn_transfer_alert.show()
         else:
-            self._update_alert_button(self._btn_transfer_alert, "UEBERWEISUNG OFFEN", 0)
-        self._update_alert_button(self._btn_mollie_alert, "MOLLIE AUTH", mollie_count)
+            self._update_alert_button(self._btn_transfer_alert, "Überweisungen", 0)
+        self._update_alert_button(self._btn_mollie_alert, "Mollie", mollie_count)
 
         lieferkorrektur_review_count = max(0, int(counts.get("lieferkorrektur_review", 0)))
         lieferkorrektur_due_count = max(0, int(counts.get("lieferkorrektur_due", 0)))
         self._lieferkorrektur_review_count = lieferkorrektur_review_count
         self._lieferkorrektur_due_count = lieferkorrektur_due_count
         self._update_alert_button(
-            self._btn_lieferkorrektur_review_alert, "KORREKTUR ZU PRUEFEN", lieferkorrektur_review_count
+            self._btn_lieferkorrektur_review_alert, "Korrekturen", lieferkorrektur_review_count
         )
         self._update_alert_button(
-            self._btn_lieferkorrektur_due_alert, "LIEFERKORREKTUR FAELLIG", lieferkorrektur_due_count
+            self._btn_lieferkorrektur_due_alert, "Nachlieferung", lieferkorrektur_due_count
         )
         self._update_alert_button(
-            self._btn_b2b_credit_alert, "B2B ZAHLUNGEN", self._b2b_credit_count
+            self._btn_b2b_credit_alert, "B2B", self._b2b_credit_count
         )
         if int(counts.get("lieferkorrektur_new_review_cases", 0)) > 0:
             self._lieferkorrektur_deferred_case_ids.clear()
@@ -912,7 +889,7 @@ class TagesgeschaeftView(QWidget):
         count = self._rechnungen_view.open_sendungen_dialog()
         count += self._lieferkorrektur_review_count
         self._sendungen_count = max(0, int(count))
-        self._update_alert_button(self._btn_sendungen_alert, "OFFENE SENDUNGEN", self._sendungen_count)
+        self._update_alert_button(self._btn_sendungen_alert, "Sendungen", self._sendungen_count)
         self._refresh_badges()
 
     def _on_drucke_alert_clicked(self) -> None:
@@ -920,7 +897,7 @@ class TagesgeschaeftView(QWidget):
             return
         count = self._rechnungen_view.open_drucke_dialog()
         self._drucke_count = max(0, int(count))
-        self._update_alert_button(self._btn_drucke_alert, "OPEN PRINTS", self._drucke_count)
+        self._update_alert_button(self._btn_drucke_alert, "Drucke", self._drucke_count)
 
     def _on_digital_licenses_alert_clicked(self) -> None:
         if self._rechnungen_view is None:
@@ -929,7 +906,7 @@ class TagesgeschaeftView(QWidget):
         self._digital_licenses_count = max(0, int(count))
         self._update_alert_button(
             self._btn_digital_licenses_alert,
-            "DIGITALE LIEFERUNG OFFEN",
+            "Digital",
             self._digital_licenses_count,
         )
 
@@ -938,7 +915,7 @@ class TagesgeschaeftView(QWidget):
             return
         count = self._rechnungen_view.open_ueberweisungen_dialog()
         self._transfer_count = max(0, int(count))
-        self._update_alert_button(self._btn_transfer_alert, "UEBERWEISUNG OFFEN", self._transfer_count)
+        self._update_alert_button(self._btn_transfer_alert, "Überweisungen", self._transfer_count)
 
     def _on_mollie_alert_clicked(self) -> None:
         if self._rechnungen_view is None:
@@ -1151,7 +1128,8 @@ class TagesgeschaeftView(QWidget):
             return
 
         self._btn_b2b_credit_alert.setEnabled(False)
-        self._btn_b2b_credit_alert.setText("B2B-Zahlungen werden geprueft...")
+        self._btn_b2b_credit_alert.setText("B2B · Prüfen…")
+        self._btn_b2b_credit_alert.setToolTip("B2B-Zahlungen werden geprüft")
 
         def job() -> tuple[list[dict[str, str]], int]:
             invoice_service: InvoiceProcessingService = self._container.resolve(InvoiceProcessingService)
@@ -1203,7 +1181,8 @@ class TagesgeschaeftView(QWidget):
             return
         if self._b2b_credit_action_worker is None or not self._b2b_credit_action_worker.isRunning():
             self._btn_b2b_credit_alert.setEnabled(True)
-            self._update_alert_button(self._btn_b2b_credit_alert, "B2B ZAHLUNGEN", self._b2b_credit_count)
+            self._btn_b2b_credit_alert.setToolTip("B2B-Zahlungen prüfen")
+            self._update_alert_button(self._btn_b2b_credit_alert, "B2B", self._b2b_credit_count)
         self._refresh_badges()
 
     def _start_b2b_credit_action(
@@ -1220,7 +1199,8 @@ class TagesgeschaeftView(QWidget):
             QMessageBox.information(self, "B2B-Zahlungen", "Eine B2B-Aktion wird bereits gespeichert.")
             return
         self._btn_b2b_credit_alert.setEnabled(False)
-        self._btn_b2b_credit_alert.setText(busy_text)
+        self._btn_b2b_credit_alert.setText("B2B · Läuft…")
+        self._btn_b2b_credit_alert.setToolTip(busy_text)
         worker = BackgroundWorker(job)
         self._b2b_credit_action_worker = worker
         worker.signals.result.connect(
@@ -1245,7 +1225,8 @@ class TagesgeschaeftView(QWidget):
             return
         if self._b2b_credit_check_worker is None or not self._b2b_credit_check_worker.isRunning():
             self._btn_b2b_credit_alert.setEnabled(True)
-            self._update_alert_button(self._btn_b2b_credit_alert, "B2B ZAHLUNGEN", self._b2b_credit_count)
+            self._btn_b2b_credit_alert.setToolTip("B2B-Zahlungen prüfen")
+            self._update_alert_button(self._btn_b2b_credit_alert, "B2B", self._b2b_credit_count)
         self._refresh_badges()
 
     def _on_lieferkorrektur_review_alert_clicked(self) -> None:

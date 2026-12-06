@@ -54,7 +54,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QInputDialog,
     QStyledItemDelegate,
-    QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -103,6 +102,10 @@ from xw_office.services.invoice_processing.shipping_plan import (
     valid_iso_date,
 )
 from xw_office.ui.modules.rechnungen.start_hold_dialog import StartHoldDialog
+from xw_office.ui.modules.rechnungen.design import (
+    ACCENT, BORDER, CANVAS, DANGER, MUTED, RAISED, SELECTION, SUCCESS, SURFACE, TABLE_STYLE,
+    TEXT, WARNING, WORKSPACE_STYLE, action_icon, configure_button,
+)
 from xw_office.services.invoice_processing.context import InvoiceWorkContext
 from xw_office.services.digital_licenses import DigitalLicenseService
 from xw_office.services.inventory import InventoryService
@@ -275,6 +278,18 @@ _PRIORITY_WIX_WARMUP = 30
 _OPEN_OVERVIEW_BATCH_SIZE = 4
 
 
+def _paint_invoice_row_background(
+    painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
+) -> None:
+    if option.state & QStyle.StateFlag.State_Selected:
+        color = SELECTION
+    elif option.state & QStyle.StateFlag.State_MouseOver:
+        color = RAISED
+    else:
+        color = SURFACE if index.row() % 2 else CANVAS
+    painter.fillRect(option.rect, QColor(color))
+
+
 class _HintsIconDelegate(QStyledItemDelegate):
     """Paint invoice hint icons in a compact row-friendly style."""
 
@@ -345,9 +360,10 @@ class _HintsIconDelegate(QStyledItemDelegate):
             super().paint(painter, option, index)
             return
 
+        _paint_invoice_row_background(painter, option, index)
         painter.save()
-        size = min(18, max(14, option.rect.height() - 6))
-        gap = 6
+        size = min(14, max(12, option.rect.height() - 8))
+        gap = 3
         total_width = len(icon_keys) * size + max(0, len(icon_keys) - 1) * gap
         x = option.rect.x() + max(4, (option.rect.width() - total_width) // 2)
         y = option.rect.y() + max(2, (option.rect.height() - size) // 2)
@@ -361,7 +377,7 @@ class _HintsIconDelegate(QStyledItemDelegate):
             painter.save()
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#f59e0b"))
+            painter.setBrush(QColor("#87672d"))
             painter.drawEllipse(target)
             painter.restore()
             if str(key) == "note":
@@ -412,21 +428,14 @@ class _InvoiceStatusDelegate(QStyledItemDelegate):
             super().paint(painter, option, index)
             return
 
-        column = index.model().headerData(
-            index.column(),
-            Qt.Orientation.Horizontal,
-            Qt.ItemDataRole.DisplayRole,
-        )
-        color = str(row_data.get(f"__status_color__{column}") or self._DEFAULT_COLOR).strip()
-        selected = bool(option.state & QStyle.StateFlag.State_Selected)
-
+        column = _TABLE_COLUMNS[index.column()]
+        raw_color = str(row_data.get(f"__status_color__{column}") or self._DEFAULT_COLOR).strip()
+        color = {"#22c55e": SUCCESS, "#facc15": WARNING, "#ef4444": DANGER,
+                 "#94a3b8": MUTED}.get(raw_color, raw_color)
+        _paint_invoice_row_background(painter, option, index)
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.fillRect(
-            option.rect,
-            option.palette.highlight() if selected else option.palette.base(),
-        )
-        size = min(16, max(12, option.rect.height() - 8))
+        size = min(12, max(10, option.rect.height() - 10))
         x = option.rect.x() + (option.rect.width() - size) // 2
         y = option.rect.y() + (option.rect.height() - size) // 2
         target = option.rect.adjusted(0, 0, 0, 0)
@@ -457,12 +466,7 @@ class _StartReleaseDelegate(QStyledItemDelegate):
     ) -> None:
         row = index.data(Qt.ItemDataRole.UserRole)
         painter.save()
-        painter.fillRect(
-            option.rect,
-            option.palette.highlight()
-            if option.state & QStyle.StateFlag.State_Selected
-            else option.palette.base(),
-        )
+        _paint_invoice_row_background(painter, option, index)
         if isinstance(row, dict) and row.get("__start_selectable__"):
             checked = bool(row.get("__start_checked__"))
             size = 16
@@ -506,12 +510,8 @@ class _SevdeskDraftActionDelegate(QStyledItemDelegate):
             super().paint(painter, option, index)
             return
 
-        selected = bool(option.state & QStyle.StateFlag.State_Selected)
         painter.save()
-        painter.fillRect(
-            option.rect,
-            option.palette.highlight() if selected else option.palette.base(),
-        )
+        _paint_invoice_row_background(painter, option, index)
         x, y, size = self._button_geometry(option.rect.width(), option.rect.height())
         target = option.rect.adjusted(0, 0, 0, 0)
         target.setX(option.rect.x() + x)
@@ -544,9 +544,9 @@ class _ActionsDelegate(QStyledItemDelegate):
     _ACTION_KEYS = ("post", "customs", "wix", "mail")
     _VISIBLE_ACTION_KEYS = ("post", "customs", "redelivery")
     _ACTION_COLORS = {
-        "post": QColor("#facc15"),
-        "customs": QColor("#38bdf8"),
-        "redelivery": QColor("#c084fc"),
+        "post": QColor(ACCENT),
+        "customs": QColor("#93bde6"),
+        "redelivery": QColor("#c3a9f2"),
     }
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -645,6 +645,7 @@ class _ActionsDelegate(QStyledItemDelegate):
             super().paint(painter, option, index)
             return
 
+        _paint_invoice_row_background(painter, option, index)
         painter.save()
         y = option.rect.y() + max(2, (option.rect.height() - min(18, max(14, option.rect.height() - 6))) // 2)
         for key, x_local, size in self._visible_layout(option.rect.width(), option.rect.height()):
@@ -673,26 +674,17 @@ class _FulfillmentDelegate(QStyledItemDelegate):
     """Paint clickable status chips for fulfillment steps in one column."""
 
     _CHIPS = (
-        ("label_printed", "labelprint.png"),
-        ("invoice_printed", "invoice_print.png"),
-        ("product_ready", "print.png"),
-        ("mail_sent", "mail_sent.png"),
-        ("wix_fulfilled", "wix.png"),
-        ("payment_booked", "payment.png"),
+        ("label_printed", "label"),
+        ("invoice_printed", "file"),
+        ("product_ready", "print"),
+        ("mail_sent", "mail"),
+        ("wix_fulfilled", "order"),
+        ("payment_booked", "wallet"),
     )
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._icons_dir = Path(__file__).resolve().parents[5] / "icons"
         self._cache: dict[str, QPixmap] = {}
-
-    def _icon(self, file_name: str) -> QPixmap | None:
-        if file_name in self._cache:
-            pix = self._cache[file_name]
-            return pix if not pix.isNull() else None
-        pix = QPixmap(str(self._icons_dir / file_name))
-        self._cache[file_name] = pix
-        return pix if not pix.isNull() else None
 
     @classmethod
     def _layout(cls, width: int, height: int) -> list[tuple[str, str, int, int]]:
@@ -730,9 +722,10 @@ class _FulfillmentDelegate(QStyledItemDelegate):
             super().paint(painter, option, index)
             return
 
+        _paint_invoice_row_background(painter, option, index)
         painter.save()
         has_run = bool(payload.get("last_run_iso"))
-        for key, file_name, x_local, size in self._layout(option.rect.width(), option.rect.height()):
+        for key, icon_name, x_local, size in self._layout(option.rect.width(), option.rect.height()):
             state = payload.get(key)
             applicable_key = {
                 "product_ready": "product_applicable",
@@ -742,16 +735,16 @@ class _FulfillmentDelegate(QStyledItemDelegate):
             }.get(key)
             if applicable_key and not bool(payload.get(applicable_key, True)):
                 opacity = 0.2
-                bg = "#e2e8f0"
+                bg = RAISED
             elif not has_run:
                 opacity = 0.45
-                bg = "#e2e8f0"
+                bg = RAISED
             elif bool(state):
                 opacity = 1.0
-                bg = "#dcfce7"
+                bg = "#263b34"
             else:
                 opacity = 1.0
-                bg = "#fee2e2"
+                bg = "#3a3025"
             target = option.rect.adjusted(0, 0, 0, 0)
             target.setX(option.rect.x() + x_local)
             target.setY(option.rect.y() + max(2, (option.rect.height() - size) // 2))
@@ -760,11 +753,15 @@ class _FulfillmentDelegate(QStyledItemDelegate):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(bg))
             painter.drawRoundedRect(target, 6, 6)
-            pix = self._icon(file_name)
-            if pix is not None:
-                painter.setOpacity(opacity)
-                painter.drawPixmap(target, pix)
-                painter.setOpacity(1.0)
+            tint = MUTED if opacity < 1 else SUCCESS if state else WARNING
+            cache_key = f"{icon_name}:{tint}:{size}"
+            pix = self._cache.get(cache_key)
+            if pix is None:
+                pix = action_icon(icon_name, tint).pixmap(size - 2, size - 2)
+                self._cache[cache_key] = pix
+            painter.setOpacity(opacity if opacity < 1 else 1.0)
+            painter.drawPixmap(target.adjusted(1, 1, -1, -1), pix)
+            painter.setOpacity(1.0)
         painter.restore()
 
     def sizeHint(
@@ -993,6 +990,8 @@ class _PieceListModel(QAbstractListModel):
             return None
         if role == Qt.ItemDataRole.DisplayRole:
             return str(row.get("header") or "")
+        if role == Qt.ItemDataRole.ToolTipRole:
+            return str(block.name or block.sku or "")
         if role == self.BLOCK_ROLE:
             return block
         if role == self.FLAGGED_ROLE:
@@ -1114,8 +1113,8 @@ class _PieceDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = option.rect.adjusted(3, 3, -3, -3)
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
-        painter.setPen(QColor("#60a5fa") if selected else QColor("#334155"))
-        painter.setBrush(QColor("#26364a") if selected else QColor("#1e293b"))
+        painter.setPen(QColor(ACCENT) if selected else QColor(BORDER))
+        painter.setBrush(QColor(SELECTION) if selected else QColor(SURFACE))
         painter.drawRoundedRect(rect, 6, 6)
 
         flagged = bool(index.data(_PieceListModel.FLAGGED_ROLE))
@@ -1162,7 +1161,9 @@ class _PieceDelegate(QStyledItemDelegate):
         painter.drawText(
             title_rect,
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            str(block.name or block.sku or "Unbenanntes Produkt"),
+            painter.fontMetrics().elidedText(
+                str(block.name or block.sku or "Unbenanntes Produkt"), Qt.TextElideMode.ElideRight, text_width
+            ),
         )
 
         font.setBold(False)
@@ -1175,7 +1176,7 @@ class _PieceDelegate(QStyledItemDelegate):
             painter.drawText(
                 QRect(text_left, next_line_top, text_width, 16),
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                description,
+                painter.fontMetrics().elidedText(description, Qt.TextElideMode.ElideRight, text_width),
             )
             next_line_top += 16
         painter.setPen(stock_color)
@@ -1246,7 +1247,7 @@ class _PieceDelegate(QStyledItemDelegate):
     ) -> QSize:
         details = index.data(_PieceListModel.DETAILS_ROLE)
         has_details = bool(isinstance(details, list) and any(str(line).strip() for line in details))
-        return QSize(option.rect.width(), 68 if has_details else 54)
+        return QSize(option.rect.width(), 62 if has_details else 48)
 
     def editorEvent(
         self,
@@ -1515,9 +1516,12 @@ class RechnungenView(QWidget):
         QTimer.singleShot(0, self._restore_last_start_overview)
 
     def _build_ui(self) -> None:
+        self.setObjectName("invoiceWorkspace")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(WORKSPACE_STYLE)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(8)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
 
         self._toolbar = Toolbar()
         refresh = self._toolbar.add_button(
@@ -1528,31 +1532,31 @@ class RechnungenView(QWidget):
         refresh.clicked.connect(self._reload_first_page)
         self._btn_draft = self._toolbar.add_button(
             "draft",
-            "Rechnungs-Entwurf",
+            "Entwurf",
             tooltip="Neuen sevDesk-Rechnungsentwurf aus Wix-Order-Nr erstellen",
         )
         self._btn_draft.clicked.connect(self._on_create_draft_clicked)
         self._btn_shipping = self._toolbar.add_button(
             "shipping",
-            "VERSAND",
+            "Versand",
             tooltip="Offene Sendungen und Nachlieferungen bearbeiten",
         )
         self._btn_shipping.clicked.connect(self.open_sendungen_dialog)
         self._btn_custom_label = self._toolbar.add_button(
             "label",
-            "CUSTOM-LABEL",
+            "Adresslabel",
             tooltip="Freie Lieferadresse eingeben und direkt als Label drucken",
         )
         self._btn_custom_label.clicked.connect(self._on_custom_label_clicked)
         self._btn_manual_plc_label = self._toolbar.add_button(
             "manual_plc_label",
-            "PLC-LABEL",
+            "PLC-Label",
             tooltip="PLC-Label mit manuell eingegebener Empfängeradresse erstellen",
         )
         self._btn_manual_plc_label.clicked.connect(self._on_manual_plc_label_clicked)
         self._btn_plc_statistics = self._toolbar.add_button(
             "plc_statistics",
-            "PLC-ÜBERSICHT",
+            "PLC-Statistik",
             tooltip="Wochen-, Monats- und Jahresstatistik der gedruckten PLC-Labels",
         )
         self._btn_plc_statistics.clicked.connect(self._on_plc_statistics_clicked)
@@ -1565,89 +1569,72 @@ class RechnungenView(QWidget):
         self._toolbar.add_stretch()
         self._btn_sendungen_alert = self._toolbar.add_button(
             "sendungen_alert",
-            "✉ OFFENE SENDUNGEN",
+            "Sendungen",
             tooltip="Offene Versand-Mails anzeigen",
-        )
-        self._btn_sendungen_alert.setStyleSheet(
-            "QPushButton {"
-            "background-color: #b91c1c; color: white; border-radius: 6px;"
-            "font-weight: bold; padding: 0 14px;"
-            "}"
-            "QPushButton:hover { background-color: #991b1b; }"
         )
         self._btn_sendungen_alert.clicked.connect(self._on_sendungen_alert_clicked)
         self._btn_sendungen_alert.hide()
         self._btn_drucke_alert = self._toolbar.add_button(
             "drucke_alert",
-            "🖨 OPEN PRINTS",
+            "Drucke",
             tooltip="Offene Druckaufträge anzeigen",
-        )
-        self._btn_drucke_alert.setStyleSheet(
-            "QPushButton {background-color: #5b5fc7; color: white; border-radius: 6px; font-weight: bold; padding: 0 14px;}"
-            "QPushButton:hover { background-color: #4f52b2; }"
         )
         self._btn_drucke_alert.clicked.connect(self._on_drucke_alert_clicked)
         self._btn_drucke_alert.hide()
         self._btn_digital_licenses_alert = self._toolbar.add_button(
             "digital_licenses_alert",
-            "EXTERNE BESTELLUNG",
+            "Digital",
             tooltip="Bezahlte externe digitale Bestellungen anzeigen",
-        )
-        self._btn_digital_licenses_alert.setStyleSheet(
-            "QPushButton {"
-            "background-color: #b91c1c; color: white; border-radius: 6px;"
-            "font-weight: bold; padding: 0 14px;"
-            "}"
-            "QPushButton:hover { background-color: #991b1b; }"
         )
         self._btn_digital_licenses_alert.clicked.connect(self._on_digital_licenses_alert_clicked)
         self._btn_digital_licenses_alert.hide()
         self._btn_mollie_alert = self._toolbar.add_button(
             "mollie_alert",
-            "💳 MOLLIE AUTH",
+            "Mollie",
             tooltip="Offene Mollie-Authorisierungen anzeigen",
-        )
-        self._btn_mollie_alert.setStyleSheet(
-            "QPushButton {"
-            "background-color: #b91c1c; color: white; border-radius: 6px;"
-            "font-weight: bold; padding: 0 14px;"
-            "}"
-            "QPushButton:hover { background-color: #991b1b; }"
         )
         self._btn_mollie_alert.clicked.connect(self._on_mollie_alert_clicked)
         self._btn_mollie_alert.hide()
         self._btn_inventory_alert = self._toolbar.add_button(
             "inventory_alert",
-            "LAGERALARME",
+            "Lageralarme",
             tooltip="Aktive Lageralarme, Alarmbestand und Tasks anzeigen",
-        )
-        self._btn_inventory_alert.setStyleSheet(
-            "QPushButton {background-color: #b91c1c; color: white; border-radius: 6px; font-weight: bold; padding: 0 14px;}"
-            "QPushButton:hover { background-color: #991b1b; }"
         )
         self._btn_inventory_alert.clicked.connect(self._on_inventory_alert_clicked)
         self._btn_inventory_alert.hide()
         layout.addWidget(self._toolbar)
 
         self._search = SearchBar("Suchen…", debounce_ms=220, min_chars=2, max_suggestions=12)
+        self._search.setFixedHeight(32)
         self._search.set_suggestion_provider(self._invoice_search_suggestions)
         layout.addWidget(self._search)
         self._search_banner = SearchStatusBanner()
+        self._search_banner.setFixedHeight(30)
+        self._search_banner.setStyleSheet(
+            f"#searchStatusBanner {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 5px; }}"
+            f"#searchStatusBanner QLabel {{ color: {MUTED}; }}"
+            f"#searchStatusBanner QPushButton {{ color: {ACCENT}; background: transparent; "
+            "border: none; padding: 2px 7px; text-transform: none; }"
+        )
         self._search_banner.reset_requested.connect(self._reset_search)
         layout.addWidget(self._search_banner)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         left_panel = QWidget()
+        left_panel.setStyleSheet(f"background: {CANVAS};")
         left_layout = QVBoxLayout(left_panel)
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(6)
 
         self._table = DataTable(_TABLE_COLUMNS)
         self._table.setSelectionMode(QTableView.SelectionMode.ExtendedSelection)
-        self._table.setStyleSheet(
-            "QTableView::item:selected { background-color: rgba(29, 78, 216, 0.16); color: #0f172a; }"
-            "QTableView::item:selected:focus { background-color: rgba(29, 78, 216, 0.26); color: #0f172a; }"
-        )
+        self._table.setStyleSheet(TABLE_STYLE)
+        self._table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        self._table.verticalHeader().setDefaultSectionSize(28)
+        self._table.horizontalHeader().setFixedHeight(30)
+        self._table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self._table.set_header_labels({"WIX": "Wix", "🔎": "Status", "BETRAG": "Betrag",
+                                       "AKTIONEN": "Aktionen", "FULFILLMENT": "Fulfillment"})
         self._hints_delegate = _HintsIconDelegate(self._table)
         self._status_delegate = _InvoiceStatusDelegate(self._table)
         self._start_release_delegate = _StartReleaseDelegate(self._table)
@@ -1684,8 +1671,7 @@ class RechnungenView(QWidget):
         load_more_row.addStretch()
         self._btn_more = QPushButton("Weitere Rechnungen laden")
         self._btn_more.setToolTip(f"Naechste bis zu {_PAGE_SIZE} Entwuerfe anhaengen")
-        self._btn_more.setFixedHeight(28)
-        self._btn_more.setMinimumWidth(230)
+        configure_button(self._btn_more, "more", height=28)
         self._btn_more.clicked.connect(self._load_more)
         load_more_row.addWidget(self._btn_more)
         left_layout.addLayout(load_more_row)
@@ -1696,54 +1682,63 @@ class RechnungenView(QWidget):
         detail_scroll = QScrollArea()
         self._detail_scroll = detail_scroll
         detail_scroll.setWidgetResizable(True)
-        detail_scroll.setMinimumWidth(390)
-        detail_scroll.setMaximumWidth(520)
+        detail_scroll.setMinimumWidth(350)
+        detail_scroll.setMaximumWidth(560)
 
         detail_content = QWidget()
+        detail_content.setObjectName("invoiceDetail")
         detail_main = QVBoxLayout(detail_content)
-        detail_main.setContentsMargins(8, 8, 8, 8)
-        detail_main.setSpacing(10)
+        detail_main.setContentsMargins(9, 7, 9, 7)
+        detail_main.setSpacing(6)
 
-        self._gb_open = QGroupBox("OFFENE RECHNUNGEN")
-        form_open = QFormLayout(self._gb_open)
+        self._gb_open = QGroupBox("Offene Rechnungen")
+        form_open = QGridLayout(self._gb_open)
+        form_open.setContentsMargins(9, 5, 9, 6)
+        form_open.setHorizontalSpacing(9)
+        form_open.setVerticalSpacing(4)
+        form_open.setColumnStretch(1, 1)
+        form_open.setColumnStretch(3, 1)
         self._open_total = QLabel("—")
         self._open_physical = QLabel("—")
         self._open_digital = QLabel("—")
         self._open_with_ref = QLabel("—")
         self._open_plc = QLabel("—")
         self._open_note = QLabel("—")
-        form_open.addRow("Gesamt:", self._open_total)
-        form_open.addRow("Davon physisch:", self._open_physical)
-        form_open.addRow("Davon digital-only:", self._open_digital)
-        form_open.addRow("Mit Wix-Order-Ref:", self._open_with_ref)
-        form_open.addRow("Mit PLC-Hinweis:", self._open_plc)
-        form_open.addRow("Mit Käufernotiz:", self._open_note)
+        for row, col, metric_label, value in (
+            (0, 0, "Gesamt", self._open_total), (0, 2, "Wix-Ref.", self._open_with_ref),
+            (1, 0, "Physisch", self._open_physical), (1, 2, "Nur digital", self._open_digital),
+            (2, 0, "PLC", self._open_plc), (2, 2, "Käufernotiz", self._open_note),
+        ):
+            form_open.addWidget(QLabel(metric_label), row, col)
+            value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            value.setStyleSheet("font-weight: 700;")
+            form_open.addWidget(value, row, col + 1)
         detail_main.addWidget(self._gb_open)
 
-        self._gb_open_products = QGroupBox("PRINT-PRODUKTE")
+        self._gb_open_products = QGroupBox("Druckprodukte")
         open_products_layout = QVBoxLayout(self._gb_open_products)
         open_products_layout.setContentsMargins(10, 8, 10, 10)
         open_products_header = QHBoxLayout()
         open_products_header.setContentsMargins(0, 0, 0, 0)
         open_products_header.addStretch(1)
-        self._btn_print_all_products = QPushButton("PRINT SELECTED PRODUCTS")
+        self._btn_print_all_products = QPushButton("Produkte")
         self._btn_print_all_products.setToolTip(
             "Nur die aktivierten Print-Produkte in der angezeigten Menge drucken"
         )
-        self._btn_print_all_products.setFixedHeight(26)
+        configure_button(self._btn_print_all_products, "print", height=28)
         self._btn_print_all_products.clicked.connect(self._on_print_all_open_products_clicked)
-        self._btn_print_run_invoices = QPushButton("PRINT INVOICES")
+        self._btn_print_run_invoices = QPushButton("Rechnungen")
         self._btn_print_run_invoices.setToolTip(
             "Alle Rechnungen des angezeigten START-Laufs gesammelt drucken"
         )
-        self._btn_print_run_invoices.setFixedHeight(26)
+        configure_button(self._btn_print_run_invoices, "print", height=28)
         self._btn_print_run_invoices.setEnabled(False)
         self._btn_print_run_invoices.clicked.connect(self._on_print_run_invoices_clicked)
-        self._btn_print_run_labels = QPushButton("PRINT LABELS")
+        self._btn_print_run_labels = QPushButton("Labels")
         self._btn_print_run_labels.setToolTip(
             "Alle Versandetiketten des angezeigten START-Laufs gesammelt drucken"
         )
-        self._btn_print_run_labels.setFixedHeight(26)
+        configure_button(self._btn_print_run_labels, "print", height=28)
         self._btn_print_run_labels.setEnabled(False)
         self._btn_print_run_labels.clicked.connect(self._on_print_run_labels_clicked)
         open_products_header.addWidget(self._btn_print_run_invoices)
@@ -1760,6 +1755,7 @@ class RechnungenView(QWidget):
         self._open_products_status.setStyleSheet("color: #cbd5e1;")
         open_products_layout.addWidget(self._open_products_status)
         self._open_products_rows = QWidget()
+        self._open_products_rows.setObjectName("invoiceOverviewRows")
         self._open_products_rows_layout = QVBoxLayout(self._open_products_rows)
         self._open_products_rows_layout.setContentsMargins(0, 0, 0, 0)
         self._open_products_rows_layout.setSpacing(6)
@@ -1768,17 +1764,17 @@ class RechnungenView(QWidget):
         self._open_products_text.setReadOnly(True)
         self._open_products_text.hide()
 
-        self._gb_run_customers = QGroupBox("KUNDEN (aktuelle Seite)")
+        self._gb_run_customers = QGroupBox("Kunden · aktuelle Seite")
         run_customers_layout = QVBoxLayout(self._gb_run_customers)
-        run_customers_layout.setContentsMargins(7, 5, 7, 5)
+        run_customers_layout.setContentsMargins(6, 4, 6, 4)
         self._run_customers_text = QTextBrowser()
         self._run_customers_text.setReadOnly(True)
         self._run_customers_text.setOpenLinks(False)
         self._run_customers_text.anchorClicked.connect(self._on_run_customer_link)
-        self._run_customers_text.setFixedHeight(128)
+        self._run_customers_text.setFixedHeight(110)
         run_customers_layout.addWidget(self._run_customers_text)
 
-        self._gb_unreleased = QGroupBox("UNRELEASED")
+        self._gb_unreleased = QGroupBox("Unreleased")
         unreleased_layout = QVBoxLayout(self._gb_unreleased)
         unreleased_layout.setContentsMargins(10, 8, 10, 10)
         unreleased_layout.setSpacing(5)
@@ -1793,6 +1789,7 @@ class RechnungenView(QWidget):
         self._unreleased_status.setStyleSheet("color: #cbd5e1;")
         unreleased_layout.addWidget(self._unreleased_status)
         self._unreleased_rows = QWidget()
+        self._unreleased_rows.setObjectName("invoiceOverviewRows")
         self._unreleased_rows_layout = QVBoxLayout(self._unreleased_rows)
         self._unreleased_rows_layout.setContentsMargins(0, 0, 0, 0)
         self._unreleased_rows_layout.setSpacing(5)
@@ -1801,7 +1798,7 @@ class RechnungenView(QWidget):
         self._unreleased_text.setReadOnly(True)
         self._unreleased_text.hide()
 
-        self._gb_buyer_notes = QGroupBox("KÄUFER-NOTIZEN")
+        self._gb_buyer_notes = QGroupBox("Käufernotizen")
         buyer_notes_layout = QVBoxLayout(self._gb_buyer_notes)
         buyer_notes_layout.setContentsMargins(10, 8, 10, 10)
         buyer_notes_layout.setSpacing(5)
@@ -1810,6 +1807,7 @@ class RechnungenView(QWidget):
         self._buyer_notes_status.setStyleSheet("color: #cbd5e1;")
         buyer_notes_layout.addWidget(self._buyer_notes_status)
         self._buyer_notes_rows = QWidget()
+        self._buyer_notes_rows.setObjectName("invoiceOverviewRows")
         self._buyer_notes_rows_layout = QVBoxLayout(self._buyer_notes_rows)
         self._buyer_notes_rows_layout.setContentsMargins(0, 0, 0, 0)
         self._buyer_notes_rows_layout.setSpacing(5)
@@ -1823,9 +1821,10 @@ class RechnungenView(QWidget):
         self._print_products_tabs.setDocumentMode(True)
         self._print_products_tabs.currentChanged.connect(self._on_print_products_tab_changed)
         current_page = QWidget()
+        current_page.setObjectName("invoiceOverviewPage")
         current_layout = QVBoxLayout(current_page)
         current_layout.setContentsMargins(0, 0, 0, 0)
-        current_layout.setSpacing(10)
+        current_layout.setSpacing(6)
         current_layout.addWidget(self._gb_open_products)
         current_layout.addWidget(self._gb_run_customers)
         current_layout.addWidget(self._gb_buyer_notes)
@@ -1836,11 +1835,16 @@ class RechnungenView(QWidget):
         detail_main.addWidget(self._print_products_tabs)
 
         self._detail_invoice_header = QWidget()
-        detail_invoice_header_layout = QHBoxLayout(self._detail_invoice_header)
+        self._detail_invoice_header.setObjectName("invoiceDetailHeader")
+        header_stack = QVBoxLayout(self._detail_invoice_header)
+        header_stack.setContentsMargins(0, 0, 0, 0)
+        header_stack.setSpacing(4)
+        detail_invoice_header_layout = QHBoxLayout()
+        header_stack.addLayout(detail_invoice_header_layout)
         detail_invoice_header_layout.setContentsMargins(2, 0, 2, 0)
         detail_invoice_header_layout.setSpacing(8)
-        detail_invoice_title = QLabel("RECHNUNGSINFOS")
-        detail_invoice_title.setStyleSheet("font-size: 14px; font-weight: 700; color: #f8fafc;")
+        detail_invoice_title = QLabel("Rechnung")
+        detail_invoice_title.setStyleSheet("font-size: 15px; font-weight: 700;")
         detail_invoice_header_layout.addWidget(detail_invoice_title)
         detail_invoice_header_layout.addStretch(1)
         self._btn_close_detail = QToolButton()
@@ -1848,18 +1852,18 @@ class RechnungenView(QWidget):
         self._btn_close_detail.setAccessibleName("Rechnungsinfos schließen")
         self._btn_close_detail.setToolTip("Rechnungsinfos schließen und zur Übersicht zurückkehren")
         self._btn_close_detail.setFixedSize(30, 30)
+        self._btn_close_detail.setText("")
+        configure_button(self._btn_close_detail, "close", height=28)
+        self._btn_close_detail.setFixedWidth(28)
         self._btn_close_detail.setStyleSheet(
-            "QToolButton { background-color: #334155; color: #f8fafc; border: 1px solid #64748b; "
-            "border-radius: 5px; font-size: 22px; font-weight: 700; padding-bottom: 2px; }"
-            "QToolButton:hover { background-color: #b91c1c; border-color: #fca5a5; }"
-            "QToolButton:pressed { background-color: #991b1b; }"
+            self._btn_close_detail.styleSheet() + "QToolButton { padding: 2px; }"
         )
         self._btn_close_detail.clicked.connect(self._close_invoice_detail)
         detail_invoice_header_layout.addWidget(self._btn_close_detail)
         self._detail_invoice_header.hide()
         detail_main.addWidget(self._detail_invoice_header)
 
-        self._gb_info = QGroupBox("INFO")
+        self._gb_info = QGroupBox("Weitere Details")
         self._gb_info.setCheckable(True)
         self._gb_info.setChecked(False)
         info_outer_layout = QVBoxLayout(self._gb_info)
@@ -1868,7 +1872,7 @@ class RechnungenView(QWidget):
         info_layout = QGridLayout(self._info_content)
         info_layout.setContentsMargins(0, 0, 0, 0)
         info_layout.setHorizontalSpacing(12)
-        info_layout.setVerticalSpacing(8)
+        info_layout.setVerticalSpacing(3)
         info_layout.setColumnStretch(1, 1)
         self._dl_number = QLabel("—")
         self._dl_date = QLabel("—")
@@ -1880,6 +1884,8 @@ class RechnungenView(QWidget):
         self._dl_contact.setMaximumWidth(260)
         self._dl_country = QLabel("—")
         self._dl_order_ref = QLabel("—")
+        self._dl_order_ref.setWordWrap(True)
+        self._dl_order_ref.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._wix_order_no = QLabel("—")
         self._wix_customer = QLabel("—")
         self._wix_customer_email = QLabel("—")
@@ -1899,15 +1905,28 @@ class RechnungenView(QWidget):
         for lbl in info_labels:
             lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        summary_grid = QGridLayout()
+        summary_grid.setContentsMargins(3, 0, 3, 4)
+        summary_grid.setHorizontalSpacing(9)
+        summary_grid.setVerticalSpacing(3)
+        summary_grid.setColumnStretch(1, 1)
+        summary_grid.setColumnStretch(3, 1)
+        self._dl_number.setStyleSheet(f"color: {ACCENT}; font-weight: 700;")
+        self._dl_brutto.setStyleSheet("font-weight: 700;")
+        self._dl_shipping_date.setWordWrap(True)
+        summary_grid.addWidget(self._dl_number, 0, 0, 1, 2)
+        summary_grid.addWidget(self._dl_brutto, 0, 2, 1, 2, Qt.AlignmentFlag.AlignRight)
+        summary_grid.addWidget(QLabel("Datum"), 1, 0)
+        summary_grid.addWidget(self._dl_date, 1, 1)
+        summary_grid.addWidget(self._dl_status, 1, 2, 1, 2, Qt.AlignmentFlag.AlignRight)
+        summary_grid.addWidget(QLabel("Versand"), 2, 0)
+        summary_grid.addWidget(self._dl_shipping_date, 2, 1, 1, 3)
+        header_stack.addLayout(summary_grid)
+
         info_fields = (
-            ("Rechnung:", self._dl_number, 0, 0),
-            ("Datum:", self._dl_date, 1, 0),
-            ("Versand:", self._dl_shipping_date, 2, 0),
-            ("Status:", self._dl_status, 3, 0),
-            ("Brutto:", self._dl_brutto, 4, 0),
-            ("Kunde:", self._dl_contact, 5, 0),
-            ("Land:", self._dl_country, 6, 0),
-            ("Order-Ref:", self._dl_order_ref, 7, 0),
+            ("Kunde:", self._dl_contact, 0, 0),
+            ("Land:", self._dl_country, 1, 0),
+            ("Order-Ref:", self._dl_order_ref, 2, 0),
         )
         for text, value_widget, row, col in info_fields:
             label = QLabel(text)
@@ -1920,25 +1939,25 @@ class RechnungenView(QWidget):
         self._gb_info.hide()
         detail_main.addWidget(self._gb_info)
 
-        self._gb_shipping = QGroupBox("VERSANDADRESSE")
+        self._gb_shipping = QGroupBox("Versandadresse")
         shipping_layout = QVBoxLayout(self._gb_shipping)
         shipping_layout.setContentsMargins(8, 6, 8, 8)
         shipping_layout.setSpacing(3)
         shipping_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self._shipping_status = QLabel("—", self._gb_shipping)
         self._shipping_status.setWordWrap(True)
-        self._shipping_status.setStyleSheet("color: #64748b;")
+        self._shipping_status.setStyleSheet(f"color: {MUTED};")
         self._shipping_status.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self._shipping_status.hide()
         self._shipping_editor = QPlainTextEdit()
         self._shipping_editor.setPlaceholderText("Lieferadresse Zeile für Zeile bearbeiten")
-        self._shipping_editor.setMaximumWidth(360)
-        self._shipping_editor.setMinimumWidth(240)
+        self._shipping_editor.setMaximumWidth(16777215)
+        self._shipping_editor.setMinimumWidth(0)
         self._shipping_editor.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self._shipping_editor.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._shipping_editor.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self._shipping_editor.textChanged.connect(self._on_shipping_editor_changed)
         self._adjust_shipping_editor_height()
-        shipping_layout.addWidget(self._shipping_editor, alignment=Qt.AlignmentFlag.AlignLeft)
+        shipping_layout.addWidget(self._shipping_editor)
         self._gb_shipping.hide()
         detail_main.addWidget(self._gb_shipping)
 
@@ -1950,7 +1969,7 @@ class RechnungenView(QWidget):
         self._gb_note.hide()
         detail_main.addWidget(self._gb_note)
 
-        self._gb_actions = QGroupBox("AKTIONEN")
+        self._gb_actions = QGroupBox("Aktionen")
         actions_layout = QGridLayout(self._gb_actions)
         actions_layout.setContentsMargins(8, 6, 8, 8)
         actions_layout.setHorizontalSpacing(6)
@@ -1960,26 +1979,13 @@ class RechnungenView(QWidget):
         actions_layout.setColumnStretch(2, 1)
         self._action_state = QLabel("Keine Rechnung ausgewählt")
         self._action_state.setWordWrap(True)
-        self._action_state.setStyleSheet("color: #64748b;")
+        self._action_state.setStyleSheet(f"color: {MUTED};")
         actions_layout.addWidget(self._action_state, 4, 0, 1, 3)
         self._plc_last = QLabel("Letzter PLC-Druck: —")
-        self._plc_last.setStyleSheet("color: #64748b; font-size: 11px;")
+        self._plc_last.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
         actions_layout.addWidget(self._plc_last, 5, 0, 1, 3)
         self._action_state.hide()
         self._plc_last.hide()
-
-        action_button_style = (
-            "QPushButton, QToolButton { background-color: #334155; color: #f8fafc; border: 1px solid #64748b; "
-            "border-radius: 5px; font-weight: 600; padding: 5px 7px; }"
-            "QPushButton:hover, QToolButton:hover { background-color: #475569; border-color: #94a3b8; }"
-            "QPushButton:pressed, QToolButton:pressed { background-color: #1e293b; }"
-            "QPushButton:disabled, QToolButton:disabled { background-color: #1f2937; color: #64748b; border-color: #334155; }"
-        )
-        icons_dir = Path(__file__).resolve().parents[5] / "icons"
-        print_icon_path = icons_dir / "print.png"
-        print_icon = QIcon(str(print_icon_path)) if print_icon_path.exists() else QIcon()
-        eye_icon = QIcon(str(icons_dir / "eye.svg"))
-        edit_icon = QIcon(str(icons_dir / "edit.svg"))
 
         self._print_invoice_action = QAction("Rechnung", self)
         self._print_invoice_action.setToolTip("Rechnung drucken")
@@ -1996,6 +2002,11 @@ class RechnungenView(QWidget):
         self._print_music_action = QAction("Noten / Produkte", self)
         self._print_music_action.setToolTip("Noten und Produkt-PDFs drucken")
         self._print_music_action.triggered.connect(self._on_print_music_clicked)
+        for action, icon in (
+            (self._print_invoice_action, "file"), (self._print_label_action, "label"),
+            (self._print_plc_action, "ship"), (self._print_music_action, "print"),
+        ):
+            action.setIcon(action_icon(icon))
         self._print_menu = QMenu(self)
         self._print_menu.addActions((
             self._print_invoice_action,
@@ -2015,13 +2026,12 @@ class RechnungenView(QWidget):
 
         self._btn_print = QToolButton()
         self._btn_print.setText("Drucken")
-        self._btn_print.setIcon(print_icon)
         self._btn_print.setIconSize(QSize(18, 18))
         self._btn_print.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self._btn_print.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self._btn_print.setMenu(self._print_menu)
-        self._btn_print.setToolTip("Druckart auswÃ¤hlen")
-        self._btn_print.setStyleSheet(action_button_style)
+        self._btn_print.setToolTip("Druckart auswählen")
+        configure_button(self._btn_print, "print")
         self._btn_print.setEnabled(False)
         actions_layout.addWidget(self._btn_print, 0, 0)
 
@@ -2039,6 +2049,11 @@ class RechnungenView(QWidget):
         self._view_packing_lists_menu.aboutToShow.connect(self._populate_packing_list_menus)
         self._view_plc_evidence_action = QAction("Paketinhalt & Tracking", self)
         self._view_plc_evidence_action.triggered.connect(self._open_plc_evidence)
+        for action, icon in (
+            (self._view_invoice_action, "file"), (self._view_plc_action, "label"),
+            (self._view_customs_action, "file"), (self._view_plc_evidence_action, "ship"),
+        ):
+            action.setIcon(action_icon(icon))
         self._view_menu = QMenu(self)
         self._view_menu.addActions((
             self._view_invoice_action,
@@ -2057,56 +2072,51 @@ class RechnungenView(QWidget):
         self._view_packing_lists_menu.setEnabled(False)
 
         self._btn_view = QToolButton()
-        self._btn_view.setText("Ansehen")
-        self._btn_view.setIcon(eye_icon)
+        self._btn_view.setText("PDF")
         self._btn_view.setIconSize(QSize(18, 18))
         self._btn_view.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self._btn_view.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._btn_view.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self._btn_view.clicked.connect(self._on_open_invoice_pdf_clicked)
         self._btn_view.setMenu(self._view_menu)
-        self._btn_view.setToolTip("Rechnung und archivierte Dokumente ansehen")
-        self._btn_view.setStyleSheet(action_button_style)
+        self._btn_view.setToolTip("Rechnungs-PDF ansehen · Pfeil: weitere Dokumente")
+        configure_button(self._btn_view, "eye")
         self._btn_view.setEnabled(False)
         actions_layout.addWidget(self._btn_view, 0, 1)
 
         self._btn_open_sevdesk_invoice = QPushButton()
-        self._btn_open_sevdesk_invoice.setIcon(edit_icon)
         self._btn_open_sevdesk_invoice.setIconSize(QSize(18, 18))
-        self._btn_open_sevdesk_invoice.setText("In sevDesk oeffnen")
+        self._btn_open_sevdesk_invoice.setText("sevDesk")
         self._btn_open_sevdesk_invoice.setToolTip("Ausgewaehlte Rechnung in sevDesk oeffnen")
-        self._btn_open_sevdesk_invoice.setStyleSheet(action_button_style)
+        configure_button(self._btn_open_sevdesk_invoice, "external")
         self._btn_open_sevdesk_invoice.clicked.connect(self._on_open_sevdesk_invoice_clicked)
         self._btn_open_sevdesk_invoice.setEnabled(False)
         actions_layout.addWidget(self._btn_open_sevdesk_invoice, 0, 2)
 
-        wix_icon_path = icons_dir / "wix.png"
-        self._btn_open_wix_order = QPushButton("  WIX ORDER")
-        if wix_icon_path.exists():
-            self._btn_open_wix_order.setIcon(QIcon(str(wix_icon_path)))
-            self._btn_open_wix_order.setIconSize(QSize(18, 18))
+        self._btn_open_wix_order = QPushButton("Wix")
         self._btn_open_wix_order.setToolTip("Wix-Order wie über die Aktion in der Rechnungsliste öffnen")
-        self._btn_open_wix_order.setStyleSheet(action_button_style)
+        configure_button(self._btn_open_wix_order, "external")
         self._btn_open_wix_order.clicked.connect(lambda: self._run_selected_row_action("wix"))
         self._btn_open_wix_order.setEnabled(False)
         actions_layout.addWidget(self._btn_open_wix_order, 1, 0)
 
-        self._btn_customer_mail = QPushButton("✉️ Kundenmail")
+        self._btn_customer_mail = QPushButton("Kundenmail")
         self._btn_customer_mail.setToolTip("Kundenmail wie über die Aktion in der Rechnungsliste öffnen")
-        self._btn_customer_mail.setStyleSheet(action_button_style)
+        configure_button(self._btn_customer_mail, "mail")
         self._btn_customer_mail.clicked.connect(lambda: self._run_selected_row_action("mail"))
         self._btn_customer_mail.setEnabled(False)
         actions_layout.addWidget(self._btn_customer_mail, 1, 1)
 
-        self._btn_send_invoice = QPushButton("✉️ Rechnung")
-        self._btn_send_invoice.setText("Rechnung senden")
+        self._btn_send_invoice = QPushButton("Senden")
+        self._btn_send_invoice.setText("Senden")
         self._btn_send_invoice.setToolTip("Rechnung per E-Mail senden")
-        self._btn_send_invoice.setStyleSheet(action_button_style)
+        configure_button(self._btn_send_invoice, "send")
         self._btn_send_invoice.clicked.connect(self._on_send_invoice_clicked)
         self._btn_send_invoice.setEnabled(False)
         actions_layout.addWidget(self._btn_send_invoice, 1, 2)
 
-        self._btn_refunds = QPushButton("Stornos & Gutschriften")
+        self._btn_refunds = QPushButton("Stornos && Gutschriften")
         self._btn_refunds.setToolTip("Refunds aus Wix und die zugehörigen sevDesk-Dokumente öffnen")
-        self._btn_refunds.setStyleSheet(action_button_style)
+        configure_button(self._btn_refunds, "refund")
         self._btn_refunds.clicked.connect(self._open_refunds_dialog)
         actions_layout.addWidget(self._btn_refunds, 2, 0, 1, 3)
 
@@ -2121,16 +2131,20 @@ class RechnungenView(QWidget):
         self._btn_multi_shipments.setToolTip("Alle PLC-Labels und Packlisten dieser Bestellung öffnen")
         self._btn_multi_shipments.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self._btn_multi_shipments.setMenu(self._multi_shipment_menu)
-        self._btn_multi_shipments.setStyleSheet(action_button_style)
+        configure_button(self._btn_multi_shipments, "ship")
         self._btn_multi_shipments.setVisible(False)
         actions_layout.addWidget(self._btn_multi_shipments, 3, 0, 1, 3)
 
+        for button in (self._btn_print, self._btn_view, self._btn_open_sevdesk_invoice,
+                       self._btn_open_wix_order, self._btn_customer_mail, self._btn_send_invoice):
+            button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._gb_actions.hide()
         detail_main.addWidget(self._gb_actions)
 
         self._gb_stuecke = QGroupBox("Produkte")
         self._stuecke_layout = QVBoxLayout(self._gb_stuecke)
-        self._stuecke_layout.setSpacing(4)
+        self._stuecke_layout.setContentsMargins(6, 4, 6, 6)
+        self._stuecke_layout.setSpacing(3)
         self._stuecke_hint = QLabel("—")
         self._stuecke_hint.setWordWrap(True)
         self._stuecke_hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -2142,19 +2156,20 @@ class RechnungenView(QWidget):
         self._piece_list.setSelectionMode(QListView.SelectionMode.SingleSelection)
         self._piece_list.setVerticalScrollMode(QListView.ScrollMode.ScrollPerPixel)
         self._piece_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._piece_list.setMinimumHeight(96)
+        self._piece_list.setFixedHeight(56)
+        self._piece_model.modelReset.connect(self._resize_piece_list)
         self._piece_list.hide()
         self._stuecke_layout.addWidget(self._piece_list)
         self._gb_stuecke.hide()
         detail_main.addWidget(self._gb_stuecke)
 
-        self._gb_start_summary = QGroupBox("START-ZUSAMMENFASSUNG")
+        self._gb_start_summary = QGroupBox("START-Zusammenfassung")
         summary_layout = QVBoxLayout(self._gb_start_summary)
         summary_layout.setContentsMargins(10, 8, 10, 10)
         self._start_summary_label = QLabel("")
         self._start_summary_label.setWordWrap(True)
         self._start_summary_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self._start_summary_label.setStyleSheet("color: #0f172a; line-height: 1.25;")
+        self._start_summary_label.setStyleSheet(f"color: {TEXT};")
         summary_layout.addWidget(self._start_summary_label)
         self._gb_start_summary.hide()
         detail_main.addWidget(self._gb_start_summary)
@@ -2164,16 +2179,27 @@ class RechnungenView(QWidget):
         splitter.addWidget(detail_scroll)
         self._main_splitter = splitter
         splitter.setChildrenCollapsible(False)
-        splitter.setHandleWidth(10)
+        splitter.setHandleWidth(5)
         splitter.setStyleSheet(
-            "QSplitter::handle { background: #475569; }"
-            "QSplitter::handle:hover { background: #94a3b8; }"
+            f"QSplitter::handle {{ background: {BORDER}; }}"
+            f"QSplitter::handle:hover {{ background: {ACCENT}; }}"
         )
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([880, 450])
+        splitter.setSizes([980, 390])
         layout.addWidget(splitter, stretch=1)
 
+        self._apply_table_column_layout()
+        for key, icon in (
+            ("refresh", "refresh"), ("draft", "draft"), ("shipping", "ship"),
+            ("label", "label"), ("manual_plc_label", "label"), ("plc_statistics", "chart"),
+            ("special_order", "order"), ("sendungen_alert", "ship"), ("drucke_alert", "print"),
+            ("digital_licenses_alert", "file"), ("mollie_alert", "wallet"), ("inventory_alert", "alert"),
+        ):
+            toolbar_button = self._toolbar.button(key)
+            if toolbar_button is not None:
+                toolbar_button.setMinimumHeight(0)
+                configure_button(toolbar_button, icon, role="warning" if key.endswith("_alert") else "secondary")
         self._overlay = ProgressOverlay(self)
         self._overlay.hide()
 
@@ -2347,9 +2373,9 @@ class RechnungenView(QWidget):
             self._session_print_products = list(self._open_overview_products)
             self._session_buyer_notes = list(self._open_overview_buyer_notes)
             self._session_unreleased = list(self._open_overview_unreleased)
-            self._gb_open_products.setTitle("PRINT-PRODUKTE")
-            self._gb_buyer_notes.setTitle("KÄUFER-NOTIZEN")
-            self._gb_unreleased.setTitle("UNRELEASED")
+            self._gb_open_products.setTitle("Druckprodukte")
+            self._gb_buyer_notes.setTitle("Käufernotizen")
+            self._gb_unreleased.setTitle("Unreleased")
             current_overview = OpenInvoiceOverview(
                 key=self._open_overview_key,
                 total=0,
@@ -2955,16 +2981,10 @@ class RechnungenView(QWidget):
             header.setSectionResizeMode(idx, QHeaderView.ResizeMode.Interactive)
         # Keep layout deterministic and cheap; ResizeToContents on large batches
         # can stall the UI thread for seconds.
-        self._table.setColumnWidth(0, 120)  # sevDesk
-        self._table.setColumnWidth(1, 96)   # WIX
-        self._table.setColumnWidth(2, 86)   # Datum
-        self._table.setColumnWidth(3, 52)   # Status icon
-        self._table.setColumnWidth(4, 112)  # Betrag
-        self._table.setColumnWidth(5, 260)  # Kunde
-        self._table.setColumnWidth(6, 160)  # Hinweise
-        self._table.setColumnWidth(7, 124)  # Aktionen
-        self._table.setColumnWidth(8, 178)  # Fulfillment
-        self._table.setColumnWidth(9, 58)   # START
+        header.setMinimumSectionSize(44)
+        for column, width in enumerate((99, 62, 76, 48, 90, 190, 88, 80, 138, 51)):
+            self._table.setColumnWidth(column, width)
+        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)  # Kunde takes remaining space
 
     def _refresh_mollie_alert_count(self) -> None:
         self._background_jobs.submit(
@@ -3018,7 +3038,7 @@ class RechnungenView(QWidget):
     def update_mollie_alert_count(self, count: int) -> None:
         self._mollie_alert_count = max(0, int(count))
         if self._mollie_alert_count > 0:
-            self._btn_mollie_alert.setText(f"💳 MOLLIE AUTH ({self._mollie_alert_count})")
+            self._btn_mollie_alert.setText(f"Mollie ({self._mollie_alert_count})")
             self._btn_mollie_alert.show()
             return
         self._btn_mollie_alert.hide()
@@ -3026,7 +3046,7 @@ class RechnungenView(QWidget):
     def update_sendungen_alert_count(self, count: int) -> None:
         self._sendungen_alert_count = max(0, int(count))
         if self._sendungen_alert_count > 0:
-            self._btn_sendungen_alert.setText(f"✉ OFFENE SENDUNGEN ({self._sendungen_alert_count})")
+            self._btn_sendungen_alert.setText(f"Sendungen ({self._sendungen_alert_count})")
             self._btn_sendungen_alert.show()
             return
         self._btn_sendungen_alert.hide()
@@ -3034,7 +3054,7 @@ class RechnungenView(QWidget):
     def update_drucke_alert_count(self, count: int) -> None:
         self._drucke_alert_count = max(0, int(count))
         if self._drucke_alert_count > 0:
-            self._btn_drucke_alert.setText(f"🖨 OPEN PRINTS ({self._drucke_alert_count})")
+            self._btn_drucke_alert.setText(f"Drucke ({self._drucke_alert_count})")
             self._btn_drucke_alert.show()
             return
         self._btn_drucke_alert.hide()
@@ -3043,7 +3063,7 @@ class RechnungenView(QWidget):
         self._digital_licenses_alert_count = max(0, int(count))
         if self._digital_licenses_alert_count > 0:
             self._btn_digital_licenses_alert.setText(
-                f"EXTERNE BESTELLUNG ({self._digital_licenses_alert_count})"
+                f"Digital ({self._digital_licenses_alert_count})"
             )
             self._btn_digital_licenses_alert.show()
             return
@@ -3091,7 +3111,7 @@ class RechnungenView(QWidget):
         count = payload
         self._btn_inventory_alert.setToolTip("Aktuelle Lageralarme anzeigen")
         if count:
-            self._btn_inventory_alert.setText(f"LAGERALARME ({count})")
+            self._btn_inventory_alert.setText(f"Lageralarme ({count})")
             self._btn_inventory_alert.show()
         else:
             self._btn_inventory_alert.hide()
@@ -3100,7 +3120,7 @@ class RechnungenView(QWidget):
         if self._shutting_down:
             return
         logger.warning("Inventory alert count could not be loaded: %s", exc)
-        self._btn_inventory_alert.setText("LAGERALARME (?)")
+        self._btn_inventory_alert.setText("Lageralarme (?)")
         self._btn_inventory_alert.setToolTip(f"Lageralarme konnten nicht geladen werden: {exc}")
         self._btn_inventory_alert.show()
 
@@ -3752,7 +3772,7 @@ class RechnungenView(QWidget):
                 "invoice_id": str(row.id),
                 "date": row.formatted_date_short,
                 "name": (
-                    (customer_names or {}).get(str(row.id))
+                    (customer_names or {}).get(str(row.id), "")
                     if not missing_customer_name((customer_names or {}).get(str(row.id)))
                     else row.contact_name or "—"
                 ),
@@ -3859,10 +3879,10 @@ class RechnungenView(QWidget):
 
     def _render_active_print_tab(self) -> None:
         if self._active_print_history_index is None:
-            self._gb_open_products.setTitle("PRINT-PRODUKTE")
-            self._gb_run_customers.setTitle("KUNDEN (aktuelle Seite)")
-            self._gb_buyer_notes.setTitle("KÄUFER-NOTIZEN")
-            self._gb_unreleased.setTitle("UNRELEASED")
+            self._gb_open_products.setTitle("Druckprodukte")
+            self._gb_run_customers.setTitle("Kunden · aktuelle Seite")
+            self._gb_buyer_notes.setTitle("Käufernotizen")
+            self._gb_unreleased.setTitle("Unreleased")
             overview = OpenInvoiceOverview(
                 key=self._open_overview_key,
                 total=0,
@@ -3880,10 +3900,10 @@ class RechnungenView(QWidget):
         else:
             snapshot = self._print_run_history[self._active_print_history_index]
             title = "last run" if self._active_print_history_index == 0 else f"run −{self._active_print_history_index + 1}"
-            self._gb_open_products.setTitle(f"PRINT PRODUKTE ({title})")
-            self._gb_run_customers.setTitle(f"KUNDEN ({title})")
-            self._gb_buyer_notes.setTitle(f"KÄUFER-NOTIZEN ({title})")
-            self._gb_unreleased.setTitle(f"UNRELEASED ({title})")
+            self._gb_open_products.setTitle(f"Druckprodukte ({title})")
+            self._gb_run_customers.setTitle(f"Kunden ({title})")
+            self._gb_buyer_notes.setTitle(f"Käufernotizen ({title})")
+            self._gb_unreleased.setTitle(f"Unreleased ({title})")
             overview = OpenInvoiceOverview(
                 key=f"history-{self._active_print_history_index}",
                 total=0,
@@ -3923,6 +3943,7 @@ class RechnungenView(QWidget):
             empty = "Für diesen Lauf wurden keine Kundendaten gespeichert."
         if not customers:
             self._run_customers_text.setPlainText(empty)
+            self._run_customers_text.setFixedHeight(40)
             return
         def shipping_cell(row: dict[str, str]) -> str:
             invoice_id = html.escape(row.get("invoice_id", ""), quote=True)
@@ -3945,6 +3966,8 @@ class RechnungenView(QWidget):
             "</tr>"
             for row in customers
         )
+        self._run_customers_text.setFixedHeight(min(116, 29 + 18 * len(customers)))
+        self._run_customers_text.document().setDefaultStyleSheet(f"a {{ color: {ACCENT}; }}")
         self._run_customers_text.setHtml(
             "<table width='100%' cellspacing='2' cellpadding='1'>"
             "<tr><th align='left'>Rechnung</th><th align='left'>Name</th>"
@@ -3965,17 +3988,16 @@ class RechnungenView(QWidget):
             return
         selected = self._selected_summary()
         record = self._shipping_dates_cache.get(str(selected.id)) if selected is not None else None
-        if not isinstance(record, dict):
-            self._dl_shipping_date.setText("—")
-            return
-        shipped = str(record.get("shipped_date") or "")
-        planned = str(record.get("planned_date") or "")
+        shipped = str(record.get("shipped_date") or "") if isinstance(record, dict) else ""
+        planned = str(record.get("planned_date") or "") if isinstance(record, dict) else ""
         if shipped:
-            self._dl_shipping_date.setText(f"{self._short_shipping_date(shipped)} (tatsächlich)")
+            label, color = f"{self._short_shipping_date(shipped)} (tatsächlich)", SUCCESS
         elif planned:
-            self._dl_shipping_date.setText(f"{self._short_shipping_date(planned)} (geplant)")
+            label, color = f"{self._short_shipping_date(planned)} (geplant)", WARNING
         else:
-            self._dl_shipping_date.setText("—")
+            label, color = "Nicht erfasst", MUTED
+        self._dl_shipping_date.setText(label)
+        self._dl_shipping_date.setStyleSheet(f"color: {color}; font-weight: 600;")
 
     def _on_run_customer_link(self, url: QUrl) -> None:
         if self._run_shipping_worker is not None and self._run_shipping_worker.isRunning():
@@ -4469,8 +4491,8 @@ class RechnungenView(QWidget):
             incoming_dates = {
                 str(key): row for key, row in ledger_payload.items() if isinstance(row, dict)
             }
-            for key, row in self._shipping_dates_cache.items():
-                incoming_dates.setdefault(key, {}).update(row)
+            for key, cached_row in self._shipping_dates_cache.items():
+                incoming_dates.setdefault(key, {}).update(cached_row)
             self._shipping_dates_cache = incoming_dates
             self._render_detail_shipping_date()
         if local_runs:
@@ -4620,11 +4642,11 @@ class RechnungenView(QWidget):
     ) -> QWidget:
         row = QWidget()
         row.setStyleSheet(
-            "QWidget { background-color: #1f2933; border: 1px solid #334155; border-radius: 4px; }"
+            f"QWidget {{ background: {CANVAS}; border: 1px solid {BORDER}; border-radius: 4px; }}"
             "QLabel { border: none; background: transparent; }"
         )
         layout = QHBoxLayout(row)
-        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setContentsMargins(6, 4, 6, 4)
         layout.setSpacing(7)
 
         titles_column = QVBoxLayout()
@@ -4720,11 +4742,11 @@ class RechnungenView(QWidget):
     def _build_buyer_note_row(self, item: BuyerNote) -> QWidget:
         row = QWidget()
         row.setStyleSheet(
-            "QWidget { background-color: #1f2933; border: 1px solid #334155; border-radius: 4px; }"
+            f"QWidget {{ background: {CANVAS}; border: 1px solid {BORDER}; border-radius: 4px; }}"
             "QLabel { border: none; background: transparent; }"
         )
         layout = QVBoxLayout(row)
-        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setContentsMargins(6, 4, 6, 4)
         layout.setSpacing(2)
         header = QHBoxLayout()
         customer = QLabel(item.customer_name or "Käufer nicht verfügbar")
@@ -5181,11 +5203,11 @@ class RechnungenView(QWidget):
     def _build_open_print_product_row(self, item: PrintProductAggregate) -> QWidget:
         row = QWidget()
         row.setStyleSheet(
-            "QWidget { background-color: #1f2933; border: 1px solid #334155; border-radius: 4px; }"
+            f"QWidget {{ background: {CANVAS}; border: 1px solid {BORDER}; border-radius: 4px; }}"
             "QLabel { border: none; background: transparent; }"
         )
         layout = QHBoxLayout(row)
-        layout.setContentsMargins(7, 5, 7, 5)
+        layout.setContentsMargins(6, 4, 6, 4)
         layout.setSpacing(6)
 
         checkbox = QCheckBox()
@@ -7728,7 +7750,7 @@ class RechnungenView(QWidget):
         self._dl_order_ref.setText("—")
         self._reset_wix_meta("—")
         self._action_state.setText("Keine Rechnung ausgewählt")
-        self._action_state.setStyleSheet("color: #64748b;")
+        self._action_state.setStyleSheet(f"color: {MUTED};")
         self._gb_actions.hide()
         self._update_plc_controls()
         self._reset_stuecke()
@@ -7760,7 +7782,7 @@ class RechnungenView(QWidget):
             self._action_state.setStyleSheet("color: #f59e0b; font-weight: 600;")
             return
         self._action_state.setText("Aktionen für die ausgewählte Rechnung verfügbar.")
-        self._action_state.setStyleSheet("color: #64748b;")
+        self._action_state.setStyleSheet(f"color: {MUTED};")
 
     def _reset_wix_meta(self, text: str) -> None:
         self._pending_wix_reference = ""
@@ -8225,10 +8247,10 @@ class RechnungenView(QWidget):
                 else:
                     self._prime_plc_archive_index()
         if selected is not None and selected.status_code == _DRAFT_STATUS:
-            self._btn_open_sevdesk_invoice.setText("Rechnung bearbeiten")
+            self._btn_open_sevdesk_invoice.setText("sevDesk")
             self._btn_open_sevdesk_invoice.setToolTip("Rechnungsentwurf in sevDesk bearbeiten")
         else:
-            self._btn_open_sevdesk_invoice.setText("In sevDesk oeffnen")
+            self._btn_open_sevdesk_invoice.setText("sevDesk")
             self._btn_open_sevdesk_invoice.setToolTip(
                 "Rechnung in sevDesk oeffnen; Bearbeitung haengt von der Festschreibung ab"
             )
@@ -8284,9 +8306,8 @@ class RechnungenView(QWidget):
 
     def _adjust_shipping_editor_height(self) -> None:
         line_height = self._shipping_editor.fontMetrics().lineSpacing()
-        # Frame and document margins need a few pixels beyond five line boxes;
-        # otherwise Qt shows a tiny scrollbar even when exactly five rows fit.
-        target = 28 + (5 * line_height)
+        # Fit typical addresses; exceptionally long or wrapped addresses remain scrollable.
+        target = 24 + (min(6, max(3, self._shipping_editor.blockCount())) * line_height)
         self._shipping_editor.setFixedHeight(target)
 
     def _on_shipping_editor_changed(self) -> None:
@@ -9208,6 +9229,14 @@ class RechnungenView(QWidget):
         self._piece_model.set_pieces([row for row in rows if isinstance(row, dict)])
         self._stuecke_hint.hide()
         self._piece_list.show()
+
+    def _resize_piece_list(self) -> None:
+        """Only occupy space for existing products, up to five visible rows."""
+        heights = [
+            self._piece_list.sizeHintForRow(row)
+            for row in range(min(5, self._piece_model.rowCount()))
+        ]
+        self._piece_list.setFixedHeight(max(56, sum(max(0, h) for h in heights) + 12))
 
     def _on_piece_config_error(self, sequence: int, exc: Exception) -> None:
         if sequence != self._piece_config_seq or self._shutting_down:

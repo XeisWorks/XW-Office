@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from decimal import Decimal
+import os
+import sys
 from threading import Event, Timer, get_ident
 from time import perf_counter
 import types
@@ -9,7 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from PySide6.QtCore import QPoint, Qt, QTimer
-from pytest import MonkeyPatch
+from pytest import MonkeyPatch, mark
 from pytestqt.qtbot import QtBot
 from PySide6.QtWidgets import QCheckBox, QDialog, QLabel, QMessageBox, QSpinBox, QToolButton
 
@@ -1068,15 +1070,15 @@ def test_tagesgeschaeft_contains_rechnungen_view(qtbot: object) -> None:
     assert view._rechnungen_view._table.model().headerData(  # noqa: SLF001
         9, Qt.Orientation.Horizontal
     ) == "START"
-    assert view._btn_refresh.text() == ""  # noqa: SLF001
+    assert view._btn_refresh.text() == "Aktualisieren"  # noqa: SLF001
     assert not view._btn_refresh.icon().isNull()  # noqa: SLF001
     assert view._btn_draft.text() == "Entwurf"  # noqa: SLF001
-    assert view._btn_label_menu.text() == ""  # noqa: SLF001
+    assert view._btn_label_menu.text() == "Labels"  # noqa: SLF001
     assert [action.text() for action in view._btn_label_menu.menu().actions()] == [  # noqa: SLF001
         "Custom-Label …",
         "PLC-Label …",
     ]
-    assert view._btn_statistics.text() == ""  # noqa: SLF001
+    assert view._btn_statistics.text() == "Statistik"  # noqa: SLF001
     assert not view._btn_statistics.icon().isNull()  # noqa: SLF001
     assert view._btn_stop.text() == "STOP"  # noqa: SLF001
     assert not view._btn_stop.isEnabled()  # noqa: SLF001
@@ -1094,7 +1096,7 @@ def test_tagesgeschaeft_contains_rechnungen_view(qtbot: object) -> None:
         view._btn_lieferkorrektur_review_alert,
         view._btn_lieferkorrektur_due_alert,
     ):
-        assert alert_button.parentWidget() is view._btn_start.parentWidget()  # noqa: SLF001
+        assert alert_button.parentWidget().objectName() == "invoiceAlertsBar"  # noqa: SLF001
     assert not hasattr(view, "_btn_beenden")
 
 
@@ -1141,7 +1143,7 @@ def test_tagesgeschaeft_transfer_button_label_and_spacing(qtbot: object) -> None
     view = TagesgeschaeftView(container)
     qtbot.addWidget(view)
 
-    assert view._btn_transfer_alert.text() == "UEBERWEISUNG OFFEN"  # noqa: SLF001
+    assert view._btn_transfer_alert.text() == "Überweisungen"  # noqa: SLF001
 
     bar_layout = view._btn_start.parentWidget().layout()  # noqa: SLF001
     start_idx = -1
@@ -1166,7 +1168,7 @@ def test_transfer_alert_click_updates_badge_from_dialog_result(qtbot: object, mo
 
     view._on_transfer_alert_clicked()  # noqa: SLF001
 
-    assert view._btn_transfer_alert.text() == "UEBERWEISUNG OFFEN (3)"  # noqa: SLF001
+    assert view._btn_transfer_alert.text() == "Überweisungen (3)"  # noqa: SLF001
     assert not view._btn_transfer_alert.isHidden()  # noqa: SLF001
 
 
@@ -1186,7 +1188,7 @@ def test_transfer_alert_shows_login_when_graph_auth_required(qtbot: object) -> N
         }
     )
 
-    assert view._btn_transfer_alert.text() == "UEBERWEISUNG LOGIN"  # noqa: SLF001
+    assert view._btn_transfer_alert.text() == "Bank-Login"  # noqa: SLF001
     assert not view._btn_transfer_alert.isHidden()  # noqa: SLF001
 
 
@@ -1851,14 +1853,14 @@ def test_rechnungen_toolbar_controls_exist(qtbot: object) -> None:
     qtbot.addWidget(view)
 
     assert view._btn_more.text() == "Weitere Rechnungen laden"  # noqa: SLF001
-    assert view._btn_draft.text() == "Rechnungs-Entwurf"  # noqa: SLF001
-    assert view._btn_shipping.text() == "VERSAND"  # noqa: SLF001
-    assert view._btn_custom_label.text() == "CUSTOM-LABEL"  # noqa: SLF001
-    assert view._btn_manual_plc_label.text() == "PLC-LABEL"  # noqa: SLF001
-    assert view._btn_plc_statistics.text() == "PLC-ÜBERSICHT"  # noqa: SLF001
+    assert view._btn_draft.text() == "Entwurf"  # noqa: SLF001
+    assert view._btn_shipping.text() == "Versand"  # noqa: SLF001
+    assert view._btn_custom_label.text() == "Adresslabel"  # noqa: SLF001
+    assert view._btn_manual_plc_label.text() == "PLC-Label"  # noqa: SLF001
+    assert view._btn_plc_statistics.text() == "PLC-Statistik"  # noqa: SLF001
     assert view._btn_print.text() == "Drucken"  # noqa: SLF001
-    assert view._btn_view.text() == "Ansehen"  # noqa: SLF001
-    assert view._btn_open_sevdesk_invoice.text() == "In sevDesk oeffnen"  # noqa: SLF001
+    assert view._btn_view.text() == "PDF"  # noqa: SLF001
+    assert view._btn_open_sevdesk_invoice.text() == "sevDesk"  # noqa: SLF001
     assert [action.text() for action in view._print_menu.actions() if not action.isSeparator()] == [  # noqa: SLF001
         "Rechnung",
         "Versandlabel",
@@ -1883,15 +1885,15 @@ def test_rechnungen_toolbar_controls_exist(qtbot: object) -> None:
     assert actions_layout.getItemPosition(actions_layout.indexOf(view._btn_open_wix_order)) == (1, 0, 1, 1)  # noqa: SLF001
     assert actions_layout.getItemPosition(actions_layout.indexOf(view._btn_customer_mail)) == (1, 1, 1, 1)  # noqa: SLF001
     assert actions_layout.getItemPosition(actions_layout.indexOf(view._btn_send_invoice)) == (1, 2, 1, 1)  # noqa: SLF001
-    assert view._btn_open_wix_order.text().strip() == "WIX ORDER"  # noqa: SLF001
-    assert view._btn_customer_mail.text() == "✉️ Kundenmail"  # noqa: SLF001
-    assert view._btn_send_invoice.text() == "Rechnung senden"  # noqa: SLF001
+    assert view._btn_open_wix_order.text().strip() == "Wix"  # noqa: SLF001
+    assert view._btn_customer_mail.text() == "Kundenmail"  # noqa: SLF001
+    assert view._btn_send_invoice.text() == "Senden"  # noqa: SLF001
     assert view._shipping_editor is not None  # noqa: SLF001
     assert view._shipping_status.isHidden()  # noqa: SLF001
-    assert view._shipping_editor.height() == 28 + (5 * view._shipping_editor.fontMetrics().lineSpacing())  # noqa: SLF001
+    assert view._shipping_editor.height() == 24 + (3 * view._shipping_editor.fontMetrics().lineSpacing())  # noqa: SLF001
     view._set_shipping_editor_lines(["Zeile 1", "Zeile 2", "Zeile 3", "Zeile 4", "Zeile 5"])  # noqa: SLF001
     assert view._shipping_editor.blockCount() == 5  # noqa: SLF001
-    assert view._shipping_editor.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff  # noqa: SLF001
+    assert view._shipping_editor.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded  # noqa: SLF001
     assert not view._gb_info.isChecked()  # noqa: SLF001
     assert view._info_content.isHidden()  # noqa: SLF001
 
@@ -1968,7 +1970,7 @@ def test_selected_invoice_opens_its_sevdesk_deep_link(qtbot: object, monkeypatch
     view._on_open_sevdesk_invoice_clicked()  # noqa: SLF001
 
     assert opened == ["https://tenant.example/fi/edit/type/RE/id/draft-1"]
-    assert view._btn_open_sevdesk_invoice.text() == "Rechnung bearbeiten"  # noqa: SLF001
+    assert view._btn_open_sevdesk_invoice.text() == "sevDesk"  # noqa: SLF001
     view._table.select_source_row(1)  # noqa: SLF001
     view._btn_open_sevdesk_invoice.click()  # noqa: SLF001
     assert opened[-1] == "https://tenant.example/fi/detail/type/RE/id/open-1"
@@ -2505,7 +2507,7 @@ def test_print_products_remain_frozen_after_completed_run(qtbot: object) -> None
         )
     )
 
-    assert view._gb_open_products.title() == "PRINT PRODUKTE (last run)"  # noqa: SLF001
+    assert view._gb_open_products.title() == "Druckprodukte (last run)"  # noqa: SLF001
     assert "Erstes Produkt" in view._open_products_text.toPlainText()  # noqa: SLF001
 
     view._apply_open_invoice_overview(  # noqa: SLF001
@@ -2562,10 +2564,10 @@ def test_analysis_panel_and_load_more_button_have_usable_width(qtbot: object) ->
     view = RechnungenView(container)
     qtbot.addWidget(view)
 
-    assert view._detail_scroll.minimumWidth() == 390  # noqa: SLF001
-    assert view._detail_scroll.maximumWidth() == 520  # noqa: SLF001
-    assert view._main_splitter.handleWidth() == 10  # noqa: SLF001
-    assert view._btn_more.minimumWidth() == 230  # noqa: SLF001
+    assert view._detail_scroll.minimumWidth() == 350  # noqa: SLF001
+    assert view._detail_scroll.maximumWidth() == 560  # noqa: SLF001
+    assert view._main_splitter.handleWidth() == 5  # noqa: SLF001
+    assert view._btn_more.sizeHint().width() > 120  # noqa: SLF001
 
 
 def test_last_run_print_and_unreleased_panels_restore_after_restart(qtbot: object) -> None:
@@ -2623,9 +2625,9 @@ def test_last_run_print_and_unreleased_panels_restore_after_restart(qtbot: objec
     assert restarted._active_run_output_ids(labels=False) == ["invoice-1"]  # noqa: SLF001
     assert restarted._active_run_output_ids(labels=True) == ["invoice-1"]  # noqa: SLF001
 
-    assert restarted._gb_open_products.title() == "PRINT PRODUKTE (last run)"  # noqa: SLF001
-    assert restarted._gb_buyer_notes.title() == "KÄUFER-NOTIZEN (last run)"  # noqa: SLF001
-    assert restarted._gb_unreleased.title() == "UNRELEASED (last run)"  # noqa: SLF001
+    assert restarted._gb_open_products.title() == "Druckprodukte (last run)"  # noqa: SLF001
+    assert restarted._gb_buyer_notes.title() == "Käufernotizen (last run)"  # noqa: SLF001
+    assert restarted._gb_unreleased.title() == "Unreleased (last run)"  # noqa: SLF001
     assert "Unreleased-Produkt" in restarted._open_products_text.toPlainText()  # noqa: SLF001
     assert "Bitte sauber verpacken." in restarted._buyer_notes_text.toPlainText()  # noqa: SLF001
     assert "Marsch für Anna -> Anna Versand [20910]" in restarted._unreleased_text.toPlainText()  # noqa: SLF001
@@ -3309,7 +3311,7 @@ def test_print_selected_products_skips_unchecked_rows(qtbot: object, monkeypatch
     view._on_printer_status(True)  # noqa: SLF001
 
     checkboxes = view._gb_open_products.findChildren(QCheckBox)  # noqa: SLF001
-    assert view._btn_print_all_products.text() == "PRINT SELECTED PRODUCTS"  # noqa: SLF001
+    assert view._btn_print_all_products.text() == "Produkte"  # noqa: SLF001
     assert len(checkboxes) == 2
     assert all(checkbox.isChecked() for checkbox in checkboxes)
     checkboxes[1].setChecked(False)
@@ -4710,9 +4712,9 @@ def test_inventory_badge_load_keeps_gui_responsive_and_coalesces(
     finally:
         release.set()
         qtbot.waitUntil(lambda: view._inventory_alert_worker is None)
-    assert view._btn_inventory_alert.text() == 'LAGERALARME (2)'
+    assert view._btn_inventory_alert.text() == 'Lageralarme (2)'
     view._on_inventory_alert_error(RuntimeError('DB unavailable'))
-    assert view._btn_inventory_alert.text() == 'LAGERALARME (?)'
+    assert view._btn_inventory_alert.text() == 'Lageralarme (?)'
     assert 'DB unavailable' in view._btn_inventory_alert.toolTip()
 
 
@@ -4861,3 +4863,127 @@ def test_prepayment_rows_group_between_drafts_and_history(qtbot: object) -> None
     assert len(rows) == 3
     view.request_shutdown()
     qtbot.waitUntil(view.shutdown_complete, timeout=3000)
+
+@mark.skipif(sys.platform != "win32", reason="Native Windows desktop screenshot and DPI check")
+def test_invoice_desktop_layout_dark(qtbot, monkeypatch, qapp):
+    """Render the actual Qt desktop window, using only local synthetic data."""
+    from PySide6.QtWidgets import QWidget
+    from xw_office.ui.theme import apply_app_theme
+
+    monkeypatch.setattr(RechnungenView, "showEvent", QWidget.showEvent)
+    monkeypatch.setattr(TagesgeschaeftView, "showEvent", QWidget.showEvent)
+    monkeypatch.setattr(RechnungenView, "_hydrate_detail_for_selection", lambda *_: None)
+    monkeypatch.setattr(RechnungenView, "_prioritize_hint_prefetch_for_summary", lambda *_: None)
+    monkeypatch.setattr(RechnungenView, "_prime_plc_archive_index", lambda *_: None)
+    previewed = []
+    monkeypatch.setattr(RechnungenView, "_on_open_invoice_pdf_clicked", lambda *_: previewed.append(True))
+    previous = qapp.styleSheet()
+    apply_app_theme(qapp, "dark_gold")
+    container, service = _build_rechnungen_test_container()
+    monkeypatch.setattr(service, "get_cached_invoice_work_context",
+                        lambda _: types.SimpleNamespace(confirmed_wix_order_number="21426"), raising=False)
+    window = TagesgeschaeftView(container)
+    qtbot.addWidget(window)
+    window.resize(1366, 860)
+    window.show()
+    view = _wait_embedded_rechnungen(qtbot, window)
+    summaries = [
+        InvoiceSummary(
+            id=f"demo-{i}", invoiceNumber=f"RE-260{i:03}", invoiceDate="2026-12-02",
+            status=200 if i == 0 else 1000, sumGross=282.36 + i,
+            order_reference=str(21426 + i),
+            contact_name="Musikhaus Musterstadt | Sehr langer synthetischer Kundenname",
+        )
+        for i in range(24)
+    ]
+    view._summaries = summaries
+    rows = [summary.as_table_row() for summary in summaries]
+    for row in rows:
+        row["__fulfillment__"] = {"last_run_iso": "2026-12-02", "label_printed": True,
+                                 "invoice_printed": True, "mail_sent": True}
+    rows[0]["__icons__Hinweise"] = ["print", "note", "alternateshippingaddress", "country", "plc"]
+    view._table.set_data(rows)
+    view._shipping_dates_cache[summaries[0].id] = {"shipped_date": "2026-12-04"}
+    view._table.model().sort(-1)
+    view._table.select_source_row(0)
+    view._set_shipping_editor_lines(["Musikhaus Musterstadt", "Max Mustermann",
+                                     "Demostraße 42", "1010 Wien", "ÖSTERREICH"])
+    view._gb_stuecke.show()
+    view._stuecke_hint.hide()
+    view._piece_model.set_pieces([
+        {"block": PieceBlock(sku=f"DEMO-{i}", name="Beispielprodukt mit sehr langem Titel", qty_needed=2),
+         "quantity": 2, "stock": "Im Lager (120 Stk)", "stock_color": "#79d6aa"}
+        for i in range(5)
+    ])
+    view._piece_list.show()
+    view._search_banner.show_result("Suchergebnisse für „Muster“: 24 Treffer – synthetische Testdaten")
+    window._update_alert_button(window._btn_sendungen_alert, "Sendungen", 2)
+    qtbot.wait(100)
+    try:
+        assert view._dl_shipping_date.isVisible()
+        assert view._dl_shipping_date.text() == "04.12.26 (tatsächlich)"
+        assert view._info_content.isHidden()
+        assert view._btn_view.popupMode() == QToolButton.ToolButtonPopupMode.MenuButtonPopup
+        assert view._btn_print.popupMode() == QToolButton.ToolButtonPopupMode.InstantPopup
+        view._btn_view.click()
+        qtbot.keyClick(view._btn_view, Qt.Key.Key_Space)
+        assert previewed == [True, True]
+        shown = []
+        view._print_menu.aboutToShow.connect(lambda: shown.append(True))
+        QTimer.singleShot(50, view._print_menu.close)
+        view._btn_print.showMenu()
+        assert shown == [True]
+        assert view._table.verticalHeader().defaultSectionSize() == 28
+        assert view._detail_scroll.horizontalScrollBar().maximum() == 0
+        for button in (view._btn_print, view._btn_view, view._btn_open_sevdesk_invoice,
+                       view._btn_customer_mail, view._btn_send_invoice, view._btn_refunds):
+            assert button.width() >= button.minimumSizeHint().width()
+            assert not button.icon().isNull()
+        output_dir = Path(".tmp")
+        output_dir.mkdir(exist_ok=True)
+        suffix = os.environ.get("XW_INVOICE_SCREENSHOT_SUFFIX", "")
+        assert window.grab().save(str(output_dir / f"invoice-desktop-dark{suffix}.png"))
+        window.resize(1280, 720)
+        qtbot.wait(100)
+        assert view._detail_scroll.horizontalScrollBar().maximum() == 0
+        assert view._detail_scroll.verticalScrollBar().maximum() > 0
+        assert window.grab().save(str(output_dir / f"invoice-desktop-compact{suffix}.png"))
+        # Stress the toolbar with all queue counts and the longest address.
+        for button in (
+            window._btn_sendungen_alert, window._btn_drucke_alert, window._btn_digital_licenses_alert,
+            window._btn_transfer_alert, window._btn_mollie_alert, window._btn_lieferkorrektur_review_alert,
+            window._btn_lieferkorrektur_due_alert, window._btn_b2b_credit_alert, window._btn_prepayment,
+        ):
+            window._update_alert_button(button, button.text().split(" (")[0], 999)
+        view._set_shipping_editor_lines(["Sehr lange zusätzliche Adresszeile " * 5] * 8)
+        view._gb_info.setChecked(True)
+        qtbot.wait(100)
+        assert view._shipping_editor.verticalScrollBar().maximum() > 0
+        assert view._detail_scroll.horizontalScrollBar().maximum() == 0
+        assert window.width() == 1280
+        queue = window._btn_sendungen_alert.parentWidget()
+        for button in queue.findChildren(type(window._btn_prepayment)):
+            if button.isVisible():
+                assert button.geometry().right() <= queue.width()
+        view._shipping_dates_cache[summaries[0].id] = {"planned_date": "2026-12-08"}
+        view._render_detail_shipping_date()
+        assert view._dl_shipping_date.text() == "08.12.26 (geplant)"
+        view._shipping_dates_cache.clear()
+        view._render_detail_shipping_date()
+        assert view._dl_shipping_date.text() == "Nicht erfasst"
+        view._close_invoice_detail()
+        monkeypatch.setattr(view, "_ensure_open_product_preparation", lambda *_: None)
+        monkeypatch.setattr(view, "_plan_open_print_overview", lambda overview: overview)
+        view._apply_open_invoice_overview(OpenInvoiceOverview(
+            key="demo", total=8, with_ref=7, physical=6, digital=2, unknown=0,
+            with_note=1, plc=2, complete=True,
+            print_products=[PrintProductAggregate(sku="DEMO-001", title="Beispielprodukt", description="Blasmusik", quantity=2)],
+        ))
+        window.resize(1366, 860)
+        qtbot.wait(100)
+        assert view._gb_open.isVisible()
+        assert view._detail_scroll.horizontalScrollBar().maximum() == 0
+        assert window.grab().save(str(output_dir / f"invoice-desktop-overview{suffix}.png"))
+    finally:
+        window.hide()
+        qapp.setStyleSheet(previous)

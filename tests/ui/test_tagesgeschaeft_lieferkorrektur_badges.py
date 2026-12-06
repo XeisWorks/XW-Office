@@ -43,8 +43,8 @@ def test_badges_result_updates_lieferkorrektur_buttons(qtbot: object) -> None:
         {"lieferkorrektur_review": 3, "lieferkorrektur_due": 2, "lieferkorrektur_new_review_cases": 0}
     )
 
-    assert view._btn_lieferkorrektur_review_alert.text() == "KORREKTUR ZU PRUEFEN (3)"  # noqa: SLF001
-    assert view._btn_lieferkorrektur_due_alert.text() == "LIEFERKORREKTUR FAELLIG (2)"  # noqa: SLF001
+    assert view._btn_lieferkorrektur_review_alert.text() == "Korrekturen (3)"  # noqa: SLF001
+    assert view._btn_lieferkorrektur_due_alert.text() == "Nachlieferung (2)"  # noqa: SLF001
     assert not view._btn_lieferkorrektur_review_alert.isHidden()  # noqa: SLF001
     assert not view._btn_lieferkorrektur_due_alert.isHidden()  # noqa: SLF001
 
@@ -63,7 +63,7 @@ def test_today_open_shipments_badge_includes_unreviewed_aftercare(qtbot: object)
         }
     )
 
-    assert view._btn_sendungen_alert.text() == "OFFENE SENDUNGEN (6)"  # noqa: SLF001
+    assert view._btn_sendungen_alert.text() == "Sendungen (6)"  # noqa: SLF001
 
 
 def test_sendungen_close_uses_cached_aftercare_count_and_refreshes_async(
@@ -89,7 +89,7 @@ def test_sendungen_close_uses_cached_aftercare_count_and_refreshes_async(
 
     view._on_sendungen_alert_clicked()  # noqa: SLF001
 
-    assert view._btn_sendungen_alert.text() == "OFFENE SENDUNGEN (6)"  # noqa: SLF001
+    assert view._btn_sendungen_alert.text() == "Sendungen (6)"  # noqa: SLF001
     assert refresh_calls == [True]
 
 
@@ -120,7 +120,7 @@ def test_badges_result_ignores_invalid_count_payloads(qtbot: object) -> None:
     )
 
     assert view._btn_mollie_alert.isHidden()  # noqa: SLF001
-    assert view._btn_sendungen_alert.text() == "OFFENE SENDUNGEN (3)"  # noqa: SLF001
+    assert view._btn_sendungen_alert.text() == "Sendungen (3)"  # noqa: SLF001
 
 
 def test_close_defers_without_blocking_until_workers_finish(qtbot: object, monkeypatch) -> None:
