@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from xw_office.core.types import ModuleKey
+from xw_office.ui.design_tokens import ACCENT, SELECTION, TEXT, RAISED
 
 if TYPE_CHECKING:
     from xw_office.core.container import Container
@@ -35,10 +37,10 @@ class SidebarEntry:
 
 SIDEBAR_ENTRIES: list[SidebarEntry] = [
     SidebarEntry(ModuleKey.HOME, "Start", "home", ""),
-    SidebarEntry(ModuleKey.RECHNUNGEN, "Rechnungen", "rechnungen", "Geschaeft"),
-    SidebarEntry(ModuleKey.GUTSCHEINE, "Gutscheine", "gutscheine", "Geschaeft"),
-    SidebarEntry(ModuleKey.PRODUCTS, "Produkte", "products", "Geschaeft"),
-    SidebarEntry(ModuleKey.CRM, "CRM", "crm", "Geschaeft"),
+    SidebarEntry(ModuleKey.RECHNUNGEN, "Rechnungen", "rechnungen", "Geschäft"),
+    SidebarEntry(ModuleKey.GUTSCHEINE, "Gutscheine", "gutscheine", "Geschäft"),
+    SidebarEntry(ModuleKey.PRODUCTS, "Produkte", "products", "Geschäft"),
+    SidebarEntry(ModuleKey.CRM, "CRM", "crm", "Geschäft"),
     SidebarEntry(ModuleKey.TAXES, "Steuern", "taxes", "Finanzen"),
     SidebarEntry(ModuleKey.EXPENSE_REVIEW, "Ausgabenprüfung", "expenses", "Finanzen"),
     SidebarEntry(ModuleKey.CLEARING, "Zahlungsclearing", "payment", "Finanzen"),
@@ -63,22 +65,28 @@ class SidebarButton(QPushButton):
         self.setMinimumHeight(44)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self._apply_theme(is_light=False)
         self._badge_count = 0
+        self._collapsed = False
+        self.setAccessibleName(entry.label)
+        self.setToolTip(entry.label)
+        self._apply_theme(is_light=False)
 
     def _apply_theme(self, *, is_light: bool) -> None:
-        text_color = "#1f2937" if is_light else "#e8e8e8"
-        checked_color = "#0f172a" if is_light else "#ffffff"
-        accent = "#9c7a2e" if is_light else "#c9a24d"
-        checked_bg = "rgba(156, 122, 46, 0.14)" if is_light else "rgba(201, 162, 77, 0.15)"
-        hover_bg = "rgba(156, 122, 46, 0.08)" if is_light else "rgba(201, 162, 77, 0.10)"
+        text_color = "#1f2937" if is_light else TEXT
+        checked_color = "#0f172a" if is_light else TEXT
+        accent = "#9c7a2e" if is_light else ACCENT
+        checked_bg = "rgba(156, 122, 46, 0.14)" if is_light else SELECTION
+        hover_bg = "rgba(156, 122, 46, 0.08)" if is_light else RAISED
+        alignment = "center" if self._collapsed else "left"
+        padding = "6px 2px" if self._collapsed else "7px 12px"
         self.setStyleSheet(
             "QPushButton {"
-            "text-align: left;"
-            "padding: 8px 16px;"
+            f"text-align: {alignment};"
+            f"padding: {padding};"
+            "margin: 0; background: transparent; text-transform: none;"
             "border: none;"
             "border-left: 3px solid transparent;"
-            "font-size: 14px;"
+            "font-size: 13px;"
             f"color: {text_color};"
             "}"
             "QPushButton:checked {"
@@ -87,9 +95,12 @@ class SidebarButton(QPushButton):
             f"color: {checked_color};"
             f"background-color: {checked_bg};"
             "}"
-            "QPushButton:hover {"
+            "QPushButton:hover:!checked {"
             f"background-color: {hover_bg};"
             f"color: {checked_color};"
+            "}"
+            "QPushButton:focus {"
+            f"border-left: 3px solid {accent};"
             "}"
         )
 
@@ -98,8 +109,26 @@ class SidebarButton(QPushButton):
 
     def set_badge(self, count: int) -> None:
         self._badge_count = count
-        suffix = f"  ({count})" if count > 0 else ""
-        self.setText(f"{self.entry.label}{suffix}")
+        self._refresh_label()
+
+    def set_collapsed(self, collapsed: bool, theme_name: str) -> None:
+        self._collapsed = collapsed
+        self._refresh_label()
+        self.apply_theme_name(theme_name)
+
+    def _refresh_label(self) -> None:
+        suffix = f"  ({self._badge_count})" if self._badge_count > 0 else ""
+        full_label = f"{self.entry.label}{suffix}"
+        self.setToolTip(full_label)
+        self.setAccessibleName(full_label)
+        short_label = {
+            ModuleKey.HOME: "STT", ModuleKey.RECHNUNGEN: "RE", ModuleKey.GUTSCHEINE: "GU",
+            ModuleKey.PRODUCTS: "PRD", ModuleKey.CRM: "CRM", ModuleKey.TAXES: "ST",
+            ModuleKey.EXPENSE_REVIEW: "AP", ModuleKey.CLEARING: "ZC", ModuleKey.STATISTICS: "STA",
+            ModuleKey.CALCULATION: "PRO", ModuleKey.LAYOUT: "LAY", ModuleKey.WUEDARAMUSI: "WM",
+            ModuleKey.MARKETING: "MKT", ModuleKey.NOTATION: "NS", ModuleKey.XW_COPILOT: "XW",
+        }.get(self.entry.key, self.entry.label[:2].upper())
+        self.setText(short_label if self._collapsed else full_label)
 
 
 class Sidebar(QFrame):
@@ -111,9 +140,11 @@ class Sidebar(QFrame):
         super().__init__(parent)
         self._container = container
         self._buttons: dict[str, SidebarButton] = {}
+        self._section_labels: list[QLabel] = []
         self._collapsed = container.config.app.sidebar.default_collapsed
         self._current_theme: str = container.config.app.theme
         self._build_ui()
+        self._apply_collapsed_state()
         from xw_office.core.signals import AppSignals
 
         app_signals = self._container.resolve(AppSignals)
@@ -136,7 +167,12 @@ class Sidebar(QFrame):
         header.addWidget(self._title_label)
         header.addStretch()
 
-        self._toggle_btn = QPushButton("â˜°")
+        self._toggle_btn = QPushButton()
+        self._toggle_btn.setObjectName("sidebarControl")
+        self._toggle_btn.setProperty("compactIcon", True)
+        self._toggle_btn.setText("≡")
+        self._toggle_btn.setToolTip("Menü ein-/ausklappen")
+        self._toggle_btn.setAccessibleName("Menü ein-/ausklappen")
         self._toggle_btn.setFixedSize(32, 32)
         self._toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._toggle_btn.clicked.connect(self._toggle_collapse)
@@ -145,10 +181,12 @@ class Sidebar(QFrame):
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.viewport().setObjectName("sidebarViewport")
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
 
         nav_widget = QWidget()
+        nav_widget.setObjectName("sidebarNavigation")
         self._nav_layout = QVBoxLayout(nav_widget)
         self._nav_layout.setContentsMargins(0, 0, 0, 0)
         self._nav_layout.setSpacing(2)
@@ -157,8 +195,10 @@ class Sidebar(QFrame):
         for entry in SIDEBAR_ENTRIES:
             if entry.section and entry.section != current_section:
                 current_section = entry.section
-                sep = QLabel(f"  {current_section.upper()}")
-                sep.setStyleSheet("font-size: 10px; color: #888; padding: 12px 0 4px 0;")
+                sep = QLabel(current_section.upper())
+                sep.setObjectName("sidebarSection")
+                sep.setStyleSheet("font-size: 10px; padding: 9px 12px 3px 12px;")
+                self._section_labels.append(sep)
                 self._nav_layout.addWidget(sep)
 
             btn = SidebarButton(entry)
@@ -171,24 +211,32 @@ class Sidebar(QFrame):
         scroll.setWidget(nav_widget)
         main_layout.addWidget(scroll, stretch=1)
 
-        footer = QHBoxLayout()
-        footer.setContentsMargins(12, 8, 12, 12)
+        self._footer = QHBoxLayout()
+        self._footer.setContentsMargins(12, 8, 12, 12)
+        self._footer.setSpacing(6)
 
-        settings_btn = QPushButton("Einstellungen")
-        settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        settings_btn.clicked.connect(
+        self._settings_btn = QPushButton("Einstellungen")
+        self._settings_btn.setObjectName("sidebarControl")
+        self._settings_btn.setToolTip("Einstellungen")
+        self._settings_btn.setAccessibleName("Einstellungen")
+        self._settings_btn.setFixedHeight(32)
+        self._settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._settings_btn.clicked.connect(
             lambda: self._select_module(ModuleKey.SETTINGS.value)
         )
-        footer.addWidget(settings_btn)
-        footer.addStretch()
+        self._footer.addWidget(self._settings_btn, stretch=1)
 
-        self._theme_btn = QPushButton("â—")
+        self._theme_btn = QPushButton()
+        self._theme_btn.setObjectName("sidebarControl")
+        self._theme_btn.setProperty("compactIcon", True)
+        self._theme_btn.setText("○" if "light" in self._current_theme else "◉")
+        self._theme_btn.setAccessibleName("Theme wechseln")
         self._theme_btn.setFixedSize(32, 32)
         self._theme_btn.setToolTip("Theme wechseln")
         self._theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._theme_btn.clicked.connect(self._toggle_theme)
-        footer.addWidget(self._theme_btn)
-        main_layout.addLayout(footer)
+        self._footer.addWidget(self._theme_btn)
+        main_layout.addLayout(self._footer)
 
     def _current_width(self) -> int:
         cfg = self._container.config.app.sidebar
@@ -196,10 +244,20 @@ class Sidebar(QFrame):
 
     def _toggle_collapse(self) -> None:
         self._collapsed = not self._collapsed
+        self._apply_collapsed_state()
+
+    def _apply_collapsed_state(self) -> None:
         self.setFixedWidth(self._current_width())
         self._title_label.setVisible(not self._collapsed)
+        for label in self._section_labels:
+            label.setVisible(not self._collapsed)
         for btn in self._buttons.values():
-            btn.setText("" if self._collapsed else btn.entry.label)
+            btn.set_collapsed(self._collapsed, self._current_theme)
+        self._footer.setDirection(
+            QBoxLayout.Direction.TopToBottom if self._collapsed else QBoxLayout.Direction.LeftToRight
+        )
+        self._settings_btn.setText("…" if self._collapsed else "Einstellungen")
+        self._settings_btn.setMaximumWidth(32 if self._collapsed else 16777215)
 
     def _sync_sidebar_checkstate(self, key: str) -> None:
         """Highlight sidebar entry when navigation comes from dashboard cards."""

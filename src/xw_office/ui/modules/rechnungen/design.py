@@ -6,17 +6,12 @@ from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QToolButton
 
-CANVAS = "#17191d"
-SURFACE = "#1e2126"
-RAISED = "#272b32"
-BORDER = "#363c45"
-TEXT = "#eef0f3"
-MUTED = "#aeb7c4"
-ACCENT = "#e1bf76"
-SELECTION = "#394456"
-SUCCESS = "#79d6aa"
-WARNING = "#efc478"
-DANGER = "#f39a9a"
+# Re-export these names for existing invoice consumers; the foundation is shared.
+from xw_office.ui.design_tokens import (
+    ACCENT as ACCENT, BORDER as BORDER, CANVAS as CANVAS, DANGER as DANGER,
+    MUTED as MUTED, RAISED as RAISED, SELECTION as SELECTION, SUCCESS as SUCCESS,
+    SURFACE as SURFACE, TEXT as TEXT, WARNING as WARNING,
+)
 
 # Original simple 24px line symbols. No external icon font or emoji dependency.
 _PATHS = {
@@ -66,7 +61,7 @@ def configure_button(
     button: QAbstractButton, icon: str, *, role: str = "secondary", height: int = 30
 ) -> None:
     colors = {
-        "secondary": (RAISED, TEXT, BORDER, "#343a43"),
+        "secondary": (RAISED, TEXT, BORDER, "#3e3d3a"),
         "primary": (ACCENT, "#211b11", ACCENT, "#f1d397"),
         "warning": ("#362e22", WARNING, "#655033", "#493b28"),
         "danger": ("#38272b", DANGER, "#69414a", "#4b3036"),
@@ -140,6 +135,7 @@ WORKSPACE_STYLE = f"""
         padding: 3px 0 3px 4px;
     }}
     QWidget#invoiceWorkspace QSpinBox:disabled {{ color: {MUTED}; }}
+    QWidget#invoiceWorkspace QTabBar {{ background: {SURFACE}; }}
     QWidget#invoiceWorkspace QTabBar::tab {{
         background: {SURFACE}; color: {MUTED}; padding: 5px 9px;
         border: none; border-bottom: 2px solid transparent; text-transform: none;

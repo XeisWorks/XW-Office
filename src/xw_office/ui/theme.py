@@ -4,7 +4,13 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
+
+from xw_office.ui.design_tokens import (
+    ACCENT, BORDER, CANVAS, DANGER, MUTED, RAISED, SELECTION, SUCCESS,
+    SURFACE, TEXT, WARNING,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +37,9 @@ def apply_app_theme(app: QApplication, theme_name: str) -> None:
     try:
         from qt_material import apply_stylesheet  # type: ignore[import-untyped]
 
-        apply_stylesheet(app, theme=_resolve_material_theme(theme_name))
+        extra = {"success": SUCCESS, "warning": WARNING, "danger": DANGER} if theme_name == "dark_gold" else {}
+        apply_stylesheet(app, theme=_resolve_material_theme(theme_name), extra=extra)
+        _apply_native_palette(app, theme_name)
     except Exception as exc:  # pragma: no cover - UI fallback
         logger.warning("Theme switch failed: %s", exc)
         return
@@ -51,3 +59,25 @@ def apply_app_theme(app: QApplication, theme_name: str) -> None:
         return
 
     app.setStyleSheet(f"{app.styleSheet()}\n\n{override_qss}")
+
+
+def _apply_native_palette(app: QApplication, theme_name: str) -> None:
+    """Match native-painted backgrounds to QSS; reset on a light-mode switch."""
+    if theme_name != "dark_gold":
+        if "light" in theme_name.lower():
+            app.setPalette(app.style().standardPalette())
+        return
+    palette = QPalette(app.style().standardPalette())
+    roles = QPalette.ColorRole
+    for role, value in (
+        (roles.Window, CANVAS), (roles.Base, CANVAS), (roles.AlternateBase, SURFACE),
+        (roles.Button, RAISED), (roles.Mid, BORDER), (roles.Dark, CANVAS),
+        (roles.WindowText, TEXT), (roles.Text, TEXT), (roles.ButtonText, TEXT),
+        (roles.Highlight, SELECTION), (roles.HighlightedText, TEXT),
+        (roles.PlaceholderText, MUTED), (roles.ToolTipBase, RAISED),
+        (roles.ToolTipText, TEXT), (roles.Link, ACCENT),
+    ):
+        palette.setColor(role, QColor(value))
+    for role in (roles.WindowText, roles.Text, roles.ButtonText):
+        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor("#85888c"))
+    app.setPalette(palette)

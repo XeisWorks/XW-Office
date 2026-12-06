@@ -1,0 +1,126 @@
+# Graphit & Messing — Rolloutplan für XW-Office Desktop
+
+**Stand: 06.12.2026 · Windows / PySide6 · Ziel: eine durchgängige Gestaltung**
+
+## Entscheidung
+
+Das frühere Navy ist kein Marken- oder Statussignal und wird als
+Hintergrundfarbe vollständig aus der gemeinsamen dunklen Grundgestaltung
+entfernt. Graphit ist die Basis, Anthrazit die zweite Ebene, Messing der
+selektive Markenakzent. Blau darf weiterhin als **funktionale** Farbe
+vorkommen, z. B. bei Dokument-Links, Zollsymbolen oder Diagrammreihen.
+Auch die Auswahlfläche ist nun ein neutrales warmes Grau (`#3E3D3A`).
+Rot, Amber und Mint behalten ihre fachliche Bedeutung.
+
+Die Dark-Theme-Einstellung `dark_gold` behält ihren Namen; keine Nutzer-
+oder Konfigurationsmigration nötig. Das optionale Light-Theme bleibt
+verfügbar und wird bei späteren Komponentenänderungen mitgeprüft.
+Web/PWA und mobile Oberflächen sind **nicht** Teil dieses Rollouts.
+
+## Phase 0 — Gemeinsame Grundlage und App-Rahmen (umgesetzt)
+
+- Gemeinsame semantische Python-Tokens in [design_tokens.py](../src/xw_office/ui/design_tokens.py),
+  anstelle einer exklusiven Rechnungspalette.
+- `resources/themes/dark_gold.xml` und `dark.qss` an die Palette
+  angeglichen; auch die native Qt-Palette verwendet Graphit.
+- Navigation, Scrollflächen, leerer Tab-Bereich, Menüs, Statusleiste und
+  Toasts ohne altes Navy; gemeinsame Tabellen-/Listenauswahl harmonisiert.
+- Rechnungen: alte blau-graue Produktbutton-Flächen korrigiert und
+  Kundenbereich mit realer Texthöhe statt geschätzter Zeilenhöhe.
+- Eingeklappte Navigation bleibt lesbar und Bedienbuttons sichtbar;
+  Badge-Anzahl bleibt beim erneuten Ausklappen erhalten.
+- [Figma-Vorlage](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo)
+  aktualisiert (Auswahl- und Hover-Tokens; bestehende Bindungen bleiben erhalten).
+- Vertragstest vergleicht die XML-Farbwerte mit den Code-Tokens.
+
+**Abgrenzung:** Die gemeinsame Grundgestaltung wirkt bereits global.
+Die individuellen Layouts, Dialoge, Tabellen und lokalen fachlichen
+Styles der anderen Module sind noch nicht vollständig migriert. Diese
+werden bewusst modulweise geprüft, nicht per globalem Suchen/Ersetzen
+umgefärbt.
+
+## Geplante Ausbauphasen
+
+| Phase | Umfang | Ziel und Abnahme |
+|---|---|---|
+| **1 – Gemeinsame UI-Bausteine** | `ui/widgets`, Start/Dashboard, Einstellungen, Navigation, allgemeine Dialoge | Button-Helfer und Icon-System aus Rechnungen in gemeinsam nutzbare Komponenten überführen; neutrale Standard-, Primär-, Warn-, Gefahr- und deaktivierte Zustände. Standard für Eingaben, Suchleiste, Tabellenheader, Toolbar, Statuschips, leere/loading/error-Zustände und Paneelüberschriften. Dashboard-Karten harmonisieren, aber fachliche Akzente behalten. Figma-Komponenten und Qt-Implementierung gegeneinander abnehmen. |
+| **2 – Tägliches Geschäft** | Gutscheine, Produkte, CRM; Rechnungs- und Versanddialoge als Referenz; Print Center | Gleiche kompakte Tabellen, Spaltenbreiten, direkte Aktionen vs. Menüs, Analyse-/Detailpanel. Produkt- und Kundenansicht zuerst als Master-Detail-Muster. Druck-, Versand- und Lagerstatus unterscheidbar lassen. Druckfunktionen ausschließlich gemockt testen; keine realen Aufträge auslösen. |
+| **3 – Finanzen und Reporting** | Ausgabenprüfung, Steuern, Zahlungsclearing, Mollie, Statistik, Provisionen | Kontrast und Zahlendarstellung zuerst; Beträge rechtsbündig, Währungen und Kontierungsstatus unverkürzt. Bestätigungen, Buchungen, Korrekturen und irreversible Aktionen erhalten ihre bestehende Schutzlogik. Diagrammpalette als eigener semantischer Satz; keine Farbcodierung ohne Legende/Text. Keine produktiven Zahlungstests. |
+| **4 – Medien und Werkzeuge** | Layout, WuedaraMusi, Marketing, Notensatz, XW-Copilot | Einheitlicher Rahmen und Toolbar, Panels und Formulare, ohne Dokumentenvorschauen, Artwork, Noten oder inhaltliche Farben zu verfälschen. Bei Marketing/Content Studio gilt die bestehende Zielarchitektur, das geschützte historische Archiv bleibt unangetastet. |
+| **5 – Konsolidierung und Abschluss** | Modulübergreifend, gemeinsame Dialoge, Print Center, Fehlermeldungen, Ladezustände | Restliche lokale Styles inventarisieren, begründete Ausnahmen dokumentieren, doppelte Styles abbauen. Figma und Code auf gleiche Rollen/Größen prüfen. Windows-Abnahme in Vollgröße und kompaktem Fenster, inkl. Theme-Wechsel und 100/125/150 % DPI soweit verfügbar. Nicht navigierbare Altmodule (z. B. Reisekosten) nur dann einbeziehen, wenn tatsächlich reaktiviert. |
+
+### Empfohlene Reihenfolge innerhalb einer Phase
+
+1. Betroffene Fenster, Zustände und lokale Styles inventarisieren; UX-
+   und Funktionsgrenzen festlegen.
+2. Entwurf mit bestehenden Figma-Variablen und Komponenten, nur bei
+   Bedarf neue Bausteine ergänzen.
+3. In Qt vorhandene Widgets und Signalverbindungen beibehalten.
+   Wiederverwendbare Elemente in gemeinsame UI-Helfer überführen.
+4. Mit synthetischen Daten im echten Qt-Theme bei zwei Fenstergrößen
+   prüfen. Lange deutsche Beschriftungen, Fokus/Tab, Scrollen, Menüs,
+   Hover, Disabled, Fehler und Abbruch sowie Statuskontrast kontrollieren.
+5. Relevante pytest-qt-/Funktionstests, Ruff und mypy ausführen;
+   Screenshots und Ergebnisse dokumentieren.
+6. Jede abgenommene Phase auf aktuellem `main` committen und zu
+   `origin/main` pushen. Kein großer ungetesteter Sammelumbau;
+   Rollback ist ein normaler Git-Revert, keine neue dauerhafte Theme- oder
+   PC-Branch-Konfiguration.
+
+## Einheitliche Regeln für jedes Modul
+
+- Hintergrundrollen: nur Canvas, Surface und Raised. Grenzen dezent;
+  Farbe für Bedeutung statt Dekoration.
+- 30 px Standardbutton, 16 px Icon, 5 px Radius. Kurzer Text plus
+  Tooltip; Icon-only nur in dichten Tabellen/Navigationskontrollen
+  mit beschrifteter Accessibility-/Tooltip-Alternative.
+- Ein primärer Button pro Arbeitskontext. Dropdowns nur bei echter
+  Auswahl, Split-Buttons nur bei sicherem und häufigem Standard.
+- Tabellen standardmäßig 28–32 px Zeilen, gut lesbare Header,
+  flexible Textspalte und feste kompakte Datums-/Betrag-/Statusspalten.
+  Lange Inhalte nicht unauffindbar abschneiden (Tooltip/Detail).
+- Details möglichst als kompakter, scrollbaren Kontext; primäre
+  Metadaten sichtbar, seltene Informationen aufklappbar.
+- Keine Änderungen an Geschäftsregeln, Datenpersistenz, Berechtigungen,
+  externen APIs oder Zahlung/Druck als Nebenwirkung eines Redesigns.
+- Figma bleibt die editierbare Designreferenz, die native Qt-
+  Implementierung die operative Quelle. Kein automatisches
+  Code-Connect- oder Library-Publish ohne bewusste Freigabe.
+
+## Freigabekriterien
+
+- Neue gemeinsame Oberflächen verwenden die Tokens, keine erneuten
+  fest codierten Navy-Flächen; fachliche Farb-Ausnahmen begründet.
+- Kein abgeschnittener Text oder unzugängliche Aktion in den geprüften
+  Desktop-Größen; Scroll-/Tastaturbedienung, Statuskontrast und
+  deaktivierte Zustände geprüft.
+- Relevante Funktionsregressionen bestanden; Originaldaten und externe
+  Operationen unverändert. Native Qt-Screenshots visuell geprüft.
+- Figma-Bezug und Testresultate im Repository dokumentiert;
+  Arbeitsbaum sauber, Commit auf `origin/main`.
+
+## Referenzen
+
+- [Rechnungen – Designstandard und Testhistorie](RECHNUNGEN_DESIGN.md)
+- [Figma-Standardvorlage](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo)
+- [Testwerkzeuge und Plattformgrenzen](TEST_TOOLS.md)
+- [Vorschau: komplettes Hauptfenster](rechnungen-design/graphit-hauptfenster.png)
+- [Vorschau: kompaktes Hauptfenster](rechnungen-design/graphit-hauptfenster-kompakt.png)
+
+## Abnahme Phase 0
+
+- **428 Tests bestanden:** gesamtes `tests/ui` plus Design-Token-Vertrag,
+  OSS-Darstellung und sevDesk-Invoice-Client.
+- Native Windows-Hauptfensterprüfung bei 1600 × 1000 und 1280 × 720
+  logischen Pixeln, zusätzlich bisherige Rechnungs-Detailprüfung.
+  Tests auf 100 %, 125 % und 150 % effektiver Skalierung bestanden.
+  100/150 % wurden auf dem 125-%-Host mit `QT_SCALE_FACTOR=0.8/1.2`
+  reproduziert; die Screenshots wurden visuell geprüft.
+- Pixelprüfung des echten Hauptfensters: keine alten Navy-Farbwerte
+  (`#12172B`, `#16213E`, `#1E2746`, `#2A2A4A`) und keine alte
+  blaugraue Auswahlfarbe. Einzelne Kundenzeile vollständig sichtbar,
+  Menü ein-/ausklappbar, Badge erhalten, Light-/Dark-Wechsel geprüft.
+- Ruff und gezielte strikte mypy-Prüfung der sieben geänderten
+  Quellmodule ohne Fehler. Figma-Variablen erfolgreich aktualisiert.
+- BrowserStack und Playwright sind kein Ersatz für native Qt-Tests;
+  keine Cloud-Testsession oder produktiven externen Aktionen.

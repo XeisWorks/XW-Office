@@ -534,7 +534,7 @@ class TagesgeschaeftView(QWidget):
         label_menu.setStyleSheet(
             "QMenu { background: #272b32; color: #eef0f3; border: 1px solid #363c45; padding: 4px; }"
             "QMenu::item { padding: 5px 20px 5px 8px; }"
-            "QMenu::item:selected { background: #394456; }"
+            "QMenu::item:selected { background: #3e3d3a; }"
         )
         label_menu.addAction(action_icon("label"), "Custom-Label …").triggered.connect(self._open_custom_label)
         label_menu.addAction(action_icon("ship"), "PLC-Label …").triggered.connect(self._open_manual_plc_label)

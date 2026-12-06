@@ -186,3 +186,18 @@ QMenu::item:selected {
 QMenu::item:disabled {
     color: #94a3b8;
 }
+
+/* Shell controls retain compact geometry on a theme switch. */
+Sidebar QScrollArea, Sidebar QWidget#sidebarViewport, Sidebar QWidget#sidebarNavigation {
+    background: #eef2f7;
+    border: none;
+}
+Sidebar QLabel { background: transparent; }
+Sidebar QLabel#sidebarSection { color: #64748b; }
+QPushButton#sidebarControl {
+    padding: 0;
+    margin: 0;
+    text-transform: none;
+}
+
+QPushButton#sidebarControl[compactIcon="true"] { font-size: 18px; }

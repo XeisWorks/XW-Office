@@ -6,6 +6,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 import html
 import logging
+import math
 import os
 import re
 import time
@@ -25,6 +26,7 @@ from PySide6.QtCore import (
     QSortFilterProxyModel,
     QRect,
     QSize,
+    QSizeF,
     QTimer,
     Qt,
     QUrl,
@@ -443,7 +445,7 @@ class _InvoiceStatusDelegate(QStyledItemDelegate):
         target.setY(y)
         target.setWidth(size)
         target.setHeight(size)
-        painter.setPen(QColor("#0f172a"))
+        painter.setPen(QColor(CANVAS))
         painter.setBrush(QColor(color or self._DEFAULT_COLOR))
         painter.drawEllipse(target)
         painter.restore()
@@ -1135,11 +1137,11 @@ class _PieceDelegate(QStyledItemDelegate):
         check_width = 24 if flagged else 0
         if flagged:
             check_rect = self._checkbox_rect(option.rect)
-            painter.setPen(QColor("#60a5fa"))
-            painter.setBrush(QColor("#2563eb") if selected_for_print else QColor("#0f172a"))
+            painter.setPen(QColor(ACCENT))
+            painter.setBrush(QColor(ACCENT) if selected_for_print else QColor(CANVAS))
             painter.drawRoundedRect(check_rect, 3, 3)
             if selected_for_print:
-                painter.setPen(QColor("#ffffff"))
+                painter.setPen(QColor(CANVAS))
                 check_font = painter.font()
                 check_font.setBold(True)
                 painter.setFont(check_font)
@@ -1199,8 +1201,8 @@ class _PieceDelegate(QStyledItemDelegate):
             rects = self._button_rects(option.rect, has_print_config=has_print_config)
             minus_rect = rects["qty_minus"]
             plus_rect = rects["qty_plus"]
-            painter.setPen(QColor("#64748b") if enabled else QColor("#334155"))
-            painter.setBrush(QColor("#334155") if enabled else QColor("#1f2937"))
+            painter.setPen(QColor("#64748b") if enabled else QColor(RAISED))
+            painter.setBrush(QColor(RAISED) if enabled else QColor(SURFACE))
             painter.drawRoundedRect(minus_rect, 4, 4)
             painter.drawRoundedRect(plus_rect, 4, 4)
             painter.setPen(QColor("#ffffff") if enabled else QColor("#64748b"))
@@ -1215,10 +1217,10 @@ class _PieceDelegate(QStyledItemDelegate):
             active = enabled if key == "print" else True
             confirmed = key == "print" and print_confirmed
             painter.setBrush(
-                QColor("#15803d") if confirmed else (QColor("#334155") if active else QColor("#1f2937"))
+                QColor("#15803d") if confirmed else (QColor(RAISED) if active else QColor(SURFACE))
             )
             painter.setPen(
-                QColor("#22c55e") if confirmed else (QColor("#64748b") if active else QColor("#334155"))
+                QColor("#22c55e") if confirmed else (QColor("#64748b") if active else QColor(RAISED))
             )
             painter.drawRoundedRect(button_rect, 4, 4)
             if confirmed:
@@ -1765,13 +1767,17 @@ class RechnungenView(QWidget):
         self._open_products_text.hide()
 
         self._gb_run_customers = QGroupBox("Kunden · aktuelle Seite")
+        self._gb_run_customers.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         run_customers_layout = QVBoxLayout(self._gb_run_customers)
         run_customers_layout.setContentsMargins(6, 4, 6, 4)
         self._run_customers_text = QTextBrowser()
         self._run_customers_text.setReadOnly(True)
         self._run_customers_text.setOpenLinks(False)
         self._run_customers_text.anchorClicked.connect(self._on_run_customer_link)
-        self._run_customers_text.setFixedHeight(110)
+        self._run_customers_text.setFixedHeight(64)
+        self._run_customers_text.document().documentLayout().documentSizeChanged.connect(
+            self._resize_run_customers
+        )
         run_customers_layout.addWidget(self._run_customers_text)
 
         self._gb_unreleased = QGroupBox("Unreleased")
@@ -1825,6 +1831,7 @@ class RechnungenView(QWidget):
         current_layout = QVBoxLayout(current_page)
         current_layout.setContentsMargins(0, 0, 0, 0)
         current_layout.setSpacing(6)
+        current_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         current_layout.addWidget(self._gb_open_products)
         current_layout.addWidget(self._gb_run_customers)
         current_layout.addWidget(self._gb_buyer_notes)
@@ -3843,8 +3850,11 @@ class RechnungenView(QWidget):
             return
         while tabs.count() <= START_HISTORY_LIMIT:
             page = QWidget()
+            page.setObjectName("invoiceOverviewPage")
             layout = QVBoxLayout(page)
             layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(6)
+            layout.setAlignment(Qt.AlignmentFlag.AlignTop)
             self._print_product_tab_pages.append(page)
             tabs.addTab(page, "")
         for index in range(tabs.count()):
@@ -3943,7 +3953,7 @@ class RechnungenView(QWidget):
             empty = "Für diesen Lauf wurden keine Kundendaten gespeichert."
         if not customers:
             self._run_customers_text.setPlainText(empty)
-            self._run_customers_text.setFixedHeight(40)
+            self._resize_run_customers(self._run_customers_text.document().size())
             return
         def shipping_cell(row: dict[str, str]) -> str:
             invoice_id = html.escape(row.get("invoice_id", ""), quote=True)
@@ -3966,7 +3976,6 @@ class RechnungenView(QWidget):
             "</tr>"
             for row in customers
         )
-        self._run_customers_text.setFixedHeight(min(116, 29 + 18 * len(customers)))
         self._run_customers_text.document().setDefaultStyleSheet(f"a {{ color: {ACCENT}; }}")
         self._run_customers_text.setHtml(
             "<table width='100%' cellspacing='2' cellpadding='1'>"
@@ -3975,6 +3984,15 @@ class RechnungenView(QWidget):
             "<th align='right'>Brutto</th></tr>"
             f"{rows}</table>"
         )
+        self._resize_run_customers(self._run_customers_text.document().size())
+
+    def _resize_run_customers(self, document_size: QSizeF) -> None:
+        """Fit real rendered rows, not an estimated pixel count at one DPI."""
+        browser = self._run_customers_text
+        frame_and_padding = max(12, browser.height() - browser.viewport().height())
+        target = min(156, max(40, math.ceil(document_size.height()) + frame_and_padding + 4))
+        if target != browser.height():
+            browser.setFixedHeight(target)
 
     @staticmethod
     def _short_shipping_date(value: str) -> str:
@@ -5325,9 +5343,9 @@ class RechnungenView(QWidget):
         # currently ready.
         action.setEnabled(True)
         action.setStyleSheet(
-            "QToolButton { background-color: #334155; border: 1px solid #64748b; border-radius: 4px; }"
-            "QToolButton:hover { background-color: #475569; border-color: #94a3b8; }"
-            "QToolButton:disabled { background-color: #1f2937; border-color: #334155; }"
+            f"QToolButton {{ background-color: {RAISED}; border: 1px solid {BORDER}; border-radius: 4px; }}"
+            f"QToolButton:hover {{ background-color: {SELECTION}; border-color: {ACCENT}; }}"
+            f"QToolButton:disabled {{ background-color: {SURFACE}; border-color: {BORDER}; }}"
         )
         # Right-click always reaches the print settings, even once a plan exists.
         action.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -5615,9 +5633,9 @@ class RechnungenView(QWidget):
                 button.setText("")
                 button.setIcon(QIcon(str(Path(__file__).resolve().parents[5] / "icons" / "print.png")))
                 button.setStyleSheet(
-                    "QToolButton { background-color: #334155; border: 1px solid #64748b; border-radius: 4px; }"
-                    "QToolButton:hover { background-color: #475569; border-color: #94a3b8; }"
-                    "QToolButton:disabled { background-color: #1f2937; border-color: #334155; }"
+                    f"QToolButton {{ background-color: {RAISED}; border: 1px solid {BORDER}; border-radius: 4px; }}"
+                    f"QToolButton:hover {{ background-color: {SELECTION}; border-color: {ACCENT}; }}"
+                    f"QToolButton:disabled {{ background-color: {SURFACE}; border-color: {BORDER}; }}"
                 )
                 # The settings context menu must remain reachable even when a
                 # printer goes offline after the print confirmation.

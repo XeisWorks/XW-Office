@@ -17,8 +17,6 @@ class Toast(QFrame):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setStyleSheet("""
             Toast {
-                background-color: #2a2a4a;
-                border: 1px solid #c9a24d;
                 border-radius: 8px;
                 padding: 12px 16px;
             }
@@ -29,11 +27,11 @@ class Toast(QFrame):
 
         text_layout = QHBoxLayout()
         title_label = QLabel(f"<b>{title}</b>")
-        title_label.setStyleSheet("color: #e8e8e8; font-size: 13px;")
+        title_label.setStyleSheet("font-size: 13px;")
         text_layout.addWidget(title_label)
 
         msg_label = QLabel(message)
-        msg_label.setStyleSheet("color: #a0a0b0; font-size: 12px;")
+        msg_label.setStyleSheet("font-size: 12px;")
         msg_label.setWordWrap(True)
         text_layout.addWidget(msg_label, stretch=1)
         layout.addLayout(text_layout, stretch=1)

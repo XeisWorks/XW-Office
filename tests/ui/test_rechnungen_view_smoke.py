@@ -4878,6 +4878,7 @@ def test_invoice_desktop_layout_dark(qtbot, monkeypatch, qapp):
     previewed = []
     monkeypatch.setattr(RechnungenView, "_on_open_invoice_pdf_clicked", lambda *_: previewed.append(True))
     previous = qapp.styleSheet()
+    previous_palette = qapp.palette()
     apply_app_theme(qapp, "dark_gold")
     container, service = _build_rechnungen_test_container()
     monkeypatch.setattr(service, "get_cached_invoice_work_context",
@@ -4987,3 +4988,110 @@ def test_invoice_desktop_layout_dark(qtbot, monkeypatch, qapp):
     finally:
         window.hide()
         qapp.setStyleSheet(previous)
+        qapp.setPalette(previous_palette)
+
+
+@mark.skipif(sys.platform != "win32", reason="Native Windows main-window screenshot")
+def test_graphite_main_window_shell(qtbot, monkeypatch, qapp):
+    """Exercise the actual shell, invoice overview, customer row and theme switch."""
+    from PySide6.QtGui import QImage, QPalette
+    from PySide6.QtWidgets import QWidget
+    from xw_office.ui.design_tokens import CANVAS, SELECTION
+    from xw_office.ui.theme import apply_app_theme
+
+    monkeypatch.setattr(MainWindow, "_start_startup_preload", lambda *_: None)
+    monkeypatch.setattr(MainWindow, "_refresh_printer_status_async", lambda *_: None)
+    monkeypatch.setattr(MainWindow, "_apply_printer_status", lambda *_: None)
+    monkeypatch.setattr(RechnungenView, "showEvent", QWidget.showEvent)
+    monkeypatch.setattr(TagesgeschaeftView, "showEvent", QWidget.showEvent)
+    monkeypatch.setattr(RechnungenView, "_prime_plc_archive_index", lambda *_: None)
+    previous_style, previous_palette = qapp.styleSheet(), qapp.palette()
+    apply_app_theme(qapp, "dark_gold")
+    container, _service = _build_rechnungen_test_container()
+    window = MainWindow(container)
+    qtbot.addWidget(window)
+    window.resize(1600, 1000)
+    window.show()
+    try:
+        container.resolve(AppSignals).navigate_to_module.emit(ModuleKey.RECHNUNGEN.value)
+        qtbot.waitUntil(lambda: isinstance(window.page(ModuleKey.RECHNUNGEN), TagesgeschaeftView))
+        page = window.page(ModuleKey.RECHNUNGEN)
+        assert isinstance(page, TagesgeschaeftView)
+        view = _wait_embedded_rechnungen(qtbot, page)
+        summaries = [
+            InvoiceSummary(
+                id=f"shell-demo-{i}", invoiceNumber="" if i == 0 else f"RE-260{i:03}",
+                invoiceDate="2026-12-06", status=100 if i == 0 else 1000,
+                sumGross=30.80 + i, order_reference=str(21900 + i),
+                contact_name=("Musikhaus Musterstadt" if i == 0 else
+                              f"Synthetischer Kunde {i:02d}"),
+            )
+            for i in range(24)
+        ]
+        view._summaries = summaries
+        rows = [summary.as_table_row() for summary in summaries]
+        for row in rows:
+            row["__fulfillment__"] = {"last_run_iso": "2026-12-05", "label_printed": True,
+                                      "invoice_printed": True, "mail_sent": True}
+        view._table.set_data(rows)
+        view._table.model().sort(-1)
+        view._main_splitter.setSizes([870, 500])
+        monkeypatch.setattr(view, "_ensure_open_product_preparation", lambda *_: None)
+        monkeypatch.setattr(view, "_plan_open_print_overview", lambda overview: overview)
+        view._apply_open_invoice_overview(OpenInvoiceOverview(
+            key="shell-demo", total=1, with_ref=1, physical=1, digital=0, unknown=0,
+            with_note=0, plc=0, complete=True,
+        ))
+        page._update_alert_button(page._btn_sendungen_alert, "Sendungen", 1)
+        container.resolve(AppSignals).badge_updated.emit(ModuleKey.RECHNUNGEN.value, 1)
+        window._status_bar.set_printer_status("green", "Synthetischer Druckertest")
+        qtbot.wait(100)
+        view._set_open_products_message("Keine geflaggten Print-Produkte in den offenen Rechnungen gefunden.")
+        qtbot.wait(20)
+
+        assert qapp.palette().color(QPalette.ColorRole.Window).name() == CANVAS
+        assert qapp.palette().color(QPalette.ColorRole.Highlight).name() == SELECTION
+        browser = view._run_customers_text
+        assert browser.verticalScrollBar().maximum() == 0
+        assert browser.viewport().height() >= browser.document().size().height()
+        assert window._sidebar._buttons[ModuleKey.RECHNUNGEN.value].isChecked()
+
+        out = Path(".tmp")
+        out.mkdir(exist_ok=True)
+        suffix = os.environ.get("XW_INVOICE_SCREENSHOT_SUFFIX", "")
+        image = window.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)
+        pixels = bytes(image.constBits())
+        # Inspect the real rendered shell: old theme surface colors cannot be present.
+        for legacy in ("12172b", "16213e", "1e2746", "2a2a4a", "394456"):
+            r, g, b = bytes.fromhex(legacy)
+            assert bytes((b, g, r, 255)) not in pixels, f"Legacy color #{legacy}"
+        assert image.save(str(out / f"graphite-main-window{suffix}.png"))
+
+        window.resize(1280, 720)
+        qtbot.wait(100)
+        sidebar = window._sidebar
+        sidebar._toggle_btn.click()
+        qtbot.wait(80)
+        assert sidebar.width() == 60
+        assert all(btn.text() for btn in sidebar._buttons.values())
+        assert sidebar._theme_btn.geometry().right() < sidebar.width()
+        assert "1" in sidebar._buttons[ModuleKey.RECHNUNGEN.value].toolTip()
+        sidebar._toggle_btn.click()
+        qtbot.waitUntil(lambda: sidebar._settings_btn.width() > 100)
+        assert sidebar.width() == 220
+        assert sidebar._settings_btn.y() == sidebar._theme_btn.y()
+        assert sidebar._buttons[ModuleKey.RECHNUNGEN.value].text().endswith("(1)")
+        assert window.grab().save(str(out / f"graphite-main-window-compact{suffix}.png"))
+
+        sidebar._theme_btn.click()
+        qtbot.wait(80)
+        assert qapp.palette().color(QPalette.ColorRole.Window).name() != CANVAS
+        assert "#eef2f7" in qapp.styleSheet()
+        sidebar._theme_btn.click()
+        qtbot.wait(80)
+        assert qapp.palette().color(QPalette.ColorRole.Window).name() == CANVAS
+    finally:
+        window.close()
+        qtbot.waitUntil(lambda: window._shutdown_finished, timeout=3000)
+        qapp.setStyleSheet(previous_style)
+        qapp.setPalette(previous_palette)

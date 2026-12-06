@@ -1,9 +1,9 @@
-﻿# Rechnungen — Desktop-Designstandard „Graphit & Messing“
+# Rechnungen — Desktop-Designstandard „Graphit & Messing“
 
-**Stand:** 06.12.2026 · Windows / PySide6 · ausschließlich Rechnungen und Tagesgeschäft
+**Stand:** 06.12.2026 · Windows / PySide6 · Rechnungen und gemeinsame Desktop-Designgrundlage
 
-Die Quelle für das tatsächlich gerenderte Design ist
-[`design.py`](../src/xw_office/ui/modules/rechnungen/design.py).
+Die gemeinsame Farbquelle ist [`design_tokens.py`](../src/xw_office/ui/design_tokens.py); rechnungsbezogene Komponenten stehen in
+[`design.py`](../src/xw_office/ui/modules/rechnungen/design.py). Die globale Einführung folgt dem [Desktop-Rolloutplan](DESKTOP_DESIGN_ROLLOUT.md).
 Die [editierbare Figma-Standardvorlage](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo)
 enthält eine Dark-Variablenkollektion, Farbpalette, 14 Buttonvarianten, Icons,
 drei Tabellenzeilenzustände, Produktzeile und die beiden Zustände des
@@ -16,7 +16,7 @@ enthalten ausschließlich synthetische Beispiele.
 | Vorbild | Beobachtung | Konsequenz für XW-Office |
 |---|---|---|
 | [Linear, UI-Refresh 2026](https://linear.app/now/behind-the-latest-design-refresh) | Neutrale, leicht warme Grautöne, leichtere Trennungen, weniger visuelles Rauschen, konsistent platzierte Aktionen. | Graphit statt stark gesättigtem Navy; Gold bleibt als bewusster XW-Akzent; keine dominanten Rahmen oder Vollflächen für normale Aktionen. |
-| [Atlassian Design, Color](https://atlassian.design/foundations/color) und [Tokens](https://atlassian.design/components/tokens/) | Semantische Farbrollen und Zustände statt individuell eingefärbter Widgets; Textkontrast ist Bestandteil der Gestaltung. | Eine Palette in Python und Figma, Amber für offene Aufgaben, Mint für Erfolg, Rot für kritische Aktionen, blaugraue Zeilenauswahl. |
+| [Atlassian Design, Color](https://atlassian.design/foundations/color) und [Tokens](https://atlassian.design/components/tokens/) | Semantische Farbrollen und Zustände statt individuell eingefärbter Widgets; Textkontrast ist Bestandteil der Gestaltung. | Eine Palette in Python und Figma, Amber für offene Aufgaben, Mint für Erfolg, Rot für kritische Aktionen, neutrale Zeilenauswahl. |
 | [IBM Carbon, Data table](https://www.carbondesignsystem.com/building-blocks/core/components/data-table/guidelines) | Dichte Tabellen, getrennte globale/zeilenbezogene Aktionen, konsistente Zeilenhöhen. | 28 logische Pixel als Kompromiss zwischen Carbon XS (24) und S (32); Zahlen rechts; kleine feste Spalten und Kunde als flexible Restbreite. |
 | [Microsoft Fluent, Button](https://learn.microsoft.com/en-us/fluent-ui/web-components/components/button) | Akzent-, neutrale und leichtgewichtige Aktionen; unterschiedliche Priorität statt einer gleich gewichteten Reihe. | START als einzige primäre globale Aktion. Neutral für Navigation, Warnstil für offene Arbeitsvorräte, STOP rot nur wenn verfügbar. |
 
@@ -34,13 +34,13 @@ Windows-Arbeitsoberfläche ausgelegt; keine fremde Oberfläche wird nachgebaut.
 | Text | `#EEF0F3` | Primärtext |
 | Muted | `#AEB7C4` | Sekundärtext, Beschriftungen |
 | Brass | `#E1BF76` | Markenakzent, START, Fokus |
-| Selection | `#394456` | durchgehende ausgewählte Tabellenzeile |
+| Selection | `#3E3D3A` | durchgehende ausgewählte Tabellenzeile |
 | Success | `#79D6AA` | bezahlt/erledigt/tatsächliches Versanddatum |
 | Warning | `#EFC478` | offen/geplant/Handlungsbedarf |
 | Danger | `#F39A9A` | kritische Aktion bzw. Störung |
 
 Rechnerischer Kontrast (WCAG-Formel, Vorder-/Hintergrund): Primärtext auf
-Canvas 15,42:1; Sekundärtext auf Surface 7,97:1; ausgewählter Text 8,61:1;
+Canvas 15,42:1; Sekundärtext auf Surface 7,97:1; ausgewählter Text 9,51:1;
 START-Text auf Brass 9,69:1; Warnbutton 8,17:1; STOP 6,63:1.
 Deaktivierter Text auf Surface ca. 4,50:1. Das ist eine Prüfung ausgewählter
 Farbpaare, keine umfassende Barrierefreiheitszertifizierung. Statusfarben
@@ -97,7 +97,7 @@ Der Rechnungskopf enthält Nummer, Betrag, Datum, Status und **Versand**.
 Weitere Informationen können bei Bedarf ausgeklappt werden; die
 Versandadresse wächst bis zu sechs Zeilen und bleibt auch bei längeren
 Adressen scrollbar. Aktionen sind im 3-Spalten-Raster gruppiert.
-Die Produktliste belegt nur die Höhe vorhandener Produkte, bis zu fünf
+Die laufende Kundentabelle bemisst ihre Höhe am tatsächlichen Qt-Textdokument. Die Produktliste belegt nur die Höhe vorhandener Produkte, bis zu fünf
 Zeilen ohne inneres Scrollen. Die offene Analyse zeigt sechs Kennzahlen in
 drei Zeilen statt sechs, die Historie behält ihre Tabs, und leere
 Kundenbereiche benötigen weniger Höhe.
