@@ -314,7 +314,8 @@ def test_dialog_uses_compact_case_label_and_mail_spacing(qtbot: object) -> None:
 
     assert dialog._list.item(0).text() == "10.07. Max Muster"  # noqa: SLF001
     assert dialog._thread.toPlainText() == "Erste Zeile\n\nZweite Zeile"  # noqa: SLF001
-    assert dialog._btn_done.text() == "✓ Erledigt"  # noqa: SLF001
+    assert dialog._btn_done.text() == "Erledigt"  # noqa: SLF001
+    assert not dialog._btn_done.icon().isNull()  # noqa: SLF001
 
 
 def test_flow_share_shows_only_sender_and_received_and_preserves_original_text(qtbot: object) -> None:

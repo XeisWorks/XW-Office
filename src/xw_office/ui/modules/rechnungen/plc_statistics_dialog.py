@@ -1,6 +1,8 @@
 """Compact PLC overview with historical Post and local print data."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
@@ -8,7 +10,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QTabWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -115,7 +116,7 @@ class PlcStatisticsDialog(QDialog):
         title.setStyleSheet("font-size: 16px; font-weight: bold;")
         top.addWidget(title)
         top.addStretch()
-        self._refresh = QPushButton("Aktualisieren")
+        self._refresh = ActionButton("Aktualisieren", "refresh")
         self._refresh.clicked.connect(self._reload)
         top.addWidget(self._refresh)
         layout.addLayout(top)
@@ -132,6 +133,7 @@ class PlcStatisticsDialog(QDialog):
         layout.addWidget(self._tabs, stretch=1)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        style_dialog_buttons(buttons)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 

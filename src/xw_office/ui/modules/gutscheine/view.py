@@ -4,14 +4,16 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QHideEvent, QShowEvent
-from PySide6.QtWidgets import QLabel, QPushButton, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QHeaderView, QHBoxLayout, QVBoxLayout, QWidget
 
 from xw_office.core.worker import BackgroundWorker
 from xw_office.services.daily_business.service import DailyBusinessService
+from xw_office.ui.widgets.actions import ActionButton
 from xw_office.ui.widgets.data_table import DataTable
 from xw_office.ui.widgets.search_bar import SearchBar
+from xw_office.ui.widgets.detail_panel import DetailPanel
 
 if TYPE_CHECKING:
     from xw_office.core.container import Container
@@ -40,7 +42,7 @@ class GutscheineView(QWidget):
         layout.setSpacing(8)
 
         title = QLabel("Gutscheine")
-        title.setStyleSheet("font-size: 15px; font-weight: bold;")
+        title.setObjectName("desktopPageTitle")
         layout.addWidget(title)
 
         row = QHBoxLayout()
@@ -50,15 +52,40 @@ class GutscheineView(QWidget):
         row.addWidget(self._search, stretch=1)
         self._count_lbl = QLabel("0 Eintraege")
         row.addWidget(self._count_lbl)
-        self._btn_refresh = QPushButton("Aktualisieren")
+        self._btn_refresh = ActionButton("Aktualisieren", "refresh")
         self._btn_refresh.clicked.connect(lambda: self.reload(force=True))
         row.addWidget(self._btn_refresh)
         layout.addLayout(row)
 
         self._table = DataTable(_QUEUE_COLUMNS)
+        self._table.apply_compact_density()
+        self._table.horizontalHeader().setStretchLastSection(False)
+        for index, width in ((0, 115), (2, 92), (3, 120), (5, 64)):
+            self._table.setColumnWidth(index, width)
+        for index in (1, 4):
+            self._table.horizontalHeader().setSectionResizeMode(index, QHeaderView.ResizeMode.Stretch)
         self._table.setSortingEnabled(False)
         self._table.horizontalHeader().setSectionsClickable(False)
-        layout.addWidget(self._table, stretch=1)
+        workspace = QHBoxLayout()
+        workspace.addWidget(self._table, stretch=1)
+        self._detail = DetailPanel("Gutschein")
+        self._detail_text = QLabel()
+        self._detail_text.setWordWrap(True)
+        self._detail_text.setTextFormat(Qt.TextFormat.PlainText)
+        self._detail_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._detail.content_layout().addWidget(self._detail_text)
+        self._detail.hide()
+        workspace.addWidget(self._detail)
+        layout.addLayout(workspace, stretch=1)
+        self._table.selectionModel().selectionChanged.connect(self._show_selected)
+
+    def _show_selected(self) -> None:
+        row = self._table.selected_row_data()
+        if not row:
+            self._detail.hide()
+            return
+        self._detail_text.setText("\n\n".join(f"{key}\n{row.get(key) or '-'}" for key in _QUEUE_COLUMNS))
+        self._detail.show()
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
@@ -93,7 +120,8 @@ class GutscheineView(QWidget):
         rows = [r for r in (result if isinstance(result, list) else []) if isinstance(r, dict)]
         self._rows = rows
         self._last_loaded_at = time.monotonic()
-        self._table.set_data(rows)
+        self._table.set_data([{**r, "__align__Betrag": "right", **{f"__tooltip__{k}": r.get(k, "") for k in _QUEUE_COLUMNS}} for r in rows])
+        self._detail.hide()
         self._search.refresh_suggestions()
         self._count_lbl.setText(f"{len(rows)} Eintraege")
 

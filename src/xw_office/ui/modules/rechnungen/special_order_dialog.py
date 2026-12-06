@@ -1,6 +1,8 @@
 """Dialog for creating special-order Wix payment links."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
+
 import re
 from typing import Any
 
@@ -120,12 +122,13 @@ class SpecialOrderDialog(QDialog):
         row = QHBoxLayout()
         self._status = QLabel("-")
         row.addWidget(self._status, stretch=1)
-        self._create_btn = QPushButton("Payment Link erstellen + kopieren")
+        self._create_btn = ActionButton("Payment Link erstellen + kopieren", "wallet", role="primary")
         self._create_btn.clicked.connect(self._create_link)
         row.addWidget(self._create_btn)
         root.addLayout(row)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        style_dialog_buttons(buttons)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
         self._update_mode()

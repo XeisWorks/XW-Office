@@ -1,6 +1,8 @@
 """PLC label export dialog (ported from legacy Tkinter flow)."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 import json
 import logging
 import os
@@ -404,8 +406,8 @@ class PlcLabelPrintDialog(QDialog):
         self._package_count.setToolTip("Für mehrere physische Pakete werden je Paket eine PLC-Marke und Packliste erstellt.")
         self._package_count.valueChanged.connect(self._on_package_count_changed)
         form.addRow("Anzahl Pakete:", self._package_count)
-        self._auto_distribute_btn = QPushButton(
-            f"Nach Gewicht verteilen (max. {_PACKING_TARGET_NET_WEIGHT_KG:.1f} kg Warengewicht)"
+        self._auto_distribute_btn = ActionButton(
+            f"Verteilen (max. {_PACKING_TARGET_NET_WEIGHT_KG:.1f} kg)", "order"
         )
         self._auto_distribute_btn.setToolTip(
             "Hält gleiche Produkte zusammen, ergänzt bei Bedarf Pakete und lässt je Paket 800 g Reserve bis zur 12-kg-Grenze."
@@ -478,7 +480,7 @@ class PlcLabelPrintDialog(QDialog):
         form.addRow("Empfänger E-Mail:", self._recipient_email)
 
         self._status = QLabel("Lade Analyse...")
-        self._status.setStyleSheet("color: #64748b;")
+        self._status.setObjectName("desktopMuted")
         form.addRow("Status:", self._status)
 
         self._plc_panel = QWidget(self)
@@ -499,7 +501,7 @@ class PlcLabelPrintDialog(QDialog):
             "eingetragen werden; für die Verteilung zählt dann nur die 10."
         )
         parcel_hint.setWordWrap(True)
-        parcel_hint.setStyleSheet("color: #64748b;")
+        parcel_hint.setObjectName("desktopMuted")
         parcel_layout.addWidget(parcel_hint)
         self._packing_table = QTableWidget(0, 0, self._parcel_group)
         self._packing_table.setMinimumHeight(170)
@@ -530,7 +532,7 @@ class PlcLabelPrintDialog(QDialog):
             "Artikeldetails korrigiert werden."
         )
         customs_hint.setWordWrap(True)
-        customs_hint.setStyleSheet("color: #64748b;")
+        customs_hint.setObjectName("desktopMuted")
         customs_layout.addWidget(customs_hint)
         customs_form = QFormLayout()
         customs_form.addRow("Inhaltsangabe (Englisch):", self._customs_edit)
@@ -541,7 +543,7 @@ class PlcLabelPrintDialog(QDialog):
         self._customs_summary.setStyleSheet("font-weight: 600;")
         customs_layout.addWidget(self._customs_summary)
 
-        self._customs_details_btn = QPushButton("Artikeldetails anzeigen")
+        self._customs_details_btn = ActionButton("Artikeldetails anzeigen", "eye")
         self._customs_details_btn.setCheckable(True)
         self._customs_details_btn.toggled.connect(self._set_customs_details_visible)
         customs_layout.addWidget(self._customs_details_btn)
@@ -565,8 +567,8 @@ class PlcLabelPrintDialog(QDialog):
         details_layout.addWidget(self._customs_table)
 
         customs_buttons = QHBoxLayout()
-        add_customs = QPushButton("Artikel hinzufügen")
-        remove_customs = QPushButton("Ausgewählten Artikel entfernen")
+        add_customs = ActionButton("Artikel hinzufügen", "draft")
+        remove_customs = ActionButton("Artikel entfernen", "close")
         add_customs.clicked.connect(self._add_empty_customs_row)
         remove_customs.clicked.connect(self._remove_selected_customs_row)
         customs_buttons.addWidget(add_customs)
@@ -580,9 +582,9 @@ class PlcLabelPrintDialog(QDialog):
 
         self._print_actions = QHBoxLayout()
         self._print_actions.addStretch()
-        self._send_btn = QPushButton("Senden an PLC")
-        self._packing_print_btn = QPushButton("Packliste drucken")
-        cancel_button = QPushButton("Abbrechen")
+        self._send_btn = ActionButton("Senden an PLC", "send", role="primary")
+        self._packing_print_btn = ActionButton("Packliste drucken", "print")
+        cancel_button = ActionButton("Abbrechen", "close")
         self._print_actions.addWidget(self._send_btn)
         self._print_actions.addWidget(self._packing_print_btn)
         self._print_actions.addWidget(cancel_button)

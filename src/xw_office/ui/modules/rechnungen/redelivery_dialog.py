@@ -1,6 +1,8 @@
 """Editable invoice-driven Nachlieferung dialog."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 from dataclasses import dataclass
 from typing import Literal
 import uuid
@@ -16,7 +18,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPlainTextEdit,
-    QPushButton,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -119,21 +120,21 @@ class RedeliveryDialog(QDialog):
         for item in self._items:
             self._add_item_row(item, checked=item.role != "ORIGINAL_CANDIDATE")
 
-        add_button = QPushButton("Manuelle Position hinzufügen")
+        add_button = ActionButton("Position", "draft")
         add_button.clicked.connect(self._add_manual_item)
         root.addWidget(add_button)
 
-        remove_button = QPushButton("Ausgewählte Position entfernen")
+        remove_button = ActionButton("Entfernen", "close")
         remove_button.clicked.connect(self._remove_selected_items)
         root.addWidget(remove_button)
 
-        preview_button = QPushButton("Lieferschein-Vorschau")
+        preview_button = ActionButton("Lieferschein", "eye")
         preview_button.clicked.connect(self._preview)
         root.addWidget(preview_button)
 
         buttons = QDialogButtonBox()
-        save = QPushButton("Nachlieferung speichern")
-        cancel = QPushButton("Abbrechen")
+        save = ActionButton("Speichern", "save", role="primary")
+        cancel = ActionButton("Abbrechen", "close")
         buttons.addButton(save, QDialogButtonBox.ButtonRole.AcceptRole)
         buttons.addButton(cancel, QDialogButtonBox.ButtonRole.RejectRole)
         save.clicked.connect(self._save)

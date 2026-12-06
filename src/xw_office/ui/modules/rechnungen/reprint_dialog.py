@@ -1,6 +1,8 @@
 """Reprint preview dialog — shows what will be printed vs what's in stock."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import style_dialog_buttons
+
 import logging
 
 from PySide6.QtWidgets import (
@@ -117,6 +119,7 @@ class ReprintPreviewDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
+        style_dialog_buttons(buttons)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)

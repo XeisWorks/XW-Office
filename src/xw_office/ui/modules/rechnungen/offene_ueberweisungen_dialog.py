@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
+
 import os
 import tempfile
 from collections.abc import Callable
@@ -97,7 +99,7 @@ class OffeneUeberweisungenDialog(QDialog):
         self._status = QLabel("—")
         top.addWidget(self._status, stretch=1)
 
-        self._btn_refresh = QPushButton("Aktualisieren")
+        self._btn_refresh = ActionButton("Aktualisieren", "refresh")
         self._btn_refresh.clicked.connect(lambda: self._load_cases(refresh=True))
         top.addWidget(self._btn_refresh)
         root.addLayout(top)
@@ -157,26 +159,26 @@ class OffeneUeberweisungenDialog(QDialog):
         right_lay.addWidget(self._source_label)
 
         row_summary = QHBoxLayout()
-        self._btn_summary = QPushButton("Mit OpenAI zusammenfassen")
+        self._btn_summary = ActionButton("KI-Zusammenfassung", "file")
         self._btn_summary.clicked.connect(self._summarize_selected)
         row_summary.addWidget(self._btn_summary)
         row_summary.addStretch(1)
         right_lay.addLayout(row_summary)
 
         row_actions = QHBoxLayout()
-        self._btn_show_invoice = QPushButton("Rechnung zeigen")
+        self._btn_show_invoice = ActionButton("Rechnung", "eye")
         self._btn_show_invoice.clicked.connect(self._show_invoice)
         row_actions.addWidget(self._btn_show_invoice)
 
-        self._btn_generate_qr = QPushButton("QR-Code generieren")
+        self._btn_generate_qr = ActionButton("QR-Code", "wallet")
         self._btn_generate_qr.clicked.connect(self._generate_qr)
         row_actions.addWidget(self._btn_generate_qr)
 
-        self._btn_defer = QPushButton("Spaeter - Alarm bleibt")
+        self._btn_defer = ActionButton("Später - Alarm bleibt", "order")
         self._btn_defer.clicked.connect(self._defer)
         row_actions.addWidget(self._btn_defer)
 
-        self._btn_done = QPushButton("Ueberweisung durchgefuehrt")
+        self._btn_done = ActionButton("Überweisung durchgeführt", "check")
         self._btn_done.clicked.connect(self._mark_done)
         row_actions.addWidget(self._btn_done)
 
@@ -187,6 +189,7 @@ class OffeneUeberweisungenDialog(QDialog):
         root.addWidget(splitter)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        style_dialog_buttons(buttons)
         buttons.rejected.connect(self.reject)
         buttons.accepted.connect(self.accept)
         root.addWidget(buttons)

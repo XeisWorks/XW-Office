@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl
@@ -13,7 +15,6 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
-    QPushButton,
     QSplitter,
     QTextEdit,
     QVBoxLayout,
@@ -42,7 +43,7 @@ class OffeneDruckeDialog(QDialog):
         root = QVBoxLayout(self)
         top = QHBoxLayout()
         self._status = QLabel("Lade Druckaufträge…")
-        self._refresh = QPushButton("Aktualisieren")
+        self._refresh = ActionButton("Aktualisieren", "refresh")
         self._refresh.clicked.connect(lambda: self._load(True))
         top.addWidget(self._status, 1)
         top.addWidget(self._refresh)
@@ -61,7 +62,7 @@ class OffeneDruckeDialog(QDialog):
         self._attachment_list.itemDoubleClicked.connect(lambda _item: self._open_attachment())
         self._attachment_list.setMaximumHeight(150)
         right_layout.addWidget(self._attachment_list)
-        self._open_attachment_button = QPushButton("Anhang öffnen")
+        self._open_attachment_button = ActionButton("Anhang", "eye")
         self._open_attachment_button.clicked.connect(self._open_attachment)
         self._open_attachment_button.setEnabled(False)
         right_layout.addWidget(self._open_attachment_button)
@@ -70,10 +71,10 @@ class OffeneDruckeDialog(QDialog):
         splitter.setStretchFactor(1, 2)
         root.addWidget(splitter, 1)
         actions = QHBoxLayout()
-        self._done = QPushButton("Als erledigt markieren")
+        self._done = ActionButton("Erledigt", "check", role="primary")
         self._done.clicked.connect(self._mark_done)
         self._done.setEnabled(False)
-        close = QPushButton("Schließen")
+        close = ActionButton("Schließen", "close")
         close.clicked.connect(self.accept)
         actions.addStretch(1)
         actions.addWidget(self._done)

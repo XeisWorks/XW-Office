@@ -9,17 +9,18 @@ from collections.abc import Callable
 from pathlib import Path, PureWindowsPath
 
 from PySide6.QtCore import QEvent, QObject, QSettings, QSize, QTimer, QUrl, Qt
-from PySide6.QtGui import QCloseEvent, QDesktopServices, QIcon
+from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
-    QGroupBox, QMessageBox, QPushButton, QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem,
-    QToolButton, QStyle, QVBoxLayout, QWidget,
+    QAbstractItemView, QApplication, QCheckBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
+    QGroupBox, QMessageBox, QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem,
+    QToolButton, QVBoxLayout, QWidget,
 )
 
+from xw_office.ui.widgets.actions import ActionButton, apply_managed_button_theme
+from xw_office.ui.design_tokens import ACCENT
 from xw_office.core.shared_paths import resolve_shared_path
 from xw_office.core.worker import BackgroundWorker
 from xw_office.print_center.article_dialog import ArticleDialog
-from xw_office.print_center.icons import printer_icon
 from xw_office.print_center.models import PrintArticle, PrintReceipt
 from xw_office.print_center.service import PrintCenterService
 from xw_office.services.printing.planned_pdf_printer import PrintPlanPartialFailure
@@ -72,7 +73,7 @@ class PrintCenterWindow(QMainWindow):
         self.favorite_only = QCheckBox("Nur Favoriten")
         self.favorite_only.toggled.connect(self._render)
         search_row.addWidget(self.favorite_only)
-        self.refresh_button = QPushButton("Neu laden")
+        self.refresh_button = ActionButton("Aktualisieren", "refresh", role="secondary")
         self.refresh_button.clicked.connect(lambda: self.reload(force_refresh=True))
         search_row.addWidget(self.refresh_button)
         root.addLayout(search_row)
@@ -100,8 +101,12 @@ class PrintCenterWindow(QMainWindow):
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
         self.table.setColumnWidth(0, 48)
         self.table.setColumnWidth(2, 110)
-        self.table.setColumnWidth(4, 260)
-        self.table.verticalHeader().setDefaultSectionSize(48)
+        self.table.setColumnWidth(4, 320)
+        self.table.verticalHeader().setDefaultSectionSize(40)
+        self.table.verticalHeader().hide()
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        header.setFixedHeight(30)
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self._controls_timer = QTimer(self)
         self._controls_timer.setSingleShot(True)
@@ -112,9 +117,9 @@ class PrintCenterWindow(QMainWindow):
         self.table.viewport().installEventFilter(self)
         root.addWidget(self.table, stretch=1)
         actions = QHBoxLayout()
-        self.new_button = QPushButton("Artikel anlegen")
-        self.edit_button = QPushButton("Bearbeiten")
-        self.delete_button = QPushButton("Loeschen")
+        self.new_button = ActionButton("Artikel anlegen", "draft", role="secondary")
+        self.edit_button = ActionButton("Bearbeiten", "file", role="secondary")
+        self.delete_button = ActionButton("Löschen", "close", role="danger")
         self.new_button.clicked.connect(lambda: self._edit_article(new=True))
         self.edit_button.clicked.connect(lambda: self._edit_article(new=False))
         self.delete_button.clicked.connect(self._delete_article)
@@ -323,11 +328,18 @@ class PrintCenterWindow(QMainWindow):
         button.setToolTip("Favorit entfernen" if article.id in self._favorites else "Als Favorit merken")
         button.setAccessibleName(button.toolTip())
         button.setStyleSheet(
-            "QToolButton { font-size: 22px; color: #e2b640; padding: 0px; "
+            f"QToolButton {{ font-size: 20px; color: {ACCENT}; padding: 0px; "
             "margin: 0px; border: none; min-width: 0px; }"
         )
         button.clicked.connect(lambda: self._toggle_favorite(article))
         return button
+
+    def _style_row_action(self, button: QToolButton, icon: str) -> None:
+        button.setProperty("desktopActionIcon", icon)
+        button.setProperty("actionRole", "secondary")
+        app = QApplication.instance()
+        theme = app.property("xwDesktopTheme") if isinstance(app, QApplication) else None
+        apply_managed_button_theme(button, str(theme or "dark_gold"))
 
     def _row_actions(self, article: PrintArticle) -> QWidget:
         widget = QWidget()
@@ -336,13 +348,11 @@ class PrintCenterWindow(QMainWindow):
         layout.setSpacing(5)
         preview = QToolButton()
         preview.setObjectName("article_pdf")
-        eye_icon = QIcon(str(Path(__file__).resolve().parents[3] / "icons" / "eye.svg"))
-        preview.setIcon(eye_icon if not eye_icon.isNull() else self.style().standardIcon(
-            QStyle.StandardPixmap.SP_DialogOpenButton
-        ))
+        self._style_row_action(preview, "eye")
         preview.setText("PDF")
         preview.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        preview.setIconSize(QSize(20, 20))
+        preview.setIconSize(QSize(16, 16))
+        preview.setFixedWidth(79)
         preview.setToolTip("PDF oeffnen")
         preview.setAccessibleName(preview.toolTip())
         preview.setEnabled(bool(article.pdf_path))
@@ -350,8 +360,9 @@ class PrintCenterWindow(QMainWindow):
         layout.addWidget(preview)
         details = QToolButton()
         details.setObjectName("article_details")
-        details.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_FileDialogDetailedView))
-        details.setIconSize(QSize(20, 20))
+        self._style_row_action(details, "settings")
+        details.setIconSize(QSize(16, 16))
+        details.setFixedWidth(38)
         details.setToolTip("Druckpfad und Druckeinstellungen bearbeiten")
         details.setAccessibleName(details.toolTip())
         details.clicked.connect(lambda: self._show_print_details(article))
@@ -363,14 +374,17 @@ class PrintCenterWindow(QMainWindow):
         copies.valueChanged.connect(
             lambda value: self._copy_counts.__setitem__(article.id, value)
         )
-        copies.setFixedWidth(76)
+        copies.setFixedWidth(60)
         copies.setToolTip("Anzahl Exemplare")
         copies.setAccessibleName(copies.toolTip())
         layout.addWidget(copies)
         print_button = QToolButton()
         print_button.setObjectName("article_print")
-        print_button.setIcon(printer_icon())
-        print_button.setIconSize(QSize(24, 24))
+        self._style_row_action(print_button, "print")
+        print_button.setIconSize(QSize(16, 16))
+        print_button.setText("Druck")
+        print_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        print_button.setFixedWidth(92)
         print_button.setToolTip("Mit hinterlegten Einstellungen drucken")
         print_button.setAccessibleName(print_button.toolTip())
         print_button.setEnabled(bool(article.pdf_path and (article.profile_id or article.print_plan)))

@@ -183,3 +183,61 @@ Screenshots (Windows, 125 %):
   [PDF](design-rollout/phase1/dialog-pdf.png)
 
 **Status: Phase 1 abgeschlossen. Phase 2 folgt.**
+
+## Phase 2 — tägliches Geschäft
+
+- Gutscheine: kompakte 28-px-Zeilen und 30-px-Header, Betrag rechts,
+  flexible Kunden-/Hinweis-Spalten, vollständige Werte per Tooltip und
+  schließbares, scrollbar aufgebautes Detailpanel zur ausgewählten Zeile.
+- CRM: klare Direktaktionen mit gemeinsamen Icons, schmale ID-/UID-/Telefon-
+  und flexible Name-/Mail-Spalten; Duplikat-Scan und Zusammenführen bleiben
+  getrennt, die bestehende Master-Auswahl und Bestätigung bleiben erhalten.
+- Produkte: drei getrennte Aktionsgruppen (Quellen/Abgleich, Datenpflege,
+  Druck/Bestand); Druck ohne Buchung und Produktion mit Buchung sind
+  ausdrücklich getrennte Direktaktionen. Kurze Tabellenspaltenbeschriftungen
+  sind von den internen Feldschlüsseln entkoppelt, damit die Zeilenaktionen
+  unverändert funktionieren. Lange Namen und IDs sind vollständig im Tooltip.
+  Inventur- und Massenänderungsdialoge nutzen dieselben Aktionsrollen.
+- Offene Sendungen, Käufernotizen, Nachsendungen, offene Drucke, PLC, offene
+  Überweisungen, Lageralarme, Käufernotiz-Lieferschein, Zusatzrechnung und
+  Kunden-Nachbetreuung, digitale Lizenzen, Sonderauftrag, QR, Druck- und
+  Erstattungsdialoge verwenden gemeinsame Icon-Aktionen bzw. Dialogbuttons.
+  Bestätigungen/Abbruch, Signalverbindungen und bestehende Schutzlogik bleiben.
+  In der Versand-Produktliste sind Zusatzspalten horizontal scrollbar.
+- Print Center: kompakter 40-px-Zeilenstandard als begründete Ausnahme für
+  eingebettete Mengeneingabe und Druckaktionen. PDF, Einstellungen und Druck
+  sind getrennte, explizite Aktionen; Favoriten und sichtbare Controls bleiben
+  erhalten. Druckartikel- und Druckdetailsdialoge nutzen gemeinsame Buttons.
+- Neutrale Auswahlfarbe gilt auch für aktive QListWidget-Zeilen. Die
+  fachliche Status-/Präsenzfarbcodierung bleibt unverändert.
+- Figma: [05 · Tägliches Geschäft · Desktop](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=12-250)
+  ergänzt die Vorlage mit Master-Detail, separaten Direktaktionen und
+  Drucksteuerung; bestehende Farbvariablen und Buttoninstanzen wiederverwendet.
+  Keine Library- oder Code-Connect-Veröffentlichung.
+
+### Phase-2-Prüfung
+
+**402 UI-Tests bestanden**, einschließlich neuer nativer Tests für die
+Arbeitslisten, Print Center, Druckartikel, offene Sendungen und Käufernotiz.
+**106 gezielte Unit-Tests bestanden** (Tokenvertrag, CRM, Produktfelder/Brand,
+Inventur, Print Center, PLC, Käufernotiz, Erstattung, Kunden-Nachbetreuung).
+Ruff sauber; striktes gezieltes mypy für 31 Quellmodule ohne Fehler.
+Die zwei neuen nativ gerenderten Prüfungen bestanden auch bei 100 und 150 %
+effektiver DPI-Skalierung (125-%-Windows-Host mit QT_SCALE_FACTOR 0,8/1,2).
+Die Screenshot-Daten sind synthetisch; keine produktiven Versand-, Druck-,
+Zahlungs- oder Bestandsschreibaktionen. Der Versanddialog benötigt eine
+scrollbare Zusatzspaltenansicht; Print- und Inventurzeilen mit eingebetteten
+Editiercontrols sind absichtlich höher. Spezialcontrols (Datumswahl,
+mehrstufige Warnbestätigung, native Tabellen-Editoren) behalten ihre Funktion
+und werden in Phase 5 nochmals auf allgemeine Konsistenz überprüft.
+BrowserStack/Playwright wurden nicht als Ersatz für native Qt verwendet.
+
+**Visuelle Belege (Windows, 125 % sofern nicht angegeben):**
+
+- [Gutscheine](design-rollout/phase2/gutscheine-1060.png), [CRM](design-rollout/phase2/crm-1060.png)
+- [Produkte kompakt](design-rollout/phase2/produkte-1060.png), [groß](design-rollout/phase2/produkte-1380.png), [Light](design-rollout/phase2/produkte-light.png), [150 %](design-rollout/phase2/produkte-1060-150.png)
+- [Print Center](design-rollout/phase2/print-center-1060.png), [Druckartikel](design-rollout/phase2/druckartikel-1060.png)
+- [Sendungen](design-rollout/phase2/sendungen-1280.png), [100 %](design-rollout/phase2/sendungen-1280-100.png), [Käufernotiz](design-rollout/phase2/kaeufernotiz-1280.png)
+- [Figma-Ansicht](design-rollout/phase2/figma.png)
+
+**Status: Phase 2 umgesetzt und getestet; Phase 3 folgt.**

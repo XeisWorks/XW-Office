@@ -1,6 +1,8 @@
 """Lieferkorrekturen-Manager dialog: Zu prüfen / Fällig / Wartet / Erledigt / Alle (spec §7)."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
+
 import uuid
 import json
 from typing import TYPE_CHECKING, Any
@@ -17,7 +19,6 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPlainTextEdit,
-    QPushButton,
     QScrollArea,
     QSplitter,
     QVBoxLayout,
@@ -128,7 +129,7 @@ class CustomerAftercareManagerDialog(QDialog):
         top.addWidget(self._filter_combo)
         self._status = QLabel("-")
         top.addWidget(self._status, stretch=1)
-        self._btn_refresh = QPushButton("Aktualisieren")
+        self._btn_refresh = ActionButton("Aktualisieren", "refresh")
         self._btn_refresh.clicked.connect(self._load_cases)
         top.addWidget(self._btn_refresh)
         root.addLayout(top)
@@ -174,19 +175,19 @@ class CustomerAftercareManagerDialog(QDialog):
         right_lay.addWidget(self._note_view)
 
         row_actions = QHBoxLayout()
-        self._btn_review = QPushButton("Prüfen / Bestätigen…")
+        self._btn_review = ActionButton("Prüfen", "eye")
         self._btn_review.clicked.connect(self._open_review_dialog)
         row_actions.addWidget(self._btn_review)
-        self._btn_invoice = QPushButton("Zusatzrechnung…")
+        self._btn_invoice = ActionButton("Zusatzrechnung", "file")
         self._btn_invoice.clicked.connect(self._open_invoice_dialog)
         row_actions.addWidget(self._btn_invoice)
-        self._btn_nachsendung = QPushButton("Nachsendung vorbereiten…")
+        self._btn_nachsendung = ActionButton("Nachsendung", "ship")
         self._btn_nachsendung.clicked.connect(self._prepare_nachsendung)
         row_actions.addWidget(self._btn_nachsendung)
-        self._btn_resolve = QPushButton("Als erledigt markieren")
+        self._btn_resolve = ActionButton("Erledigt", "check")
         self._btn_resolve.clicked.connect(self._mark_resolved)
         row_actions.addWidget(self._btn_resolve)
-        self._btn_cancel = QPushButton("Stornieren")
+        self._btn_cancel = ActionButton("Stornieren", "close", role="danger")
         self._btn_cancel.clicked.connect(self._mark_cancelled)
         row_actions.addWidget(self._btn_cancel)
         row_actions.addStretch(1)
@@ -198,6 +199,7 @@ class CustomerAftercareManagerDialog(QDialog):
         root.addWidget(splitter)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        style_dialog_buttons(buttons)
         buttons.rejected.connect(self.reject)
         buttons.accepted.connect(self.accept)
         root.addWidget(buttons)

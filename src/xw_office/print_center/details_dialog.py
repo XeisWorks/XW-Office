@@ -4,9 +4,10 @@ from __future__ import annotations
 from dataclasses import asdict
 
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
+    QDialog, QDialogButtonBox, QLabel, QPlainTextEdit, QVBoxLayout, QWidget,
 )
 
+from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
 from xw_office.core.config import PrintingSection
 from xw_office.core.shared_paths import resolve_shared_path
 from xw_office.print_center.models import PrintArticle
@@ -75,10 +76,11 @@ class PrintDetailsDialog(QDialog):
         self.settings_text = QPlainTextEdit(describe_print_settings(article, printing))
         self.settings_text.setReadOnly(True)
         root.addWidget(self.settings_text)
-        self.edit_button = QPushButton("Druckpfad / Einstellungen bearbeiten")
+        self.edit_button = ActionButton("Druckeinstellungen", "settings")
         self.edit_button.clicked.connect(self._edit)
         root.addWidget(self.edit_button)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        style_dialog_buttons(buttons)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
 

@@ -1,6 +1,8 @@
 """Delivery-note preview and explicit actions for the START buyer-note review."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -8,8 +10,7 @@ from typing import Any
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
-    QDialog, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton,
-    QVBoxLayout, QWidget,
+    QDialog, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QVBoxLayout, QWidget,
 )
 
 from xw_office.core.worker import BackgroundWorker
@@ -76,25 +77,25 @@ class BuyerNoteDeliveryDialog(QDialog):
         self._status = QLabel("")
         root.addWidget(self._status)
         actions = QHBoxLayout()
-        self._ai = QPushButton("✦ Vorschlag erneuern")
+        self._ai = ActionButton("Vorschlag", "refresh")
         self._ai.clicked.connect(self._suggest)
         actions.addWidget(self._ai)
-        self._open = QPushButton("◉ PDF öffnen")
+        self._open = ActionButton("PDF", "eye")
         self._open.clicked.connect(lambda: self._prepare("open"))
         actions.addWidget(self._open)
-        self._print = QPushButton("⎙ Drucken")
+        self._print = ActionButton("Drucken", "print")
         self._print.clicked.connect(lambda: self._prepare("print"))
         actions.addWidget(self._print)
-        self._mail = QPushButton("✉ Mail-Entwurf")
+        self._mail = ActionButton("Mail-Entwurf", "mail")
         self._mail.clicked.connect(lambda: self._prepare("mail"))
         actions.addWidget(self._mail)
         root.addLayout(actions)
         bottom = QHBoxLayout()
         bottom.addStretch()
-        self._schedule = QPushButton("Für START vormerken")
+        self._schedule = ActionButton("Vormerken", "order")
         self._schedule.clicked.connect(self._schedule_for_start)
         bottom.addWidget(self._schedule)
-        close = QPushButton("Schließen")
+        close = ActionButton("Schließen", "close")
         close.clicked.connect(self.reject)
         bottom.addWidget(close)
         self._close_button = close

@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QInputDialog,
     QLabel,
     QMessageBox,
@@ -22,6 +23,7 @@ from xw_office.core.worker import BackgroundWorker
 from xw_office.services.crm import ContactRecord, CrmService, MergeResult
 from xw_office.services.crm.types import DuplicateCandidate
 from xw_office.services.finanzonline.zm_service import is_valid_uid, normalize_uid
+from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
 from xw_office.ui.widgets.data_table import DataTable
 from xw_office.ui.widgets.search_bar import SearchBar
 
@@ -77,6 +79,7 @@ class _MergeWizardDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
+        style_dialog_buttons(buttons)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -121,10 +124,10 @@ class CrmView(QWidget):
         self._status_lbl.setObjectName("crmStatusLabel")
         bar.addWidget(self._status_lbl)
         bar.addStretch()
-        self._sync_btn = QPushButton("Kontakte laden")
+        self._sync_btn = ActionButton("Aktualisieren", "refresh")
         self._sync_btn.clicked.connect(self._load_contacts)
         bar.addWidget(self._sync_btn)
-        self._edit_uid_btn = QPushButton("EU-UID bearbeiten")
+        self._edit_uid_btn = ActionButton("EU-UID", "file")
         self._edit_uid_btn.setToolTip("EU-UID des ausgewaehlten sevDesk-Kontakts dauerhaft speichern")
         self._edit_uid_btn.clicked.connect(self._edit_selected_vat_number)
         bar.addWidget(self._edit_uid_btn)
@@ -137,10 +140,10 @@ class CrmView(QWidget):
         self._search.search_changed.connect(self._apply_filter)
         self._search.set_suggestion_provider(self._contact_search_suggestions)
         search_row.addWidget(self._search)
-        self._scan_btn = QPushButton("Duplikat-Scan")
+        self._scan_btn = ActionButton("Duplikat-Scan", "search")
         self._scan_btn.clicked.connect(self._run_scan)
         search_row.addWidget(self._scan_btn)
-        self._merge_btn = QPushButton("Merge-Wizard")
+        self._merge_btn = ActionButton("Zusammenführen", "order")
         self._merge_btn.clicked.connect(self._open_merge_wizard)
         self._merge_btn.setEnabled(False)
         search_row.addWidget(self._merge_btn)
@@ -152,6 +155,13 @@ class CrmView(QWidget):
         root.addWidget(contact_lbl)
 
         self._contacts_table = DataTable(["ID", "Name", "E-Mail", "Telefon", "EU-UID"])
+        self._contacts_table.apply_compact_density()
+        self._contacts_table.horizontalHeader().setStretchLastSection(False)
+        self._contacts_table.setColumnWidth(0, 82)
+        self._contacts_table.setColumnWidth(3, 132)
+        self._contacts_table.setColumnWidth(4, 120)
+        self._contacts_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self._contacts_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self._contacts_table.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
         )
@@ -163,6 +173,13 @@ class CrmView(QWidget):
         root.addWidget(dup_lbl)
 
         self._dup_table = DataTable(_HEADERS)
+        self._dup_table.apply_compact_density()
+        self._dup_table.horizontalHeader().setStretchLastSection(False)
+        self._dup_table.setColumnWidth(0, 70)
+        self._dup_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self._dup_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self._dup_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        self._dup_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         self._dup_table.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )
@@ -222,6 +239,8 @@ class CrmView(QWidget):
                     "Telefon": rec.phone or "",
                     "EU-UID": rec.vat_number or "",
                     "__record__": rec,
+                    "__tooltip__Name": rec.name,
+                    "__tooltip__E-Mail": rec.email or "",
                 }
                 for rec in rows
             ]

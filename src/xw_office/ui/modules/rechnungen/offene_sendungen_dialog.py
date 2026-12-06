@@ -1,6 +1,8 @@
 """Dialog for OFFENE SENDUNGEN workflow."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
@@ -226,12 +228,12 @@ class OffeneSendungenDialog(QDialog):
         top = QHBoxLayout()
         self._status = QLabel("-")
         top.addWidget(self._status, stretch=1)
-        self._btn_refresh = QPushButton("↻ Aktualisieren")
+        self._btn_refresh = ActionButton("Aktualisieren", "refresh")
         self._btn_refresh.clicked.connect(
             lambda: self._load_cases(refresh=True, preserve=True)
         )
         top.addWidget(self._btn_refresh)
-        self._btn_extract = QPushButton("✦ KI erneut auswerten")
+        self._btn_extract = ActionButton("KI auswerten", "refresh")
         self._btn_extract.clicked.connect(lambda: self._extract_selected(force=True))
         top.addWidget(self._btn_extract)
         root.addLayout(top)
@@ -269,7 +271,7 @@ class OffeneSendungenDialog(QDialog):
         self._meta = QLabel("")
         self._meta.setWordWrap(True)
         self._meta.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self._meta.setStyleSheet("font-size: 10px; color: #94a3b8;")
+        self._meta.setObjectName("desktopMuted")
         mail_lay.addWidget(self._meta)
 
         mail_lay.addWidget(QLabel("MAILVERLAUF"))
@@ -280,7 +282,7 @@ class OffeneSendungenDialog(QDialog):
 
         self._detail_status = QLabel("Quelle: -")
         self._detail_status.setWordWrap(True)
-        self._detail_status.setStyleSheet("font-size: 10px; color: #94a3b8;")
+        self._detail_status.setObjectName("desktopMuted")
         mail_lay.addWidget(self._detail_status)
         splitter.addWidget(mail_panel)
 
@@ -300,7 +302,11 @@ class OffeneSendungenDialog(QDialog):
 
         self._products = QTableView()
         self._products.setModel(self._products_model)
-        self._products.setMinimumHeight(210)
+        self._products.verticalHeader().setDefaultSectionSize(28)
+        self._products.horizontalHeader().setFixedHeight(30)
+        self._products.setAlternatingRowColors(True)
+        self._products.setShowGrid(False)
+        self._products.setMinimumHeight(180)
         self._products.setMaximumHeight(300)
         self._products.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         for column, width in enumerate((45, 190, 75, 120, 55, 70, 95)):
@@ -308,12 +314,12 @@ class OffeneSendungenDialog(QDialog):
         work_content_lay.addWidget(self._products)
 
         product_row = QHBoxLayout()
-        self._btn_add_product = QPushButton("＋ Produkt")
+        self._btn_add_product = ActionButton("Produkt", "draft")
         self._btn_add_product.clicked.connect(
             lambda: self._add_product_row(SendungProductLine())
         )
         product_row.addWidget(self._btn_add_product)
-        self._btn_remove_product = QPushButton("− Entfernen")
+        self._btn_remove_product = ActionButton("Entfernen", "close")
         self._btn_remove_product.clicked.connect(self._remove_selected_product_row)
         product_row.addWidget(self._btn_remove_product)
         product_row.addStretch(1)
@@ -325,7 +331,7 @@ class OffeneSendungenDialog(QDialog):
         self._address.setMinimumHeight(105)
         self._address.setMaximumHeight(150)
         work_content_lay.addWidget(self._address)
-        self._btn_label = QPushButton("▣ Label drucken")
+        self._btn_label = ActionButton("Label", "label")
         self._btn_label.clicked.connect(self._print_label)
         work_content_lay.addWidget(self._btn_label, alignment=Qt.AlignmentFlag.AlignLeft)
 
@@ -339,10 +345,10 @@ class OffeneSendungenDialog(QDialog):
         work_content_lay.addWidget(QLabel("LIEFERSCHEIN"))
 
         delivery_row = QHBoxLayout()
-        self._btn_delivery_show = QPushButton("▤ Vorschau")
+        self._btn_delivery_show = ActionButton("Vorschau", "eye")
         self._btn_delivery_show.clicked.connect(self._show_delivery_note)
         delivery_row.addWidget(self._btn_delivery_show)
-        self._btn_delivery_print = QPushButton("⎙ Drucken")
+        self._btn_delivery_print = ActionButton("Drucken", "print")
         self._btn_delivery_print.clicked.connect(self._print_delivery_note)
         delivery_row.addWidget(self._btn_delivery_print)
         delivery_row.addStretch(1)
@@ -353,16 +359,9 @@ class OffeneSendungenDialog(QDialog):
 
         done_row = QHBoxLayout()
         done_row.addStretch(1)
-        self._btn_done = QPushButton("✓ Erledigt")
+        self._btn_done = ActionButton("Erledigt", "check", role="primary")
         self._btn_done.setToolTip("Sendung erledigt")
         self._btn_done.setAccessibleName("Sendung erledigt")
-        self._btn_done.setMinimumHeight(42)
-        self._btn_done.setStyleSheet(
-            "QPushButton { background-color: #16803c; color: white; border-radius: 8px;"
-            " font-weight: bold; padding: 8px 16px; }"
-            "QPushButton:hover { background-color: #16a34a; }"
-            "QPushButton:disabled { background-color: #64748b; }"
-        )
         self._btn_done.clicked.connect(self._mark_done)
         done_row.addWidget(self._btn_done)
         work_lay.addLayout(done_row)

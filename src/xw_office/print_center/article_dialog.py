@@ -5,10 +5,11 @@ from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
-    QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget, QVBoxLayout, QWidget,
+    QLabel, QLineEdit, QMessageBox, QTableWidget, QVBoxLayout, QWidget,
 )
 from pydantic import ValidationError
 
+from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
 from xw_office.core.config import PrintingSection
 from xw_office.core.shared_paths import resolve_shared_path
 from xw_office.print_center.models import ArticleInput, PrintArticle, PrintStep
@@ -38,10 +39,10 @@ class ArticleDialog(QDialog):
         form.addRow("Name:", self.name_edit)
         path_row = QHBoxLayout()
         path_row.addWidget(self.path_edit)
-        browse = QPushButton("PDF waehlen")
+        browse = ActionButton("PDF wählen", "file")
         browse.clicked.connect(self._browse)
         path_row.addWidget(browse)
-        open_pdf = QPushButton("PDF oeffnen")
+        open_pdf = ActionButton("PDF ansehen", "eye")
         open_pdf.setToolTip("Zugeordnete PDF im Standardprogramm ansehen")
         open_pdf.clicked.connect(self._open_pdf)
         path_row.addWidget(open_pdf)
@@ -61,12 +62,16 @@ class ArticleDialog(QDialog):
         self.plan_table = QTableWidget(0, 2)
         self.plan_table.setHorizontalHeaderLabels(["Seitenbereich", "Druckprofil"])
         self.plan_table.setColumnWidth(0, 170)
+        self.plan_table.verticalHeader().setDefaultSectionSize(36)
+        self.plan_table.verticalHeader().hide()
+        self.plan_table.horizontalHeader().setFixedHeight(30)
+        self.plan_table.setAlternatingRowColors(True)
         self.plan_table.horizontalHeader().setStretchLastSection(True)
         root.addWidget(self.plan_table)
         row = QHBoxLayout()
-        add = QPushButton("Druckschritt hinzufuegen")
+        add = ActionButton("Schritt hinzufügen", "draft")
         add.clicked.connect(lambda: self._add_step())
-        remove = QPushButton("Druckschritt entfernen")
+        remove = ActionButton("Schritt entfernen", "close")
         remove.clicked.connect(self._remove_step)
         row.addWidget(add)
         row.addWidget(remove)
@@ -78,6 +83,7 @@ class ArticleDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
+        style_dialog_buttons(buttons)
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)

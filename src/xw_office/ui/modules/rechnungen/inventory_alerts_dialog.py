@@ -1,6 +1,8 @@
 """Inventory alert popup used from the RECHNUNGEN toolbar."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 from collections.abc import Callable
 from typing import Any
 
@@ -14,7 +16,6 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
-    QPushButton,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -62,13 +63,13 @@ class InventoryAlertsDialog(QDialog):
         form.addRow("Ziel / Bestellmenge:", self._target)
         layout.addLayout(form)
         buttons = QHBoxLayout()
-        self._save = QPushButton("Alarmbestand speichern")
+        self._save = ActionButton("Alarmbestand speichern", "save", role="primary")
         self._save.clicked.connect(self._save_threshold)
-        self._auto = QPushButton("Automatik verwenden")
+        self._auto = ActionButton("Automatik", "settings")
         self._auto.clicked.connect(self._use_automatic)
-        self._task = QPushButton("Task erzeugen")
+        self._task = ActionButton("Task erzeugen", "draft")
         self._task.clicked.connect(self._create_task)
-        close = QPushButton("Schließen")
+        close = ActionButton("Schließen", "close")
         close.clicked.connect(self.accept)
         buttons.addWidget(self._save)
         buttons.addWidget(self._auto)

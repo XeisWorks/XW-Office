@@ -1,6 +1,8 @@
 """START confirmation dialog for source-aware buyer notes."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 from email.errors import HeaderParseError
 from email.headerregistry import Address
 from html import escape
@@ -126,44 +128,41 @@ class BuyerNoteReviewDialog(QDialog):
 
         actions = QHBoxLayout()
         actions.setSpacing(8)
-        self._delivery = QPushButton("▤ LS")
+        self._delivery = ActionButton("Lieferschein", "file")
         self._delivery.setToolTip("Lieferschein öffnen")
         self._delivery.setAccessibleName("Lieferschein öffnen")
         self._delivery.clicked.connect(self._open_delivery)
         actions.addWidget(self._delivery)
-        self._mail = QPushButton("✉ MAIL")
+        self._mail = ActionButton("Mail", "mail")
         self._mail.setToolTip("Antwort in Outlook öffnen")
         self._mail.setAccessibleName("Kundenmail zur Käufernotiz")
         self._mail.clicked.connect(self._open_customer_mail)
         actions.addWidget(self._mail)
-        self._sevdesk = QPushButton()
+        self._sevdesk = ActionButton("sevDesk", "external")
         self._sevdesk.setEnabled(False)
         self._sevdesk.clicked.connect(self._open_sevdesk_invoice)
         actions.addWidget(self._sevdesk)
-        self._skip = QPushButton("↷ SKIP")
+        self._skip = ActionButton("Überspringen", "more")
         self._skip.setToolTip("Jetzt überspringen; nächster START fragt erneut")
         self._skip.setAccessibleName("Diese Rechnung überspringen")
         self._skip.clicked.connect(lambda: self._choose(BUYER_NOTE_SKIP))
         actions.addWidget(self._skip)
-        self._defer = QPushButton("⏸ ZURÜCKSTELLEN")
+        self._defer = ActionButton("Zurückstellen", "order")
         self._defer.setToolTip("Rechnung dauerhaft aus START nehmen")
         self._defer.clicked.connect(self._defer_current)
         actions.addWidget(self._defer)
         actions.addStretch()
 
-        cancel = QPushButton("✕ CANCEL")
+        cancel = ActionButton("Abbrechen", "close")
         cancel.setToolTip("START abbrechen")
         cancel.clicked.connect(self.reject)
         self._cancel = cancel
         actions.addWidget(cancel)
-        self._ack = QPushButton("✓ ERLEDIGT")
+        self._ack = ActionButton("Erledigt", "check", role="primary")
         self._ack.setToolTip("Gelesen; START fortsetzen")
         self._ack.setAccessibleName("Gelesen, START fortfahren")
-        self._ack.setStyleSheet("color: #22c55e; font-weight: bold")
         self._ack.clicked.connect(lambda: self._choose(BUYER_NOTE_ACK))
         actions.addWidget(self._ack)
-        for button in (self._delivery, self._mail, self._sevdesk, self._skip, self._defer, cancel, self._ack):
-            button.setMinimumHeight(38)
         self._sevdesk.setAutoDefault(False)
         root.addLayout(actions)
 
@@ -220,10 +219,8 @@ class BuyerNoteReviewDialog(QDialog):
             self._restore_case_actions()
             return
         if case.resume_only:
-            self._sevdesk.setText("IN SEVDESK ÖFFNEN")
             self._sevdesk.setToolTip("Rechnung in sevDesk öffnen")
         else:
-            self._sevdesk.setText("SEVDESK BEARBEITEN")
             self._sevdesk.setToolTip(
                 "Rechnung in sevDesk bearbeiten und speichern, dann hier mit ERLEDIGT fortfahren"
             )

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
+
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl
@@ -10,7 +12,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMessageBox,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -56,17 +57,18 @@ class PaymentQrDialog(QDialog):
         layout.addWidget(details)
 
         row = QHBoxLayout()
-        btn_open = QPushButton("PNG oeffnen")
+        btn_open = ActionButton("PNG", "eye")
         btn_open.clicked.connect(self._open_png)
         row.addWidget(btn_open)
 
-        btn_folder = QPushButton("Ordner oeffnen")
+        btn_folder = ActionButton("Ordner", "external")
         btn_folder.clicked.connect(self._open_folder)
         row.addWidget(btn_folder)
         row.addStretch(1)
         layout.addLayout(row)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        style_dialog_buttons(buttons)
         buttons.rejected.connect(self.reject)
         buttons.accepted.connect(self.accept)
         layout.addWidget(buttons)

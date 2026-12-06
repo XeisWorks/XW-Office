@@ -12,6 +12,8 @@ confidence is the safer default for money-moving functionality.
 """
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QTimer
@@ -25,7 +27,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -139,9 +140,9 @@ class CustomerAftercareInvoiceDialog(QDialog):
         root.addLayout(form)
 
         buttons = QDialogButtonBox()
-        self._btn_create = QPushButton("Zusatzrechnung erstellen")
-        self._btn_skip = QPushButton("Ohne Rechnung erledigen")
-        self._btn_later = QPushButton("Später")
+        self._btn_create = ActionButton("Zusatzrechnung erstellen", "draft")
+        self._btn_skip = ActionButton("Ohne Rechnung erledigen", "check")
+        self._btn_later = ActionButton("Später", "close")
         buttons.addButton(self._btn_create, QDialogButtonBox.ButtonRole.AcceptRole)
         buttons.addButton(self._btn_skip, QDialogButtonBox.ButtonRole.ActionRole)
         buttons.addButton(self._btn_later, QDialogButtonBox.ButtonRole.RejectRole)

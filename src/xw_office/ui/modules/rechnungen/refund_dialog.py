@@ -1,6 +1,8 @@
 """Refund confirmation dialog for Rechnungen actions column."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import style_dialog_buttons
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -55,6 +57,7 @@ class RefundDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Ok
         )
+        style_dialog_buttons(buttons)
         ok_btn = buttons.button(QDialogButtonBox.StandardButton.Ok)
         if ok_btn is not None:
             ok_btn.setText("Rückerstattung ausführen")

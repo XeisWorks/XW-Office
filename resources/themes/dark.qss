@@ -82,7 +82,7 @@ QTableView::item:alternate {
     background-color: #1e2126;
 }
 QTableView::item:selected, QTableView::item:selected:!active,
-QTreeView::item:selected, QListView::item:selected {
+QTreeView::item:selected, QListView::item:selected, QListWidget::item:selected, QListWidget::item:selected:active, QListWidget::item:selected:!active {
     background-color: #3e3d3a;
     color: #eef0f3;
 }

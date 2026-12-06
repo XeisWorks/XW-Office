@@ -1,6 +1,8 @@
 """Dialog for missing sevDesk products in Rechnungen START / Draft flows."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -11,7 +13,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -133,9 +134,9 @@ class ProductPreflightDialog(QDialog):
 
         buttons = QHBoxLayout()
         buttons.addStretch(1)
-        btn_skip = QPushButton("Überspringen")
+        btn_skip = ActionButton("Überspringen", "more")
         btn_skip.clicked.connect(self._skip)
-        btn_create = QPushButton("Produkt anlegen")
+        btn_create = ActionButton("Produkt anlegen", "draft")
         btn_create.clicked.connect(self._create)
         buttons.addWidget(btn_skip)
         buttons.addWidget(btn_create)

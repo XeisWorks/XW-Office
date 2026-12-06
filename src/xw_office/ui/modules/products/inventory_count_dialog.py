@@ -8,6 +8,7 @@ from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from xw_office.ui.widgets.actions import style_dialog_buttons, apply_managed_button_theme
 from xw_office.core.worker import BackgroundWorker
 from xw_office.services.product_hub.inventory_count import InventoryCountLineView, InventoryCountService, InventoryCountView
 
@@ -49,12 +51,26 @@ class InventoryCountDialog(QDialog):
         self._table.setHorizontalHeaderLabels(self.HEADERS)
         self._table.setSortingEnabled(False)
         self._table.setAlternatingRowColors(True)
-        self._table.horizontalHeader().setStretchLastSection(True)
+        self._table.horizontalHeader().setStretchLastSection(False)
+        self._table.horizontalHeader().setFixedHeight(30)
+        self._table.verticalHeader().setDefaultSectionSize(50)  # multiline editable note cells
+        self._table.verticalHeader().hide()
+        for index, width in ((0, 112), (2, 86), (3, 86), (4, 92)):
+            self._table.setColumnWidth(index, width)
+        for index in (1, 5):
+            self._table.horizontalHeader().setSectionResizeMode(index, QHeaderView.ResizeMode.Stretch)
         root.addWidget(self._table, stretch=1)
         self._buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel, parent=self)
         self._confirm_button = self._buttons.addButton(
             "Inventur bestaetigen", QDialogButtonBox.ButtonRole.AcceptRole
         )
+        style_dialog_buttons(self._buttons)
+        self._confirm_button.setProperty("desktopActionIcon", "check")
+        self._confirm_button.setProperty("actionRole", "primary")
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        theme = app.property("xwDesktopTheme") if isinstance(app, QApplication) else None
+        apply_managed_button_theme(self._confirm_button, str(theme or "dark_gold"))
         self._confirm_button.setEnabled(False)
         self._buttons.rejected.connect(self.reject)
         self._confirm_button.clicked.connect(self._confirm)

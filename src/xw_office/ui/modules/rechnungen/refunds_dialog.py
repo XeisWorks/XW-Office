@@ -1,6 +1,8 @@
 """Dedicated Stornos & Gutschriften view."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
+
 import os
 import tempfile
 from collections.abc import Callable
@@ -16,7 +18,6 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QMessageBox,
-    QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -51,6 +52,7 @@ class RefundsDialog(QDialog):
         self._table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self._table)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        style_dialog_buttons(buttons)
         buttons.rejected.connect(self.reject)
         buttons.accepted.connect(self.accept)
         layout.addWidget(buttons)
@@ -108,9 +110,9 @@ class RefundsDialog(QDialog):
             actions = QWidget(self._table)
             action_layout = QHBoxLayout(actions)
             action_layout.setContentsMargins(2, 0, 2, 0)
-            pdf = QPushButton("PDF")
+            pdf = ActionButton("PDF", "eye")
             pdf.clicked.connect(lambda _checked=False, index=row_index: self._open_pdf(index))
-            mail = QPushButton("Mail")
+            mail = ActionButton("Mail", "mail")
             mail.clicked.connect(lambda _checked=False, index=row_index: self._send_mail(index))
             finalized = row.get("process_status") in {"done_creditnote", "done_creditnote_partial"}
             pdf.setEnabled(finalized and bool(row.get("sevdesk_credit_note_id")))

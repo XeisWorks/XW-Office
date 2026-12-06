@@ -14,6 +14,8 @@ inline item editor here; the popup stays intentionally compact per spec §4
 
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 from dataclasses import dataclass
 import datetime
 import json
@@ -28,7 +30,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPlainTextEdit,
-    QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -179,9 +180,9 @@ class CustomerAftercareReviewDialog(QDialog):
             layout.addWidget(mail)
 
         button_row = QDialogButtonBox()
-        self._btn_apply = QPushButton("Übernehmen")
-        self._btn_edit = QPushButton("Bearbeiten")
-        self._btn_ignore = QPushButton("Ignorieren")
+        self._btn_apply = ActionButton("Übernehmen", "check", role="primary")
+        self._btn_edit = ActionButton("Bearbeiten", "file")
+        self._btn_ignore = ActionButton("Ignorieren", "close")
         button_row.addButton(self._btn_apply, QDialogButtonBox.ButtonRole.AcceptRole)
         button_row.addButton(self._btn_edit, QDialogButtonBox.ButtonRole.ActionRole)
         button_row.addButton(self._btn_ignore, QDialogButtonBox.ButtonRole.DestructiveRole)

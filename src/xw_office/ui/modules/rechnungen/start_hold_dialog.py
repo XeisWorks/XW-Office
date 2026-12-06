@@ -1,6 +1,8 @@
 """Reason and optional reminder date for a persistent START hold."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import style_dialog_buttons
+
 from PySide6.QtCore import QDate
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout,
@@ -44,6 +46,7 @@ class StartHoldDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
+        style_dialog_buttons(buttons)
         buttons.button(QDialogButtonBox.StandardButton.Save).setText("ZURÜCKSTELLEN")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)

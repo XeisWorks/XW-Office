@@ -95,7 +95,7 @@ def test_actions_share_one_row_with_cancel_before_done(qtbot: object) -> None:
     buttons = [row.itemAt(index).widget() for index in range(row.count())]
     buttons = [button for button in buttons if isinstance(button, QPushButton)]
     assert [button.text() for button in buttons] == [
-        "▤ LS", "✉ MAIL", "SEVDESK BEARBEITEN", "↷ SKIP", "⏸ ZURÜCKSTELLEN", "✕ CANCEL", "✓ ERLEDIGT",
+        "Lieferschein", "Mail", "sevDesk", "Überspringen", "Zurückstellen", "Abbrechen", "Erledigt",
     ]
     assert all(button.toolTip() for button in buttons)
 
@@ -119,7 +119,7 @@ def test_sevdesk_opens_the_selected_invoice_and_keeps_start_review_open(
     monkeypatch.setattr(buyer_note_review_dialog.QDesktopServices, "openUrl", open_url)
     dialog.show()
     dialog._address.setPlainText("Geprüfte Lieferadresse")  # noqa: SLF001
-    assert dialog._sevdesk.text() == "SEVDESK BEARBEITEN"  # noqa: SLF001
+    assert dialog._sevdesk.text() == "sevDesk"  # noqa: SLF001
     dialog._sevdesk.click()  # noqa: SLF001
 
     assert opened == ["https://tenant.example/fi/edit/type/RE/id/123"]
@@ -129,7 +129,7 @@ def test_sevdesk_opens_the_selected_invoice_and_keeps_start_review_open(
     assert dialog.selections() == {}
 
     dialog._ack.click()  # noqa: SLF001
-    assert dialog._sevdesk.text() == "IN SEVDESK ÖFFNEN"  # noqa: SLF001
+    assert dialog._sevdesk.text() == "sevDesk"  # noqa: SLF001
     dialog._sevdesk.click()  # noqa: SLF001
     assert opened[-1] == "https://tenant.example/fi/detail/type/RE/id/987"
     assert set(dialog.selections()) == {"123"}

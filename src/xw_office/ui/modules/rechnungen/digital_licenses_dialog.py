@@ -1,6 +1,8 @@
 """Dialog for external paid digital order fulfillment."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
+
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -16,7 +18,6 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
-    QPushButton,
     QPlainTextEdit,
     QSplitter,
     QVBoxLayout,
@@ -76,7 +77,7 @@ class DigitalLicensesDialog(QDialog):
         top = QHBoxLayout()
         self._status = QLabel("-")
         top.addWidget(self._status, stretch=1)
-        self._btn_refresh = QPushButton("Aktualisieren")
+        self._btn_refresh = ActionButton("Aktualisieren", "refresh")
         self._btn_refresh.clicked.connect(self._load_cases)
         top.addWidget(self._btn_refresh)
         root.addLayout(top)
@@ -99,14 +100,14 @@ class DigitalLicensesDialog(QDialog):
         right_lay.addWidget(self._details, stretch=1)
 
         row = QHBoxLayout()
-        self._btn_pick_missing = QPushButton("Fehlende Druck-PDF zuordnen")
+        self._btn_pick_missing = ActionButton("PDF zuordnen", "file")
         self._btn_pick_missing.clicked.connect(self._pick_missing_pdf)
         row.addWidget(self._btn_pick_missing)
-        self._btn_prepare = QPushButton("PDFs erstellen und pruefen")
+        self._btn_prepare = ActionButton("PDFs prüfen", "eye")
         self._btn_prepare.clicked.connect(self._prepare_selected)
         row.addWidget(self._btn_prepare)
         row.addStretch(1)
-        self._btn_done = QPushButton("E-Mail wurde gesendet – abschliessen")
+        self._btn_done = ActionButton("E-Mail gesendet", "check")
         self._btn_done.clicked.connect(self._mark_selected_done)
         row.addWidget(self._btn_done)
         right_lay.addLayout(row)
@@ -116,6 +117,7 @@ class DigitalLicensesDialog(QDialog):
         root.addWidget(splitter)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        style_dialog_buttons(buttons)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
 

@@ -1,6 +1,8 @@
 """Read-only shipment evidence with explicit multi-parcel code confirmation."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 import html
 from collections.abc import Callable
 from datetime import timezone
@@ -12,7 +14,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
-    QPushButton, QTextBrowser, QVBoxLayout,
+    QTextBrowser, QVBoxLayout,
     QWidget,
 )
 
@@ -51,16 +53,16 @@ class PlcEvidenceDialog(QDialog):
         self._package.setMinimumWidth(280)
         self._code = QLineEdit(self)
         self._code.setPlaceholderText("Barcode vom Paketlabel scannen/eingeben")
-        self._confirm = QPushButton("Code zuordnen", self)
+        self._confirm = ActionButton("Code zuordnen", "check", role="primary")
         self._confirm.clicked.connect(self._confirm_code)
         row.addWidget(self._package)
         row.addWidget(self._code, 1)
         row.addWidget(self._confirm)
         layout.addLayout(row)
-        self._import_button = QPushButton("Post-Tracking-XML importieren", self)
+        self._import_button = ActionButton("Tracking-XML", "file")
         self._import_button.clicked.connect(self._import_tracking)
         layout.addWidget(self._import_button, alignment=Qt.AlignmentFlag.AlignLeft)
-        close = QPushButton("Schließen", self)
+        close = ActionButton("Schließen", "close")
         close.clicked.connect(self.accept)
         layout.addWidget(close, alignment=Qt.AlignmentFlag.AlignRight)
         self._reload()

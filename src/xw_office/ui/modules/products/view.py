@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPlainTextEdit,
-    QPushButton,
     QSizePolicy,
     QStyledItemDelegate,
     QStyle,
@@ -64,6 +63,7 @@ from xw_office.ui.modules.rechnungen.print_dialog import (
     _configure_missing_piece_print,
     prepare_piece_pdf_print,
 )
+from xw_office.ui.widgets.actions import ActionButton
 from xw_office.ui.widgets.data_table import DataTable
 from xw_office.ui.widgets.search_bar import SearchBar
 
@@ -326,7 +326,7 @@ class _SyncActionDelegate(QStyledItemDelegate):
         index: QModelIndex | QPersistentModelIndex,
     ) -> None:
         row_data = index.data(Qt.ItemDataRole.UserRole)
-        field = str(index.model().headerData(index.column(), Qt.Orientation.Horizontal) or "")
+        field = _SYNC_HEADERS[index.column()]
         enabled = isinstance(row_data, dict) and bool(row_data.get(f"__action_enabled__{field}"))
         if not enabled:
             super().paint(painter, option, index)
@@ -447,15 +447,15 @@ class ProductsView(QWidget):
         self._inv_status_lbl.setObjectName("productsStatusLabel")
         bar.addWidget(self._inv_status_lbl)
         bar.addStretch()
-        self._inv_fields_btn = QPushButton("Felder massenhaft ändern")
+        self._inv_fields_btn = ActionButton("Felder", "settings")
         self._inv_fields_btn.clicked.connect(self._bulk_edit_fields)
         self._inv_fields_btn.setEnabled(False)
         bar.addWidget(self._inv_fields_btn)
-        self._inv_brand_btn = QPushButton("Brand fuer Auswahl setzen")
+        self._inv_brand_btn = ActionButton("Brand", "label")
         self._inv_brand_btn.clicked.connect(self._bulk_set_inventory_brand)
         self._inv_brand_btn.setEnabled(False)
         bar.addWidget(self._inv_brand_btn)
-        self._inv_refresh_btn = QPushButton("Aktualisieren")
+        self._inv_refresh_btn = ActionButton("Aktualisieren", "refresh")
         self._inv_refresh_btn.clicked.connect(self._load_inventory)
         bar.addWidget(self._inv_refresh_btn)
         lay.addLayout(bar)
@@ -475,6 +475,7 @@ class ProductsView(QWidget):
         lay.addLayout(cat_row)
 
         self._inv_table = DataTable(_INV_HEADERS)
+        self._inv_table.apply_compact_density()
         self._inv_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self._inv_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self._inv_table.setSelectionMode(QTableView.SelectionMode.ExtendedSelection)
@@ -599,11 +600,11 @@ class ProductsView(QWidget):
         self._wix_status_lbl = QLabel("Wix-Produkte noch nicht geladen.")
         bar.addWidget(self._wix_status_lbl)
         bar.addStretch()
-        self._wix_fields_btn = QPushButton("Felder fuer Auswahl aendern")
+        self._wix_fields_btn = ActionButton("Felder", "settings")
         self._wix_fields_btn.clicked.connect(self._bulk_edit_wix_fields)
         self._wix_fields_btn.setEnabled(False)
         bar.addWidget(self._wix_fields_btn)
-        self._wix_load_btn = QPushButton("Wix-Produkte laden")
+        self._wix_load_btn = ActionButton("Wix laden", "refresh")
         self._wix_load_btn.clicked.connect(self._load_wix)
         bar.addWidget(self._wix_load_btn)
         lay.addLayout(bar)
@@ -615,6 +616,7 @@ class ProductsView(QWidget):
         lay.addWidget(self._wix_search)
 
         self._wix_table = DataTable(_WIX_HEADERS)
+        self._wix_table.apply_compact_density()
         self._wix_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self._wix_table.setSelectionMode(QTableView.SelectionMode.ExtendedSelection)
         self._wix_table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -749,66 +751,73 @@ class ProductsView(QWidget):
         self._sync_status_lbl = QLabel("Noch kein Sync-Vergleich geladen.")
         bar.addWidget(self._sync_status_lbl)
         bar.addStretch()
-        self._sync_load_btn = QPushButton("Alle Quellen laden")
+        self._sync_load_btn = ActionButton("Quellen laden", "refresh")
         self._sync_load_btn.clicked.connect(self._load_sync_sources)
         bar.addWidget(self._sync_load_btn)
-        self._sync_refresh_sevdesk_btn = QPushButton("sevDesk aktualisieren")
+        self._sync_refresh_sevdesk_btn = ActionButton("sevDesk laden", "refresh")
         self._sync_refresh_sevdesk_btn.clicked.connect(
             lambda: self._load_sync_sources(refresh_sevdesk_cache=True)
         )
         bar.addWidget(self._sync_refresh_sevdesk_btn)
-        self._sync_reconcile_inventory_btn = QPushButton("Hub / sevDesk prüfen")
+        self._sync_reconcile_inventory_btn = ActionButton("Bestände prüfen", "search")
         self._sync_reconcile_inventory_btn.setToolTip(
             "Liest sevDesk-Bestände und erfasst Abweichungen nur in der Hub-Sync-Queue."
         )
         self._sync_reconcile_inventory_btn.clicked.connect(self._reconcile_hub_sevdesk_inventory)
         bar.addWidget(self._sync_reconcile_inventory_btn)
-        self._sync_fields_btn = QPushButton("Felder fuer Auswahl aendern")
+        edit_row = QHBoxLayout()
+        operation_row = QHBoxLayout()
+        self._sync_fields_btn = ActionButton("Felder", "settings")
         self._sync_fields_btn.clicked.connect(self._bulk_edit_fields)
         self._sync_fields_btn.setEnabled(False)
-        bar.addWidget(self._sync_fields_btn)
-        self._sync_brand_btn = QPushButton("Brand fuer Auswahl setzen")
+        edit_row.addWidget(self._sync_fields_btn)
+        self._sync_brand_btn = ActionButton("Brand", "label")
         self._sync_brand_btn.clicked.connect(self._bulk_set_inventory_brand)
         self._sync_brand_btn.setEnabled(False)
-        bar.addWidget(self._sync_brand_btn)
-        self._legacy_import_btn = QPushButton("Legacy-Druckdaten importieren")
+        edit_row.addWidget(self._sync_brand_btn)
+        self._legacy_import_btn = ActionButton("Legacy-Import", "file")
         self._legacy_import_btn.clicked.connect(self._import_legacy_print_data)
-        bar.addWidget(self._legacy_import_btn)
-        self._sync_print_btn = QPushButton("Auswahl drucken")
+        edit_row.addWidget(self._legacy_import_btn)
+        self._sync_print_btn = ActionButton("Auswahl drucken", "print")
         self._sync_print_btn.clicked.connect(self._print_selected_product)
         self._sync_print_btn.setEnabled(False)
-        bar.addWidget(self._sync_print_btn)
-        self._sync_produce_btn = QPushButton("Drucken + Bestand")
+        operation_row.addWidget(self._sync_print_btn)
+        self._sync_produce_btn = ActionButton("Drucken + Bestand", "print")
         self._sync_produce_btn.setToolTip(
             "Druckt die Auswahl und erhoeht den Bestand erst nach bestaetigtem Druck."
         )
         self._sync_produce_btn.clicked.connect(self._produce_selected_product)
         self._sync_produce_btn.setEnabled(False)
-        bar.addWidget(self._sync_produce_btn)
-        self._sync_correction_btn = QPushButton("Retoure / Inventur")
+        operation_row.addWidget(self._sync_produce_btn)
+        self._sync_correction_btn = ActionButton("Retoure / Inventur", "refund")
         self._sync_correction_btn.setToolTip(
             "Bestätigte Retoure oder Inventurkorrektur für genau eine SKU buchen."
         )
         self._sync_correction_btn.clicked.connect(self._correct_selected_stock)
         self._sync_correction_btn.setEnabled(False)
-        bar.addWidget(self._sync_correction_btn)
-        self._guided_inventory_btn = QPushButton("Geführte Inventur")
+        operation_row.addWidget(self._sync_correction_btn)
+        self._guided_inventory_btn = ActionButton("Geführte Inventur", "order")
         self._guided_inventory_btn.setToolTip(
             "Erstellt eine eingefrorene Zaehlliste und bucht bestaetigte Differenzen idempotent."
         )
         self._guided_inventory_btn.clicked.connect(self._open_guided_inventory)
-        bar.addWidget(self._guided_inventory_btn)
-        self._sync_apply_btn = QPushButton("Wix -> Lokal uebernehmen")
+        operation_row.addWidget(self._guided_inventory_btn)
+        self._sync_apply_btn = ActionButton("Wix → Lokal", "check")
         self._sync_apply_btn.clicked.connect(self._apply_wix_to_local)
         self._sync_apply_btn.setEnabled(False)
-        bar.addWidget(self._sync_apply_btn)
-        self._unreleased_catalog_btn = QPushButton("Unreleased-Katalog (XW-010)")
+        edit_row.addWidget(self._sync_apply_btn)
+        self._unreleased_catalog_btn = ActionButton("Unreleased", "file")
         self._unreleased_catalog_btn.setToolTip(
             "Unveröffentlichte Noten (SKU XW-010), Aliase und Gattungen/Owner pflegen"
         )
         self._unreleased_catalog_btn.clicked.connect(self._open_unreleased_catalog)
-        bar.addWidget(self._unreleased_catalog_btn)
+        edit_row.addWidget(self._unreleased_catalog_btn)
         lay.addLayout(bar)
+
+        edit_row.addStretch()
+        operation_row.addStretch()
+        lay.addLayout(edit_row)
+        lay.addLayout(operation_row)
 
         self._sync_sevdesk_cache_lbl = QLabel("sevDesk-Cache: noch nicht aktualisiert")
         self._sync_sevdesk_cache_lbl.setObjectName("infoLabel")
@@ -837,6 +846,12 @@ class ProductsView(QWidget):
         lay.addLayout(filter_row)
 
         self._sync_table = DataTable(_SYNC_HEADERS)
+        self._sync_table.apply_compact_density()
+        self._sync_table.horizontalHeader().setStretchLastSection(False)
+        self._sync_table.set_header_labels({"Aktion": "+", "Druck": "PDF"})
+        self._sync_table.setColumnWidth(4, 92)
+        self._sync_table.setColumnWidth(7, 90)
+        self._sync_table.setColumnWidth(8, 100)
         self._sync_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self._sync_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self._sync_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
@@ -846,7 +861,7 @@ class ProductsView(QWidget):
         self._sync_table.horizontalHeader().setSectionResizeMode(9, QHeaderView.ResizeMode.Fixed)
         self._sync_table.horizontalHeader().setSectionResizeMode(10, QHeaderView.ResizeMode.Fixed)
         self._sync_table.setColumnWidth(2, 86)
-        self._sync_table.setColumnWidth(3, 72)
+        self._sync_table.setColumnWidth(3, 94)
         self._sync_table.setColumnWidth(5, 92)
         self._sync_table.setColumnWidth(6, 76)
         self._sync_table.setColumnWidth(9, 44)
@@ -876,10 +891,10 @@ class ProductsView(QWidget):
         self._plans_editor.setMinimumHeight(130)
         plans_lay.addWidget(self._plans_editor)
         plans_btns = QHBoxLayout()
-        self._plans_load_btn = QPushButton("Druckplaene laden")
+        self._plans_load_btn = ActionButton("Laden", "refresh")
         self._plans_load_btn.clicked.connect(self._load_print_plans)
         plans_btns.addWidget(self._plans_load_btn)
-        self._plans_save_btn = QPushButton("Druckplaene speichern")
+        self._plans_save_btn = ActionButton("Speichern", "save")
         self._plans_save_btn.clicked.connect(self._save_print_plans)
         plans_btns.addWidget(self._plans_save_btn)
         plans_btns.addStretch()
@@ -1130,6 +1145,9 @@ class ProductsView(QWidget):
                     "Druck": row.sku if row.local_present else "",
                     "__align__Preis": "right",
                     "__align__Bestand": "center",
+                    "__tooltip__Name": row.name,
+                    "__tooltip__Wix-ID": row.wix_id,
+                    "__tooltip__sevDesk-ID": row.sevdesk_id,
                     "__tooltip__Status": self._sync_presence_tooltip(row),
                     "__tooltip__Konflikt": self._sync_conflict_tooltip(conflict_specs),
                     "__tooltip__Aktion": "In sevDesk anlegen" if row.can_create_sevdesk else "",
@@ -2266,7 +2284,7 @@ class ProductsView(QWidget):
                 index = self._sync_table.indexAt(event.position().toPoint())
                 if index.isValid() and index.column() in {9, 10}:
                     row_data = index.data(Qt.ItemDataRole.UserRole)
-                    field = str(index.model().headerData(index.column(), Qt.Orientation.Horizontal) or "")
+                    field = _SYNC_HEADERS[index.column()]
                     if isinstance(row_data, dict):
                         rect = self._sync_table.visualRect(index)
                         local_x = event.position().x() - rect.x()

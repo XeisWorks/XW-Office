@@ -3,7 +3,10 @@ from __future__ import annotations
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+
+
+from xw_office.ui.widgets.actions import ActionButton
 
 
 class ProductHubLauncherView(QWidget):
@@ -14,13 +17,13 @@ class ProductHubLauncherView(QWidget):
         self._url = hub_base_url.rstrip("/") + "/app/"
         layout = QVBoxLayout(self)
         title = QLabel("Product Hub")
-        title.setObjectName("pageTitle")
+        title.setObjectName("desktopPageTitle")
         layout.addWidget(title)
         layout.addWidget(QLabel(
             "Die gemeinsame Produktoberfläche wird im Standardbrowser geöffnet. "
             "Zugangsdaten werden niemals in einer URL übergeben."
         ))
-        open_button = QPushButton("Product Hub öffnen")
+        open_button = ActionButton("Product Hub", "external", role="primary")
         open_button.clicked.connect(self.open_hub)
         layout.addWidget(open_button)
         layout.addStretch()

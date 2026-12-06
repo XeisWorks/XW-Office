@@ -1,6 +1,8 @@
 """PDF print dialog for Rechnungen module."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
+
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -442,13 +444,13 @@ class ProductPrintConfigDialog(QDialog):
         self._path_edit.textChanged.connect(self._on_pdf_path_changed)
         browse_row = QHBoxLayout()
         browse_row.addWidget(self._path_edit, stretch=1)
-        browse_btn = QPushButton("PDF waehlen")
+        browse_btn = ActionButton("PDF wählen", "file")
         browse_btn.clicked.connect(self._browse_pdf)
         browse_row.addWidget(browse_btn)
-        open_pdf_btn = QPushButton("PDF oeffnen")
+        open_pdf_btn = ActionButton("PDF", "eye")
         open_pdf_btn.clicked.connect(self._open_pdf)
         browse_row.addWidget(open_pdf_btn)
-        open_folder_btn = QPushButton("Ordner")
+        open_folder_btn = ActionButton("Ordner", "external")
         open_folder_btn.clicked.connect(self._open_pdf_folder)
         browse_row.addWidget(open_folder_btn)
         self._path_action_buttons = (open_pdf_btn, open_folder_btn)
@@ -481,10 +483,10 @@ class ProductPrintConfigDialog(QDialog):
         self._plan_table.setMinimumHeight(130)
         root.addWidget(self._plan_table)
         plan_buttons = QHBoxLayout()
-        add_row_btn = QPushButton("Zeile hinzufuegen")
+        add_row_btn = ActionButton("Zeile hinzufügen", "draft")
         add_row_btn.clicked.connect(lambda: self._add_plan_row("Alle Seiten", ""))
         plan_buttons.addWidget(add_row_btn)
-        remove_row_btn = QPushButton("Zeile entfernen")
+        remove_row_btn = ActionButton("Zeile entfernen", "close")
         remove_row_btn.clicked.connect(self._remove_selected_plan_row)
         plan_buttons.addWidget(remove_row_btn)
         plan_buttons.addStretch()
@@ -503,6 +505,7 @@ class ProductPrintConfigDialog(QDialog):
         self._refresh_title_override_note()
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        style_dialog_buttons(buttons)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         self._save_button = buttons.button(QDialogButtonBox.StandardButton.Save)

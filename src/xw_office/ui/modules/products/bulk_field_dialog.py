@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPushButton,
     QTextEdit,
     QVBoxLayout,
 )
@@ -23,6 +22,7 @@ from xw_office.services.products.field_bulk_service import (
 )
 from xw_office.services.wix.client import WixProduct
 from xw_office.ui.async_action import UiAsyncAction
+from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QWidget
@@ -75,7 +75,7 @@ class BulkFieldEditorDialog(QDialog):
         lay.addLayout(form)
 
         # Preview button
-        self._preview_btn = QPushButton("Vorschau anzeigen")
+        self._preview_btn = ActionButton("Vorschau", "eye")
         self._preview_btn.clicked.connect(self._on_preview_clicked)
         lay.addWidget(self._preview_btn)
 
@@ -100,6 +100,7 @@ class BulkFieldEditorDialog(QDialog):
             QDialogButtonBox.StandardButton.Ok
             | QDialogButtonBox.StandardButton.Cancel
         )
+        style_dialog_buttons(buttons)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
