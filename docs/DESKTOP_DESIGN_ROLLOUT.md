@@ -387,3 +387,11 @@ Phase 4 ist umgesetzt und getestet; Phase 5 folgt.
   Prüfmatrix, begründete Ausnahmen und die geprüften Rollout-Commits.
 
 **Abnahme Phase 5:** 414 UI-Tests und zwei Token-Tests im letzten vollständigen Lauf bestanden; 2180 Unit-Tests, 24 Integrationstests und je 20 DPI-Prüfungen bei 100/150 %. 351 native Screenshots ohne alte Navy-Pixel. Alle Phasen abgeschlossen; siehe Gesamtabnahme.
+
+## Nachtrag – Feinschliff Startseite & Rechnungen (06.12.2026)
+
+Die native Detailverbesserung mit Dashboard-Icons, Versanddatum-Spalte,
+verbindlichem Datums-Klick im Run, ±-Korrektur, responsiven Analysepanel-Aktionen
+und differenziertem Druck-/Fulfillmentstatus ist in [RECHNUNGEN_DESIGN.md](RECHNUNGEN_DESIGN.md)
+inklusive der Test- und Screenshotbelege dokumentiert. Die Gesamtabnahme oben bleibt
+historischer Nachweis; der Feinschliff baut auf ihrem Designstandard auf.

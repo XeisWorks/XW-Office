@@ -4852,7 +4852,7 @@ class InvoiceProcessingService:
                     mail_applicable=True,
                 )
             row["FULFILLMENT"] = ""
-            row["__fulfillment__"] = flags.as_row_payload()
+            row["__fulfillment__"] = {**flags.as_row_payload(), "state_recorded": summary.id in states}
             tooltip = "Label | Rechnung | Produkt | Mail | Wix | Zahlung"
             if not flags.product_applicable:
                 tooltip += "\nProdukt: nicht anwendbar"

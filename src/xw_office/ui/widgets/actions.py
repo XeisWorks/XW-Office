@@ -1,8 +1,10 @@
 """Shared scalable desktop action icons and button roles."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import QByteArray, QSize, Qt
-from PySide6.QtGui import QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QDialogButtonBox, QPushButton, QToolButton
 
@@ -10,6 +12,24 @@ from xw_office.ui.design_tokens import ACCENT, BORDER, BUTTON_HEIGHT, DANGER, IC
 
 # Original simple 24px line symbols. No external icon font or emoji dependency.
 _PATHS = {
+    "invoice": '<path d="M5 3h14v18l-3-2-4 2-4-2-3 2zM8 7h8M8 11h8M8 15h4"/>',
+    "package": '<path d="m12 3 9 5v8l-9 5-9-5V8zM3 8l9 5 9-5M12 13v8M8 5l9 5"/>',
+    "people": '<circle cx="9" cy="8" r="3"/><path d="M3 20v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5"/>',
+    "calculator": '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M7 7h10M8 11h1M15 11h1M8 15h1M15 15h1M8 18h1M15 18h1"/>',
+    "exchange": '<path d="M3 8h17l-4-4M20 8l-4 4M21 16H4l4-4M4 16l4 4"/>',
+    "layout": '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M10 9v12"/>',
+    "notation": '<path d="M3 5h18M3 9h18M3 13h18M3 17h18M10 19V7l7-2v12"/><ellipse cx="7" cy="19" rx="3" ry="2"/><ellipse cx="14" cy="17" rx="3" ry="2"/>',
+    "music": '<path d="M9 18V5l11-2v13M9 9l11-2"/><ellipse cx="6" cy="18" rx="3" ry="2"/><ellipse cx="17" cy="16" rx="3" ry="2"/>',
+    "megaphone": '<path d="M3 10v4h5l12 5V5L8 10zM8 14l2 6h3l-2-5"/>',
+    "ticket": '<path d="M3 6h18v4a2 2 0 0 0 0 4v4H3v-4a2 2 0 0 0 0-4zM15 7v2M15 11v2M15 15v2"/>',
+    "sparkles": '<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5zM20 2v5M18 4.5h4"/>',
+    "clipboard-check": '<rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V3h6v2M8 13l3 3 5-6"/>',
+    "calendar": '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18M8 14h2M14 14h2"/>',
+    "customs": '<path d="M5 3h14v18H5zM8 7h8M8 10h8M8 15l3 3 5-5"/>',
+    "redelivery": '<path d="M3 8l9-5 9 5-9 5zM3 8v8l9 5v-8M21 8v5M16 20a4 4 0 1 0 0-8M16 12v4h4"/>',
+    "percent": '<circle cx="7" cy="7" r="3"/><circle cx="17" cy="17" r="3"/><path d="M5 19 19 5"/>',
+    "minus": '<path d="M5 12h14"/>',
+    "plus": '<path d="M5 12h14M12 5v14"/>',
     "settings": '<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M5 19l3-3M16 8l3-3"/>',
     "save": '<path d="M4 3h13l3 3v15H4zM8 3v7h8V3M8 21v-7h8v7"/>',
     "check": '<path d="m4 12 5 5L20 6"/>',
@@ -39,8 +59,25 @@ _PATHS = {
 }
 
 
-def action_icon(name: str, color: str = TEXT) -> QIcon:
+def action_icon(name: str, color: str = TEXT, *, size: int = ICON_SIZE) -> QIcon:
     icon = QIcon()
+    brand_files = {"wix": "wix.png", "sevdesk": "sevdesk.png", "post": "post.png"}
+    if name in brand_files:
+        source = QPixmap(str(Path(__file__).resolve().parents[4] / "icons" / brand_files[name]))
+        if not source.isNull():
+            for mode, tint in ((QIcon.Mode.Normal, color), (QIcon.Mode.Disabled, "#7f8895")):
+                for scale in (1, 2, 3):
+                    pix = source.scaled(size * scale, size * scale, Qt.AspectRatioMode.KeepAspectRatio,
+                                        Qt.TransformationMode.SmoothTransformation)
+                    if name == "wix" or mode == QIcon.Mode.Disabled:
+                        painter = QPainter(pix)
+                        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+                        painter.fillRect(pix.rect(), QColor(tint))
+                        painter.end()
+                    pix.setDevicePixelRatio(scale)
+                    icon.addPixmap(pix, mode)
+            return icon
+        name = "external"
     for mode, tint in ((QIcon.Mode.Normal, color), (QIcon.Mode.Disabled, "#7f8895")):
         svg = (
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
@@ -49,7 +86,7 @@ def action_icon(name: str, color: str = TEXT) -> QIcon:
         )
         renderer = QSvgRenderer(QByteArray(svg.encode()))
         for scale in (1, 2, 3):
-            pixmap = QPixmap(ICON_SIZE * scale, ICON_SIZE * scale)
+            pixmap = QPixmap(size * scale, size * scale)
             pixmap.fill(Qt.GlobalColor.transparent)
             painter = QPainter(pixmap)
             renderer.render(painter)

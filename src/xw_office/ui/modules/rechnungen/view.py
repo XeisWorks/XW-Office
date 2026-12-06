@@ -2,8 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import date, datetime
-from zoneinfo import ZoneInfo
+from datetime import date, datetime, timedelta
 import html
 import logging
 import math
@@ -39,6 +38,7 @@ from PySide6.QtGui import (
     QDesktopServices,
     QFont,
     QHideEvent,
+    QHelpEvent,
     QIcon,
     QImage,
     QMouseEvent,
@@ -54,7 +54,6 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QGridLayout,
     QHeaderView,
-    QInputDialog,
     QStyledItemDelegate,
     QGroupBox,
     QHBoxLayout,
@@ -76,6 +75,7 @@ from PySide6.QtWidgets import (
     QTabWidget,
     QTextBrowser,
     QToolButton,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -244,10 +244,10 @@ _TABLE_COLUMNS = [
     "sevDesk",
     "WIX",
     "Datum",
+    "Versand",
     "🔎",
     "BETRAG",
     "Kunde",
-    "Hinweise",
     "AKTIONEN",
     "FULFILLMENT",
     "START",
@@ -567,34 +567,7 @@ class _ActionsDelegate(QStyledItemDelegate):
             self._rendered_cache[cache_key] = QPixmap()
             return None
 
-        rendered = QPixmap(size, size)
-        rendered.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(rendered)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        pen = QPen(color)
-        pen.setWidthF(max(1.5, size / 9))
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        if key == "post":
-            box = QRect(2, 4, max(1, size - 4), max(1, size - 6))
-            painter.drawRoundedRect(box, 1.5, 1.5)
-            painter.drawLine(box.left(), box.top() + 4, box.right(), box.top() + 4)
-            painter.drawLine(size // 2, box.top(), size // 2, box.bottom())
-        elif key == "customs":
-            page = QRect(4, 2, max(1, size - 7), max(1, size - 4))
-            painter.drawRoundedRect(page, 1.5, 1.5)
-            painter.drawLine(page.left() + 3, page.top() + 5, page.right() - 2, page.top() + 5)
-            painter.drawLine(page.left() + 3, page.top() + 9, page.right() - 2, page.top() + 9)
-        else:
-            arc = QRect(2, 2, max(1, size - 4), max(1, size - 4))
-            painter.drawArc(arc, 40 * 16, 285 * 16)
-            arrow_x = arc.right() - 1
-            arrow_y = arc.top() + 3
-            painter.drawLine(arrow_x, arrow_y, arrow_x - 5, arrow_y)
-            painter.drawLine(arrow_x, arrow_y, arrow_x - 1, arrow_y + 4)
-        painter.end()
+        rendered = action_icon(key, color.name(), size=size).pixmap(size, size)
         self._rendered_cache[cache_key] = rendered
         return rendered
 
@@ -678,10 +651,10 @@ class _FulfillmentDelegate(QStyledItemDelegate):
 
     _CHIPS = (
         ("label_printed", "label"),
-        ("invoice_printed", "file"),
-        ("product_ready", "print"),
+        ("invoice_printed", "print"),
+        ("product_ready", "package"),
         ("mail_sent", "mail"),
-        ("wix_fulfilled", "order"),
+        ("wix_fulfilled", "wix"),
         ("payment_booked", "wallet"),
     )
 
@@ -710,6 +683,37 @@ class _FulfillmentDelegate(QStyledItemDelegate):
                 return key
         return ""
 
+    @classmethod
+    def tooltip_at_x(cls, local_x: float, width: int, height: int, payload: dict[str, object]) -> str:
+        for key, _icon, x, size in cls._layout(width, height):
+            if x <= int(local_x) <= x + size:
+                return cls.chip_tooltip(key, payload)
+        return ""
+
+    @staticmethod
+    def status_for_chip(key: str, payload: dict[str, object]) -> str:
+        known = bool(payload.get("last_run_iso") or payload.get("state_recorded"))
+        applicable = {"product_ready": "product_applicable", "wix_fulfilled": "wix_applicable",
+                      "payment_booked": "payment_applicable", "mail_sent": "mail_applicable"}.get(key)
+        # An explicit success is evidence even if old records have no run timestamp.
+        # Product-ready on an unprocessed invoice is only an applicability default.
+        if payload.get(key) and (key != "product_ready" or known):
+            return "done"
+        if applicable and payload.get(applicable) is False:
+            return "not_applicable"
+        return "pending" if known else "unknown"
+
+    @classmethod
+    def chip_tooltip(cls, key: str, payload: dict[str, object]) -> str:
+        names = {"label_printed": "Adresslabel-Druck", "invoice_printed": "Rechnungsdruck",
+                 "product_ready": "Produktbereitstellung (kein Drucknachweis)", "mail_sent": "Rechnungsmail",
+                 "wix_fulfilled": "Wix-Fulfillment", "payment_booked": "Zahlungsbuchung"}
+        state = cls.status_for_chip(key, payload)
+        text = {"done": "bestätigt", "pending": "nicht bestätigt", "unknown": "kein gespeicherter Nachweis",
+                "not_applicable": "nicht anwendbar"}[state]
+        warning = str(payload.get("payment_warning") or "") if key == "payment_booked" and state != "done" else ""
+        return f"{names[key]}: {text}" + (f"\n{warning}" if warning else "")
+
     def paint(
         self,
         painter: QPainter,
@@ -727,27 +731,14 @@ class _FulfillmentDelegate(QStyledItemDelegate):
 
         _paint_invoice_row_background(painter, option, index)
         painter.save()
-        has_run = bool(payload.get("last_run_iso"))
         for key, icon_name, x_local, size in self._layout(option.rect.width(), option.rect.height()):
-            state = payload.get(key)
-            applicable_key = {
-                "product_ready": "product_applicable",
-                "wix_fulfilled": "wix_applicable",
-                "payment_booked": "payment_applicable",
-                "mail_sent": "mail_applicable",
-            }.get(key)
-            if applicable_key and not bool(payload.get(applicable_key, True)):
-                opacity = 0.2
-                bg = RAISED
-            elif not has_run:
-                opacity = 0.45
-                bg = RAISED
-            elif bool(state):
-                opacity = 1.0
-                bg = "#263b34"
-            else:
-                opacity = 1.0
-                bg = "#3a3025"
+            status = self.status_for_chip(key, payload)
+            tint, bg, opacity = {
+                "done": (SUCCESS, "#263b34", 1.0),
+                "pending": (WARNING, "#3a3025", 1.0),
+                "unknown": (MUTED, RAISED, 0.72),
+                "not_applicable": (MUTED, RAISED, 0.32),
+            }[status]
             target = option.rect.adjusted(0, 0, 0, 0)
             target.setX(option.rect.x() + x_local)
             target.setY(option.rect.y() + max(2, (option.rect.height() - size) // 2))
@@ -756,11 +747,10 @@ class _FulfillmentDelegate(QStyledItemDelegate):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(bg))
             painter.drawRoundedRect(target, 6, 6)
-            tint = MUTED if opacity < 1 else SUCCESS if state else WARNING
             cache_key = f"{icon_name}:{tint}:{size}"
             pix = self._cache.get(cache_key)
             if pix is None:
-                pix = action_icon(icon_name, tint).pixmap(size - 2, size - 2)
+                pix = action_icon(icon_name, tint, size=size - 2).pixmap(size - 2, size - 2)
                 self._cache[cache_key] = pix
             painter.setOpacity(opacity if opacity < 1 else 1.0)
             painter.drawPixmap(target.adjusted(1, 1, -1, -1), pix)
@@ -1481,6 +1471,7 @@ class RechnungenView(QWidget):
         self._print_products_last_run = False
         self._print_run_history: list[_PrintRunSnapshot] = []
         self._shipping_dates_cache: dict[str, dict[str, str]] = {}
+        self._shipping_dates_revision = 0
         self._run_shipping_worker: BackgroundWorker | None = None
         self._history_shipping_refresh_worker: BackgroundWorker | None = None
         self._active_print_history_index: int | None = None
@@ -1637,22 +1628,22 @@ class RechnungenView(QWidget):
         self._table.horizontalHeader().setFixedHeight(30)
         self._table.setTextElideMode(Qt.TextElideMode.ElideRight)
         self._table.set_header_labels({"WIX": "Wix", "🔎": "Status", "BETRAG": "Betrag",
-                                       "AKTIONEN": "Aktionen", "FULFILLMENT": "Fulfillment"})
-        self._hints_delegate = _HintsIconDelegate(self._table)
+                                       "AKTIONEN": "Aktionen", "FULFILLMENT": "Fulfillment",
+                                       "Datum": "", "Versand": ""})
+        self._table.set_header_icons({"Datum": (action_icon("invoice", MUTED), "Rechnungsdatum"),
+                                      "Versand": (action_icon("ship", MUTED), "Versanddatum")})
         self._status_delegate = _InvoiceStatusDelegate(self._table)
         self._start_release_delegate = _StartReleaseDelegate(self._table)
         self._sevdesk_delegate = _SevdeskDraftActionDelegate(self._table)
         self._actions_delegate = _ActionsDelegate(self._table)
         self._fulfillment_delegate = _FulfillmentDelegate(self._table)
         sevdesk_col = _TABLE_COLUMNS.index("sevDesk")
-        status_col = 3
-        hint_col = _TABLE_COLUMNS.index("Hinweise")
+        status_col = _TABLE_COLUMNS.index("🔎")
         fulfillment_col = _TABLE_COLUMNS.index("FULFILLMENT")
         start_col = _TABLE_COLUMNS.index("START")
         actions_col = _TABLE_COLUMNS.index("AKTIONEN")
         self._table.setItemDelegateForColumn(sevdesk_col, self._sevdesk_delegate)
         self._table.setItemDelegateForColumn(status_col, self._status_delegate)
-        self._table.setItemDelegateForColumn(hint_col, self._hints_delegate)
         self._table.setItemDelegateForColumn(fulfillment_col, self._fulfillment_delegate)
         self._table.setItemDelegateForColumn(start_col, self._start_release_delegate)
         self._table.setItemDelegateForColumn(actions_col, self._actions_delegate)
@@ -1663,7 +1654,6 @@ class RechnungenView(QWidget):
         self._table.setSortingEnabled(False)
         self._table.horizontalHeader().setSectionsClickable(False)
         self._table.horizontalHeader().resizeSection(status_col, 48)
-        self._table.horizontalHeader().resizeSection(hint_col, 150)
         self._table.horizontalHeader().resizeSection(actions_col, 145)
         self._table.horizontalHeader().resizeSection(fulfillment_col, 170)
         self._table.horizontalHeader().resizeSection(start_col, 58)
@@ -1928,7 +1918,25 @@ class RechnungenView(QWidget):
         summary_grid.addWidget(self._dl_date, 1, 1)
         summary_grid.addWidget(self._dl_status, 1, 2, 1, 2, Qt.AlignmentFlag.AlignRight)
         summary_grid.addWidget(QLabel("Versand"), 2, 0)
-        summary_grid.addWidget(self._dl_shipping_date, 2, 1, 1, 3)
+        date_controls = QHBoxLayout()
+        date_controls.setSpacing(3)
+        date_controls.addWidget(self._dl_shipping_date)
+        self._shipping_date_buttons: dict[str, QToolButton] = {}
+        for key, icon, tip in (("shipminus", "minus", "Versanddatum einen Tag zurueck"),
+                               ("shipplus", "plus", "Versanddatum einen Tag vor"),
+                               ("ship", "check", "Angezeigtes Versanddatum verbindlich bestaetigen")):
+            date_button = QToolButton()
+            configure_button(date_button, icon, height=22)
+            date_button.setFixedWidth(25)
+            date_button.setStyleSheet(date_button.styleSheet() + "QToolButton { padding: 0; }")
+            date_button.setToolTip(tip)
+            date_button.setAccessibleName(tip)
+            date_button.clicked.connect(lambda _checked=False, action=key: self._change_selected_shipping_date(action))
+            date_button.setEnabled(False)
+            date_controls.addWidget(date_button)
+            self._shipping_date_buttons[key] = date_button
+        date_controls.addStretch(1)
+        summary_grid.addLayout(date_controls, 2, 1, 1, 3)
         header_stack.addLayout(summary_grid)
 
         info_fields = (
@@ -1979,19 +1987,22 @@ class RechnungenView(QWidget):
 
         self._gb_actions = QGroupBox("Aktionen")
         actions_layout = QGridLayout(self._gb_actions)
-        actions_layout.setContentsMargins(8, 6, 8, 8)
-        actions_layout.setHorizontalSpacing(6)
+        self._actions_layout = actions_layout
+        self._actions_columns = 4
+        actions_layout.setContentsMargins(6, 6, 6, 6)
+        actions_layout.setHorizontalSpacing(4)
         actions_layout.setVerticalSpacing(5)
         actions_layout.setColumnStretch(0, 1)
         actions_layout.setColumnStretch(1, 1)
         actions_layout.setColumnStretch(2, 1)
+        actions_layout.setColumnStretch(3, 1)
         self._action_state = QLabel("Keine Rechnung ausgewählt")
         self._action_state.setWordWrap(True)
         self._action_state.setStyleSheet(f"color: {MUTED};")
-        actions_layout.addWidget(self._action_state, 4, 0, 1, 3)
+        actions_layout.addWidget(self._action_state, 4, 0, 1, 4)
         self._plc_last = QLabel("Letzter PLC-Druck: —")
         self._plc_last.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
-        actions_layout.addWidget(self._plc_last, 5, 0, 1, 3)
+        actions_layout.addWidget(self._plc_last, 5, 0, 1, 4)
         self._action_state.hide()
         self._plc_last.hide()
 
@@ -2095,24 +2106,24 @@ class RechnungenView(QWidget):
         self._btn_open_sevdesk_invoice.setIconSize(QSize(18, 18))
         self._btn_open_sevdesk_invoice.setText("sevDesk")
         self._btn_open_sevdesk_invoice.setToolTip("Ausgewaehlte Rechnung in sevDesk oeffnen")
-        configure_button(self._btn_open_sevdesk_invoice, "external")
+        configure_button(self._btn_open_sevdesk_invoice, "sevdesk")
         self._btn_open_sevdesk_invoice.clicked.connect(self._on_open_sevdesk_invoice_clicked)
         self._btn_open_sevdesk_invoice.setEnabled(False)
         actions_layout.addWidget(self._btn_open_sevdesk_invoice, 0, 2)
 
-        self._btn_open_wix_order = QPushButton("Wix")
+        self._btn_open_wix_order = QPushButton("WIX")
         self._btn_open_wix_order.setToolTip("Wix-Order wie über die Aktion in der Rechnungsliste öffnen")
         configure_button(self._btn_open_wix_order, "external")
         self._btn_open_wix_order.clicked.connect(lambda: self._run_selected_row_action("wix"))
         self._btn_open_wix_order.setEnabled(False)
-        actions_layout.addWidget(self._btn_open_wix_order, 1, 0)
+        actions_layout.addWidget(self._btn_open_wix_order, 0, 3)
 
         self._btn_customer_mail = QPushButton("Kundenmail")
         self._btn_customer_mail.setToolTip("Kundenmail wie über die Aktion in der Rechnungsliste öffnen")
         configure_button(self._btn_customer_mail, "mail")
         self._btn_customer_mail.clicked.connect(lambda: self._run_selected_row_action("mail"))
         self._btn_customer_mail.setEnabled(False)
-        actions_layout.addWidget(self._btn_customer_mail, 1, 1)
+        actions_layout.addWidget(self._btn_customer_mail, 1, 0, 1, 2)
 
         self._btn_send_invoice = QPushButton("Senden")
         self._btn_send_invoice.setText("Senden")
@@ -2122,11 +2133,11 @@ class RechnungenView(QWidget):
         self._btn_send_invoice.setEnabled(False)
         actions_layout.addWidget(self._btn_send_invoice, 1, 2)
 
-        self._btn_refunds = QPushButton("Stornos && Gutschriften")
+        self._btn_refunds = QPushButton("STORNO")
         self._btn_refunds.setToolTip("Refunds aus Wix und die zugehörigen sevDesk-Dokumente öffnen")
         configure_button(self._btn_refunds, "refund")
         self._btn_refunds.clicked.connect(self._open_refunds_dialog)
-        actions_layout.addWidget(self._btn_refunds, 2, 0, 1, 3)
+        actions_layout.addWidget(self._btn_refunds, 1, 3)
 
         self._multi_shipment_menu = QMenu(self)
         self._multi_shipment_labels_menu = QMenu("PLC-Labels", self._multi_shipment_menu)
@@ -2141,11 +2152,15 @@ class RechnungenView(QWidget):
         self._btn_multi_shipments.setMenu(self._multi_shipment_menu)
         configure_button(self._btn_multi_shipments, "ship")
         self._btn_multi_shipments.setVisible(False)
-        actions_layout.addWidget(self._btn_multi_shipments, 3, 0, 1, 3)
+        actions_layout.addWidget(self._btn_multi_shipments, 2, 0, 1, 4)
 
         for button in (self._btn_print, self._btn_view, self._btn_open_sevdesk_invoice,
-                       self._btn_open_wix_order, self._btn_customer_mail, self._btn_send_invoice):
+                       self._btn_open_wix_order, self._btn_customer_mail, self._btn_send_invoice, self._btn_refunds):
             button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            button.setStyleSheet(button.styleSheet() +
+                                 'QPushButton { padding-left: 4px; padding-right: 4px; }'
+                                 'QToolButton { padding-left: 4px; padding-right: 5px; }'
+                                 'QToolButton[popupMode="1"] { padding-right: 19px; }')
         self._gb_actions.hide()
         detail_main.addWidget(self._gb_actions)
 
@@ -2153,6 +2168,7 @@ class RechnungenView(QWidget):
         self._stuecke_layout = QVBoxLayout(self._gb_stuecke)
         self._stuecke_layout.setContentsMargins(6, 4, 6, 6)
         self._stuecke_layout.setSpacing(3)
+        self._stuecke_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self._stuecke_hint = QLabel("—")
         self._stuecke_hint.setWordWrap(True)
         self._stuecke_hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -2161,13 +2177,14 @@ class RechnungenView(QWidget):
         self._piece_list.setModel(self._piece_model)
         self._piece_list.setItemDelegate(self._piece_delegate)
         self._piece_list.setUniformItemSizes(False)
+        self._piece_list.setSpacing(0)
         self._piece_list.setSelectionMode(QListView.SelectionMode.SingleSelection)
         self._piece_list.setVerticalScrollMode(QListView.ScrollMode.ScrollPerPixel)
         self._piece_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._piece_list.setFixedHeight(56)
         self._piece_model.modelReset.connect(self._resize_piece_list)
         self._piece_list.hide()
-        self._stuecke_layout.addWidget(self._piece_list)
+        self._stuecke_layout.addWidget(self._piece_list, alignment=Qt.AlignmentFlag.AlignTop)
         self._gb_stuecke.hide()
         detail_main.addWidget(self._gb_stuecke)
 
@@ -2183,6 +2200,8 @@ class RechnungenView(QWidget):
         detail_main.addWidget(self._gb_start_summary)
         detail_main.addStretch()
         detail_scroll.setWidget(detail_content)
+        detail_scroll.viewport().installEventFilter(self)
+        self._reflow_detail_actions()
 
         splitter.addWidget(detail_scroll)
         self._main_splitter = splitter
@@ -2592,6 +2611,7 @@ class RechnungenView(QWidget):
         self._open_loaded = False
         self._append_mode = False
         self._start_load(limit=_DRAFT_INITIAL_LOAD_LIMIT)
+        self._refresh_history_shipping_dates()
 
     def _load_more(self) -> None:
         if self._active_load_status == _DRAFT_STATUS and not self._draft_has_more:
@@ -2700,6 +2720,7 @@ class RechnungenView(QWidget):
         service: InvoiceProcessingService = self._container.resolve(InvoiceProcessingService)
         for row, summary in zip(rows, summaries):
             row.update(self._blank_hint_patch())
+            row.update(self._shipping_date_patch(str(summary.id)))
             cached = service.get_cached_invoice_list_hints(summary.order_reference)
             if cached is not None:
                 row.update(cached.as_row_patch())
@@ -2990,7 +3011,7 @@ class RechnungenView(QWidget):
         # Keep layout deterministic and cheap; ResizeToContents on large batches
         # can stall the UI thread for seconds.
         header.setMinimumSectionSize(44)
-        for column, width in enumerate((99, 62, 76, 48, 90, 190, 88, 80, 138, 51)):
+        for column, width in enumerate((99, 62, 76, 76, 48, 90, 190, 80, 138, 51)):
             self._table.setColumnWidth(column, width)
         self._update_customer_column_width()
 
@@ -3807,8 +3828,11 @@ class RechnungenView(QWidget):
             }
             for row in dict((str(row.id), row) for row in summaries).values()
         ]
+        if shipping_dates:
+            self._shipping_dates_revision += 1
         for invoice_id, planned in (shipping_dates or {}).items():
             self._shipping_dates_cache.setdefault(invoice_id, {})["planned_date"] = planned
+        self._refresh_shipping_column()
         products = list(overview.print_products) if overview else []
         notes = list(overview.buyer_notes) if overview else []
         assignments = list(overview.unreleased_assignments) if overview else []
@@ -3975,15 +3999,18 @@ class RechnungenView(QWidget):
             return
         def shipping_cell(row: dict[str, str]) -> str:
             invoice_id = html.escape(row.get("invoice_id", ""), quote=True)
-            actual = str(row.get("shipped_date") or "")
-            planned = str(row.get("planned_date") or "")
-            if actual:
-                label = html.escape(self._short_shipping_date(actual))
-                return f"<a href='editship:{invoice_id}' title='Versanddatum ändern'>{label}</a>"
-            if planned and self._active_print_history_index is not None and invoice_id:
-                label = html.escape(self._short_shipping_date(planned))
-                return f"{label} (geplant) <a href='ship:{invoice_id}' title='Heute versendet'>✓</a>"
-            return "—"
+            record = self._shipping_dates_cache.get(row.get("invoice_id", ""), {})
+            actual = str(record.get("shipped_date") or row.get("shipped_date") or "")
+            candidate = str(record.get("planned_date") or row.get("planned_date") or "")
+            value = actual or candidate
+            if not value or not invoice_id:
+                return "—"
+            label = html.escape(self._short_shipping_date(value))
+            date_html = f"<span style='color:{SUCCESS}'>{label}</span>" if actual else (
+                f"<a href='ship:{invoice_id}' title='Dieses Datum verbindlich bestaetigen'>{label}</a>"
+            )
+            return (f"<a href='shipminus:{invoice_id}' title='Ein Tag zurueck'>−</a>&nbsp;"
+                    f"{date_html}&nbsp;<a href='shipplus:{invoice_id}' title='Ein Tag vor'>+</a>")
 
         rows = "".join(
             "<tr>"
@@ -4019,65 +4046,102 @@ class RechnungenView(QWidget):
         except ValueError:
             return value
 
+    def _shipping_date_patch(self, invoice_id: str) -> dict[str, object]:
+        record = self._shipping_dates_cache.get(invoice_id, {})
+        actual = str(record.get("shipped_date") or "")
+        candidate = str(record.get("planned_date") or "")
+        value = actual or candidate
+        return {"Versand": self._short_shipping_date(value) if value else "—",
+                "__sort__Versand": value, "__align__Versand": "center",
+                "__semantic__Versand": "success" if actual else "warning" if candidate else "",
+                "__tooltip__Versand": ("Versanddatum bestaetigt" if actual else
+                                       "Datum aus dem Run; noch zu bestaetigen" if candidate else "Kein Versanddatum erfasst")}
+
+    def _refresh_shipping_column(self) -> None:
+        rows = self._table.source_rows_data()
+        for row_index, summary in enumerate(self._summaries):
+            patch = self._shipping_date_patch(str(summary.id))
+            if row_index < len(rows) and any(rows[row_index].get(k) != v for k, v in patch.items()):
+                self._table.update_source_row_data(row_index, patch)
+        for row, summary in zip(self._loaded_rows, self._loaded_summaries):
+            row.update(self._shipping_date_patch(str(summary.id)))
+
     def _render_detail_shipping_date(self) -> None:
         if not hasattr(self, "_dl_shipping_date"):
             return
         selected = self._selected_summary()
-        record = self._shipping_dates_cache.get(str(selected.id)) if selected is not None else None
-        shipped = str(record.get("shipped_date") or "") if isinstance(record, dict) else ""
-        planned = str(record.get("planned_date") or "") if isinstance(record, dict) else ""
-        if shipped:
-            label, color = f"{self._short_shipping_date(shipped)} (tatsächlich)", SUCCESS
-        elif planned:
-            label, color = f"{self._short_shipping_date(planned)} (geplant)", WARNING
-        else:
-            label, color = "Nicht erfasst", MUTED
-        self._dl_shipping_date.setText(label)
-        self._dl_shipping_date.setStyleSheet(f"color: {color}; font-weight: 600;")
+        record = self._shipping_dates_cache.get(str(selected.id), {}) if selected is not None else {}
+        shipped = str(record.get("shipped_date") or "")
+        candidate = str(record.get("planned_date") or "")
+        value = shipped or candidate
+        self._dl_shipping_date.setText(self._short_shipping_date(value) if value else "Nicht erfasst")
+        self._dl_shipping_date.setStyleSheet(f"color: {SUCCESS if shipped else WARNING if candidate else MUTED}; font-weight: 600;")
+        self._dl_shipping_date.setToolTip("Versanddatum bestaetigt" if shipped else "Datum aus dem Run; noch zu bestaetigen" if candidate else "Kein Versanddatum erfasst")
+        for key, button in self._shipping_date_buttons.items():
+            button.setVisible(key != "ship" or not shipped)
+            button.setEnabled(bool(value) and (key != "ship" or not shipped) and self._run_shipping_worker is None)
+
+    def _change_selected_shipping_date(self, action: str) -> None:
+        selected = self._selected_summary()
+        if selected is not None:
+            self._on_run_customer_link(QUrl(f"{action}:{selected.id}"))
 
     def _on_run_customer_link(self, url: QUrl) -> None:
-        if self._run_shipping_worker is not None and self._run_shipping_worker.isRunning():
+        if self._run_shipping_worker is not None:
             return
         invoice_id = url.path().lstrip("/")
-        if url.scheme() not in {"ship", "editship"} or not invoice_id:
+        action = url.scheme()
+        if action not in {"ship", "shipminus", "shipplus"} or not invoice_id:
             return
-        if url.scheme() == "ship":
-            shipped = datetime.now(ZoneInfo("Europe/Vienna")).date().isoformat()
-        else:
-            previous = next((
-                row.get("shipped_date", "")
-                for snapshot in self._print_run_history for row in snapshot.customers
-                if row.get("invoice_id") == invoice_id
-            ), "")
-            shipped, ok = QInputDialog.getText(
-                self, "Tatsächliches Versanddatum", "Datum (JJJJ-MM-TT):", text=previous
-            )
-            if not ok:
+        record = self._shipping_dates_cache.get(invoice_id, {})
+        # Older run snapshots may be the only source for a date.
+        fallback = next((row for snapshot in self._print_run_history for row in snapshot.customers
+                         if row.get("invoice_id") == invoice_id), {})
+        actual = str(record.get("shipped_date") or fallback.get("shipped_date") or "")
+        candidate = str(record.get("planned_date") or fallback.get("planned_date") or "")
+        value = actual or candidate
+        if not valid_iso_date(value):
+            return
+        if action == "ship":
+            if actual:
                 return
-            shipped = shipped.strip()
-            if not valid_iso_date(shipped):
-                QMessageBox.warning(self, "Versanddatum", "Bitte ein gültiges Datum im Format JJJJ-MM-TT eingeben.")
+            field, updated = "shipped_date", value
+        else:
+            field = "shipped_date" if actual else "planned_date"
+            try:
+                updated = (date.fromisoformat(value) + timedelta(days=-1 if action == "shipminus" else 1)).isoformat()
+            except (ValueError, OverflowError):
                 return
 
         def job() -> None:
             service: InvoiceProcessingService = self._container.resolve(InvoiceProcessingService)
-            service.update_shipping_dates({invoice_id: {"shipped_date": shipped}})
+            service.update_shipping_dates({invoice_id: {field: updated}})
 
         worker = BackgroundWorker(job)
         self._run_shipping_worker = worker
-        worker.signals.result.connect(lambda _result: self._apply_run_shipped_date(invoice_id, shipped))
+        self._render_detail_shipping_date()
+        worker.signals.result.connect(lambda _result: self._apply_run_shipping_date(invoice_id, field, updated))
         worker.signals.error.connect(lambda exc: QMessageBox.warning(
-            self, "Versanddatum", f"Tatsächliches Versanddatum konnte nicht gespeichert werden:\n{exc}"
+            self, "Versanddatum", f"Versanddatum konnte nicht gespeichert werden:\n{exc}"
         ))
-        worker.signals.finished.connect(lambda: setattr(self, "_run_shipping_worker", None))
+        worker.signals.finished.connect(self._on_run_shipping_finished)
         worker.start()
 
+    def _on_run_shipping_finished(self) -> None:
+        self._run_shipping_worker = None
+        self._render_detail_shipping_date()
+
     def _apply_run_shipped_date(self, invoice_id: str, shipped: str) -> None:
-        self._shipping_dates_cache.setdefault(invoice_id, {})["shipped_date"] = shipped
+        self._apply_run_shipping_date(invoice_id, "shipped_date", shipped)
+
+    def _apply_run_shipping_date(self, invoice_id: str, field: str, value: str) -> None:
+        self._shipping_dates_revision += 1
+        self._shipping_dates_cache.setdefault(invoice_id, {})[field] = value
         for snapshot in self._print_run_history:
             for row in snapshot.customers:
                 if row.get("invoice_id") == invoice_id:
-                    row["shipped_date"] = shipped
+                    row[field] = value
+        self._refresh_shipping_column()
         self._render_run_customers()
         self._render_detail_shipping_date()
         self._persist_print_run_history()
@@ -4086,13 +4150,17 @@ class RechnungenView(QWidget):
         if self._history_shipping_refresh_worker is not None and self._history_shipping_refresh_worker.isRunning():
             return
 
-        def job() -> dict[str, dict[str, str]]:
+        revision = self._shipping_dates_revision
+
+        def job() -> dict[str, dict[str, str]] | None:
             service: InvoiceProcessingService = self._container.resolve(InvoiceProcessingService)
-            return service.read_shipping_dates()
+            reader = getattr(service, "read_shipping_dates", None)
+            return reader() if callable(reader) else None
 
         worker = BackgroundWorker(job)
         self._history_shipping_refresh_worker = worker
-        worker.signals.result.connect(self._apply_history_shipping_dates)
+        worker.signals.result.connect(lambda ledger: self._apply_history_shipping_dates(ledger)
+                                      if revision == self._shipping_dates_revision else None)
         worker.signals.error.connect(lambda exc: logger.warning("Shipping history refresh failed: %s", exc))
         worker.signals.finished.connect(lambda: setattr(self, "_history_shipping_refresh_worker", None))
         worker.start()
@@ -4100,9 +4168,9 @@ class RechnungenView(QWidget):
     def _apply_history_shipping_dates(self, ledger: object) -> None:
         if not isinstance(ledger, dict):
             return
-        self._shipping_dates_cache = {
-            str(key): row for key, row in ledger.items() if isinstance(row, dict)
-        }
+        for key, record in ledger.items():
+            if isinstance(record, dict):
+                self._shipping_dates_cache.setdefault(str(key), {}).update(record)
         changed = False
         for snapshot in self._print_run_history:
             for row in snapshot.customers:
@@ -4117,6 +4185,7 @@ class RechnungenView(QWidget):
         if changed:
             self._render_run_customers()
             self._persist_print_run_history()
+        self._refresh_shipping_column()
         self._render_detail_shipping_date()
 
     def _merge_session_print_products(self, products: list[PrintProductAggregate]) -> None:
@@ -4492,9 +4561,10 @@ class RechnungenView(QWidget):
             if not isinstance(result, dict):
                 return {}
             try:
-                wix_client: WixOrdersClient = container.resolve(WixOrdersClient)
                 shipping_reader = getattr(service, "read_shipping_dates", None)
                 ledger = shipping_reader() if callable(shipping_reader) else {}
+                result = {**result, "_shipping_dates": ledger}
+                wix_client: WixOrdersClient = container.resolve(WixOrdersClient)
                 repaired = self._repair_legacy_run_history(result, service, wix_client)
                 repaired = self._enrich_run_history_customer_names(
                     repaired, service, wix_client, ledger if isinstance(ledger, dict) else {},
@@ -4530,6 +4600,7 @@ class RechnungenView(QWidget):
             for key, cached_row in self._shipping_dates_cache.items():
                 incoming_dates.setdefault(key, {}).update(cached_row)
             self._shipping_dates_cache = incoming_dates
+            self._refresh_shipping_column()
             self._render_detail_shipping_date()
         if local_runs:
             payload = merge_start_history(payload, {"schema_version": 4, "runs": local_runs})
@@ -6574,9 +6645,58 @@ class RechnungenView(QWidget):
         if selected_after == selected_before:
             self._refresh_detail_for_selection()
 
+    def _reflow_detail_actions(self) -> None:
+        columns = 4 if self._detail_scroll.viewport().width() >= 420 else 3
+        if columns == self._actions_columns:
+            return
+        self._actions_columns = columns
+        layout = self._actions_layout
+        buttons = (self._btn_print, self._btn_view, self._btn_open_sevdesk_invoice,
+                   self._btn_open_wix_order, self._btn_customer_mail, self._btn_send_invoice,
+                   self._btn_refunds, self._btn_multi_shipments, self._action_state, self._plc_last)
+        for button in buttons:
+            layout.removeWidget(button)
+        layout.setColumnStretch(3, 1 if columns == 4 else 0)
+        for col, action_widget in enumerate(buttons[:3]):
+            layout.addWidget(action_widget, 0, col)
+        if columns == 4:
+            layout.addWidget(self._btn_open_wix_order, 0, 3)
+            layout.addWidget(self._btn_customer_mail, 1, 0, 1, 2)
+            layout.addWidget(self._btn_send_invoice, 1, 2)
+            layout.addWidget(self._btn_refunds, 1, 3)
+            layout.addWidget(self._btn_multi_shipments, 2, 0, 1, 4)
+        else:
+            layout.addWidget(self._btn_open_wix_order, 1, 0)
+            layout.addWidget(self._btn_customer_mail, 1, 1)
+            layout.addWidget(self._btn_send_invoice, 1, 2)
+            layout.addWidget(self._btn_refunds, 2, 0)
+            layout.addWidget(self._btn_multi_shipments, 2, 1, 1, 2)
+        layout.addWidget(self._action_state, 4, 0, 1, columns)
+        layout.addWidget(self._plc_last, 5, 0, 1, columns)
+
     def eventFilter(self, watched: Any, event: QEvent) -> bool:
+        if (hasattr(self, "_detail_scroll") and watched is self._detail_scroll.viewport()
+                and event.type() == QEvent.Type.Resize):
+            self._reflow_detail_actions()
         if watched is self._table.viewport() and event.type() == QEvent.Type.Resize:
             self._update_customer_column_width()
+        if watched is self._table.viewport() and isinstance(event, QHelpEvent):
+            index = self._table.indexAt(event.pos())
+            if index.isValid():
+                rect = self._table.visualRect(index)
+                if index.column() == _TABLE_COLUMNS.index("FULFILLMENT"):
+                    row = index.data(Qt.ItemDataRole.UserRole)
+                    flags = row.get("__fulfillment__", {}) if isinstance(row, dict) else {}
+                    tip = self._fulfillment_delegate.tooltip_at_x(event.pos().x() - rect.x(), rect.width(), rect.height(), flags)
+                    if tip:
+                        QToolTip.showText(event.globalPos(), tip, self._table.viewport())
+                        return True
+                elif index.column() == _TABLE_COLUMNS.index("AKTIONEN"):
+                    key = self._actions_delegate.visible_action_at_x(event.pos().x() - rect.x(), rect.width(), rect.height())
+                    tip = {"post": "Post / PLC-Versandlabel", "customs": "Zollerklärung", "redelivery": "Nachlieferung"}.get(key, "")
+                    if tip:
+                        QToolTip.showText(event.globalPos(), tip, self._table.viewport())
+                        return True
         if watched is self._table.viewport() and event.type() in (
             QEvent.Type.MouseMove,
             QEvent.Type.MouseButtonPress,
@@ -8173,6 +8293,9 @@ class RechnungenView(QWidget):
             self._reset_wix_meta(str(data.get("status")))
             return
         self._wix_order_no.setText(data.get("wix_order_number") or data.get("wix_order_id") or "—")
+        if selected is not None and (data.get("wix_order_id") or data.get("wix_order_number")):
+            self._btn_open_wix_order.setEnabled(True)
+            self._btn_open_wix_order.setToolTip("Wix-Bestellung direkt im Dashboard oeffnen")
         self._wix_customer.setText(data.get("wix_customer_name") or "—")
         self._wix_customer_email.setText(data.get("wix_customer_email") or "—")
         selected = self._selected_summary()
@@ -8260,8 +8383,14 @@ class RechnungenView(QWidget):
                     has_wix = bool(getattr(cached_context, "confirmed_wix_order_number", ""))
             except Exception:  # noqa: BLE001 - button state must never break selection.
                 pass
-        self._btn_open_wix_order.setVisible(has_wix)
+        if selected is not None and not has_wix:
+            cached = self._get_cached_wix_context(selected.order_reference)
+            meta = cached.get("meta") if cached and not cached.get("status") else None
+            has_wix = bool(isinstance(meta, dict) and (meta.get("wix_order_id") or meta.get("wix_order_number")))
+        self._btn_open_wix_order.setVisible(True)
         self._btn_open_wix_order.setEnabled(has_wix)
+        self._btn_open_wix_order.setToolTip("Wix-Bestellung direkt im Dashboard oeffnen" if has_wix else
+                                           "Keine bestaetigte Wix-Bestellung")
         self._btn_customer_mail.setEnabled(selected is not None)
         self._btn_send_invoice.setEnabled(selected is not None)
 
@@ -9274,7 +9403,7 @@ class RechnungenView(QWidget):
             self._piece_list.sizeHintForRow(row)
             for row in range(min(5, self._piece_model.rowCount()))
         ]
-        self._piece_list.setFixedHeight(max(56, sum(max(0, h) for h in heights) + 12))
+        self._piece_list.setFixedHeight(max(56, sum(max(0, h) for h in heights) + 4))
 
     def _on_piece_config_error(self, sequence: int, exc: Exception) -> None:
         if sequence != self._piece_config_seq or self._shutting_down:

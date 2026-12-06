@@ -155,3 +155,21 @@ Download-Links, Warteschlangen/Badges, DataTable, sevDesk-Client und
 Versand-/Druck-/Überweisungs-/Vorkasse-Dialoge bestanden. Der zusätzliche
 native Screenshot-/Layouttest bei 150 % bestand ebenfalls. Ruff und
 gezielte strikte mypy-Prüfung der fünf betroffenen Quellmodule ohne Fehler.
+
+## Desktop-Feinschliff – 06.12.2026
+
+- Rechnungs- und Versanddatum sind benachbarte, kompakte Spalten mit eigenen SVG-Header-Icons, Tooltip und zugänglicher Bezeichnung. Die Hinweis-Spalte entfällt; die bisherigen Fachhinweise und Datenquellen wurden nicht gelöscht.
+- Versanddatum im Run: Ein Klick auf das angezeigte Datum bestätigt exakt dieses Datum (nicht pauschal heute). ± verändert das Datum um einen Kalendertag. Vor der Bestätigung wird damit der vorgeschlagene Termin angepasst; danach wird der bestätigte Versandtermin geändert. Änderungen laufen im Hintergrund über den atomaren Versanddatums-Ledger und aktualisieren Run-Historie, Rechnungsliste und Detailpanel erst nach Erfolg. Das Wort „geplant“ wird nicht dargestellt. START-Auswahl allein bestätigt keinen tatsächlichen Versand; die bisherige Ausland-Sammellogik bleibt erhalten.
+- In der Detailansicht stehen kleine ±-Buttons und bei noch unbestätigtem Termin eine Bestätigungsaktion zur Verfügung. Mint = bestätigt, Amber = noch zu bestätigen, Strich = kein Datum. Beim Aktualisieren werden Versanddaten erneut gelesen.
+- Aktionen: vier Spalten / zwei Zeilen bei breitem Panel, drei Spalten bei schmalem Panel. `STORNO` ersetzt die lange Bezeichnung, `WIX` öffnet die echte Order-Dashboard-URL bei bestätigter Wix-Referenz. Bei noch nicht aufgelöstem bzw. fehlendem Wix-Bezug bleibt der Button sichtbar, aber deaktiviert. sevDesk nutzt das vorhandene Logo aus `icons/`. Direkte Aktionen und bestehende Druck-/PDF-Menüs bleiben getrennt. Produktliste oben ausgerichtet.
+- Die drei Listenaktionen besitzen Post-Markenlogo, kontrastreiche Zoll- und Nachlieferungs-Glyphen; jedes Symbol hat einen eigenen Tooltip. Fulfillment: sechs unterscheidbare Symbole mit individuellen Status-Tooltips, inklusive Rechnung als Drucker und Produktbereitstellung als Paket statt irreführendem Drucker.
+- Druckstatus-Befund: Im lokalen `xw_office.log` wurden rein lesend 134 erfolgreiche Rechnungs-, 115 Produkt-, 133 Adresslabel- und 16 weitere Labeldruck-Dispatches gezählt (zusätzlich 5 Adresslabel-Fehler). Die aggregierten Job-Metriken sind kein Einzelnachweis je Rechnung. Der bisherige Produktstatus `product_ready` ist kein physischer Drucknachweis; außerdem verdeckte die Darstellung bestätigte Flags ohne Run-Zeitstempel. Erledigte Flags werden nun als bestätigt angezeigt, fehlende Nachweise bleiben neutral und werden nicht als gescheitert oder nie gedruckt interpretiert. Keine nachträgliche Erfindung von Druckstatus, kein produktiver Druck oder Versand ausgelöst.
+- Startseite: 14 unterschiedliche, skalierbare modulbezogene Linienicons (26 logische Pixel) aus dem bestehenden gemeinsamen SVG-System. Keine zusätzliche Icon-Font-/Drittbibliothek notwendig. Figma-Referenz mit editierbaren Glyphen und Komponenten: [09 · Dashboard-Icons & Rechnungen](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=23-403).
+
+### Prüfung
+
+415 UI-Tests (vollständige native Suite), 195 gezielte Unit-Tests bestanden. Vier gezielte UI-/DPI-Prüfungen bei 100 und 150 % zusätzlich bestanden; danach die erweiterte Bildprüfung mit schmalem und breitem Panel und Run-Ansicht bei allen drei effektiven DPI-Stufen wiederholt. 125-%-Host mit Qt-Skalierungsfaktor 0,8/1,2. Ruff und striktes mypy der sechs geänderten Quellmodule ohne Fehler. Native Qt-Screenshots, ausschließlich synthetische Daten. Kein BrowserStack/Playwright-Ersatz für PySide6.
+
+- [Startseite kompakt](design-rollout/refinement-2026-12-06/home-1060.png), [groß](design-rollout/refinement-2026-12-06/home-1380.png)
+- [Rechnungen breit](design-rollout/refinement-2026-12-06/invoice-desktop-wide.png), [kompakt](design-rollout/refinement-2026-12-06/invoice-desktop-compact.png), [150 %](design-rollout/refinement-2026-12-06/invoice-desktop-compact-150.png), [Run-Datum](design-rollout/refinement-2026-12-06/invoice-desktop-run.png)
+- [Figma-Ansicht](design-rollout/refinement-2026-12-06/figma.png)

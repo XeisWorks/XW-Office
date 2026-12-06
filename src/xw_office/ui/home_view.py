@@ -25,20 +25,20 @@ logger = logging.getLogger(__name__)
 
 
 DASHBOARD_CARDS = [
-    {"key": ModuleKey.RECHNUNGEN, "title": "Rechnungen", "subtitle": "Rechnungen verarbeiten, drucken, versenden", "color": "#4fc3f7"},
-    {"key": ModuleKey.PRODUCTS, "title": "Produkte", "subtitle": "Inventar, Wix-Sync, Druckplaene", "color": "#66bb6a"},
-    {"key": ModuleKey.CRM, "title": "CRM", "subtitle": "Kunden verwalten, Duplikate bereinigen", "color": "#ffa726"},
-    {"key": ModuleKey.TAXES, "title": "Steuern", "subtitle": "UVA und Ausgaben", "color": "#ef5350"},
-    {"key": ModuleKey.CLEARING, "title": "Zahlungsclearing", "subtitle": "Stripe, Mollie, SEPA und sevDesk", "color": "#26a69a"},
-    {"key": ModuleKey.STATISTICS, "title": "Statistik", "subtitle": "Umsatzanalysen, Charts, Export", "color": "#ab47bc"},
-    {"key": ModuleKey.LAYOUT, "title": "Layout", "subtitle": "Covers, QR-Codes, Wasserzeichen, Leerseiten", "color": "#26c6da"},
-    {"key": ModuleKey.CALCULATION, "title": "Provisionen", "subtitle": "Kalkulation, Druckrechte, Beteiligungen", "color": "#8d6e63"},
-    {"key": ModuleKey.WUEDARAMUSI, "title": "WuedaraMusi", "subtitle": "WuedaraMusi Rechnungen", "color": "#d4e157"},
-    {"key": ModuleKey.MARKETING, "title": "Marketing", "subtitle": "Content, Social Media, Newsletter", "color": "#ff7043"},
-    {"key": ModuleKey.NOTATION, "title": "Notensatz", "subtitle": "Etueden, Transpositionen, Digitalisierung", "color": "#5c6bc0"},
-    {"key": ModuleKey.GUTSCHEINE, "title": "Gutscheine", "subtitle": "Gutscheine verwalten", "color": "#e1bf76"},
-    {"key": ModuleKey.EXPENSE_REVIEW, "title": "Ausgabenprüfung", "subtitle": "Belege und Zuordnungen prüfen", "color": "#efc478"},
-    {"key": ModuleKey.XW_COPILOT, "title": "XW-Copilot", "subtitle": "Assistenz und Werkzeuge", "color": "#aeb7c4"},
+    {"key": ModuleKey.RECHNUNGEN, "icon": "invoice", "title": "Rechnungen", "subtitle": "Rechnungen verarbeiten, drucken, versenden", "color": "#4fc3f7"},
+    {"key": ModuleKey.PRODUCTS, "icon": "package", "title": "Produkte", "subtitle": "Inventar, Wix-Sync, Druckplaene", "color": "#66bb6a"},
+    {"key": ModuleKey.CRM, "icon": "people", "title": "CRM", "subtitle": "Kunden verwalten, Duplikate bereinigen", "color": "#ffa726"},
+    {"key": ModuleKey.TAXES, "icon": "calculator", "title": "Steuern", "subtitle": "UVA und Ausgaben", "color": "#ef5350"},
+    {"key": ModuleKey.CLEARING, "icon": "exchange", "title": "Zahlungsclearing", "subtitle": "Stripe, Mollie, SEPA und sevDesk", "color": "#26a69a"},
+    {"key": ModuleKey.STATISTICS, "icon": "chart", "title": "Statistik", "subtitle": "Umsatzanalysen, Charts, Export", "color": "#ab47bc"},
+    {"key": ModuleKey.LAYOUT, "icon": "layout", "title": "Layout", "subtitle": "Covers, QR-Codes, Wasserzeichen, Leerseiten", "color": "#26c6da"},
+    {"key": ModuleKey.CALCULATION, "icon": "percent", "title": "Provisionen", "subtitle": "Kalkulation, Druckrechte, Beteiligungen", "color": "#8d6e63"},
+    {"key": ModuleKey.WUEDARAMUSI, "icon": "music", "title": "WuedaraMusi", "subtitle": "WuedaraMusi Rechnungen", "color": "#d4e157"},
+    {"key": ModuleKey.MARKETING, "icon": "megaphone", "title": "Marketing", "subtitle": "Content, Social Media, Newsletter", "color": "#ff7043"},
+    {"key": ModuleKey.NOTATION, "icon": "notation", "title": "Notensatz", "subtitle": "Etueden, Transpositionen, Digitalisierung", "color": "#5c6bc0"},
+    {"key": ModuleKey.GUTSCHEINE, "icon": "ticket", "title": "Gutscheine", "subtitle": "Gutscheine verwalten", "color": "#e1bf76"},
+    {"key": ModuleKey.EXPENSE_REVIEW, "icon": "clipboard-check", "title": "Ausgabenprüfung", "subtitle": "Belege und Zuordnungen prüfen", "color": "#efc478"},
+    {"key": ModuleKey.XW_COPILOT, "icon": "sparkles", "title": "XW-Copilot", "subtitle": "Assistenz und Werkzeuge", "color": "#aeb7c4"},
 ]
 
 
@@ -84,6 +84,7 @@ class HomeView(QWidget):
                 title=card_def["title"],
                 subtitle=card_def["subtitle"],
                 accent_color=card_def["color"],
+                icon=card_def["icon"],
             )
             key = card_def["key"]
             card.clicked.connect(lambda k=key: self._on_card_click(k))

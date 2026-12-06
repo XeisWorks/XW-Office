@@ -1224,8 +1224,8 @@ def test_actions_delegate_keeps_dark_theme_icons_visible(qtbot: object) -> None:
     # All symbols are generated as square vector artwork, so source-image
     # margins and downscaling cannot distort them.
     assert post is not None and not post.isNull()
-    assert post.width() == 18
-    assert post.height() == 18
+    assert round(post.width() / post.devicePixelRatio()) == 18
+    assert round(post.height() / post.devicePixelRatio()) == 18
 
 
 def test_customer_mail_action_opens_classic_outlook_draft(qtbot: object, monkeypatch) -> None:
@@ -1882,10 +1882,10 @@ def test_rechnungen_toolbar_controls_exist(qtbot: object) -> None:
     assert actions_layout.getItemPosition(actions_layout.indexOf(view._btn_print)) == (0, 0, 1, 1)  # noqa: SLF001
     assert actions_layout.getItemPosition(actions_layout.indexOf(view._btn_view)) == (0, 1, 1, 1)  # noqa: SLF001
     assert actions_layout.getItemPosition(actions_layout.indexOf(view._btn_open_sevdesk_invoice)) == (0, 2, 1, 1)  # noqa: SLF001
-    assert actions_layout.getItemPosition(actions_layout.indexOf(view._btn_open_wix_order)) == (1, 0, 1, 1)  # noqa: SLF001
-    assert actions_layout.getItemPosition(actions_layout.indexOf(view._btn_customer_mail)) == (1, 1, 1, 1)  # noqa: SLF001
+    assert actions_layout.getItemPosition(actions_layout.indexOf(view._btn_open_wix_order)) == ((0, 3, 1, 1) if view._actions_columns == 4 else (1, 0, 1, 1))  # noqa: SLF001
+    assert actions_layout.getItemPosition(actions_layout.indexOf(view._btn_customer_mail)) == ((1, 0, 1, 2) if view._actions_columns == 4 else (1, 1, 1, 1))  # noqa: SLF001
     assert actions_layout.getItemPosition(actions_layout.indexOf(view._btn_send_invoice)) == (1, 2, 1, 1)  # noqa: SLF001
-    assert view._btn_open_wix_order.text().strip() == "Wix"  # noqa: SLF001
+    assert view._btn_open_wix_order.text().strip() == "WIX"  # noqa: SLF001
     assert view._btn_customer_mail.text() == "Kundenmail"  # noqa: SLF001
     assert view._btn_send_invoice.text() == "Senden"  # noqa: SLF001
     assert view._shipping_editor is not None  # noqa: SLF001
@@ -2866,13 +2866,13 @@ def test_run_customer_shows_planned_and_actual_shipping_date(qtbot: object, monk
         shipping_dates={"42": "2026-11-19"},
     )
     assert "Anna Versand" in view._run_customers_text.toPlainText()  # noqa: SLF001
-    assert "19.11.26 (geplant)" in view._run_customers_text.toPlainText()  # noqa: SLF001
+    assert "19.11.26" in view._run_customers_text.toPlainText()  # noqa: SLF001
     monkeypatch.setattr(view, "_selected_summary", lambda: summary)
     view._render_detail_shipping_date()  # noqa: SLF001
-    assert view._dl_shipping_date.text() == "19.11.26 (geplant)"  # noqa: SLF001
+    assert view._dl_shipping_date.text() == "19.11.26"  # noqa: SLF001
     view._apply_run_shipped_date("42", "2026-11-20")  # noqa: SLF001
     assert "20.11.26" in view._run_customers_text.toPlainText()  # noqa: SLF001
-    assert view._dl_shipping_date.text() == "20.11.26 (tatsächlich)"  # noqa: SLF001
+    assert view._dl_shipping_date.text() == "20.11.26"  # noqa: SLF001
 
 
 def test_start_history_settings_write_runs_off_ui_thread_and_keeps_latest_run(
@@ -3899,7 +3899,7 @@ def test_wix_order_button_requires_confirmed_context(
 
     view._update_plc_controls()  # noqa: SLF001
 
-    assert view._btn_open_wix_order.isHidden()  # noqa: SLF001
+    assert not view._btn_open_wix_order.isHidden()  # noqa: SLF001
     assert not view._btn_open_wix_order.isEnabled()  # noqa: SLF001
 
 
@@ -4922,7 +4922,7 @@ def test_invoice_desktop_layout_dark(qtbot, monkeypatch, qapp):
     qtbot.wait(100)
     try:
         assert view._dl_shipping_date.isVisible()
-        assert view._dl_shipping_date.text() == "04.12.26 (tatsächlich)"
+        assert view._dl_shipping_date.text() == "04.12.26"
         assert view._info_content.isHidden()
         assert view._btn_view.popupMode() == QToolButton.ToolButtonPopupMode.MenuButtonPopup
         assert view._btn_print.popupMode() == QToolButton.ToolButtonPopupMode.InstantPopup
@@ -4949,6 +4949,16 @@ def test_invoice_desktop_layout_dark(qtbot, monkeypatch, qapp):
         assert view._detail_scroll.horizontalScrollBar().maximum() == 0
         assert view._detail_scroll.verticalScrollBar().maximum() > 0
         assert window.grab().save(str(output_dir / f"invoice-desktop-compact{suffix}.png"))
+        assert view._actions_columns == 3
+        window.resize(1600, 1000)
+        view._main_splitter.setSizes([1000, 530])
+        qtbot.wait(60)
+        assert view._actions_columns == 4
+        assert view._detail_scroll.horizontalScrollBar().maximum() == 0
+        assert window.grab().save(str(output_dir / f"invoice-desktop-wide{suffix}.png"))
+        window.resize(1280, 720)
+        view._main_splitter.setSizes([890, 370])
+        qtbot.wait(60)
         # Stress the toolbar with all queue counts and the longest address.
         for button in (
             window._btn_sendungen_alert, window._btn_drucke_alert, window._btn_digital_licenses_alert,
@@ -4968,7 +4978,7 @@ def test_invoice_desktop_layout_dark(qtbot, monkeypatch, qapp):
                 assert button.geometry().right() <= queue.width()
         view._shipping_dates_cache[summaries[0].id] = {"planned_date": "2026-12-08"}
         view._render_detail_shipping_date()
-        assert view._dl_shipping_date.text() == "08.12.26 (geplant)"
+        assert view._dl_shipping_date.text() == "08.12.26"
         view._shipping_dates_cache.clear()
         view._render_detail_shipping_date()
         assert view._dl_shipping_date.text() == "Nicht erfasst"
@@ -4985,6 +4995,12 @@ def test_invoice_desktop_layout_dark(qtbot, monkeypatch, qapp):
         assert view._gb_open.isVisible()
         assert view._detail_scroll.horizontalScrollBar().maximum() == 0
         assert window.grab().save(str(output_dir / f"invoice-desktop-overview{suffix}.png"))
+        monkeypatch.setattr(view, "_persist_print_run_history", lambda: None)
+        view.mark_print_products_last_run(run_summaries=[summaries[0]],
+                                          shipping_dates={summaries[0].id: "2026-12-09"})
+        qtbot.wait(50)
+        assert "09.12.26" in view._run_customers_text.toPlainText()
+        assert window.grab().save(str(output_dir / f"invoice-desktop-run{suffix}.png"))
     finally:
         window.hide()
         qapp.setStyleSheet(previous)
@@ -5069,7 +5085,7 @@ def test_graphite_main_window_shell(qtbot, monkeypatch, qapp):
 
         window.resize(1280, 720)
         qtbot.wait(100)
-        assert view._table.columnWidth(5) >= 128
+        assert view._table.columnWidth(6) >= 128
         sidebar = window._sidebar
         sidebar._toggle_btn.click()
         qtbot.wait(80)
@@ -5096,3 +5112,46 @@ def test_graphite_main_window_shell(qtbot, monkeypatch, qapp):
         qtbot.waitUntil(lambda: window._shutdown_finished, timeout=3000)
         qapp.setStyleSheet(previous_style)
         qapp.setPalette(previous_palette)
+
+
+def test_run_shipping_click_confirms_displayed_date_and_steps_persist(qtbot, monkeypatch):
+    from PySide6.QtCore import QUrl
+    from xw_office.ui.modules.rechnungen.view import _TABLE_COLUMNS, _FulfillmentDelegate
+    container, service = _build_rechnungen_test_container()
+    view = RechnungenView(container)
+    qtbot.addWidget(view)
+    summary = InvoiceSummary(id="ship-demo", invoiceDate="2026-11-17", contact_name="Testkunde")
+    view._summaries = [summary]
+    view._table.set_data([summary.as_table_row()])
+    monkeypatch.setattr(view, "_selected_summary", lambda: summary)
+    calls = []
+    monkeypatch.setattr(service, "update_shipping_dates", lambda updates: calls.append(updates), raising=False)
+    monkeypatch.setattr(view, "_persist_print_run_history", lambda: None)
+    view.mark_print_products_last_run(run_summaries=[summary], shipping_dates={summary.id: "2026-11-19"})
+    assert "Hinweise" not in _TABLE_COLUMNS
+    assert _TABLE_COLUMNS[_TABLE_COLUMNS.index("Datum") + 1] == "Versand"
+    for name in ("Datum", "Versand"):
+        col = _TABLE_COLUMNS.index(name)
+        assert not view._table.model().headerData(col, Qt.Orientation.Horizontal, Qt.ItemDataRole.DecorationRole).isNull()
+        assert view._table.model().headerData(col, Qt.Orientation.Horizontal, Qt.ItemDataRole.ToolTipRole)
+    assert view._table.source_rows_data()[0]["Versand"] == "19.11.26"
+    assert "geplant" not in view._run_customers_text.toPlainText()
+    assert 'ship:ship-demo' in view._run_customers_text.toHtml()
+    for action, field, expected in (("shipplus", "planned_date", "2026-11-20"),
+                                    ("ship", "shipped_date", "2026-11-20"),
+                                    ("shipminus", "shipped_date", "2026-11-19")):
+        view._on_run_customer_link(QUrl(f"{action}:ship-demo"))
+        qtbot.waitUntil(lambda: view._run_shipping_worker is None)
+        assert calls[-1] == {summary.id: {field: expected}}
+    assert view._table.source_rows_data()[0]["__semantic__Versand"] == "success"
+    assert view._table.source_rows_data()[0]["Versand"] == "19.11.26"
+    assert view._dl_shipping_date.text() == "19.11.26"
+    assert _FulfillmentDelegate.status_for_chip("invoice_printed", {"invoice_printed": True}) == "done"
+    assert _FulfillmentDelegate.status_for_chip("invoice_printed", {}) == "unknown"
+    assert _FulfillmentDelegate.status_for_chip("product_ready", {"product_ready": True}) == "unknown"
+    payload = {"state_recorded": True, "label_printed": True, "invoice_printed": True, "payment_applicable": False}
+    tips = [_FulfillmentDelegate.tooltip_at_x(x + size / 2, 138, 28, payload)
+            for _key, _icon, x, size in _FulfillmentDelegate._layout(138, 28)]
+    assert len(set(tips)) == 6
+    assert "Drucknachweis" in tips[2]
+    assert "nicht anwendbar" in tips[-1]

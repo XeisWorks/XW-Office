@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Sequence
 
-from PySide6.QtGui import QBrush, QColor, QKeyEvent, QKeySequence, QPainter
+from PySide6.QtGui import QBrush, QColor, QIcon, QKeyEvent, QKeySequence, QPainter
 from PySide6.QtCore import (
     QAbstractTableModel,
     QModelIndex,
@@ -28,6 +28,7 @@ class SimpleTableModel(QAbstractTableModel):
         super().__init__(parent)
         self._columns = columns
         self._header_labels: dict[str, str] = {}
+        self._header_icons: dict[str, tuple[QIcon, str]] = {}
         self._rows: list[dict[str, Any]] = []
 
     def set_data(self, rows: Sequence[dict[str, Any]]) -> None:
@@ -106,13 +107,25 @@ class SimpleTableModel(QAbstractTableModel):
     def headerData(
         self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole
     ) -> Any:
-        if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
+        if orientation == Qt.Orientation.Horizontal and 0 <= section < len(self._columns):
             column = self._columns[section]
-            return self._header_labels.get(column, column)
+            if role == Qt.ItemDataRole.DisplayRole:
+                return self._header_labels.get(column, column)
+            if column in self._header_icons:
+                icon, title = self._header_icons[column]
+                if role == Qt.ItemDataRole.DecorationRole:
+                    return icon
+                if role == Qt.ItemDataRole.ToolTipRole or role == Qt.ItemDataRole.AccessibleTextRole:
+                    return title
         return None
 
     def set_header_labels(self, labels: dict[str, str]) -> None:
         self._header_labels = dict(labels)
+        if self._columns:
+            self.headerDataChanged.emit(Qt.Orientation.Horizontal, 0, len(self._columns) - 1)
+
+    def set_header_icons(self, icons: dict[str, tuple[QIcon, str]]) -> None:
+        self._header_icons = dict(icons)
         if self._columns:
             self.headerDataChanged.emit(Qt.Orientation.Horizontal, 0, len(self._columns) - 1)
 
@@ -206,6 +219,9 @@ class DataTable(QTableView):
 
     def set_header_labels(self, labels: dict[str, str]) -> None:
         self._model.set_header_labels(labels)
+
+    def set_header_icons(self, icons: dict[str, tuple[QIcon, str]]) -> None:
+        self._model.set_header_icons(icons)
 
     def set_data(self, rows: Sequence[dict[str, Any]]) -> None:
         self._model.set_data(rows)

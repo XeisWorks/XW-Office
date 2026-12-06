@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeyEvent, QMouseEvent
-from PySide6.QtWidgets import QFrame, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 
 class Card(QFrame):
@@ -17,6 +17,7 @@ class Card(QFrame):
         subtitle: str = "",
         accent_color: str = "#e1bf76",
         parent: QWidget | None = None,
+        *, icon: str | None = None,
     ) -> None:
         super().__init__(parent)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -29,9 +30,21 @@ class Card(QFrame):
         # The accent marks the module, never competes with the readable title.
         self.setStyleSheet(f"QFrame#desktopCard {{ border-left: 3px solid {accent_color}; }}")
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 12)
-        layout.setSpacing(4)
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(14, 12, 14, 12)
+        outer.setSpacing(12)
+        if icon:
+            from xw_office.ui.widgets.actions import action_icon
+            icon_label = QLabel()
+            icon_label.setObjectName("desktopCardIcon")
+            icon_label.setFixedSize(36, 36)
+            icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            icon_label.setPixmap(action_icon(icon, accent_color, size=26).pixmap(26, 26))
+            icon_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            outer.addWidget(icon_label, alignment=Qt.AlignmentFlag.AlignTop)
+        layout = QVBoxLayout()
+        layout.setSpacing(3)
+        outer.addLayout(layout, 1)
 
         self._title = QLabel(title)
         self._title.setObjectName("desktopCardTitle")

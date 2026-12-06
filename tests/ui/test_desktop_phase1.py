@@ -5,7 +5,7 @@ import sys
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QScrollArea, QTabWidget
+from PySide6.QtWidgets import QLabel, QScrollArea, QTabWidget
 
 from xw_office.core.config import AppConfig
 from xw_office.core.container import Container
@@ -36,6 +36,11 @@ def test_phase1_home_settings(qtbot, qapp, monkeypatch):
     qtbot.addWidget(settings)
     settings._mail_test_recipient.setText('demo@example.test')
     try:
+        cards = home.findChildren(DashboardCard)
+        assert len(cards) == 14
+        for card in cards:
+            glyph = card.findChild(QLabel, "desktopCardIcon")
+            assert glyph is not None and not glyph.pixmap().isNull()
         for width, height in ((1380, 960), (1060, 680)):
             home.resize(width, height)
             home.show()
