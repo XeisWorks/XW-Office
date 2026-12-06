@@ -1,6 +1,8 @@
 """Global QR-code render settings dialog (size, logo, border, verification)."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
+
 from dataclasses import replace
 
 from PySide6.QtCore import QTimer, Qt
@@ -12,11 +14,13 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
+    QGroupBox,
+    QScrollArea,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPushButton,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -42,7 +46,8 @@ class QrSettingsDialog(QDialog):
         self._service = service
         self._result_settings = settings
         self.setWindowTitle("QR-Code-Einstellungen")
-        self.setMinimumWidth(480)
+        self.setMinimumWidth(620)
+        self.resize(860, 560)
 
         self._qr_preview_timer = QTimer(self)
         self._qr_preview_timer.setSingleShot(True)
@@ -85,7 +90,7 @@ class QrSettingsDialog(QDialog):
         logo_row = QHBoxLayout()
         self._logo_path_edit = QLineEdit(settings.logo_path)
         logo_row.addWidget(self._logo_path_edit)
-        pick_logo_btn = QPushButton("Datei wählen...")
+        pick_logo_btn = ActionButton("Datei", "file")
         pick_logo_btn.clicked.connect(self._pick_logo)
         logo_row.addWidget(pick_logo_btn)
         form.addRow("Logo-Pfad:", logo_row)
@@ -93,7 +98,6 @@ class QrSettingsDialog(QDialog):
         self._logo_preview = QLabel("(keine Vorschau)")
         self._logo_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._logo_preview.setFixedSize(96, 96)
-        form.addRow("Vorschau:", self._logo_preview)
         self._refresh_logo_preview(settings.logo_path)
         self._logo_path_edit.textChanged.connect(self._refresh_logo_preview)
         self._logo_path_edit.textChanged.connect(self._schedule_qr_preview_refresh)
@@ -123,21 +127,38 @@ class QrSettingsDialog(QDialog):
             "(dient nur der Vorschau)"
         )
         qr_preview_box = QVBoxLayout()
-        qr_preview_box.addWidget(self._qr_preview_label)
+        qr_preview_box.addWidget(self._qr_preview_label, alignment=Qt.AlignmentFlag.AlignHCenter)
         qr_preview_box.addWidget(qr_preview_caption)
-        form.addRow("QR-Code-Vorschau:", qr_preview_box)
 
         self._verify_checkbox = QCheckBox("Nach der Erzeugung zurücklesen und prüfen")
         self._verify_checkbox.setChecked(settings.verify_after_generation)
         form.addRow(self._verify_checkbox)
 
-        root.addLayout(form)
+        fields_widget = QWidget()
+        fields_widget.setLayout(form)
+        fields_scroll = QScrollArea()
+        fields_scroll.setWidgetResizable(True)
+        fields_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        fields_scroll.setWidget(fields_widget)
+        preview_group = QGroupBox("QR-Code-Vorschau")
+        previews = QVBoxLayout(preview_group)
+        previews.addWidget(QLabel("Mittellogo"))
+        previews.addWidget(self._logo_preview, alignment=Qt.AlignmentFlag.AlignHCenter)
+        previews.addLayout(qr_preview_box)
+        previews.addStretch()
+        qr_preview_caption.setWordWrap(True)
+        qr_preview_caption.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        columns = QHBoxLayout()
+        columns.addWidget(fields_scroll, stretch=3)
+        columns.addWidget(preview_group, stretch=2)
+        root.addLayout(columns, stretch=1)
 
-        reset_btn = QPushButton("Auf Standard zurücksetzen")
+        reset_btn = ActionButton("Standard", "refresh")
         reset_btn.clicked.connect(self._reset_to_defaults)
-        root.addWidget(reset_btn)
+        root.addWidget(reset_btn, alignment=Qt.AlignmentFlag.AlignLeft)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        style_dialog_buttons(buttons)
         buttons.accepted.connect(self._on_save)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)

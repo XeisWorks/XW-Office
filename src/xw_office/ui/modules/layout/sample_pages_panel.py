@@ -1,6 +1,8 @@
 """UI panel: export selected PDF pages as web-optimized JPG sample pages."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -15,7 +17,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QProgressBar,
-    QPushButton,
     QSpinBox,
     QSplitter,
     QTableWidget,
@@ -93,13 +94,13 @@ class SamplePagesPanel(QWidget):
         root.addWidget(intro)
 
         file_row = QHBoxLayout()
-        add_button = QPushButton("PDF(s) hinzufügen…")
+        add_button = ActionButton("PDFs hinzufügen", "draft")
         add_button.clicked.connect(self._add_pdfs)
         file_row.addWidget(add_button)
-        remove_button = QPushButton("Ausgewählte entfernen")
+        remove_button = ActionButton("Entfernen", "close")
         remove_button.clicked.connect(self._remove_selected)
         file_row.addWidget(remove_button)
-        self._open_pdf_button = QPushButton("PDF öffnen")
+        self._open_pdf_button = ActionButton("PDF", "eye")
         self._open_pdf_button.setEnabled(False)
         self._open_pdf_button.clicked.connect(self._open_pdf)
         file_row.addWidget(self._open_pdf_button)
@@ -108,6 +109,10 @@ class SamplePagesPanel(QWidget):
         self._file_controls = (add_button, remove_button, self._open_pdf_button)
 
         self._table = QTableWidget(0, 4)
+        self._table.verticalHeader().setDefaultSectionSize(28)
+        self._table.horizontalHeader().setFixedHeight(30)
+        self._table.setAlternatingRowColors(True)
+        self._table.setShowGrid(False)
         self._table.setHorizontalHeaderLabels(
             [
                 "PDF-Datei",
@@ -160,7 +165,7 @@ class SamplePagesPanel(QWidget):
         )
         folder_row.addWidget(QLabel("Ausgabeordner:"))
         folder_row.addWidget(self._output_folder_edit, stretch=1)
-        browse_button = QPushButton("Ordner wählen…")
+        browse_button = ActionButton("Ordner", "folder")
         browse_button.clicked.connect(self._pick_output_folder)
         folder_row.addWidget(browse_button)
         settings_layout.addLayout(folder_row)
@@ -186,7 +191,7 @@ class SamplePagesPanel(QWidget):
         )
         self._watermark_image_edit.setPlaceholderText("Für Wasserzeichen-Seiten erforderlich (PNG, JPG, WebP …)")
         watermark_row.addWidget(self._watermark_image_edit, stretch=1)
-        watermark_button = QPushButton("Bild wählen…")
+        watermark_button = ActionButton("Bild", "file")
         watermark_button.clicked.connect(self._pick_watermark_image)
         watermark_row.addWidget(watermark_button)
         settings_layout.addLayout(watermark_row)
@@ -194,15 +199,15 @@ class SamplePagesPanel(QWidget):
         self._settings_group = settings_group
 
         action_row = QHBoxLayout()
-        self._generate_button = QPushButton("Beispielseiten erzeugen")
+        self._generate_button = ActionButton("Beispielseiten erzeugen", "draft", role="primary")
         self._generate_button.clicked.connect(self._start_export)
         action_row.addWidget(self._generate_button)
-        self._open_folder_button = QPushButton("Ausgabeordner öffnen")
+        self._open_folder_button = ActionButton("Ausgabeordner", "folder")
         self._open_folder_button.setEnabled(False)
         self._open_folder_button.clicked.connect(self._open_output_folder)
         action_row.addWidget(self._open_folder_button)
         action_row.addStretch()
-        root.addLayout(action_row)
+        root.insertLayout(2, action_row)
 
         self._progress = QProgressBar()
         self._progress.setRange(0, 100)

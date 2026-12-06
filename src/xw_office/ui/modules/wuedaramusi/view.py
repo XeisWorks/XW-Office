@@ -1,10 +1,12 @@
 """WuedaraMusi - legacy music publishing workflow and archive."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 import logging
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSize
 from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
@@ -12,9 +14,9 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPlainTextEdit,
-    QPushButton,
     QSplitter,
     QTabWidget,
     QTextEdit,
@@ -56,7 +58,7 @@ class WuedaraMusiView(QWidget):
         root.setContentsMargins(12, 12, 12, 12)
 
         header = QLabel("WuedaraMusi - Musik-Publishing & Altprojekt-Archiv")
-        header.setStyleSheet("font-size: 18px; font-weight: bold; margin-bottom: 8px;")
+        header.setObjectName("desktopPageTitle")
         root.addWidget(header)
 
         tabs = QTabWidget()
@@ -75,16 +77,18 @@ class WuedaraMusiView(QWidget):
         left_lay.setContentsMargins(0, 0, 0, 0)
         left_lay.addWidget(QLabel("Stücke:"))
         self._piece_list = QListWidget()
+        self._piece_list.setAlternatingRowColors(True)
+        self._piece_list.setSpacing(1)
         for p in _SAMPLE_PIECES:
-            self._piece_list.addItem(p)
+            self._append_piece(p)
         self._piece_list.currentTextChanged.connect(self._on_piece_selected)
         left_lay.addWidget(self._piece_list, stretch=1)
 
         btn_row = QHBoxLayout()
-        add_btn = QPushButton("Hinzufügen")
+        add_btn = ActionButton("Hinzufügen", "draft", role="primary")
         add_btn.clicked.connect(self._add_piece)
         btn_row.addWidget(add_btn)
-        remove_btn = QPushButton("Entfernen")
+        remove_btn = ActionButton("Entfernen", "close")
         remove_btn.clicked.connect(self._remove_piece)
         btn_row.addWidget(remove_btn)
         left_lay.addLayout(btn_row)
@@ -121,7 +125,10 @@ class WuedaraMusiView(QWidget):
         right_lay.addStretch()
         splitter.addWidget(right)
 
-        splitter.setSizes([240, 460])
+        splitter.setChildrenCollapsible(False)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 2)
+        splitter.setSizes([300, 600])
         lay.addWidget(splitter)
         return page
 
@@ -137,7 +144,13 @@ class WuedaraMusiView(QWidget):
 
         title, ok = QInputDialog.getText(self, "Neues Stück", "Titel eingeben:")
         if ok and title.strip():
-            self._piece_list.addItem(title.strip())
+            self._append_piece(title.strip())
+
+    def _append_piece(self, title: str) -> None:
+        item = QListWidgetItem(title)
+        item.setSizeHint(QSize(0, 30))
+        item.setToolTip(title)
+        self._piece_list.addItem(item)
 
     def _remove_piece(self) -> None:
         row = self._piece_list.currentRow()
@@ -174,7 +187,7 @@ class WuedaraMusiView(QWidget):
         wf_form.addRow("Anmerkung:", self._wf_notiz)
 
         btn_row = QHBoxLayout()
-        log_btn = QPushButton("Eintrag protokollieren")
+        log_btn = ActionButton("Protokollieren", "file", role="primary")
         log_btn.clicked.connect(self._log_workflow_entry)
         btn_row.addWidget(log_btn)
         btn_row.addStretch()
@@ -220,7 +233,7 @@ class WuedaraMusiView(QWidget):
         )
         lay.addWidget(self._archiv_notes, stretch=1)
 
-        save_btn = QPushButton("Notizen speichern (lokal)")
+        save_btn = ActionButton("Notizen erfassen", "save", role="primary")
         save_btn.clicked.connect(self._save_archiv_notes)
         lay.addWidget(save_btn)
         self._archiv_status = QLabel("")

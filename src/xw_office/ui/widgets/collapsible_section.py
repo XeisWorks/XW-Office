@@ -37,7 +37,11 @@ class CollapsibleSection(QWidget):
         return self._content_layout
 
     def _toggle(self) -> None:
-        self._expanded = not self._expanded
+        self.set_expanded(not self._expanded)
+
+    def set_expanded(self, expanded: bool) -> None:
+        """Set expansion without disabling the enclosed form controls."""
+        self._expanded = expanded
         self._content.setVisible(self._expanded)
         arrow = "▼" if self._expanded else "▶"
         self._header.setText(f"{arrow} {self._title}")

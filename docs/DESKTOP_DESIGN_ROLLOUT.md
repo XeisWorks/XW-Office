@@ -310,3 +310,42 @@ BrowserStack/Playwright wurden nicht als Ersatz für native Qt verwendet.
 
 **Abnahme Phase 3: 404 UI-Tests bestanden (gesamte native UI-Suite, finaler Stand).**
 Phase 3 ist umgesetzt und getestet; Phase 4 folgt.
+
+## Phase 4 — Medien und Werkzeuge
+
+- Layout: alle elf Tabs sind im kompakten Fenster erreichbar. Dateinamen-Generator
+  mit getrenntem Editor und Scan, aufklappbaren Erkennungsregeln und kompakten
+  Tabellen; Cover und Beispielseiten mit eindeutigen Aktionen und unveränderter
+  Dokumentvorschau. QR-Serien und QR-Einstellungen nutzen scrollbare Formulare,
+  kompakte Tabellen und semantische Link-/Fehlerfarben. ISBN-Status als Statuschip.
+- Marketing und Notensatz teilen den `IdeaWorkspace` mit kompakter Liste,
+  Detailformular und getrennten Stores. Keine Änderung der Content-Studio-
+  Zielarchitektur, kein Eingriff in das geschützte historische Archiv.
+- WuedaraMusi: kompakter Master-Detail-Arbeitsplatz und gemeinsame Aktionen.
+- XW-Copilot: kompakte Historie, getrennte Outlook-/Ingress-Konfiguration,
+  Scroll-Fallback und semantische Fehler-/Erfolgstexte; Serviceverhalten unverändert.
+- Figma: [07 · Medien & Werkzeuge · Desktop](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=16-333)
+  verwendet die bestehenden Variablen, Buttons und Formularbausteine. Dokumente,
+  Vorschau und Artwork behalten ihre Eigenfarben; keine Library-Veröffentlichung.
+
+### Phase-4-Prüfung
+
+- 136 gezielte Unit-Tests bestanden (Layout, PDF/Cover, QR, Dateinamen,
+  Ideen-Stores, Copilot, Content-Archiv und Tokenvertrag); eine Warnung.
+- 16 gezielte UI-Tests bestanden, einschließlich echter isolierter Ideen-Stores,
+  Tab-Erreichbarkeit, Scrollen, Light-Theme und unveränderter Test-PDF.
+- Drei native Phase-4-Tests jeweils bei 100 %, 125 % und 150 % effektiver DPI;
+  Arbeitsflächen 1380×960 und 1060×680 logische Pixel (Hauptfenster 1600×1000
+  bzw. 1280×720); QR-Dialoge 1280×720. Skalierung 100/150 % per Qt-Faktor auf
+  125-%-Windows-Host. Ausschließlich synthetische Daten und lokale Vorschauen.
+- Ruff und striktes mypy für 16 Quellmodule erfolgreich. CodeScene nicht
+  autorisiert verfügbar; BrowserStack/Playwright sind kein Ersatz für native Qt.
+
+**Visuelle Belege (Windows, 125 % sofern nicht angegeben):**
+
+- [Layout-Dateinamen](design-rollout/phase4/layout-4-1060.png), [100 %](design-rollout/phase4/layout-4-1060-100.png), [Beispielseiten](design-rollout/phase4/layout-5-1060.png), [Cover](design-rollout/phase4/layout-8-1060.png), [ISBN](design-rollout/phase4/layout-9-1060.png), [QR-Serien](design-rollout/phase4/qr-batch.png), [QR-Einstellungen](design-rollout/phase4/qr-settings.png)
+- [Marketing](design-rollout/phase4/marketing-1060.png), [Light](design-rollout/phase4/marketing-light.png), [Notensatz](design-rollout/phase4/notensatz-1060.png), [WuedaraMusi](design-rollout/phase4/wuedara-0-1060.png), [150 %](design-rollout/phase4/wuedara-0-1060-150.png), [Copilot](design-rollout/phase4/copilot-0-1060.png), [groß](design-rollout/phase4/copilot-0-1380.png)
+- [Figma-Ansicht](design-rollout/phase4/figma.png); weitere Tab-Screenshots im [Phase-4-Verzeichnis](design-rollout/phase4/).
+
+**Abnahme Phase 4: 407 UI-Tests bestanden (gesamte native UI-Suite, finaler Stand).**
+Phase 4 ist umgesetzt und getestet; Phase 5 folgt.

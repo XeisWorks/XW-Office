@@ -252,3 +252,6 @@ QFrame#kpiCard QLabel { background: transparent; }
 QLabel#kpiCardTitle { color: #475569; font-size: 12px; }
 QLabel#kpiCardValue { color: #0f172a; font-size: 21px; font-weight: 700; }
 QLabel#kpiCardValueAccent { color: #8a5200; font-size: 21px; font-weight: 700; }
+
+/* Dense tool tabs: all desktop layout modes stay reachable at compact widths. */
+QTabWidget#layoutToolTabs QTabBar::tab { font-size: 12px; padding: 6px 8px; min-width: 0; margin: 0; }

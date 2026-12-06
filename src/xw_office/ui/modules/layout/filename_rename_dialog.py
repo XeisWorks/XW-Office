@@ -1,6 +1,9 @@
 """Preview-first batch renaming for legacy MH-AudioPlayer files."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+from xw_office.ui.widgets.collapsible_section import CollapsibleSection
+
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -18,7 +21,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPushButton,
     QProgressBar,
     QSpinBox,
     QTableWidget,
@@ -120,13 +122,14 @@ class FilenameRenamePanel(QWidget):
         self._folder_edit = QLineEdit()
         self._folder_edit.setPlaceholderText("Ordner mit MP3-Dateien auswählen")
         folder_layout.addWidget(self._folder_edit, stretch=1)
-        browse_button = QPushButton("Ordner wählen…")
+        browse_button = ActionButton("Ordner", "folder")
         browse_button.clicked.connect(self._pick_folder)
         folder_layout.addWidget(browse_button)
         root.addWidget(folder_group)
 
         rules_group = QGroupBox("Erkennungsregeln")
         rules_form = QFormLayout(rules_group)
+        rules_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self._preset_combo = QComboBox()
         for preset in _PRESETS:
             self._preset_combo.addItem(preset.label)
@@ -149,14 +152,17 @@ class FilenameRenamePanel(QWidget):
         defaults_row.addWidget(self._track_width)
         rules_form.addRow("Standardwerte:", defaults_row)
 
+        details = CollapsibleSection("Erweiterte Erkennungsregeln")
+        detail_form = QFormLayout()
+        detail_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self._variant_mapping_edit = QLineEdit(_VARIANT_MAPPING)
-        rules_form.addRow("Varianten (.Nummer):", self._variant_mapping_edit)
+        detail_form.addRow("Varianten (.Nummer):", self._variant_mapping_edit)
         self._edition_mapping_edit = QLineEdit(_EDITION_MAPPING)
-        rules_form.addRow("Editionsmarker:", self._edition_mapping_edit)
+        detail_form.addRow("Editionsmarker:", self._edition_mapping_edit)
         self._instrument_mapping_edit = QLineEdit(_INSTRUMENT_MAPPING)
-        rules_form.addRow("Instrumentmarker:", self._instrument_mapping_edit)
+        detail_form.addRow("Instrumentmarker:", self._instrument_mapping_edit)
 
-        options_row = QHBoxLayout()
+        options_row = QVBoxLayout()
         self._markers_override_check = QCheckBox("Marker überschreiben Standardwerte")
         self._markers_override_check.setToolTip(
             "Für gemischte Ordner: erkannte Marker haben Vorrang. Bei festen Presets führen "
@@ -166,28 +172,41 @@ class FilenameRenamePanel(QWidget):
         self._keep_title_check = QCheckBox('Titel als " -- Titel" behalten')
         options_row.addWidget(self._keep_title_check)
         options_row.addStretch()
-        rules_form.addRow("Optionen:", options_row)
+        detail_form.addRow("Optionen:", options_row)
+        details.content_layout().addLayout(detail_form)
+        details.set_expanded(False)
+        rules_form.addRow(details)
+        self._advanced_rules = details
         root.addWidget(rules_group)
 
         scan_row = QHBoxLayout()
-        self._scan_button = QPushButton("Ordner scannen")
+        self._scan_button = ActionButton("Scannen", "search", role="primary")
         self._scan_button.clicked.connect(self._scan)
         scan_row.addWidget(self._scan_button)
-        select_safe_button = QPushButton("Alle eindeutigen auswählen")
+        select_safe_button = ActionButton("Eindeutige markieren", "check")
         select_safe_button.clicked.connect(self._select_safe_rows)
         scan_row.addWidget(select_safe_button)
-        clear_button = QPushButton("Auswahl aufheben")
+        clear_button = ActionButton("Auswahl aufheben", "close")
         clear_button.clicked.connect(self._clear_selection)
         scan_row.addWidget(clear_button)
         scan_row.addStretch()
         root.addLayout(scan_row)
 
         self._table = QTableWidget(0, 8)
+        self._table.verticalHeader().setDefaultSectionSize(28)
+        self._table.horizontalHeader().setFixedHeight(30)
+        self._table.setAlternatingRowColors(True)
+        self._table.setShowGrid(False)
         self._table.setHorizontalHeaderLabels(
-            ["✓", "Alter Dateiname", "Track", "Edition", "Instrument", "Rolle", "Neuer Dateiname", "Status"]
+            ["✓", "Alt", "Track", "Edition", "Instr.", "Rolle", "Neu", "Status"]
         )
         self._table.verticalHeader().setVisible(False)
         header = self._table.horizontalHeader()
+        header.setMinimumSectionSize(36)
+        for column, tooltip in ((self.COL_SOURCE, "Alter Dateiname"), (self.COL_TARGET, "Neuer Dateiname"), (self.COL_INSTRUMENT, "Instrument")):
+            item = self._table.horizontalHeaderItem(column)
+            if item is not None:
+                item.setToolTip(tooltip)
         header.setSectionResizeMode(self.COL_SELECT, QHeaderView.ResizeMode.ResizeToContents)
         for column in (self.COL_TRACK, self.COL_EDITION, self.COL_INSTRUMENT, self.COL_ROLE):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
@@ -203,11 +222,11 @@ class FilenameRenamePanel(QWidget):
         self._status_label = QLabel("Bereit")
         self._status_label.setWordWrap(True)
         action_row.addWidget(self._status_label, stretch=1)
-        self._undo_button = QPushButton("Letzte Umbenennung rückgängig")
+        self._undo_button = ActionButton("Rückgängig", "refund")
         self._undo_button.setEnabled(self._service.can_undo_last_rename)
         self._undo_button.clicked.connect(self._undo)
         action_row.addWidget(self._undo_button)
-        self._rename_button = QPushButton("Ausgewählte Dateien umbenennen")
+        self._rename_button = ActionButton("Auswahl umbenennen", "file", role="primary")
         self._rename_button.setEnabled(False)
         self._rename_button.clicked.connect(self._rename_selected)
         action_row.addWidget(self._rename_button)
@@ -226,7 +245,7 @@ class FilenameRenamePanel(QWidget):
         upload_layout.addLayout(upload_path_row)
 
         upload_actions = QHBoxLayout()
-        self._upload_button = QPushButton("Alle gültigen MP3s hochladen")
+        self._upload_button = ActionButton("MP3s hochladen", "send", role="warning")
         self._upload_button.setEnabled(bool(wix_upload_service and wix_upload_service.is_configured))
         self._upload_button.clicked.connect(self._start_upload)
         upload_actions.addWidget(self._upload_button)
@@ -255,7 +274,7 @@ class FilenameRenamePanel(QWidget):
         cms_intro.setWordWrap(True)
         cms_layout.addWidget(cms_intro)
 
-        self._cms_button = QPushButton("MH-Tracks CMS prüfen")
+        self._cms_button = ActionButton("CMS prüfen", "search")
         self._cms_button.setEnabled(bool(cms_import_service and cms_import_service.is_configured))
         self._cms_button.clicked.connect(self._start_cms_import)
         cms_layout.addWidget(self._cms_button)
@@ -269,7 +288,7 @@ class FilenameRenamePanel(QWidget):
         self._cms_status.setTextFormat(Qt.TextFormat.RichText)
         cms_layout.addWidget(self._cms_status)
 
-        self._cms_open_first_track_button = QPushButton("Ersten aktualisierten Track öffnen")
+        self._cms_open_first_track_button = ActionButton("Track", "external")
         self._cms_open_first_track_button.setEnabled(False)
         self._cms_open_first_track_button.clicked.connect(self._open_first_cms_track)
         cms_layout.addWidget(self._cms_open_first_track_button)
@@ -671,7 +690,7 @@ class FilenameRenamePanel(QWidget):
             self._cms_button.setText("CMS-Vorschau bestätigen")
         else:
             lines.append("Es gibt nichts zu speichern oder Fehler müssen zuerst behoben werden.")
-            self._cms_button.setText("MH-Tracks CMS erneut prüfen")
+            self._cms_button.setText("CMS erneut prüfen")
             self._pending_cms_plan = None
         self._cms_status.setText("<br>".join(lines))
 
@@ -708,7 +727,7 @@ class FilenameRenamePanel(QWidget):
             return
         self._pending_cms_plan = None
         self._pending_cms_plan_folder = ""
-        self._cms_button.setText("MH-Tracks CMS prüfen")
+        self._cms_button.setText("CMS prüfen")
         lines = [
             f"Neu angelegte Track-Entwürfe: {result.inserted}",
             f"Aktualisierte Tracks: {result.updated}",

@@ -1,11 +1,13 @@
 ﻿"""Interactive, single-page PDF preview for choosing sample pages."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 from PySide6.QtCore import QPointF, Signal
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QLabel, QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QComboBox, QHBoxLayout, QLabel, QSpinBox, QVBoxLayout, QWidget,
 )
 
 
@@ -29,8 +31,12 @@ class SamplePagePreview(QWidget):
         layout.addWidget(self._title)
 
         navigation = QHBoxLayout()
-        self._previous = QPushButton("‹")
-        self._next = QPushButton("›")
+        self._previous = ActionButton("", "previous")
+        self._next = ActionButton("", "next")
+        self._previous.setToolTip("Vorherige Seite")
+        self._previous.setAccessibleName("Vorherige Seite")
+        self._next.setToolTip("Nächste Seite")
+        self._next.setAccessibleName("Nächste Seite")
         self._page = QSpinBox()
         self._count = QLabel("/ 0")
         self._zoom = QComboBox()
@@ -59,7 +65,7 @@ class SamplePagePreview(QWidget):
         for label, mode in [
             ("Normal", "normal"), ("Mit Wasserzeichen", "watermark"), ("Abwählen", "none"),
         ]:
-            button = QPushButton(label)
+            button = ActionButton(label, {"normal": "check", "watermark": "label", "none": "close"}[mode])
             button.clicked.connect(
                 lambda checked=False, selected_mode=mode: self.selection_requested.emit(
                     self._page.value(), selected_mode

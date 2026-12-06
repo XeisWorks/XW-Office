@@ -1,6 +1,8 @@
 """XW-Copilot panel for Outlook add-in integration and text blocks."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 from collections.abc import Callable
 import json
 import logging
@@ -13,12 +15,14 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QGroupBox,
+    QFrame,
+    QScrollArea,
+    QHeaderView,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
-    QPushButton,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
@@ -53,7 +57,11 @@ class XWCopilotView(QWidget):
         root.setContentsMargins(12, 12, 12, 12)
 
         tabs = QTabWidget()
-        tabs.addTab(self._build_settings_tab(), "Einstellungen")
+        settings_scroll = QScrollArea()
+        settings_scroll.setWidgetResizable(True)
+        settings_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        settings_scroll.setWidget(self._build_settings_tab())
+        tabs.addTab(settings_scroll, "Einstellungen")
         tabs.addTab(self._build_templates_tab(), "Bausteine")
         tabs.addTab(self._build_dry_run_tab(), "Dry-Run")
         tabs.addTab(self._build_history_tab(), "Verlauf")
@@ -115,8 +123,10 @@ class XWCopilotView(QWidget):
     def _build_settings_tab(self) -> QWidget:
         page = QWidget()
         lay = QVBoxLayout(page)
+        columns = QHBoxLayout()
         group = QGroupBox("Outlook Add-in Konfiguration")
         form = QFormLayout(group)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
 
         self._enabled = QCheckBox("XW-Copilot aktiv")
         form.addRow("Status:", self._enabled)
@@ -153,19 +163,20 @@ class XWCopilotView(QWidget):
         form.addRow("Config Status:", self._settings_status)
 
         btn_row = QHBoxLayout()
-        load_btn = QPushButton("Laden")
+        load_btn = ActionButton("Laden", "refresh")
         load_btn.clicked.connect(self._load_config_into_form)
         btn_row.addWidget(load_btn)
-        save_btn = QPushButton("Speichern")
+        save_btn = ActionButton("Speichern", "save", role="primary")
         save_btn.clicked.connect(self._save_config_from_form)
         btn_row.addWidget(save_btn)
         btn_row.addStretch()
         form.addRow("", btn_row)
 
-        lay.addWidget(group)
+        columns.addWidget(group, stretch=3)
 
         ingress_group = QGroupBox("Lokaler HTTP-Ingress (optional)")
         ingress_form = QFormLayout(ingress_group)
+        ingress_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
 
         self._ingress_port = QSpinBox()
         self._ingress_port.setRange(1024, 65535)
@@ -181,17 +192,18 @@ class XWCopilotView(QWidget):
         ingress_form.addRow("Status:", self._ingress_status)
 
         ingress_btn_row = QHBoxLayout()
-        self._ingress_start_btn = QPushButton("Starten")
+        self._ingress_start_btn = ActionButton("Starten", "play", role="primary")
         self._ingress_start_btn.clicked.connect(self._start_ingress)
         ingress_btn_row.addWidget(self._ingress_start_btn)
-        self._ingress_stop_btn = QPushButton("Stoppen")
+        self._ingress_stop_btn = ActionButton("Stoppen", "stop")
         self._ingress_stop_btn.clicked.connect(self._stop_ingress)
         self._ingress_stop_btn.setEnabled(False)
         ingress_btn_row.addWidget(self._ingress_stop_btn)
         ingress_btn_row.addStretch()
         ingress_form.addRow("", ingress_btn_row)
 
-        lay.addWidget(ingress_group)
+        columns.addWidget(ingress_group, stretch=2)
+        lay.addLayout(columns)
         lay.addStretch()
         return page
 
@@ -207,10 +219,10 @@ class XWCopilotView(QWidget):
         lay.addWidget(self._templates_editor, stretch=1)
 
         row = QHBoxLayout()
-        load_btn = QPushButton("Bausteine laden")
+        load_btn = ActionButton("Laden", "refresh")
         load_btn.clicked.connect(self._load_templates_into_editor)
         row.addWidget(load_btn)
-        save_btn = QPushButton("Bausteine speichern")
+        save_btn = ActionButton("Speichern", "save", role="primary")
         save_btn.clicked.connect(self._save_templates_from_editor)
         row.addWidget(save_btn)
         row.addStretch()
@@ -225,7 +237,7 @@ class XWCopilotView(QWidget):
         self._render_vars = QLineEdit()
         self._render_vars.setPlaceholderText('{"kunde": "Max Mustermann", "datum": "2025-01-01"}')
         render_lay.addWidget(self._render_vars)
-        render_btn = QPushButton("Ersten Baustein rendern")
+        render_btn = ActionButton("Vorschau", "eye")
         render_btn.clicked.connect(self._render_first_template)
         render_lay.addWidget(render_btn)
         self._render_output = QPlainTextEdit()
@@ -254,7 +266,7 @@ class XWCopilotView(QWidget):
         schema_group = QGroupBox("JSON Schema Export")
         schema_lay = QHBoxLayout(schema_group)
         schema_lay.addWidget(QLabel("XWCopilotRequest Schema exportieren:"))
-        export_btn = QPushButton("Schema exportieren ...")
+        export_btn = ActionButton("Schema exportieren", "file")
         export_btn.clicked.connect(self._export_schema)
         schema_lay.addWidget(export_btn)
         schema_lay.addStretch()
@@ -288,10 +300,10 @@ class XWCopilotView(QWidget):
         lay.addWidget(self._dry_run_request, stretch=1)
 
         row = QHBoxLayout()
-        execute_btn = QPushButton("Dry-Run ausfuehren")
+        execute_btn = ActionButton("Dry-Run ausführen", "play", role="primary")
         execute_btn.clicked.connect(self._execute_dry_run)
         row.addWidget(execute_btn)
-        reset_btn = QPushButton("Beispiel laden")
+        reset_btn = ActionButton("Beispiel", "file")
         reset_btn.clicked.connect(self._reset_dry_run_sample)
         row.addWidget(reset_btn)
         row.addStretch()
@@ -312,14 +324,19 @@ class XWCopilotView(QWidget):
 
         cols = ["Zeit", "Action", "Modus", "OK?", "Correlation-ID"]
         self._history_table = DataTable(cols)
-        self._history_table.horizontalHeader().setStretchLastSection(True)
+        self._history_table.apply_compact_density()
+        for column, width in ((0, 150), (2, 100), (3, 60)):
+            self._history_table.setColumnWidth(column, width)
+        self._history_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self._history_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self._history_table.horizontalHeader().setStretchLastSection(False)
         lay.addWidget(self._history_table, stretch=1)
 
         row = QHBoxLayout()
-        reload_btn = QPushButton("Verlauf laden")
+        reload_btn = ActionButton("Aktualisieren", "refresh")
         reload_btn.clicked.connect(self._reload_history)
         row.addWidget(reload_btn)
-        clear_btn = QPushButton("Verlauf loeschen")
+        clear_btn = ActionButton("Verlauf löschen", "close", role="danger")
         clear_btn.clicked.connect(self._clear_history)
         row.addWidget(clear_btn)
         row.addStretch()
@@ -480,6 +497,10 @@ class XWCopilotView(QWidget):
                 "OK?": "Ja" if entry.accepted else "Nein",
                 "Correlation-ID": entry.correlation_id,
                 "__sort__OK?": 1 if entry.accepted else 0,
+                "__semantic__OK?": "success" if entry.accepted else "danger",
+                "__align__OK?": "center",
+                "__tooltip__Action": entry.action,
+                "__tooltip__Correlation-ID": entry.correlation_id,
                 "__entry__": entry,
             }
             for entry in entries

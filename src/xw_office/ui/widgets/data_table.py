@@ -79,7 +79,7 @@ class SimpleTableModel(QAbstractTableModel):
             return row.get(f"__semantic__{col}")
         if role == Qt.ItemDataRole.ForegroundRole:
             semantic = row.get(f"__semantic__{col}")
-            if semantic in ("success", "warning", "danger"):
+            if semantic in ("success", "warning", "danger", "link"):
                 app = QApplication.instance()
                 theme = app.property("xwDesktopTheme") if isinstance(app, QApplication) else None
                 light = "light" in str(theme or "dark_gold").lower()

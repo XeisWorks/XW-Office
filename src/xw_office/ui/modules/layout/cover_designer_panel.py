@@ -1,6 +1,8 @@
 ﻿"""Cover designer for the Layout module: edit fields and export the live preview."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 import io
 import shutil
 from pathlib import Path
@@ -10,7 +12,7 @@ from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget,
+    QMessageBox, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget,
 )
 
 from xw_office.services.layout.cover_designer import (
@@ -92,14 +94,14 @@ class CoverDesignerPanel(QWidget):
         self._template.currentIndexChanged.connect(self._template_changed)
         bg_layout.addWidget(self._template)
         bg_actions = QHBoxLayout()
-        self._refresh = QPushButton("Aktualisieren")
+        self._refresh = ActionButton("Aktualisieren", "refresh")
         self._refresh.clicked.connect(self._reload)
-        self._import_button = QPushButton("Hintergrund hinzufügen…")
+        self._import_button = ActionButton("Hintergrund", "draft")
         self._import_button.clicked.connect(self._import_background)
         bg_actions.addWidget(self._refresh)
         bg_actions.addWidget(self._import_button)
         bg_layout.addLayout(bg_actions)
-        folder_button = QPushButton("Repo-Ordner öffnen")
+        folder_button = ActionButton("Repo-Ordner", "folder")
         folder_button.clicked.connect(self._open_repo)
         bg_layout.addWidget(folder_button)
         self._layout = QComboBox()
@@ -113,6 +115,7 @@ class CoverDesignerPanel(QWidget):
 
         text_group = QGroupBox("Cover-Texte")
         fields = QFormLayout(text_group)
+        fields.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self._composer = QLineEdit()
         self._composer.setPlaceholderText("z. B. Jindřich Praveček")
         self._title_mode = QComboBox()
@@ -131,7 +134,8 @@ class CoverDesignerPanel(QWidget):
         fields.addRow("Titel-Layout", self._title_mode)
         fields.addRow("Titel", self._title)
         fields.addRow("Titelzeile 2", self._second_line)
-        fields.addRow("Arrangeur (unter ARRANGEUR:)", self._arranger)
+        self._arranger.setToolTip("Eintrag unter ARRANGEUR: im Cover")
+        fields.addRow("Arrangeur", self._arranger)
         fields.addRow("Edition", self._edition)
         for field in (self._composer, self._title, self._second_line, self._arranger, self._edition):
             field.textChanged.connect(self._schedule_preview)
@@ -143,14 +147,12 @@ class CoverDesignerPanel(QWidget):
         self._status = QLabel("Bitte Hintergrund auswählen.")
         self._status.setWordWrap(True)
         form_layout.addWidget(self._status)
-        self._save = QPushButton("Cover speichern…")
+        self._save = ActionButton("Cover speichern", "save", role="primary")
         self._save.setEnabled(False)
         self._save.clicked.connect(self._save_cover)
-        form_layout.addWidget(self._save)
-        self._open_export_button = QPushButton("Gespeichertes Cover öffnen")
+        self._open_export_button = ActionButton("Cover ansehen", "eye")
         self._open_export_button.setEnabled(False)
         self._open_export_button.clicked.connect(self._open_export)
-        form_layout.addWidget(self._open_export_button)
         form_layout.addStretch()
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -166,8 +168,13 @@ class CoverDesignerPanel(QWidget):
         preview_layout.addWidget(self._preview, stretch=1)
         split.addWidget(preview_page)
         split.setStretchFactor(0, 1)
-        split.setStretchFactor(1, 2)
-        split.setSizes([420, 760])
+        split.setStretchFactor(1, 1)
+        split.setSizes([465, 620])
+        action_row = QHBoxLayout()
+        action_row.addStretch()
+        action_row.addWidget(self._open_export_button)
+        action_row.addWidget(self._save)
+        root.addLayout(action_row)
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)

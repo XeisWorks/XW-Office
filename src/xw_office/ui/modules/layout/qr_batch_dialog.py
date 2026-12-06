@@ -1,6 +1,9 @@
 """Batch QR-code series generator dialog (variant selection, live preview, progress)."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+from xw_office.ui.widgets.badge import StatusChip
+
 import logging
 from dataclasses import replace
 from pathlib import Path
@@ -13,12 +16,14 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFormLayout,
+    QFrame,
+    QHeaderView,
+    QScrollArea,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPushButton,
     QSpinBox,
     QStackedWidget,
     QTableWidget,
@@ -109,20 +114,25 @@ class QrCodeBatchDialog(QDialog):
         self._variant_combo.currentIndexChanged.connect(self._on_variant_changed)
         header.addWidget(self._variant_combo)
         header.addStretch()
-        settings_btn = QPushButton("Globale Einstellungen...")
+        settings_btn = ActionButton("Einstellungen", "settings")
         settings_btn.clicked.connect(self._open_settings)
         header.addWidget(settings_btn)
         root.addLayout(header)
 
-        self._legacy_note_label = QLabel("")
+        self._legacy_note_label = StatusChip("", role="warning")
         self._legacy_note_label.setWordWrap(True)
-        self._legacy_note_label.setStyleSheet("color: #b06a00;")
         root.addWidget(self._legacy_note_label)
 
         self._stack = QStackedWidget()
         self._stack.addWidget(self._build_numeric_page())
         self._stack.addWidget(self._build_table_page())
-        root.addWidget(self._stack)
+        form_scroll = QScrollArea()
+        form_scroll.setWidgetResizable(True)
+        form_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        form_scroll.setMinimumHeight(130)
+        form_scroll.setMaximumHeight(275)
+        form_scroll.setWidget(self._stack)
+        root.addWidget(form_scroll, stretch=1)
 
         output_group = QGroupBox("Ausgabe")
         output_form = QFormLayout(output_group)
@@ -132,7 +142,7 @@ class QrCodeBatchDialog(QDialog):
         self._output_dir_edit.setPlaceholderText("Ausgabeordner wählen...")
         self._output_dir_edit.textChanged.connect(self._schedule_preview_refresh)
         output_row.addWidget(self._output_dir_edit)
-        pick_dir_btn = QPushButton("Wählen...")
+        pick_dir_btn = ActionButton("Ordner", "folder")
         pick_dir_btn.clicked.connect(self._pick_output_dir)
         output_row.addWidget(pick_dir_btn)
         output_form.addRow("Ausgabeordner:", output_row)
@@ -150,7 +160,13 @@ class QrCodeBatchDialog(QDialog):
         preview_group = QGroupBox("Vorschau")
         preview_layout = QVBoxLayout(preview_group)
         self._preview_table = DataTable(_PREVIEW_COLUMNS)
-        self._preview_table.setMinimumHeight(220)
+        self._preview_table.apply_compact_density()
+        self._preview_table.setMinimumHeight(140)
+        preview_header = self._preview_table.horizontalHeader()
+        preview_header.setStretchLastSection(False)
+        for column, width in ((0, 48), (1, 78), (2, 140), (4, 165), (5, 100)):
+            self._preview_table.setColumnWidth(column, width)
+        preview_header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self._preview_table.setMouseTracking(True)
         self._preview_table.entered.connect(self._on_preview_table_hovered)
         self._preview_table.clicked.connect(self._on_preview_table_clicked)
@@ -161,10 +177,10 @@ class QrCodeBatchDialog(QDialog):
         self._count_label = QLabel("")
         self._count_label.setWordWrap(True)
         footer.addWidget(self._count_label, stretch=1)
-        cancel_btn = QPushButton("Abbrechen")
+        cancel_btn = ActionButton("Abbrechen", "close")
         cancel_btn.clicked.connect(self.reject)
         footer.addWidget(cancel_btn)
-        self._generate_btn = QPushButton("QR-Codes erzeugen")
+        self._generate_btn = ActionButton("QR-Codes erzeugen", "draft", role="primary")
         self._generate_btn.setEnabled(False)
         self._generate_btn.clicked.connect(self._on_generate_clicked)
         footer.addWidget(self._generate_btn)
@@ -237,6 +253,10 @@ class QrCodeBatchDialog(QDialog):
         layout = QVBoxLayout(page)
 
         self._table_widget = QTableWidget(0, 3)
+        self._table_widget.verticalHeader().setDefaultSectionSize(28)
+        self._table_widget.horizontalHeader().setFixedHeight(30)
+        self._table_widget.setAlternatingRowColors(True)
+        self._table_widget.setShowGrid(False)
         self._table_widget.setHorizontalHeaderLabels(["Nr.", "Anzeigename", "URL-Slug"])
         self._table_widget.verticalHeader().setVisible(False)
         self._table_widget.horizontalHeader().setStretchLastSection(True)
@@ -244,13 +264,13 @@ class QrCodeBatchDialog(QDialog):
         layout.addWidget(self._table_widget)
 
         buttons = QHBoxLayout()
-        add_btn = QPushButton("Zeile hinzufügen")
+        add_btn = ActionButton("Zeile", "draft")
         add_btn.clicked.connect(self._add_table_row)
         buttons.addWidget(add_btn)
-        remove_btn = QPushButton("Zeile löschen")
+        remove_btn = ActionButton("Entfernen", "close")
         remove_btn.clicked.connect(self._remove_selected_table_row)
         buttons.addWidget(remove_btn)
-        reset_btn = QPushButton("Excel-Standard wiederherstellen")
+        reset_btn = ActionButton("Excel-Standard", "refresh")
         reset_btn.clicked.connect(lambda: self._load_table_rows(GESAMTSPIELCHEN_DEFAULT_ROWS))
         buttons.addWidget(reset_btn)
         buttons.addStretch()
@@ -443,11 +463,13 @@ class QrCodeBatchDialog(QDialog):
                 "URL": record.payload_url,
                 "Dateiname": record.output_filename,
                 "Status": record.warning or "OK",
-                "__fg__URL": "#1a5fb4",
+                "__semantic__URL": "link",
+                "__tooltip__Dateiname": record.output_filename,
+                "__tooltip__ID": record.logical_id,
                 "__tooltip__URL": f"Klicken, um im Standardbrowser zu öffnen:\n{record.payload_url}",
             }
             if record.warning:
-                row["__fg__Status"] = "#c0392b"
+                row["__semantic__Status"] = "danger"
                 row["__tooltip__Status"] = record.warning
             rows.append(row)
         self._preview_table.set_data(rows)

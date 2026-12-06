@@ -32,6 +32,9 @@ _PATHS = {
     "alert": '<path d="m12 3 10 18H2zM12 9v5M12 17h.01"/>',
     "close": '<path d="m6 6 12 12M18 6 6 18"/>',
     "more": '<path d="M5 12h14m-5-5 5 5-5 5"/>',
+    "previous": '<path d="m15 5-7 7 7 7"/>',
+    "next": '<path d="m9 5 7 7-7 7"/>',
+    "folder": '<path d="M3 6h7l2 2h9v12H3z"/>',
     "file": '<path d="M5 3h9l5 5v13H5zM14 3v6h5M8 13h8M8 17h8"/>',
 }
 

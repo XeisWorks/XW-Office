@@ -1,6 +1,9 @@
 """Layout module — QR-Code, Leerseiten, Deckblatt, ISBN."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+from xw_office.ui.widgets.badge import StatusChip
+
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -20,7 +23,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
-    QPushButton,
     QScrollArea,
     QSizePolicy,
     QSpinBox,
@@ -80,18 +82,21 @@ class LayoutView(QWidget):
         root.setContentsMargins(8, 8, 8, 8)
 
         tabs = QTabWidget()
-        tabs.addTab(self._build_a5_tab(), "A5 -> A4")
-        tabs.addTab(self._build_landscape_split_tab(), "Querformat teilen")
+        tabs.setObjectName("layoutToolTabs")
+        tabs.addTab(self._build_a5_tab(), "A5 → A4")
+        tabs.addTab(self._build_landscape_split_tab(), "Querformat")
         tabs.addTab(self._build_qr_tab(), "QR-Code")
-        tabs.addTab(self._build_qr_series_tab(), "QR-Code-Serien")
-        tabs.addTab(self._build_filename_generator_tab(), "Dateinamen-Generator")
+        tabs.addTab(self._build_qr_series_tab(), "QR-Serien")
+        tabs.addTab(self._build_filename_generator_tab(), "Dateinamen")
         tabs.addTab(self._build_sample_pages_tab(), "Beispielseiten")
         tabs.addTab(self._build_blank_tab(), "Leerseiten")
         tabs.addTab(self._build_cover_tab(), "Deckblatt")
         self._cover_designer_panel = CoverDesignerPanel()
         tabs.addTab(self._cover_designer_panel, "Cover")
         tabs.addTab(self._build_isbn_tab(), "ISBN")
-        tabs.addTab(self._build_watermark_tab(), "Wasserzeichen seitlich A4")
+        tabs.addTab(self._build_watermark_tab(), "Wasserzeichen")
+        for index, text in enumerate(("A5 verdoppeln auf A4", "Querformatseiten teilen", "QR-Code", "QR-Code-Serien", "Dateinamen-Generator", "Beispielseiten", "Leerseiten", "Deckblatt", "Cover-Designer", "ISBN-Validierung", "Wasserzeichen seitlich A4")):
+            tabs.setTabToolTip(index, text)
         root.addWidget(tabs)
 
     # ------------------------------------------------------------------
@@ -111,7 +116,7 @@ class LayoutView(QWidget):
         self._a5_source_lbl = QLabel("(keine Datei gewaehlt)")
         self._a5_source_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         source_row.addWidget(self._a5_source_lbl)
-        source_btn = QPushButton("PDF oeffnen...")
+        source_btn = ActionButton("PDF wählen", "file")
         source_btn.clicked.connect(self._pick_a5_source)
         source_row.addWidget(source_btn)
         file_layout.addRow("Quelle:", source_row)
@@ -120,7 +125,7 @@ class LayoutView(QWidget):
         self._a5_output_lbl = QLabel("(wird nach Dateiauswahl vorgeschlagen)")
         self._a5_output_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         output_row.addWidget(self._a5_output_lbl)
-        output_btn = QPushButton("Ziel waehlen...")
+        output_btn = ActionButton("Ziel", "folder")
         output_btn.clicked.connect(self._pick_a5_output)
         output_row.addWidget(output_btn)
         file_layout.addRow("Ausgabe:", output_row)
@@ -137,7 +142,7 @@ class LayoutView(QWidget):
         lay.addLayout(options)
 
         btn_row = QHBoxLayout()
-        self._a5_run_btn = QPushButton("A5 verdoppeln auf A4")
+        self._a5_run_btn = ActionButton("A5 auf A4", "draft", role="primary")
         self._a5_run_btn.clicked.connect(self._run_a5_duplicate)
         btn_row.addWidget(self._a5_run_btn)
         btn_row.addStretch()
@@ -238,7 +243,7 @@ class LayoutView(QWidget):
         self._landscape_source_lbl = QLabel("(keine Datei gewaehlt)")
         self._landscape_source_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         source_row.addWidget(self._landscape_source_lbl)
-        source_btn = QPushButton("PDF oeffnen...")
+        source_btn = ActionButton("PDF wählen", "file")
         source_btn.clicked.connect(self._pick_landscape_source)
         source_row.addWidget(source_btn)
         file_layout.addRow("Quelle:", source_row)
@@ -247,14 +252,14 @@ class LayoutView(QWidget):
         self._landscape_output_lbl = QLabel("(wird nach Dateiauswahl vorgeschlagen)")
         self._landscape_output_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         output_row.addWidget(self._landscape_output_lbl)
-        output_btn = QPushButton("Ziel waehlen...")
+        output_btn = ActionButton("Ziel", "folder")
         output_btn.clicked.connect(self._pick_landscape_output)
         output_row.addWidget(output_btn)
         file_layout.addRow("Ausgabe:", output_row)
         lay.addWidget(file_group)
 
         btn_row = QHBoxLayout()
-        self._landscape_run_btn = QPushButton("Querformatseiten teilen")
+        self._landscape_run_btn = ActionButton("Seiten teilen", "draft", role="primary")
         self._landscape_run_btn.clicked.connect(self._run_landscape_split)
         btn_row.addWidget(self._landscape_run_btn)
         btn_row.addStretch()
@@ -364,10 +369,10 @@ class LayoutView(QWidget):
         lay.addLayout(form)
 
         btn_row = QHBoxLayout()
-        gen_btn = QPushButton("QR-Code generieren")
+        gen_btn = ActionButton("QR-Code erzeugen", "draft", role="primary")
         gen_btn.clicked.connect(self._generate_qr)
         btn_row.addWidget(gen_btn)
-        self._qr_save_btn = QPushButton("Als PNG speichern")
+        self._qr_save_btn = ActionButton("PNG speichern", "save")
         self._qr_save_btn.setEnabled(False)
         self._qr_save_btn.clicked.connect(self._save_qr)
         btn_row.addWidget(self._qr_save_btn)
@@ -447,15 +452,15 @@ class LayoutView(QWidget):
         info.setWordWrap(True)
         lay.addWidget(info)
 
-        generate_btn = QPushButton("QR-Code-Serie erzeugen...")
+        generate_btn = ActionButton("Serie erzeugen", "draft", role="primary")
         generate_btn.clicked.connect(self._open_qr_batch_dialog)
         lay.addWidget(generate_btn)
 
-        settings_btn = QPushButton("QR-Code-Einstellungen...")
+        settings_btn = ActionButton("Einstellungen", "settings")
         settings_btn.clicked.connect(self._open_qr_settings_dialog)
         lay.addWidget(settings_btn)
 
-        self._open_qr_output_dir_btn = QPushButton("Letzten Ausgabeordner oeffnen")
+        self._open_qr_output_dir_btn = ActionButton("Ausgabeordner", "folder")
         self._open_qr_output_dir_btn.clicked.connect(self._open_last_qr_output_dir)
         lay.addWidget(self._open_qr_output_dir_btn)
         self._refresh_qr_output_dir_button()
@@ -502,7 +507,7 @@ class LayoutView(QWidget):
         self._blank_file_lbl = QLabel("(keine Datei gewaehlt)")
         self._blank_file_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         g_lay.addWidget(self._blank_file_lbl)
-        open_btn = QPushButton("Datei oeffnen...")
+        open_btn = ActionButton("Datei", "file")
         open_btn.clicked.connect(self._pick_blank_source)
         g_lay.addWidget(open_btn)
         lay.addWidget(grp)
@@ -514,7 +519,7 @@ class LayoutView(QWidget):
         lay.addLayout(form)
 
         btn_row = QHBoxLayout()
-        run_btn = QPushButton("Leerseiten einfuegen + speichern")
+        run_btn = ActionButton("Leerseiten einfügen + speichern", "save", role="primary")
         run_btn.clicked.connect(self._run_blank_insert)
         btn_row.addWidget(run_btn)
         btn_row.addStretch()
@@ -609,7 +614,7 @@ class LayoutView(QWidget):
         lay.addLayout(form)
 
         btn_row = QHBoxLayout()
-        gen_btn = QPushButton("Deckblatt erstellen + speichern")
+        gen_btn = ActionButton("Deckblatt speichern", "save", role="primary")
         gen_btn.clicked.connect(self._generate_cover)
         btn_row.addWidget(gen_btn)
         btn_row.addStretch()
@@ -677,15 +682,15 @@ class LayoutView(QWidget):
         lay.addLayout(form)
 
         btn_row = QHBoxLayout()
-        val_btn = QPushButton("Validieren")
+        val_btn = ActionButton("Validieren", "check", role="primary")
         val_btn.clicked.connect(self._validate_isbn)
         btn_row.addWidget(val_btn)
         btn_row.addStretch()
         lay.addLayout(btn_row)
 
-        self._isbn_result = QLabel("")
+        self._isbn_result = StatusChip("")
         self._isbn_result.setWordWrap(True)
-        self._isbn_result.setObjectName("isbnResultLabel")
+        self._isbn_result.hide()
         lay.addWidget(self._isbn_result)
 
         info = QLabel(
@@ -699,14 +704,15 @@ class LayoutView(QWidget):
         return page
 
     def _validate_isbn(self) -> None:
+        self._isbn_result.show()
         raw = self._isbn_input.text().strip()
         if not raw:
+            self._isbn_result.set_role("warning")
             self._isbn_result.setText("Bitte eine ISBN eingeben.")
             return
         svc: LayoutToolsService = self._container.resolve(LayoutToolsService)
         ok, msg = svc.validate_isbn(raw)
-        palette_role = "color: #4ade80;" if ok else "color: #f87171;"
-        self._isbn_result.setStyleSheet(palette_role)
+        self._isbn_result.set_role("success" if ok else "danger")
         self._isbn_result.setText(msg)
 
     # ------------------------------------------------------------------
@@ -726,7 +732,7 @@ class LayoutView(QWidget):
         self._watermark_source_lbl = QLabel("(keine Datei gewaehlt)")
         self._watermark_source_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         source_row.addWidget(self._watermark_source_lbl)
-        source_btn = QPushButton("PDF oeffnen...")
+        source_btn = ActionButton("PDF wählen", "file")
         source_btn.clicked.connect(self._pick_watermark_source)
         source_row.addWidget(source_btn)
         file_layout.addRow("Quelle:", source_row)
@@ -735,7 +741,7 @@ class LayoutView(QWidget):
         self._watermark_output_lbl = QLabel(self._watermark_output_dir)
         self._watermark_output_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         output_row.addWidget(self._watermark_output_lbl)
-        output_btn = QPushButton("Ordner waehlen...")
+        output_btn = ActionButton("Ordner", "folder")
         output_btn.clicked.connect(self._pick_watermark_output_dir)
         output_row.addWidget(output_btn)
         file_layout.addRow("Ausgabeordner:", output_row)
@@ -748,7 +754,7 @@ class LayoutView(QWidget):
         lay.addLayout(form)
 
         btn_row = QHBoxLayout()
-        self._watermark_run_btn = QPushButton("Lizenzierte PDF erzeugen")
+        self._watermark_run_btn = ActionButton("Lizenzierte PDF erzeugen", "draft", role="primary")
         self._watermark_run_btn.clicked.connect(self._run_watermark)
         btn_row.addWidget(self._watermark_run_btn)
         btn_row.addStretch()
@@ -834,6 +840,7 @@ class LayoutView(QWidget):
 
         form_group = QGroupBox("Angaben")
         form = QFormLayout(form_group)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
 
         self._fname_edition_edit = QLineEdit()
         self._fname_edition_edit.setPlaceholderText("z. B. sk-t")
@@ -844,27 +851,22 @@ class LayoutView(QWidget):
         self._fname_instrument_combo.addItems(INSTRUMENT_SUGGESTIONS)
         form.addRow("Instrument-Slug:", self._fname_instrument_combo)
 
-        track_row = QHBoxLayout()
         self._fname_track_start = QSpinBox()
         self._fname_track_start.setRange(1, 999)
         self._fname_track_start.setValue(1)
-        track_row.addWidget(QLabel("Start:"))
-        track_row.addWidget(self._fname_track_start)
+        form.addRow("Track von:", self._fname_track_start)
 
         self._fname_track_end = QSpinBox()
         self._fname_track_end.setRange(1, 999)
         self._fname_track_end.setValue(8)
-        track_row.addWidget(QLabel("Ende:"))
-        track_row.addWidget(self._fname_track_end)
+        form.addRow("Track bis:", self._fname_track_end)
 
         self._fname_track_width = QSpinBox()
         self._fname_track_width.setRange(1, 4)
         self._fname_track_width.setValue(2)
-        track_row.addWidget(QLabel("Mindestbreite:"))
-        track_row.addWidget(self._fname_track_width)
-        form.addRow("Tracks:", track_row)
+        form.addRow("Mindestbreite:", self._fname_track_width)
 
-        roles_row = QHBoxLayout()
+        roles_row = QVBoxLayout()
         self._fname_role_practice = QCheckBox(f"{ROLE_LABELS['practice']} (practice)")
         self._fname_role_practice.setChecked(True)
         roles_row.addWidget(self._fname_role_practice)
@@ -880,7 +882,7 @@ class LayoutView(QWidget):
 
         lay.addWidget(form_group)
 
-        generate_btn = QPushButton("Dateinamen erzeugen")
+        generate_btn = ActionButton("Dateinamen erzeugen", "draft", role="primary")
         generate_btn.clicked.connect(self._run_filename_generator)
         lay.addWidget(generate_btn)
 
@@ -889,7 +891,7 @@ class LayoutView(QWidget):
         self._fname_output.setPlaceholderText("(noch keine Dateinamen erzeugt)")
         lay.addWidget(self._fname_output, stretch=1)
 
-        copy_btn = QPushButton("In Zwischenablage kopieren")
+        copy_btn = ActionButton("Kopieren", "file")
         copy_btn.clicked.connect(self._copy_filename_generator_output)
         lay.addWidget(copy_btn)
 
@@ -905,7 +907,8 @@ class LayoutView(QWidget):
         columns.addWidget(self._wrap_in_scroll_area(self._filename_rename_panel))
         columns.setStretchFactor(0, 1)
         columns.setStretchFactor(1, 2)
-        columns.setSizes([420, 820])
+        columns.setChildrenCollapsible(False)
+        columns.setSizes([440, 760])
         return page
 
     @staticmethod
@@ -913,6 +916,7 @@ class LayoutView(QWidget):
         """Let a splitter pane scroll instead of squeezing its content (e.g. the rename table) to zero height."""
         scroll_area = QScrollArea()
         scroll_area.setWidgetResizable(True)
+        scroll_area.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll_area.setWidget(widget)
         return scroll_area
 
