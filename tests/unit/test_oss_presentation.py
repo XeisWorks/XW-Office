@@ -52,7 +52,7 @@ def test_only_uva_and_oss_tabs_are_visible_and_no_expense_service_is_resolved(
     assert tabs is not None
     assert [tabs.tabText(index) for index in range(tabs.count())] == ["UVA", "EU-OSS"]
     assert tabs.tabPosition() == QTabWidget.TabPosition.North
-    assert tabs.tabBar().height() >= 40
+    assert tabs.tabBar().height() >= 32
 
 
 @pytest.mark.parametrize("theme", ["dark_gold", "light_gold"])
@@ -111,8 +111,8 @@ def test_period_change_clears_stale_results_and_blocks_export(
     assert tabs is not None
     tabs.setCurrentIndex(1)
     preview = next(button for button in view.findChildren(QPushButton) if button.text() == "EU-OSS berechnen")
-    export = next(button for button in view.findChildren(QPushButton) if button.text() == "EU-OSS XML speichern")
-    mark = next(button for button in view.findChildren(QPushButton) if button.text() == "Im Portal abgegeben markieren")
+    export = next(button for button in view.findChildren(QPushButton) if button.text() == "XML speichern")
+    mark = next(button for button in view.findChildren(QPushButton) if button.text() == "Abgabe markieren")
     qtbot.mouseClick(preview, Qt.MouseButton.LeftButton)
     qtbot.waitUntil(lambda: view._oss_worker is None)
     summary = view.findChild(QTextBrowser, "ossSummary")
@@ -148,7 +148,7 @@ def test_oss_button_opens_requested_live_portal(
     tabs = view.findChild(QTabWidget, "taxTabs")
     assert tabs is not None
     tabs.setCurrentIndex(1)
-    button = next(button for button in view.findChildren(QPushButton) if button.text() == "EU-OSS öffnen")
+    button = next(button for button in view.findChildren(QPushButton) if button.text() == "EU-OSS")
     qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
     assert urls == [expected]
     oss.portal_url.assert_called_once_with(test_mode=False)
@@ -171,7 +171,7 @@ def test_oss_filing_confirmation_requires_calculation_and_explicit_yes(
     tabs.setCurrentIndex(1)
     mark = next(
         button for button in view.findChildren(QPushButton)
-        if button.text() == "Im Portal abgegeben markieren"
+        if button.text() == "Abgabe markieren"
     )
     assert not mark.isEnabled()
     monkeypatch.setattr(
@@ -231,7 +231,7 @@ def test_oss_blocker_is_visible_even_with_details_collapsed(
     qtbot.waitUntil(lambda: view._oss_worker is None)
     status = view.findChild(QLabel, "ossStatus")
     assert status is not None and "blockiert" in status.text()
-    export = next(button for button in view.findChildren(QPushButton) if button.text() == "EU-OSS XML speichern")
+    export = next(button for button in view.findChildren(QPushButton) if button.text() == "XML speichern")
     assert not export.isEnabled()
-    mark = next(button for button in view.findChildren(QPushButton) if button.text() == "Im Portal abgegeben markieren")
+    mark = next(button for button in view.findChildren(QPushButton) if button.text() == "Abgabe markieren")
     assert not mark.isEnabled()

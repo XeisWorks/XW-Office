@@ -184,3 +184,17 @@ QLabel#desktopStatusChip { background: #272b32; border: 1px solid #363c45; color
 QLabel#desktopStatusChip[statusRole="success"] { background: #263b34; color: #79d6aa; }
 QLabel#desktopStatusChip[statusRole="warning"] { background: #362e22; color: #efc478; }
 QLabel#desktopStatusChip[statusRole="danger"] { background: #38272b; color: #f39a9a; }
+
+/* Tax due amount: warning accent, readable in both themes. */
+QFrame#uvaAmountFrame { background: #272b32; border: 1px solid #363c45; border-radius: 5px; }
+QLabel#uvaAmountTitle { color: #efc478; font-weight: 700; }
+QLabel#uvaAmountValue { color: #efc478; font-size: 24px; font-weight: 800; }
+QFrame#uvaAmountFrame QLabel { background: transparent; }
+QGroupBox#commissionExpenses { margin: 0; padding: 6px; }
+
+/* Shared compact financial KPI cards. */
+QFrame#kpiCard { background: #1e2126; border: 1px solid #363c45; border-radius: 5px; }
+QFrame#kpiCard QLabel { background: transparent; }
+QLabel#kpiCardTitle { color: #aeb7c4; font-size: 12px; }
+QLabel#kpiCardValue { color: #eef0f3; font-size: 21px; font-weight: 700; }
+QLabel#kpiCardValueAccent { color: #e1bf76; font-size: 21px; font-weight: 700; }

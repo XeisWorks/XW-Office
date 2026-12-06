@@ -1,6 +1,8 @@
 """Provider-independent invoice collector dialog for the expense review module."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 from pathlib import Path
 import calendar
 from datetime import date, datetime
@@ -18,13 +20,16 @@ from PySide6.QtWidgets import (
     QDialog,
     QDateEdit,
     QFileDialog,
+    QFrame,
+    QScrollArea,
+    QWidget,
     QFormLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QMenu,
     QInputDialog,
-    QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -106,11 +111,11 @@ class InvoiceRunHistoryDialog(QDialog):
         self._routes_table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self._routes_table, stretch=1)
         actions = QHBoxLayout()
-        self._use_period_button = QPushButton("Zeitraum übernehmen und abrufen")
+        self._use_period_button = ActionButton("Zeitraum abrufen", "refresh")
         self._use_period_button.setEnabled(False)
         self._use_period_button.clicked.connect(self._use_selected_period)
         actions.addWidget(self._use_period_button)
-        close_button = QPushButton("Schließen")
+        close_button = ActionButton("Schließen", "close")
         close_button.clicked.connect(self.reject)
         actions.addWidget(close_button)
         layout.addLayout(actions)
@@ -228,10 +233,19 @@ class InvoiceCollectorDialog(QDialog):
         self._api_token_label.setVisible(False)
         self._api_token.setVisible(False)
         self._table = QTableWidget(0, 6)
+        self._table.verticalHeader().setDefaultSectionSize(28)
+        self._table.verticalHeader().hide()
+        self._table.horizontalHeader().setFixedHeight(30)
+        self._table.setAlternatingRowColors(True)
+        self._table.setShowGrid(False)
         self._table.setHorizontalHeaderLabels(
             ["Provider/Konto", "Route", "Mandant", "Datei", "Ergebnis", "Belegquellen"]
         )
-        self._table.horizontalHeader().setStretchLastSection(True)
+        self._table.horizontalHeader().setStretchLastSection(False)
+        for column, width in ((0, 155), (1, 105), (2, 95), (4, 120)):
+            self._table.setColumnWidth(column, width)
+        for column in (3, 5):
+            self._table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
         self._load_catalog()
         self._provider.currentIndexChanged.connect(self._provider_changed)
         self._route.currentIndexChanged.connect(self._route_changed)
@@ -341,16 +355,16 @@ class InvoiceCollectorDialog(QDialog):
         root = QVBoxLayout(self)
         folder_row = QHBoxLayout()
         folder_row.addWidget(self._folder, stretch=1)
-        choose = QPushButton("Ordner wählen")
+        choose = ActionButton("Ordner wählen", "file")
         choose.clicked.connect(self._choose_folder)
         folder_row.addWidget(choose)
-        open_folder = QPushButton("Ordner öffnen")
+        open_folder = ActionButton("Ordner", "external")
         open_folder.clicked.connect(self._open_folder)
         folder_row.addWidget(open_folder)
-        self._review_folder_button = QPushButton("Prüfablage öffnen")
+        self._review_folder_button = ActionButton("Prüfablage", "external")
         self._review_folder_button.clicked.connect(self._open_review_folder)
         folder_row.addWidget(self._review_folder_button)
-        self._resolve_review_button = QPushButton("Prüfbeleg zuordnen")
+        self._resolve_review_button = ActionButton("Beleg zuordnen", "file")
         self._resolve_review_button.clicked.connect(self._resolve_review_file)
         folder_row.addWidget(self._resolve_review_button)
         root.addLayout(folder_row)
@@ -370,49 +384,63 @@ class InvoiceCollectorDialog(QDialog):
         form.addRow(self._sender_addresses_label, self._sender_addresses)
         form.addRow("Dokumenttyp", self._document_type)
         form.addRow(self._api_token_label, self._api_token)
-        root.addLayout(form)
+        form_widget = QWidget()
+        form_widget.setLayout(form)
+        form_scroll = QScrollArea()
+        form_scroll.setWidgetResizable(True)
+        form_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        form_scroll.setMinimumHeight(150)
+        form_scroll.setMaximumHeight(360)
+        form_scroll.setWidget(form_widget)
+        root.addWidget(form_scroll, stretch=2)
         actions = QHBoxLayout()
+        connection_actions = QHBoxLayout()
+        manual_actions = QHBoxLayout()
         self._portal_menu = QMenu(self)
-        self._portal_button = QPushButton("Portal öffnen")
+        self._portal_button = ActionButton("Portal", "external")
         self._portal_button.setMenu(self._portal_menu)
         self._portal_button.setEnabled(False)
-        actions.addWidget(self._portal_button)
-        self._fetch_button = QPushButton("Alle aktiven Verbindungen abrufen")
+        connection_actions.addWidget(self._portal_button)
+        self._fetch_button = ActionButton("Alle abrufen", "refresh")
         self._fetch_button.clicked.connect(self._fetch_active)
         actions.addWidget(self._fetch_button)
-        self._history_button = QPushButton("Laufverlauf")
+        self._history_button = ActionButton("Laufverlauf", "chart")
         self._history_button.clicked.connect(self._show_run_history)
         actions.addWidget(self._history_button)
-        self._retry_button = QPushButton("Fehlerhafte Routen erneut abrufen")
+        self._retry_button = ActionButton("Fehler erneut abrufen", "refresh")
         self._retry_button.setEnabled(False)
         self._retry_button.clicked.connect(self._retry_failed_routes)
         actions.addWidget(self._retry_button)
-        self._cancel_button = QPushButton("Abruf abbrechen")
+        self._cancel_button = ActionButton("Abruf abbrechen", "stop")
         self._cancel_button.setEnabled(False)
         self._cancel_button.clicked.connect(self._cancel_fetch)
         actions.addWidget(self._cancel_button)
-        save = QPushButton("Verbindung speichern")
+        save = ActionButton("Verbindung speichern", "save")
         save.clicked.connect(self._save_connection)
-        actions.addWidget(save)
-        self._connection_toggle_button = QPushButton("Verbindung deaktivieren")
+        connection_actions.addWidget(save)
+        self._connection_toggle_button = ActionButton("Verbindung deaktivieren", "check")
         self._connection_toggle_button.setEnabled(False)
         self._connection_toggle_button.clicked.connect(self._toggle_saved_connection)
-        actions.addWidget(self._connection_toggle_button)
-        self._mail_test_button = QPushButton("Graph-Mailbox testen")
+        connection_actions.addWidget(self._connection_toggle_button)
+        self._mail_test_button = ActionButton("Mailbox testen", "mail")
         self._mail_test_button.clicked.connect(self._test_mailbox_access)
-        actions.addWidget(self._mail_test_button)
-        self._manual_button = QPushButton("PDF manuell hinzufügen")
+        connection_actions.addWidget(self._mail_test_button)
+        self._manual_button = ActionButton("PDF hinzufügen", "draft")
         self._manual_button.clicked.connect(self._manual_import)
-        actions.addWidget(self._manual_button)
-        self._manual_cancel_button = QPushButton("Import abbrechen")
+        manual_actions.addWidget(self._manual_button)
+        self._manual_cancel_button = ActionButton("Import abbrechen", "stop")
         self._manual_cancel_button.setEnabled(False)
         self._manual_cancel_button.clicked.connect(self._cancel_manual_import)
-        actions.addWidget(self._manual_cancel_button)
+        manual_actions.addWidget(self._manual_cancel_button)
         actions.addStretch()
+        connection_actions.addStretch()
+        manual_actions.addStretch()
+        root.addLayout(connection_actions)
         root.addLayout(actions)
+        root.addLayout(manual_actions)
         root.addWidget(self._status)
         root.addWidget(self._table, stretch=1)
-        close = QPushButton("Schließen")
+        close = ActionButton("Schließen", "close")
         close.clicked.connect(self.reject)
         root.addWidget(close, alignment=Qt.AlignmentFlag.AlignRight)
 

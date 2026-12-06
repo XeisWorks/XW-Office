@@ -1,6 +1,8 @@
 """Compact view for aggregate analytics delivered by wix-sevdesk-api."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 import logging
 from typing import Any, TYPE_CHECKING
 
@@ -10,8 +12,8 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
-    QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -19,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from xw_office.core.worker import BackgroundWorker
+from xw_office.services.commission.service import format_euro_amount
 from xw_office.services.flow_api import FlowAnalyticsClient
 
 if TYPE_CHECKING:
@@ -51,7 +54,7 @@ class WebAnalyticsView(QWidget):
         self._period.addItem("Gesamt", {"type": "days", "days": 0})
         self._period.currentIndexChanged.connect(lambda _index: self._load())
         toolbar.addWidget(self._period)
-        self._refresh = QPushButton("Aktualisieren")
+        self._refresh = ActionButton("Aktualisieren", "refresh")
         self._refresh.clicked.connect(self._load)
         toolbar.addWidget(self._refresh)
         root.addLayout(toolbar)
@@ -78,11 +81,18 @@ class WebAnalyticsView(QWidget):
         root.addLayout(cards)
 
         self._table = QTableWidget(0, 3)
+        self._table.verticalHeader().setDefaultSectionSize(28)
+        self._table.horizontalHeader().setFixedHeight(30)
+        self._table.setAlternatingRowColors(True)
+        self._table.setShowGrid(False)
         self._table.setHorizontalHeaderLabels(["Bereich", "Wert", "Anteil"])
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
         self._table.verticalHeader().setVisible(False)
-        self._table.horizontalHeader().setStretchLastSection(True)
+        self._table.horizontalHeader().setStretchLastSection(False)
+        self._table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for column in range(1, self._table.columnCount()):
+            self._table.setColumnWidth(column, 130)
         root.addWidget(self._table, stretch=1)
         self._load()
 
@@ -128,7 +138,7 @@ class WebAnalyticsView(QWidget):
                 if not isinstance(item, dict):
                     continue
                 share = self._number(item.get("share", 0))
-                share_text = f"{share:.1f} %" if share is not None else "—"
+                share_text = f"{share:.1f}".replace(".", ",") + " %" if share is not None else "—"
                 rows.append((f"{title}: {item.get('label', '—')}", str(item.get("count", 0)), share_text))
         self._table.setRowCount(len(rows))
         for row_index, row in enumerate(rows):
@@ -146,9 +156,9 @@ class WebAnalyticsView(QWidget):
         if number is None:
             return str(value)
         if key in {"revenue", "averageOrderValue"}:
-            return f"EUR {number:,.2f}"
+            return format_euro_amount(number)
         if key in {"medianPaymentHours", "averagePublishHours"}:
-            return f"{number:.1f} h"
+            return f"{number:.1f}".replace(".", ",") + " h"
         return str(value)
 
     @staticmethod

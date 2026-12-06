@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Sequence
 
-from PySide6.QtGui import QBrush, QColor, QKeyEvent, QKeySequence
+from PySide6.QtGui import QBrush, QColor, QKeyEvent, QKeySequence, QPainter
 from PySide6.QtCore import (
     QAbstractTableModel,
     QModelIndex,
@@ -11,15 +11,18 @@ from PySide6.QtCore import (
     QSortFilterProxyModel,
     Qt,
 )
-from PySide6.QtWidgets import QApplication, QHeaderView, QTableView, QWidget
+from PySide6.QtWidgets import QApplication, QHeaderView, QTableView, QWidget, QStyledItemDelegate, QStyleOptionViewItem, QStyle
 from PySide6.QtCore import QItemSelectionModel
 from PySide6.QtCore import QPoint
+
+from xw_office.ui.design_tokens import SEMANTIC_TEXT_DARK, SEMANTIC_TEXT_LIGHT
 
 
 class SimpleTableModel(QAbstractTableModel):
     """Table model backed by a list of dicts."""
 
     SORT_ROLE = int(Qt.ItemDataRole.UserRole) + 1
+    SEMANTIC_ROLE = int(Qt.ItemDataRole.UserRole) + 2
 
     def __init__(self, columns: list[str], parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -72,7 +75,16 @@ class SimpleTableModel(QAbstractTableModel):
             if tip:
                 return str(tip)
             return None
+        if role == self.SEMANTIC_ROLE:
+            return row.get(f"__semantic__{col}")
         if role == Qt.ItemDataRole.ForegroundRole:
+            semantic = row.get(f"__semantic__{col}")
+            if semantic in ("success", "warning", "danger"):
+                app = QApplication.instance()
+                theme = app.property("xwDesktopTheme") if isinstance(app, QApplication) else None
+                light = "light" in str(theme or "dark_gold").lower()
+                colors = SEMANTIC_TEXT_LIGHT if light else SEMANTIC_TEXT_DARK
+                return QBrush(QColor(colors[semantic]))
             color = row.get(f"__fg__{col}")
             if isinstance(color, str) and color.strip():
                 return QBrush(QColor(color))
@@ -118,6 +130,31 @@ class SimpleTableModel(QAbstractTableModel):
         self.dataChanged.emit(left, right)
 
 
+class _SemanticTableDelegate(QStyledItemDelegate):
+    """Keep semantic foregrounds legible even when Qt QSS overrides text palettes."""
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex) -> None:
+        if not index.data(SimpleTableModel.SEMANTIC_ROLE):
+            super().paint(painter, option, index)
+            return
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        widget = opt.widget
+        style = widget.style() if widget is not None else QApplication.style()
+        text = opt.text
+        text_rect = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, opt, widget)
+        opt.text = ""
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, widget)
+        brush = index.data(Qt.ItemDataRole.ForegroundRole)
+        painter.save()
+        painter.setFont(opt.font)
+        if isinstance(brush, QBrush):
+            painter.setPen(brush.color())
+        display = opt.fontMetrics.elidedText(text, opt.textElideMode, max(0, text_rect.width() - 8))
+        painter.drawText(text_rect.adjusted(4, 0, -4, 0), int(opt.displayAlignment), display)
+        painter.restore()
+
+
 class DataTable(QTableView):
     """Pre-configured QTableView with sorting, alternating rows, and selection."""
 
@@ -129,6 +166,7 @@ class DataTable(QTableView):
         self._proxy.setFilterCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         self._proxy.setSortRole(SimpleTableModel.SORT_ROLE)
         self.setModel(self._proxy)
+        self.setItemDelegate(_SemanticTableDelegate(self))
 
         self.setSortingEnabled(True)
         self.setAlternatingRowColors(True)

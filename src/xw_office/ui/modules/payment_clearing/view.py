@@ -18,13 +18,13 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QMessageBox,
-    QPushButton,
     QTableView,
     QVBoxLayout,
     QWidget,
 )
 
 from xw_office.core.worker import BackgroundWorker
+from xw_office.services.commission.service import format_euro_amount
 from xw_office.services.clearing import (
     BookingBatchResult,
     ClearingAnalysis,
@@ -33,6 +33,7 @@ from xw_office.services.clearing import (
     PaymentClearingService,
     ResetBatchResult,
 )
+from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
 from xw_office.ui.widgets.data_table import DataTable
 from xw_office.ui.widgets.search_bar import SearchBar
 
@@ -104,7 +105,7 @@ class PaymentClearingView(QWidget):
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
         title = QLabel("Zahlungsclearing")
-        title.setStyleSheet("font-size: 20px; font-weight: bold;")
+        title.setObjectName("desktopPageTitle")
         layout.addWidget(title)
         layout.addWidget(QLabel(self._service.describe()))
 
@@ -136,38 +137,38 @@ class PaymentClearingView(QWidget):
         self._end.setDate(QDate(previous_end.year, previous_end.month, previous_end.day))
         self._month_preset.setCurrentIndex(self.DEFAULT_MONTH_PRESET_INDEX)
 
-        self._analyze_btn = QPushButton("START: Analyse")
+        self._analyze_btn = ActionButton("Analyse", "search", role="primary")
         self._analyze_btn.setToolTip("Zahlungen im gewaehlten Zeitraum mit Wix und sevDesk abgleichen.")
         self._analyze_btn.clicked.connect(self._analyze)
         controls.addWidget(self._analyze_btn)
-        self._stop_btn = QPushButton("STOP")
+        self._stop_btn = ActionButton("STOP", "stop", role="secondary")
         self._stop_btn.setToolTip("Laufende Analyse, Buchung oder Reset abbrechen.")
         self._stop_btn.clicked.connect(self._stop_worker)
         controls.addWidget(self._stop_btn)
-        self._select_all_btn = QPushButton("SELECT: Buchbare")
+        booking_row = QHBoxLayout()
+        self._select_all_btn = ActionButton("Buchbare markieren", "check", role="secondary")
         self._select_all_btn.setToolTip("Alle automatisch buchbaren Zeilen markieren.")
         self._select_all_btn.clicked.connect(lambda: self._set_all_bookable(True))
-        controls.addWidget(self._select_all_btn)
-        self._clear_selection_btn = QPushButton("CLEAR: Auswahl")
+        booking_row.addWidget(self._select_all_btn)
+        self._clear_selection_btn = ActionButton("Auswahl löschen", "close", role="secondary")
         self._clear_selection_btn.setToolTip("Alle Markierungen in der aktuellen Analyse entfernen.")
         self._clear_selection_btn.clicked.connect(lambda: self._set_all_bookable(False))
-        controls.addWidget(self._clear_selection_btn)
-        self._reset_month_btn = QPushButton("RESET: Month")
+        booking_row.addWidget(self._clear_selection_btn)
+        self._reset_month_btn = ActionButton("Monat zurücksetzen", "refund", role="danger")
         self._reset_month_btn.setToolTip(
             "Korrekturwerkzeug: Clearing-Banktransaktionen eines Monats von Status 200 auf 100 zuruecksetzen. "
             "Das ist nicht der Rechnungsstatus."
         )
-        self._reset_month_btn.setStyleSheet(
-            "QPushButton { color: #dc2626; border: 2px solid #dc2626; font-weight: 700; }"
-            "QPushButton:disabled { color: #7f1d1d; border-color: #7f1d1d; }"
-        )
         self._reset_month_btn.clicked.connect(self._reset_month_transactions)
-        controls.addWidget(self._reset_month_btn)
-        self._book_btn = QPushButton("BOOK: Auswahl")
+        booking_row.addWidget(self._reset_month_btn)
+        self._book_btn = ActionButton("Auswahl buchen", "wallet", role="primary")
         self._book_btn.setToolTip("Markierte buchbare Zeilen gesammelt in sevDesk buchen/importieren.")
         self._book_btn.clicked.connect(self._book)
-        controls.addWidget(self._book_btn)
+        booking_row.addStretch()
+        booking_row.addWidget(self._book_btn)
+        controls.addStretch()
         layout.addLayout(controls)
+        layout.addLayout(booking_row)
 
         filter_row = QHBoxLayout()
         self._search = SearchBar("Provider, Referenz, Bestellung, Rechnung oder Kunde")
@@ -181,15 +182,15 @@ class PaymentClearingView(QWidget):
         self._status_filter.setToolTip("Alle Vorgaenge anzeigen oder gezielt nach Status filtern.")
         self._status_filter.currentIndexChanged.connect(lambda _index: self._refresh_table(update_summary=True))
         filter_row.addWidget(self._status_filter)
-        self._manual_btn = QPushButton("ASSIGN: Rechnung")
+        self._manual_btn = ActionButton("Rechnung zuordnen", "file", role="secondary")
         self._manual_btn.setToolTip("Dem markierten offenen Fall manuell eine sevDesk-Rechnung zuordnen.")
         self._manual_btn.clicked.connect(self._assign_invoice)
         filter_row.addWidget(self._manual_btn)
-        self._open_invoice_btn = QPushButton("OPEN: sevDesk")
+        self._open_invoice_btn = ActionButton("sevDesk", "external", role="secondary")
         self._open_invoice_btn.setToolTip("Die bereits gefundene Rechnung zur Korrektur in sevDesk oeffnen.")
         self._open_invoice_btn.clicked.connect(self._open_invoice_in_sevdesk)
         filter_row.addWidget(self._open_invoice_btn)
-        self._recheck_btn = QPushButton("RECHECK: Rechnung")
+        self._recheck_btn = ActionButton("Erneut prüfen", "refresh", role="secondary")
         self._recheck_btn.setToolTip(
             "Die markierte Zahlung nach einer Rechnungskorrektur erneut gegen sevDesk pruefen."
         )
@@ -198,12 +199,15 @@ class PaymentClearingView(QWidget):
         layout.addLayout(filter_row)
 
         self._table = DataTable(self._TABLE_COLUMNS)
+        self._table.apply_compact_density()
         self._table.setSelectionMode(QTableView.SelectionMode.SingleSelection)
         self._table.clicked.connect(self._on_table_clicked)
         header = self._table.horizontalHeader()
         header.setStretchLastSection(False)
         header.setSectionResizeMode(self.COL_SELECT, QHeaderView.ResizeMode.Fixed)
         header.resizeSection(self.COL_SELECT, 30)
+        for column, width in ((1, 80), (2, 78), (3, 104), (4, 108), (5, 65), (6, 92), (8, 110), (9, 128)):
+            header.resizeSection(column, width)
         header.setSectionResizeMode(self.COL_CUSTOMER, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(self.COL_REASON, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self._table)
@@ -363,24 +367,28 @@ class PaymentClearingView(QWidget):
                     "Wix": row.order_number,
                     "sevDesk": row.invoice_number,
                     "Kunde": row.customer,
-                    "Betrag": f"{row.amount:.2f} EUR",
+                    "Betrag": format_euro_amount(row.amount),
                     "Status": row.status.value,
                     "Hinweis": row.reason,
                     "__candidate_id__": row.candidate_id,
                     "__bookable__": row.is_bookable,
                     "__align__": "center",
                     "__align__Betrag": "right",
+                    "__sort__Betrag": row.amount,
+                    "__tooltip__Provider-Ref": row.provider_ref,
+                    "__tooltip__Kunde": row.customer,
+                    "__tooltip__Status": row.status.value,
+                    "__tooltip__Hinweis": row.reason,
                 }
             )
+            if row.status in {MatchStatus.READY, MatchStatus.BOOKED, MatchStatus.ALREADY_BOOKED}:
+                table_rows[-1]["__semantic__Status"] = "success"
             if row.status in {MatchStatus.MANUAL, MatchStatus.ERROR, MatchStatus.REFUND_REVIEW}:
-                color = "#fee2e2" if row.status == MatchStatus.ERROR else "#fff7d6"
-                for column in ("Wix", "sevDesk", "Betrag", "Status", "Hinweis"):
-                    table_rows[-1][f"__bg__{column}"] = color
-                table_rows[-1]["__fg__Status"] = (
-                    "#b91c1c" if row.status == MatchStatus.ERROR else "#b45309"
-                )
+                tone = "danger" if row.status == MatchStatus.ERROR else "warning"
+                table_rows[-1]["__semantic__Status"] = tone
+                table_rows[-1]["__semantic__Betrag"] = tone
                 table_rows[-1]["__tooltip__Hinweis"] = (
-                    f"{row.reason}\n\nRechnung in sevDesk korrigieren und danach RECHECK: Rechnung ausfuehren."
+                    f"{row.reason}\n\nRechnung in sevDesk korrigieren und danach Erneut pruefen ausfuehren."
                     if row.invoice_id is not None
                     else row.reason
                 )
@@ -537,6 +545,7 @@ class PaymentClearingView(QWidget):
         picker.setDate(QDate(today.year, today.month, 1))
         layout.addWidget(picker)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        style_dialog_buttons(buttons)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)

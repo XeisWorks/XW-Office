@@ -140,8 +140,10 @@ def test_problem_row_is_highlighted_and_explains_recheck(qtbot: object, app_conf
     view._refresh_table()  # noqa: SLF001
     row = view._table.source_rows_data()[0]  # noqa: SLF001
 
-    assert row["__bg__Betrag"] == "#fff7d6"
-    assert "RECHECK: Rechnung" in row["__tooltip__Hinweis"]
+    assert row["__semantic__Betrag"] == "warning"
+    assert row["__semantic__Status"] == "warning"
+    assert "__bg__Betrag" not in row
+    assert "Erneut pruefen" in row["__tooltip__Hinweis"]
 
 
 def test_month_preset_updates_date_range(qtbot: object, app_config: object) -> None:

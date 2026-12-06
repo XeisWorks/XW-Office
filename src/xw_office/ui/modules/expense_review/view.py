@@ -1,6 +1,8 @@
 """FINANZEN > Ausgabenprüfung."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
+
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 import logging
@@ -304,6 +306,7 @@ class _RuleDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
+        style_dialog_buttons(buttons)
         buttons.accepted.connect(self._accept_if_valid)
         buttons.rejected.connect(self.reject)
         layout.addRow(buttons)
@@ -331,7 +334,7 @@ class _PositionDialog(QDialog):
         self.label = QLineEdit(position.label if position else "")
         self.initials = QLineEdit(position.initials if position else "")
         self.color = QLineEdit(position.color if position else "#777777")
-        color_button = QPushButton("Farbe wählen")
+        color_button = ActionButton("Farbe", "settings")
         color_button.clicked.connect(self._choose_color)
         color_row = QHBoxLayout()
         color_row.addWidget(self.color)
@@ -346,6 +349,7 @@ class _PositionDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
+        style_dialog_buttons(buttons)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addRow(buttons)
@@ -396,6 +400,7 @@ class _SupplierDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
+        style_dialog_buttons(buttons)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addRow(buttons)
@@ -446,6 +451,7 @@ class _PurposeRuleDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
+        style_dialog_buttons(buttons)
         buttons.accepted.connect(self._accept_if_valid)
         buttons.rejected.connect(self.reject)
         layout.addRow(buttons)
@@ -525,6 +531,7 @@ class _StandaloneRuleDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
+        style_dialog_buttons(buttons)
         buttons.accepted.connect(self._accept_if_valid)
         buttons.rejected.connect(self.reject)
         layout.addRow(buttons)
@@ -573,20 +580,7 @@ class ExpenseReviewView(QWidget):
         self._tenant_tabs.setAccessibleName("Mandant für die Ausgabenüberprüfung")
         self._tenant_tabs.setExpanding(True)
         self._tenant_tabs.setDrawBase(False)
-        self._tenant_tabs.setMinimumHeight(62)
-        self._tenant_tabs.setStyleSheet(
-            "QTabBar#expenseTenantTabs {"
-            "  background: #101b38; border: 1px solid #36558d; border-radius: 9px; padding: 5px;"
-            "}"
-            "QTabBar#expenseTenantTabs::tab {"
-            "  background: #1b2a4b; border: 1px solid #3e5684; border-radius: 6px;"
-            "  color: #cbd7ef; font-size: 15px; font-weight: 700; margin: 1px; padding: 9px 24px;"
-            "}"
-            "QTabBar#expenseTenantTabs::tab:hover { background: #2a416d; color: #ffffff; }"
-            "QTabBar#expenseTenantTabs::tab:selected {"
-            "  background: #c6922d; border-color: #f0ca73; color: #111827;"
-            "}"
-        )
+        self._tenant_tabs.setMinimumHeight(36)
         self._tenant_tabs.addTab("XeisWorks")
         self._tenant_tabs.addTab("WüdaraMusi")
         self._rows: list[BankExpenseRow] = []
@@ -617,9 +611,13 @@ class ExpenseReviewView(QWidget):
         self._manual_table = DataTable(ADDITIONAL_EXPENSE_HEADERS)
         self._manual_heading = QLabel("Zusätzliche Ausgaben – bar oder privat bezahlt")
         self._position_table = DataTable(["Kürzel", "Kategorie", "Farbe", "Aktiv"])
+        self._position_table.apply_compact_density()
         self._rule_table = DataTable(["Kategorie", "Bezeichnung", "Empfänger", "IBAN", "Zweck", "Aktiv"])
+        self._rule_table.apply_compact_density()
         self._supplier_table = DataTable(["Bezeichnung", "Empfänger", "IBAN", "Website", "Aktiv"])
+        self._supplier_table.apply_compact_density()
         self._purpose_rule_table = DataTable(["Bezeichnung", "Empfänger", "Text entfernen", "Aktiv"])
+        self._purpose_rule_table.apply_compact_density()
         self._position_delegate = _PositionDelegate(self)
         self._document_delegate = _DocumentDelegate(self)
         self._build_ui()
@@ -665,7 +663,7 @@ class ExpenseReviewView(QWidget):
         self._start.dateChanged.connect(self._mark_custom_period)
         self._end.dateChanged.connect(self._mark_custom_period)
         self._apply_period_preset(self._period.currentIndex())
-        reload_button = QPushButton("Neu laden")
+        reload_button = ActionButton("Aktualisieren", "refresh")
         reload_button.clicked.connect(lambda: self._load(refresh=True))
         controls.addWidget(reload_button)
         controls.addStretch()
@@ -677,6 +675,7 @@ class ExpenseReviewView(QWidget):
         settings_layout = QVBoxLayout(self._settings_dialog)
         settings_layout.addWidget(self._build_settings_tab())
         close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        style_dialog_buttons(close)
         close.rejected.connect(self._settings_dialog.reject)
         settings_layout.addWidget(close)
         self._apply_tenant_controls()
@@ -778,6 +777,7 @@ class ExpenseReviewView(QWidget):
         self._period.setCurrentIndex(self._period.findData(_CUSTOM_PERIOD))
 
     def _configure_expense_table(self, table: DataTable) -> None:
+        table.apply_compact_density(row_height=32)
         header = table.horizontalHeader()
         header.setStretchLastSection(False)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
@@ -787,6 +787,10 @@ class ExpenseReviewView(QWidget):
             state = self._settings.value("expense_review/bank_table_header")
             if state is not None:
                 header.restoreState(state)
+            else:
+                for column, width in ((0, 102), (1, 170), (3, 112), (4, 100), (5, 94)):
+                    table.setColumnWidth(column, width)
+                header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
             header.sectionResized.connect(lambda *_args: self._schedule_table_header_save())
             header.sectionMoved.connect(lambda *_args: self._schedule_table_header_save())
         table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
@@ -809,36 +813,30 @@ class ExpenseReviewView(QWidget):
         toolbar.addSpacing(12)
         toolbar.addWidget(self._status)
         toolbar.addStretch()
-        self._add_button = QPushButton()
-        self._add_button.setIcon(QIcon(str(_ROOT / "icons" / "expense_add.svg")))
+        self._add_button = ActionButton("Ausgabe", "draft")
         self._add_button.setToolTip("Neue zusätzliche Ausgabe")
         self._add_button.clicked.connect(self._add_manual_expense)
-        self._missing_refresh_button = QPushButton()
-        self._missing_refresh_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_BrowserReload)
+        self._missing_refresh_button = ActionButton("Belege", "refresh")
+        self._missing_refresh_icon = self._missing_refresh_button.icon()
         self._missing_refresh_button.setIcon(self._missing_refresh_icon)
         self._missing_refresh_button.setToolTip(
             "Kontobewegungen, neue/geänderte sevDesk-Belege und zusätzliche Ausgaben aktualisieren"
         )
         self._missing_refresh_button.clicked.connect(self._refresh_receipts_and_manual_expenses)
-        self._invoice_button = QPushButton("Rechnungen abrufen")
+        self._invoice_button = ActionButton("Rechnungen", "file")
         self._invoice_button.setToolTip("Rechnungen aus aktiven Verbindungen sammeln")
         self._invoice_button.clicked.connect(self._open_invoice_collector)
-        self._settings_button = QPushButton()
-        self._settings_button.setIcon(QIcon(str(_ROOT / "icons" / "expense_settings.svg")))
+        self._settings_button = ActionButton("Einstellungen", "settings")
         self._settings_button.setToolTip("Einstellungen zur Ausgabenprüfung")
         self._settings_button.clicked.connect(self._open_settings)
+        action_row = QHBoxLayout()
         for button in (self._add_button, self._missing_refresh_button, self._settings_button):
-            button.setIconSize(QSize(32, 32))
-            button.setFixedSize(46, 46)
             button.setAccessibleName(button.toolTip())
-            button.setStyleSheet(
-                "QPushButton { background: transparent; border: none; padding: 0px; }"
-                "QPushButton:hover, QPushButton:focus { background: #27324b; border-radius: 6px; }"
-                "QPushButton:disabled { background: transparent; }"
-            )
-            toolbar.addWidget(button)
-        toolbar.insertWidget(toolbar.count() - 1, self._invoice_button)
+            action_row.addWidget(button)
+        action_row.insertWidget(action_row.count() - 1, self._invoice_button)
+        action_row.addStretch()
         layout.addLayout(toolbar)
+        layout.addLayout(action_row)
         self._configure_expense_table(self._table)
         self._table.doubleClicked.connect(self._on_bank_double_clicked)
         layout.addWidget(self._table, stretch=1)
@@ -864,6 +862,7 @@ class ExpenseReviewView(QWidget):
         dialog.exec()
 
     def _configure_manual_table(self) -> None:
+        self._manual_table.apply_compact_density(row_height=32)
         header = self._manual_table.horizontalHeader()
         header.setStretchLastSection(False)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
@@ -911,9 +910,9 @@ class ExpenseReviewView(QWidget):
         position_layout = QVBoxLayout(positions)
         position_layout.addWidget(self._position_table)
         position_actions = QHBoxLayout()
-        add_position = QPushButton("Kategorie anlegen")
+        add_position = ActionButton("Kategorie", "draft")
         add_position.clicked.connect(lambda: self._edit_position(None))
-        edit_position = QPushButton("Auswahl bearbeiten")
+        edit_position = ActionButton("Bearbeiten", "file")
         edit_position.clicked.connect(self._edit_selected_position)
         position_actions.addWidget(add_position)
         position_actions.addWidget(edit_position)
@@ -925,9 +924,9 @@ class ExpenseReviewView(QWidget):
         rule_layout = QVBoxLayout(rules)
         rule_layout.addWidget(self._rule_table)
         rule_actions = QHBoxLayout()
-        add_rule = QPushButton("Regel anlegen")
+        add_rule = ActionButton("Regel", "draft")
         add_rule.clicked.connect(self._add_rule)
-        toggle_rule = QPushButton("Ausgewählte Regel aktivieren/deaktivieren")
+        toggle_rule = ActionButton("Aktiv / Inaktiv", "check")
         toggle_rule.clicked.connect(self._toggle_selected_rule)
         rule_actions.addWidget(add_rule)
         rule_actions.addWidget(toggle_rule)
@@ -939,11 +938,11 @@ class ExpenseReviewView(QWidget):
         supplier_layout = QVBoxLayout(suppliers)
         supplier_layout.addWidget(self._supplier_table)
         supplier_actions = QHBoxLayout()
-        add_supplier = QPushButton("Lieferantenportal anlegen")
+        add_supplier = ActionButton("Portal", "draft")
         add_supplier.clicked.connect(self._add_supplier)
-        toggle_supplier = QPushButton("Auswahl aktivieren/deaktivieren")
+        toggle_supplier = ActionButton("Aktiv / Inaktiv", "check")
         toggle_supplier.clicked.connect(self._toggle_selected_supplier)
-        edit_supplier = QPushButton("Auswahl bearbeiten")
+        edit_supplier = ActionButton("Bearbeiten", "file")
         edit_supplier.clicked.connect(self._edit_selected_supplier)
         supplier_actions.addWidget(add_supplier)
         supplier_actions.addWidget(edit_supplier)
@@ -956,11 +955,11 @@ class ExpenseReviewView(QWidget):
         purpose_layout = QVBoxLayout(purpose_rules)
         purpose_layout.addWidget(self._purpose_rule_table)
         purpose_actions = QHBoxLayout()
-        add_purpose = QPushButton("Zweckregel anlegen")
+        add_purpose = ActionButton("Zweckregel", "draft")
         add_purpose.clicked.connect(self._add_purpose_rule)
-        edit_purpose = QPushButton("Auswahl bearbeiten")
+        edit_purpose = ActionButton("Bearbeiten", "file")
         edit_purpose.clicked.connect(self._edit_selected_purpose_rule)
-        toggle_purpose = QPushButton("Ausgewählte Regel aktivieren/deaktivieren")
+        toggle_purpose = ActionButton("Aktiv / Inaktiv", "check")
         toggle_purpose.clicked.connect(self._toggle_selected_purpose_rule)
         purpose_actions.addWidget(add_purpose)
         purpose_actions.addWidget(edit_purpose)
@@ -1304,6 +1303,7 @@ class ExpenseReviewView(QWidget):
                 {
                     "Datum": row.value_date.strftime("%d.%m.%Y"),
                     "__sort__Datum": row.value_date.isoformat(),
+                    "__sort__Betrag": row.amount,
                     "Empfänger": row.payee,
                     "Zweck / Referenz": row.purpose,
                     "Betrag": self._amount_text(row, receipt_mode=receipt_mode),
@@ -1337,22 +1337,17 @@ class ExpenseReviewView(QWidget):
                     "__tooltip__Beleg": self._document_tooltip(row),
                     "__align__Betrag": "right",
                     "__align__Kategorie": "center",
-                    "__fg__Betrag": self._amount_color(row, receipt_mode=receipt_mode),
+                    "__semantic__Betrag": "danger" if row.amount < 0 else "success" if row.amount > 0 else "",
                 }
                 for row in rows
             ]
         )
-        table.resizeColumnsToContents()
+        # Keep chosen header widths and the flexible purpose column during refresh.
 
     @staticmethod
     def _amount_text(row: BankExpenseRow, *, receipt_mode: bool) -> str:
         amount = format_euro_amount(row.amount)
         return f"+{amount}" if receipt_mode and row.amount > 0 else amount
-
-    @staticmethod
-    def _amount_color(row: BankExpenseRow, *, receipt_mode: bool) -> str:
-        del receipt_mode
-        return "#ff9c9c" if row.amount < 0 else "#7ce7a0" if row.amount > 0 else ""
 
     @staticmethod
     def _document_text(row: BankExpenseRow) -> str:
@@ -1486,7 +1481,7 @@ class ExpenseReviewView(QWidget):
         if self._missing_refresh_button is None:
             return
         self._missing_refresh_angle = (self._missing_refresh_angle + 45) % 360
-        pixmap = self._missing_refresh_icon.pixmap(QSize(32, 32))
+        pixmap = self._missing_refresh_icon.pixmap(QSize(16, 16))
         if pixmap.isNull():
             return
         self._missing_refresh_button.setIcon(

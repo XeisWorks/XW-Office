@@ -17,3 +17,7 @@ SELECTION = "#3e3d3a"
 SUCCESS = "#79d6aa"
 WARNING = "#efc478"
 DANGER = "#f39a9a"
+
+# Foreground status text has a separate contrast mapping for light mode.
+SEMANTIC_TEXT_DARK = {"success": SUCCESS, "warning": WARNING, "danger": DANGER}
+SEMANTIC_TEXT_LIGHT = {"success": "#126442", "warning": "#8a5200", "danger": "#a32936"}

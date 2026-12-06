@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import style_dialog_buttons
+
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
@@ -21,6 +23,8 @@ class ManualExpenseDialog(QDialog):
         self._tenant_key = tenant_key
         self._positions = positions
         self.setWindowTitle("Neue zusätzliche Ausgabe")
+        self.setMinimumWidth(480)
+        self.resize(600, 430)
         layout = QFormLayout(self)
         self.category = QComboBox()
         for position in positions:
@@ -56,6 +60,7 @@ class ManualExpenseDialog(QDialog):
         layout.addRow("Zahlungsart", self.payment)
         layout.addRow("Notiz", self.note)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        style_dialog_buttons(buttons)
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
         layout.addRow(buttons)

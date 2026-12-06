@@ -25,6 +25,9 @@ def manual_expense_rows(
             "Empfänger": item.recipient,
             "Zweck": item.purpose,
             "Betrag": format_euro_amount(item.gross_amount or Decimal("0")),
+            "__sort__Betrag": item.gross_amount or Decimal("0"),
+            "__tooltip__Empfänger": item.recipient,
+            "__tooltip__Zweck": item.purpose,
             "USt.": f"{item.tax_rate_bps / 100:g} %" if item.tax_rate_bps is not None else "unbekannt",
             "Zahlungsart": item.payment_source,
             "Kategorie": "",
@@ -41,7 +44,7 @@ def manual_expense_rows(
             "__position_key": item.category_key,
             "__align__Betrag": "right",
             "__align__Kategorie": "center",
-            "__fg__Betrag": "#ff9c9c",
+            "__semantic__Betrag": "danger",
             "__tooltip__Beleg": "Beleg öffnen" if item.attachment_ids else "Kein Beleg angehängt",
         }
         for item in expenses
@@ -57,6 +60,9 @@ def shared_bank_expense_rows(expenses: list[BankExpenseRow]) -> list[dict[str, A
             "Empfänger": row.payee,
             "Zweck": row.purpose,
             "Betrag": format_euro_amount(-row.amount),
+            "__sort__Betrag": -row.amount,
+            "__tooltip__Empfänger": row.payee,
+            "__tooltip__Zweck": row.purpose,
             "USt.": "unbekannt",
             "Zahlungsart": "XeisWorks-Konto",
             "Kategorie": "",
@@ -72,7 +78,7 @@ def shared_bank_expense_rows(expenses: list[BankExpenseRow]) -> list[dict[str, A
             "__supplier_urls": row.supplier_urls,
             "__read_only": True,
             "__align__Betrag": "right",
-            "__fg__Betrag": "#ff9c9c",
+            "__semantic__Betrag": "danger",
             "__tooltip__Beleg": "\n".join(
                 [f"sevDesk XeisWorks: {doc.document_number}" for doc in row.documents]
                 + (["Lieferantenportal öffnen"] if row.supplier_url else [])

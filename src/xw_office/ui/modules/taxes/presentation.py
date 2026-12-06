@@ -106,6 +106,7 @@ class CollapsibleDetails(QWidget):
         self.toggle = QToolButton()
         self.toggle.setText(title)
         self.toggle.setCheckable(True)
+        self.toggle.setFixedHeight(28)
         self.toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.toggle.setArrowType(Qt.ArrowType.RightArrow)
         self.content = QPlainTextEdit()

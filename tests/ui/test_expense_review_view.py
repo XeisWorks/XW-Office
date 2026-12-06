@@ -108,8 +108,8 @@ def test_expense_review_uses_positions_and_settings_dialog(qtbot: object) -> Non
     ]
     assert view._tenant_tabs.objectName() == "expenseTenantTabs"
     assert view._tenant_tabs.expanding()
-    assert view._tenant_tabs.minimumHeight() >= 62
-    assert "QTabBar#expenseTenantTabs::tab:selected" in view._tenant_tabs.styleSheet()
+    assert view._tenant_tabs.minimumHeight() == 36
+    assert not view._tenant_tabs.styleSheet()
     assert view._missing_refresh_button is not None
     view._set_missing_refresh_pending(True)
     assert view._missing_refresh_timer.isActive()
@@ -312,19 +312,15 @@ def test_bank_toolbar_and_settings_dialog(
     assert view._missing_refresh_button is not None
     buttons = (view._add_button, view._missing_refresh_button, view._settings_button)
     for button in buttons:
-        assert button.iconSize() == QSize(32, 32)
-        assert button.size() == QSize(46, 46)
+        assert button.iconSize() == QSize(16, 16)
+        assert button.height() == 30
+        assert button.text()
         assert not button.icon().isNull()
-        assert "border: none" in button.styleSheet()
-        assert "padding: 0px" in button.styleSheet()
+        assert button.property("actionRole") == "secondary"
         assert button.geometry().bottom() < view._table.geometry().top()
-        assert abs(button.geometry().center().y() - view._missing_only.geometry().center().y()) <= 1
-        if tenant_index == 0:
-            assert abs(
-                button.geometry().center().y() - view._category_filter.geometry().center().y()
-            ) <= 1
+        assert button.geometry().top() >= view._missing_only.geometry().bottom()
     assert buttons[0].x() < buttons[1].x() < buttons[2].x()
-    assert buttons[2].geometry().right() == view._table.geometry().right()
+    assert buttons[2].geometry().right() <= view._table.geometry().right()
 
     settings_tabs = view._settings_dialog.findChild(QTabWidget)
     assert settings_tabs is not None

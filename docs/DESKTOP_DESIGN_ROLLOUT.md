@@ -241,3 +241,72 @@ BrowserStack/Playwright wurden nicht als Ersatz für native Qt verwendet.
 - [Figma-Ansicht](design-rollout/phase2/figma.png)
 
 **Status: Phase 2 umgesetzt und getestet; Phase 3 folgt.**
+
+## Phase 3 — Finanzen und Reporting
+
+- Ausgabenprüfung: die mandantenspezifischen Navy-Flächen und übergroßen
+  Bildbuttons sind entfernt. Zeitraum, Filter und Belegaktionen bilden
+  getrennte Zeilen. Die Tabelle nutzt 32-px-Zeilen (Beleg-/Kategorie-Delegates),
+  flexible Verwendungszweck-Spalte und numerische Betragssortierung;
+  gespeicherte Spaltenbreiten bleiben beim Laden erhalten. Manuelle und
+  gemeinsam finanzierte Ausgaben verwenden die gleiche semantische Betragsfarbe.
+  Rechnungsabruf: scrollbares Formular und drei getrennte Aktionsgruppen
+  (Verbindung/Portal, Abruf/Verlauf/Abbruch, manueller Import); Provider-Menü
+  bleibt ein Menü für echte Alternativen. Der manuelle Ausgabendialog ist kompakt.
+- Zahlungsclearing: Analyse, Buchung und Korrektur sind explizite Aktionen;
+  Monatsreset bleibt als Gefahr-Aktion abgesetzt. Warnung und Fehler sind
+  auf Betrag/Status begrenzt, statt helle Flächen über dunklen Tabellen zu legen.
+  Auswahl, Filter, Freigabe und Abbruch bleiben funktional unverändert.
+- Der gemeinsame DataTable-Delegate stellt semantischen Text mit Theme-Tokens
+  dar, auch wenn Qt-QSS sonst die Foreground-Rolle überschreibt. Dunkel/hell
+  haben kontrastgerechte Varianten; Statuswerte und Beträge bleiben lesbar,
+  auch ohne Farbwahrnehmung. Keine neuen fachlichen Statuswerte.
+- Mollie und Gutscheine nutzen denselben `DailyQueueView` mit kompaktem
+  Master-Detail, unveränderten Datenquellen und Service-Schlüsseln.
+- Steuern: neutraler UVA-Betragsbereich mit Warnakzent; Berechnen, sevDesk,
+  UVA und ZM sind klar beschriftete, getrennte Aktionen. EU-OSS hat eigene
+  Export-/Zahlungsauftrag-/Abgabebestätigungs-/Portal-Aktionen. Die bestehenden
+  Bestätigungen sowie Blocker vor Export/Abgabe bleiben unverändert. Bei kleinen
+  Fenstern liegen die Aktionszeilen oben, weitere Details sind scrollbar.
+- Statistik: sichtbare KPI-Karten, rechtsbündige Zahlen und einheitliche
+  Euro-/Dezimalformate. Die drei vorhandenen Statistikdarstellungen sind
+  Tabellen, keine neuen Diagramme oder fachlichen Kennzahlen wurden eingeführt.
+- Provisionen: kompakte Navigation, getrennte Filter-/Export-/Kopieraktionen,
+  flexible Textspalten, scrollbarer Abrechnungsbereich mit weiterhin sichtbaren
+  Übersichts-/Produktlisten; Berichte, Berechnung und Export unverändert.
+- Figma: [06 · Finanzen & Reporting · Desktop](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=13-296)
+  ergänzt die Standardvorlage um die KPI-Darstellung, semantische Finanzstatus,
+  UVA-Betragskarte und getrennte Buchungs-/Korrekturaktionen. Die vorhandenen
+  Farbvariablen und Buttons wurden wiederverwendet, keine Library veröffentlicht.
+
+### Phase-3-Prüfung
+
+- 366 gezielte Unit-Tests (Steuern, Clearing, Ausgaben, Statistik, Provisionen,
+  Tokenvertrag) bestanden. Vier zusätzliche Flow-Clearing-Web-Fassadentests
+  bestanden isoliert; der kombinierte Lauf hatte zweimal einen nativen
+  Windows-Zugriffsfehler im unveränderten SQLite-/Web-Worker. Keine Web-Änderung;
+  diese Tests wurden deshalb in einem isolierten Prozess wiederholt.
+- 40 neueste gezielte Tests zu nativen Finanzoberflächen, Rechnungsabruf
+  und Wüdara-Ausgaben bestanden. Die zwei nativen Phase-3-Screenshot-Tests
+  bestanden zusätzlich bei 100 und 150 % effektiver DPI-Skalierung (125-%-Host,
+  QT_SCALE_FACTOR=0,8/1,2). Die Arbeitsflächen wurden bei 1380×960 bzw.
+  1060×680 logischen Pixeln gerendert (Hauptfenster 1600×1000 / 1280×720);
+  Rechnungsabruf 950×680, manuelle Ausgabe 600×430. Scrollen, lokale Auswahl,
+  Tastaturfokus, Disabled und Dark-/Light-Statusfarben sind geprüft.
+- Ruff und striktes gezieltes mypy (17 Quellmodule) ohne Fehler. Es wurden
+  ausschließlich isolierte Testdaten benutzt und keine produktiven Abgaben,
+  Zahlungsbuchungen, Portalabrufe oder Datenänderungen ausgeführt.
+- CodeScene ist weder als autorisiertes verfügbares Tool noch als CLI
+  vorhanden; lokale statische Prüfung, pytest-qt und Windows-Screenshots
+  wurden verwendet. BrowserStack/Playwright waren für native Qt nicht geeignet.
+
+**Visuelle Belege (Windows, 125 % sofern nicht angegeben):**
+
+- [Ausgabenprüfung](design-rollout/phase3/ausgaben-1060.png), [Rechnungsabruf](design-rollout/phase3/rechnungsabruf.png), [Neue Ausgabe](design-rollout/phase3/ausgabe-neu.png)
+- [Zahlungsclearing](design-rollout/phase3/clearing-1060.png), [Light](design-rollout/phase3/clearing-light.png), [150 %](design-rollout/phase3/clearing-1060-150.png), [Mollie](design-rollout/phase3/mollie-1060.png)
+- [UVA](design-rollout/phase3/steuern-1060.png), [100 %](design-rollout/phase3/steuern-1060-100.png), [EU-OSS](design-rollout/phase3/steuern-1-1060.png)
+- [Statistik](design-rollout/phase3/statistik-1060.png), [Webshop](design-rollout/phase3/statistik-1-1060.png), [PLC](design-rollout/phase3/statistik-2-1060.png), [Provisionen](design-rollout/phase3/provisionen-1060.png)
+- [Figma-Ansicht](design-rollout/phase3/figma.png)
+
+**Abnahme Phase 3: 404 UI-Tests bestanden (gesamte native UI-Suite, finaler Stand).**
+Phase 3 ist umgesetzt und getestet; Phase 4 folgt.

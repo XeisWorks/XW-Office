@@ -1,14 +1,16 @@
 """Statistik module - live KPI cards and monthly revenue table."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 import logging
 from typing import TYPE_CHECKING, cast
 
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
-    QPushButton,
     QSizePolicy,
     QTabWidget,
     QVBoxLayout,
@@ -16,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from xw_office.core.worker import BackgroundWorker
+from xw_office.services.commission.service import format_euro_amount
 from xw_office.services.statistics import StatsSummary, StatisticsService
 from xw_office.services.plc.statistics import PlcStatisticsService
 from xw_office.ui.modules.statistics.plc_view import PlcStatisticsView
@@ -74,7 +77,7 @@ class StatisticsView(QWidget):
         self._status_lbl.setObjectName("statsStatusLabel")
         bar.addWidget(self._status_lbl)
         bar.addStretch()
-        self._refresh_btn = QPushButton("Aktualisieren")
+        self._refresh_btn = ActionButton("Aktualisieren", "refresh")
         self._refresh_btn.clicked.connect(self._load)
         bar.addWidget(self._refresh_btn)
         sevdesk_root.addLayout(bar)
@@ -87,7 +90,9 @@ class StatisticsView(QWidget):
         self._card_gross = _kpi_card("Gesamtumsatz (Brutto)", "-", accent=True)
         for card in (self._card_total, self._card_paid, self._card_open, self._card_gross):
             self._cards_row.addWidget(card)
-        self._cards_row.addStretch()
+        # KPI cards take equal width so totals remain easy to compare.
+        for card in (self._card_total, self._card_paid, self._card_open, self._card_gross):
+            self._cards_row.setStretchFactor(card, 1)
         sevdesk_root.addLayout(self._cards_row)
 
         monthly_lbl = QLabel("Umsatz nach Monat")
@@ -95,6 +100,12 @@ class StatisticsView(QWidget):
         sevdesk_root.addWidget(monthly_lbl)
 
         self._table = DataTable(["Monat", "Rechnungen", "Brutto EUR"])
+        self._table.apply_compact_density()
+        header = self._table.horizontalHeader()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self._table.setColumnWidth(1, 150)
+        self._table.setColumnWidth(2, 190)
         self._table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         sevdesk_root.addWidget(self._table)
 
@@ -154,7 +165,7 @@ class StatisticsView(QWidget):
             lbl_open.setText(str(s.open_invoices))
         lbl_gross = _val(self._card_gross)
         if lbl_gross:
-            lbl_gross.setText(f"EUR {s.total_gross:,.2f}")
+            lbl_gross.setText(format_euro_amount(s.total_gross))
 
     def _populate_table(self, s: StatsSummary) -> None:
         self._table.set_data(
@@ -162,10 +173,10 @@ class StatisticsView(QWidget):
                 {
                     "Monat": row.year_month,
                     "Rechnungen": str(row.invoice_count),
-                    "Brutto EUR": f"EUR {row.gross_total:,.2f}",
+                    "Brutto EUR": format_euro_amount(row.gross_total),
                     "__sort__Rechnungen": row.invoice_count,
                     "__sort__Brutto EUR": row.gross_total,
-                    "__align__Rechnungen": "center",
+                    "__align__Rechnungen": "right",
                     "__align__Brutto EUR": "right",
                 }
                 for row in reversed(s.by_month)

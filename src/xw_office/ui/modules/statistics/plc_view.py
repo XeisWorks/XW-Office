@@ -1,11 +1,13 @@
 """Embedded PLC shipment statistics for the central statistics module."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QHBoxLayout,
+    QHeaderView,
     QLabel,
-    QPushButton,
     QTabWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -14,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from xw_office.core.worker import BackgroundWorker
+from xw_office.services.commission.service import format_euro_amount
 from xw_office.services.plc.statistics import PlcPeriodStatistics, PlcStatisticsService
 
 
@@ -25,25 +28,33 @@ class _PeriodPage(QWidget):
         self._summary.setStyleSheet("font-size: 16px; font-weight: bold;")
         layout.addWidget(self._summary)
         self._table = QTableWidget(0, 4)
+        self._table.verticalHeader().setDefaultSectionSize(28)
+        self._table.horizontalHeader().setFixedHeight(30)
+        self._table.setAlternatingRowColors(True)
+        self._table.setShowGrid(False)
         self._table.setHorizontalHeaderLabels(["Land", "Sendungen", "Gewicht", "Preis"])
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
         self._table.verticalHeader().setVisible(False)
-        self._table.horizontalHeader().setStretchLastSection(True)
+        self._table.horizontalHeader().setStretchLastSection(False)
+        self._table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for column in range(1, self._table.columnCount()):
+            self._table.setColumnWidth(column, 130)
         layout.addWidget(self._table, stretch=1)
 
     def apply(self, stats: PlcPeriodStatistics) -> None:
         self._summary.setText(
-            f"{stats.shipment_count} Sendungen · {stats.weight_kg:.2f} kg · "
-            f"{stats.price_eur:.2f} € · {stats.date_range}"
+            f"{stats.shipment_count} Sendungen · "
+            + f"{stats.weight_kg:.2f}".replace(".", ",") + " kg · "
+            + f"{format_euro_amount(stats.price_eur)} · {stats.date_range}"
         )
         self._table.setRowCount(len(stats.countries))
         for row_index, country in enumerate(stats.countries):
             values = (
                 f"{country.country_name} ({country.country_iso2})",
                 str(country.shipment_count),
-                f"{country.weight_kg:.2f} kg",
-                f"{country.price_eur:.2f} €" if country.priced_count else "—",
+                f"{country.weight_kg:.2f}".replace(".", ",") + " kg",
+                format_euro_amount(country.price_eur) if country.priced_count else "—",
             )
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
@@ -63,7 +74,7 @@ class PlcStatisticsView(QWidget):
         self._status = QLabel("PLC-Statistik wird geladen …")
         top.addWidget(self._status)
         top.addStretch()
-        refresh = QPushButton("Aktualisieren")
+        refresh = ActionButton("Aktualisieren", "refresh")
         refresh.clicked.connect(self._load)
         self._refresh = refresh
         top.addWidget(refresh)

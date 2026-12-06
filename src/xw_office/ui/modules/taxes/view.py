@@ -1,6 +1,8 @@
 """Steuern module — UVA and EU-OSS with non-blocking actions."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 import logging
 import math
 import os
@@ -24,6 +26,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
+    QScrollArea,
     QPushButton,
     QSpinBox,
     QTableView,
@@ -182,25 +185,27 @@ class TaxesView(QWidget):
         tabs.setDocumentMode(True)
         tabs.setTabPosition(QTabWidget.TabPosition.North)
         tabs.tabBar().setExpanding(True)
-        tabs.setStyleSheet(
-            "QTabBar::tab { min-width: 150px; padding: 12px 28px; font-size: 16px; font-weight: 600; }"
-            "QTabBar::tab:selected { border-bottom: 3px solid #b58c3a; font-weight: 800; }"
-        )
+        tabs.tabBar().setMinimumHeight(32)
 
-        tabs.addTab(self._build_uva_tab(), "UVA")
-        tabs.addTab(self._build_oss_tab(), "EU-OSS")
+        for page, label in ((self._build_uva_tab(), "UVA"), (self._build_oss_tab(), "EU-OSS")):
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setWidget(page)
+            tabs.addTab(scroll, label)
         outer.addWidget(tabs)
 
     def _build_uva_tab(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setSpacing(10)
+        layout.setSpacing(6)
         info = QPlainTextEdit()
         uva: UvaService = self._container.resolve(UvaService)
         self._uva_service = uva
         info.setPlainText(uva.describe_capabilities())
         info.setReadOnly(True)
-        info.setMaximumHeight(115)
+        info.setMaximumHeight(68)
+        info.setMinimumHeight(40)
         layout.addWidget(info)
 
         row = QHBoxLayout()
@@ -222,19 +227,13 @@ class TaxesView(QWidget):
 
         amount_frame = QFrame()
         amount_frame.setObjectName("uvaAmountFrame")
-        amount_frame.setStyleSheet(
-            "#uvaAmountFrame {"
-            "background: #fff7ed;"
-            "border: 1px solid #fdba74;"
-            "border-radius: 8px;"
-            "}"
-        )
         amount_layout = QVBoxLayout(amount_frame)
-        amount_layout.setContentsMargins(14, 10, 14, 10)
+        amount_layout.setContentsMargins(10, 6, 10, 6)
+        amount_layout.setSpacing(2)
         amount_title = QLabel("Zu zahlender Betrag UVA")
-        amount_title.setStyleSheet("color: #9a3412; font-weight: 700;")
+        amount_title.setObjectName("uvaAmountTitle")
         self._uva_amount_label = QLabel("Noch nicht berechnet")
-        self._uva_amount_label.setStyleSheet("color: #7c2d12; font-size: 24px; font-weight: 800;")
+        self._uva_amount_label.setObjectName("uvaAmountValue")
         amount_layout.addWidget(amount_title)
         amount_layout.addWidget(self._uva_amount_label)
         self._uva_filing_status_label = QLabel(
@@ -265,7 +264,7 @@ class TaxesView(QWidget):
         layout.addLayout(result_row, 1)
 
         self._uva_progress_label = QLabel("Bereit")
-        self._uva_progress_label.setStyleSheet("color: #64748b;")
+        self._uva_progress_label.setObjectName("desktopMuted")
         layout.addWidget(self._uva_progress_label)
 
         self._uva_progress_bar = QProgressBar()
@@ -274,10 +273,12 @@ class TaxesView(QWidget):
         self._uva_progress_bar.hide()
         layout.addWidget(self._uva_progress_bar)
 
-        preview = QPushButton("UVA berechnen")
-        refresh = QPushButton("Neu aus sevDesk laden")
-        submit_uva = QPushButton("UVA an FinanzOnline senden")
-        submit_zm = QPushButton("Zusammenfassende Meldung senden")
+        preview = ActionButton("UVA berechnen", "chart", role="primary")
+        refresh = ActionButton("sevDesk laden", "refresh", role="secondary")
+        submit_uva = ActionButton("UVA senden", "send", role="warning")
+        submit_zm = ActionButton("ZM senden", "send", role="warning")
+        submit_uva.setToolTip("UVA an FinanzOnline senden")
+        submit_zm.setToolTip("Zusammenfassende Meldung an FinanzOnline senden")
         self._uva_preview_button = preview
         self._uva_refresh_button = refresh
         self._uva_submit_button = submit_uva
@@ -460,7 +461,7 @@ class TaxesView(QWidget):
         buttons.addWidget(submit_uva)
         buttons.addWidget(submit_zm)
         buttons.addStretch()
-        layout.addLayout(buttons)
+        layout.insertLayout(2, buttons)
         return page
 
     def _ask_zm_uid_corrections(self, result: ZmCalculationResult) -> dict[str, str] | None:
@@ -961,7 +962,7 @@ class TaxesView(QWidget):
         preview_box = QTextBrowser()
         preview_box.setObjectName("ossSummary")
         preview_box.setLineWrapMode(QTextBrowser.LineWrapMode.NoWrap)
-        preview_box.setPlainText("EU-OSS noch nicht berechnet.")
+        preview_box.setPlainText("EU-OSS\nNoch nicht berechnet.")
 
         def fit_summary_width() -> None:
             document = preview_box.document()
@@ -978,6 +979,7 @@ class TaxesView(QWidget):
         result_columns.addWidget(preview_box)
 
         oss_table = DataTable(self._OSS_COLUMNS)
+        oss_table.apply_compact_density()
         oss_table.setObjectName("ossTable")
         oss_table.setMinimumHeight(170)
         oss_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
@@ -997,15 +999,17 @@ class TaxesView(QWidget):
         layout.addWidget(info)
 
         buttons = QHBoxLayout()
-        preview = QPushButton("EU-OSS berechnen")
-        refresh = QPushButton("Neu aus sevDesk laden")
-        export = QPushButton("EU-OSS XML speichern")
-        payment_button = QPushButton("Zahlungsauftrag an XW-Flow senden")
+        preview = ActionButton("EU-OSS berechnen", "chart", role="primary")
+        refresh = ActionButton("sevDesk laden", "refresh", role="secondary")
+        export = ActionButton("XML speichern", "save", role="secondary")
+        payment_button = ActionButton("Zahlungsauftrag", "wallet", role="warning")
         payment_button.setToolTip("Erzeugt nur einen prüfbaren Zahlungsfall; keine Überweisung")
         payment_button.setEnabled(False)
-        mark_submitted = QPushButton("Im Portal abgegeben markieren")
+        mark_submitted = ActionButton("Abgabe markieren", "check", role="secondary")
         mark_submitted.setEnabled(False)
-        portal = QPushButton("EU-OSS öffnen")
+        mark_submitted.setToolTip("Berechnung als im EU-OSS-Portal abgegeben markieren")
+        portal = ActionButton("EU-OSS", "external", role="secondary")
+        portal.setToolTip("EU-OSS-Portal im Browser öffnen")
         buttons.addWidget(preview)
         buttons.addWidget(refresh)
         buttons.addWidget(export)
@@ -1013,7 +1017,7 @@ class TaxesView(QWidget):
         buttons.addWidget(mark_submitted)
         buttons.addWidget(portal)
         buttons.addStretch()
-        layout.addLayout(buttons)
+        layout.insertLayout(4, buttons)
 
         latest_result: OssQuarterResult | None = None
         latest_export: OssXmlExport | None = None
@@ -1035,6 +1039,10 @@ class TaxesView(QWidget):
                         "Steuer": _format_euro(line.tax_amount),
                         "Belege": str(len(line.source_docs)),
                         "__docs": list(line.source_docs),
+                        "__align__Brutto": "right",
+                        "__align__Netto": "right",
+                        "__align__Steuer": "right",
+                        "__align__Belege": "right",
                         "__sort__Netto": float(str(line.taxable_amount).replace(",", ".")),
                         "__sort__Brutto": float(tax_amount(line.taxable_amount) + tax_amount(line.tax_amount)),
                         "__sort__Steuer": float(str(line.tax_amount).replace(",", ".")),
@@ -1281,9 +1289,9 @@ class TaxesView(QWidget):
             preview.setEnabled(True)
             preview.setText("EU-OSS berechnen")
             refresh.setEnabled(True)
-            refresh.setText("Neu aus sevDesk laden")
+            refresh.setText("sevDesk laden")
             export.setEnabled(latest_result is not None and not latest_result.blocking)
-            export.setText("EU-OSS XML speichern")
+            export.setText("XML speichern")
             mark_submitted.setEnabled(latest_result is not None and not latest_result.blocking)
             year.setEnabled(True)
             quarter.setEnabled(True)
@@ -1337,15 +1345,16 @@ class TaxesView(QWidget):
         self._clearing_status_filter.addItems(["", "offen", "authorized", "zugeordnet", "done"])
         self._clearing_status_filter.currentTextChanged.connect(lambda _t: self._apply_clearing_filter())
         filters.addWidget(self._clearing_status_filter)
-        refresh = QPushButton("Neu laden")
+        refresh = ActionButton("Aktualisieren", "refresh", role="secondary")
         refresh.clicked.connect(self._load_clearing_rows)
         filters.addWidget(refresh)
-        export = QPushButton("CSV exportieren")
+        export = ActionButton("CSV", "file", role="secondary")
         export.clicked.connect(self._export_clearing_csv)
         filters.addWidget(export)
         bl.addLayout(filters)
 
         self._clearing_table = DataTable(self._CLEARING_COLUMNS)
+        self._clearing_table.apply_compact_density()
         self._clearing_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self._clearing_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         self._clearing_table.setSelectionMode(QTableView.SelectionMode.SingleSelection)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from xw_office.ui.widgets.actions import ActionButton
+
 import csv
 import logging
 from datetime import date
@@ -19,6 +21,8 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
+    QScrollArea,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -27,7 +31,6 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
-    QPushButton,
     QSplitter,
     QStackedWidget,
     QSizePolicy,
@@ -133,8 +136,8 @@ class CalculationView(QWidget):
         self._nav.setAlternatingRowColors(False)
         self._nav.currentRowChanged.connect(self._on_nav_changed)
         nav_lay.addWidget(self._nav, stretch=1)
-        nav_wrap.setMinimumWidth(240)
-        nav_wrap.setMaximumWidth(320)
+        nav_wrap.setMinimumWidth(150)
+        nav_wrap.setMaximumWidth(190)
 
         self._stack = QStackedWidget()
         self._commission_page_index = self._stack.addWidget(self._build_musikheroes_page())
@@ -170,6 +173,7 @@ class CalculationView(QWidget):
         splitter.addWidget(self._stack)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
+        splitter.setSizes([160, 900])
         root.addWidget(splitter)
 
         self._select_first_nav_page()
@@ -296,21 +300,24 @@ class CalculationView(QWidget):
         toggles.addWidget(self._show_anomalies)
         toggles.addStretch()
 
-        run_btn = QPushButton("Neu laden")
+        action_row = QHBoxLayout()
+        run_btn = ActionButton("Aktualisieren", "refresh")
         run_btn.clicked.connect(lambda: self._run_musikheroes(use_cache=False))
-        toggles.addWidget(run_btn)
-        cache_btn = QPushButton("Cache verwenden")
+        action_row.addWidget(run_btn)
+        cache_btn = ActionButton("Cache", "file")
         cache_btn.clicked.connect(lambda: self._run_musikheroes(use_cache=True))
-        toggles.addWidget(cache_btn)
-        export_csv_btn = QPushButton("CSV")
+        action_row.addWidget(cache_btn)
+        export_csv_btn = ActionButton("CSV", "file")
         export_csv_btn.setToolTip("Abrechnung als CSV exportieren")
         export_csv_btn.clicked.connect(self._export_commission_csv)
-        toggles.addWidget(export_csv_btn)
-        export_xlsx_btn = QPushButton("XLSX")
+        action_row.addWidget(export_csv_btn)
+        export_xlsx_btn = ActionButton("XLSX", "file")
         export_xlsx_btn.setToolTip("Abrechnung als Excel-Datei exportieren")
         export_xlsx_btn.clicked.connect(self._export_commission_xlsx)
-        toggles.addWidget(export_xlsx_btn)
+        action_row.addWidget(export_xlsx_btn)
+        action_row.addStretch()
         lay.addLayout(toggles)
+        lay.addLayout(action_row)
 
         self._commission_status = QLabel("Noch nicht geladen")
         self._commission_status.setWordWrap(True)
@@ -318,6 +325,7 @@ class CalculationView(QWidget):
         result_splitter = QSplitter(Qt.Orientation.Horizontal)
         self._result_splitter = result_splitter
         result_splitter.setChildrenCollapsible(False)
+        result_splitter.setMinimumHeight(200)
 
         overview = QWidget()
         overview_lay = QVBoxLayout(overview)
@@ -328,6 +336,7 @@ class CalculationView(QWidget):
         overview_lay.addWidget(overview_heading)
         overview_lay.addWidget(self._commission_status)
         self._category_table = DataTable(_CATEGORY_HEADERS)
+        self._category_table.apply_compact_density()
         self._category_table.setSortingEnabled(False)
         self._category_table.horizontalHeader().setStretchLastSection(False)
         self._category_table.horizontalHeader().setSectionResizeMode(
@@ -352,6 +361,7 @@ class CalculationView(QWidget):
         products_heading.setStyleSheet("font-weight: 700; letter-spacing: 0.5px;")
         products_lay.addWidget(products_heading)
         self._product_table = DataTable(_PRODUCT_HEADERS)
+        self._product_table.apply_compact_density()
         self._product_table.horizontalHeader().setStretchLastSection(False)
         self._product_table.horizontalHeader().setSectionResizeMode(
             0, QHeaderView.ResizeMode.ResizeToContents
@@ -365,7 +375,7 @@ class CalculationView(QWidget):
             )
         self._product_table.setSelectionMode(QTableView.SelectionMode.SingleSelection)
         products_lay.addWidget(self._product_table, stretch=1)
-        copy_btn = QPushButton("IN ZWISCHENABLAGE KOPIEREN")
+        copy_btn = ActionButton("Kopieren", "file")
         copy_btn.setToolTip("Kompakte Abrechnung inklusive Produktliste kopieren")
         copy_btn.clicked.connect(self._copy_commission_summary)
         products_lay.addWidget(copy_btn)
@@ -378,17 +388,20 @@ class CalculationView(QWidget):
         lay.addWidget(result_splitter, stretch=10)
 
         self._embedded_expenses_group = QGroupBox()
+        self._embedded_expenses_group.setObjectName("commissionExpenses")
         self._embedded_expenses_group.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum
         )
         self._embedded_expenses_group.setMaximumHeight(290)
         expenses_layout = QVBoxLayout(self._embedded_expenses_group)
+        expenses_layout.setContentsMargins(8, 8, 8, 8)
+        expenses_layout.setSpacing(4)
         expenses_header = QHBoxLayout()
         expenses_title = QLabel("AUSGABEN MUSIKHEROES")
         expenses_title.setStyleSheet("font-weight: 700; letter-spacing: 0.5px;")
         expenses_header.addWidget(expenses_title)
         expenses_header.addStretch()
-        check_expenses_btn = QPushButton("AUSGABEN KONTROLLIEREN")
+        check_expenses_btn = ActionButton("Ausgaben", "eye")
         check_expenses_btn.setToolTip("Ausgabenübersicht mit der MH-Kategorie öffnen")
         check_expenses_btn.clicked.connect(self._open_expense_review)
         expenses_header.addWidget(check_expenses_btn)
@@ -398,6 +411,7 @@ class CalculationView(QWidget):
         self._embedded_expenses_table = DataTable(
             ["Datum", "Empfänger", "Zweck / Referenz", "Betrag", "Kategorie", "Beleg"]
         )
+        self._embedded_expenses_table.apply_compact_density(row_height=32)
         self._embedded_expenses_table.horizontalHeader().setSectionResizeMode(
             2, QHeaderView.ResizeMode.Stretch
         )
@@ -429,6 +443,7 @@ class CalculationView(QWidget):
         self._documents_group.setChecked(False)
         documents_lay = QVBoxLayout(self._documents_group)
         self._doc_table = DataTable(_DOC_HEADERS)
+        self._doc_table.apply_compact_density()
         self._doc_table.horizontalHeader().setSectionResizeMode(
             0, QHeaderView.ResizeMode.Interactive
         )
@@ -442,13 +457,18 @@ class CalculationView(QWidget):
         self._anomaly_label = QLabel("Problemfaelle:")
         lay.addWidget(self._anomaly_label)
         self._anomaly_table = DataTable(["Hinweis"])
+        self._anomaly_table.apply_compact_density()
         self._anomaly_table.horizontalHeader().setSectionResizeMode(
             0, QHeaderView.ResizeMode.Stretch
         )
         self._anomaly_table.setSelectionMode(QTableView.SelectionMode.SingleSelection)
         lay.addWidget(self._anomaly_table, stretch=1)
 
-        return page
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(page)
+        return scroll
 
     def _on_period_changed(self) -> None:
         is_custom = self._period_combo.currentData() == "custom"
@@ -932,6 +952,7 @@ class CalculationView(QWidget):
                 {
                     "SKU": row.sku,
                     "Name": row.name,
+                    "__tooltip__Name": row.name,
                     "Verkauft": f"{format_quantity(row.net_quantity)} Stk.",
                     "Netto": format_euro_amount(row.net_amount),
                     "__align__SKU": "left",
@@ -957,6 +978,7 @@ class CalculationView(QWidget):
             [
                 {
                     "Kategorie": row.category_name,
+                    "__tooltip__Kategorie": row.category_name,
                     "Menge": f"{format_quantity(row.quantity)} Stk.",
                     "Netto": format_euro_amount(row.net_amount),
                     "Brutto": format_euro_amount(row.gross_amount),
@@ -1021,12 +1043,13 @@ class CalculationView(QWidget):
         self._art_status = QLabel("Artikelliste laden...")
         bar.addWidget(self._art_status)
         bar.addStretch()
-        refresh_btn = QPushButton("Aktualisieren")
+        refresh_btn = ActionButton("Aktualisieren", "refresh")
         refresh_btn.clicked.connect(self._load_articles)
         bar.addWidget(refresh_btn)
         lay.addLayout(bar)
 
         self._art_table = DataTable(_ARTICLE_HEADERS)
+        self._art_table.apply_compact_density()
         self._art_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self._art_table.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeMode.Stretch)
         self._art_table.setSelectionMode(QTableView.SelectionMode.SingleSelection)
@@ -1126,7 +1149,7 @@ class CalculationView(QWidget):
 
         lay.addWidget(grp)
 
-        calc_btn = QPushButton("Berechnen")
+        calc_btn = ActionButton("Berechnen", "chart")
         calc_btn.clicked.connect(self._run_calc)
         lay.addWidget(calc_btn)
 

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from xw_office.ui.widgets.actions import ActionButton
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
@@ -38,7 +40,7 @@ class OperationResultDialog(QDialog):
             detail = QPlainTextEdit(details)
             detail.setReadOnly(True)
             detail.setVisible(False)
-            toggle = QPushButton("Technische Details anzeigen")
+            toggle = ActionButton("Technische Details anzeigen", "more")
             toggle.setCheckable(True)
 
             def update_details_visibility(checked: bool) -> None:
@@ -53,14 +55,14 @@ class OperationResultDialog(QDialog):
             layout.addWidget(toggle)
             layout.addWidget(detail)
         for label, callback in actions or []:
-            action = QPushButton(label)
+            action = ActionButton(label, "file")
             def trigger(_checked: bool = False, *, button: QPushButton = action, handler: Callable[[], None] = callback, button_label: str = label) -> None:
                 button.setEnabled(False)
                 button.setText(f"{button_label} …")
                 handler()
             action.clicked.connect(trigger)
             layout.addWidget(action)
-        close = QPushButton("✓  Schließen")
+        close = ActionButton("Schließen", "close", role="primary")
         close.setAccessibleName("Schließen")
         close.setToolTip("Ergebnisdialog schließen")
         close.setDefault(True)
