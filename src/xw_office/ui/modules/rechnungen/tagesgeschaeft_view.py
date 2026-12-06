@@ -60,6 +60,7 @@ from xw_office.services.customer_aftercare.service import CustomerAftercareServi
 from xw_office.services.digital_licenses import DigitalLicenseCase, DigitalLicenseService
 from xw_office.services.sendungen.service import OffeneSendungenService
 from xw_office.services.drucke.service import OffeneDruckeService
+from xw_office.ui.widgets.semantic_text import set_text_role
 from xw_office.ui.modules.rechnungen.customer_aftercare_review_dialog import (
     CustomerAftercareReviewDialog,
     ReviewDialogOutcome,
@@ -634,7 +635,8 @@ class TagesgeschaeftView(QWidget):
 
         self._invoice_loading = QLabel("Rechnungen-Oberflaeche wird vorbereitet...")
         self._invoice_loading.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._invoice_loading.setStyleSheet("font-size: 16px; color: #64748b;")
+        self._invoice_loading.setStyleSheet("font-size: 16px;")
+        set_text_role(self._invoice_loading, "muted")
         self._main_layout.addWidget(self._invoice_loading, stretch=1)
         self._set_invoice_ui_ready(False)
         QTimer.singleShot(0, self._materialize_rechnungen_view)
@@ -944,7 +946,7 @@ class TagesgeschaeftView(QWidget):
             dialog.add_action("edit", "Kundenregel bearbeiten", enabled=bool(selected or data["policies"] or contacts))
             dialog.add_action("recovery", "Unklaren Versand abgleichen", enabled=bool(recovery_cases))
             dialog.add_action("config", "Vorkasse konfigurieren")
-            dialog.add_action("bank", "Bank in sevdesk öffnen")
+            dialog.add_action("bank", "sevDesk - Bank")
             dialog.add_action("check", "Zahlungen erneut prüfen (START)")
             dialog.add_action("close", "Schließen")
             dialog.exec()
@@ -1031,7 +1033,7 @@ class TagesgeschaeftView(QWidget):
     def _confirm_prepayment_bank_dialog(self, case: dict[str, Any], text: str, *, linked: bool) -> bool:
         dialog = PrepaymentActionDialog(self, "Vorkasse - Zahlung gefunden", text)
         dialog.add_action("confirm", "Gebuchte Zahlung bestätigen und freigeben" if linked else "Zahlung buchen und für START freigeben")
-        dialog.add_action("open", "In sevdesk öffnen")
+        dialog.add_action("open", "sevDesk")
         dialog.add_action("later", "Später prüfen")
         dialog.exec()
         if dialog.selected_action == "open":

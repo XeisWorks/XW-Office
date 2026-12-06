@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSpinBox,
+    QScrollArea,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -66,10 +67,18 @@ class SpecialOrderDialog(QDialog):
 
     def _build_ui(self) -> None:
         self.setWindowTitle("Sonderauftrag")
-        self.setMinimumSize(820, 780)
+        self.setMinimumSize(760, 560)
+        self.resize(820, 700)
         root = QVBoxLayout(self)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        content = QWidget()
+        body = QVBoxLayout(content)
+        scroll.setWidget(content)
+        root.addWidget(scroll, 1)
 
         form = QFormLayout()
+        self._form = form
         self._mode = QComboBox()
         self._mode.addItem("Physische Sonderanfertigung", "physical_custom")
         self._mode.addItem("Digitale Sonderanfertigung", "digital_custom")
@@ -81,6 +90,7 @@ class SpecialOrderDialog(QDialog):
         form.addRow("Titel:", self._title)
         self._description = QTextEdit()
         self._description.setMinimumHeight(90)
+        self._description.setMaximumHeight(160)
         form.addRow("Beschreibung:", self._description)
         self._price = QDoubleSpinBox()
         self._price.setRange(0.01, 99999.0)
@@ -98,31 +108,35 @@ class SpecialOrderDialog(QDialog):
             self._price,
             self._qty,
         ]
-        root.addLayout(form)
+        body.addLayout(form)
 
         self._product_label = QLabel("Wix-Artikel suchen:")
-        root.addWidget(self._product_label)
+        body.addWidget(self._product_label)
         self._product_filter = QLineEdit()
         self._product_filter.setPlaceholderText("SKU oder Name suchen")
         self._product_filter.textChanged.connect(self._filter_products)
-        root.addWidget(self._product_filter)
+        body.addWidget(self._product_filter)
         self._product_list = QListWidget()
-        self._product_list.setMinimumHeight(330)
+        self._product_list.setObjectName("specialOrderList")
+        self._product_list.setMinimumHeight(180)
         self._product_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self._product_list.itemClicked.connect(self._add_selected_product)
-        root.addWidget(self._product_list, stretch=3)
+        body.addWidget(self._product_list, stretch=3)
 
         self._selected_label = QLabel("Ausgewaehlte Artikel:")
-        root.addWidget(self._selected_label)
+        body.addWidget(self._selected_label)
         self._selected_list = QListWidget()
-        self._selected_list.setMinimumHeight(240)
+        self._selected_list.setObjectName("specialOrderList")
+        self._selected_list.setMinimumHeight(160)
         self._selected_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        root.addWidget(self._selected_list, stretch=2)
+        body.addWidget(self._selected_list, stretch=2)
 
         row = QHBoxLayout()
         self._status = QLabel("-")
+        self._status.setWordWrap(True)
         row.addWidget(self._status, stretch=1)
-        self._create_btn = ActionButton("Payment Link erstellen + kopieren", "wallet", role="primary")
+        self._create_btn = ActionButton("Zahlungslink erstellen", "wallet", role="primary")
+        self._create_btn.setToolTip("Zahlungslink erstellen und kopieren")
         self._create_btn.clicked.connect(self._create_link)
         row.addWidget(self._create_btn)
         root.addLayout(row)
@@ -130,7 +144,7 @@ class SpecialOrderDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         style_dialog_buttons(buttons)
         buttons.rejected.connect(self.reject)
-        root.addWidget(buttons)
+        row.addWidget(buttons)
         self._update_mode()
 
     def _load_products(self) -> None:
@@ -199,7 +213,7 @@ class SpecialOrderDialog(QDialog):
         self._selected_label.setVisible(is_existing_articles)
         self._selected_list.setVisible(is_existing_articles)
         for widget in self._custom_fields:
-            widget.setVisible(not is_existing_articles)
+            self._form.setRowVisible(widget, not is_existing_articles)
         layout = self.layout()
         if layout is not None:
             layout.invalidate()

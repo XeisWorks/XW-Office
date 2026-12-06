@@ -5069,6 +5069,7 @@ def test_graphite_main_window_shell(qtbot, monkeypatch, qapp):
 
         window.resize(1280, 720)
         qtbot.wait(100)
+        assert view._table.columnWidth(5) >= 128
         sidebar = window._sidebar
         sidebar._toggle_btn.click()
         qtbot.wait(80)

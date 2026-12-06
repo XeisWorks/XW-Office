@@ -9,12 +9,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QHBoxLayout,
+    QHeaderView,
     QInputDialog,
     QLabel,
     QMessageBox,
@@ -49,7 +50,16 @@ class RefundsDialog(QDialog):
         self._table.setHorizontalHeaderLabels(["Refund", "Order", "Betrag", "Wix", "Aktion", "Status", "sevDesk", "Aktionen"])
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self._table.horizontalHeader().setStretchLastSection(True)
+        self._table.setAlternatingRowColors(True)
+        self._table.verticalHeader().setVisible(False)
+        self._table.verticalHeader().setDefaultSectionSize(36)
+        self._table.setShowGrid(False)
+        header = self._table.horizontalHeader()
+        header.setFixedHeight(30)
+        header.setStretchLastSection(False)
+        for column, width in enumerate((124, 84, 88, 100, 108, 138, 94, 154)):
+            header.resizeSection(column, width)
+        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self._table)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         style_dialog_buttons(buttons)
@@ -106,7 +116,11 @@ class RefundsDialog(QDialog):
                 or "",
             ]
             for column, value in enumerate(values):
-                self._table.setItem(row_index, column, QTableWidgetItem(str(value)))
+                item = QTableWidgetItem(str(value))
+                item.setToolTip(str(value))
+                if column == 2:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                self._table.setItem(row_index, column, item)
             actions = QWidget(self._table)
             action_layout = QHBoxLayout(actions)
             action_layout.setContentsMargins(2, 0, 2, 0)

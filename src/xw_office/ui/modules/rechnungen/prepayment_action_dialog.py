@@ -3,6 +3,9 @@ from __future__ import annotations
 from PySide6.QtWidgets import QDialog, QLabel, QPushButton, QPlainTextEdit, QSizePolicy, QVBoxLayout, QWidget
 
 
+from xw_office.ui.widgets.actions import ActionButton
+
+
 class PrepaymentActionDialog(QDialog):
     """Readable action chooser for long texts and labels at Windows DPI scales."""
 
@@ -36,13 +39,13 @@ class PrepaymentActionDialog(QDialog):
         self.buttons: dict[str, QPushButton] = {}
 
     def add_action(self, key: str, label: str, *, enabled: bool = True) -> QPushButton:
-        button = QPushButton(label, self)
+        icon = {"edit": "settings", "recovery": "refresh", "config": "settings", "bank": "external",
+                "check": "refresh", "close": "close", "confirm": "check", "open": "external",
+                "later": "close", "send": "send"}.get(key, "next")
+        button = ActionButton(label, icon, height=38, role="warning" if key == "confirm" else "secondary")
         button.setEnabled(enabled)
-        if not enabled:
-            button.setStyleSheet("QPushButton:disabled { color: #929db4; border-color: #59647c; }")
         button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         button.setMaximumWidth(16777215)
-        button.setMinimumHeight(max(38, button.sizeHint().height()))
         button.setMinimumWidth(button.fontMetrics().horizontalAdvance(label.upper()) + 48)
         button.setToolTip(label)
         button.setAutoDefault(False)

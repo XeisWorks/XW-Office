@@ -349,3 +349,41 @@ Phase 3 ist umgesetzt und getestet; Phase 4 folgt.
 
 **Abnahme Phase 4: 407 UI-Tests bestanden (gesamte native UI-Suite, finaler Stand).**
 Phase 4 ist umgesetzt und getestet; Phase 5 folgt.
+
+## Phase 5 — Konsolidierung und Abschluss
+
+- Der gemeinsame Tokenvertrag umfasst nun auch logische Button-, Icon-, Radius-,
+  Zeilen- und Headergrößen. `set_text_role` stellt neutrale und semantische
+  Inline-Texte im Dark- und Light-Theme ohne wiederholte lokale Farb-QSS bereit.
+- Die gemeinsame Fortschrittsanzeige und der Lade-Overlay verwenden Messing
+  und eine neutrale Abdunklung. Der PLC-Erfolgsoverlay hat keine alte Navy-Fläche
+  oder helle Karte im Dark-Theme mehr; die Erfolgsmeldung bleibt semantisch mint.
+- Das Hauptfenster unterscheidet Laden und einen fehlgeschlagenen Modulaufbau.
+  Fehler zeigen verständliche Modulnamen und eine explizite Wiederholungsaktion;
+  keine automatische Wiederholung von Schreibaktionen.
+- Vorkasse, Nachlieferungen, Nachdrucke, Stornos und Sonderauftrag sind konsolidiert:
+  gemeinsame Aktionsrollen, kurze Icon-Beschriftungen, semantische Beträge/Status,
+  kompakte Tabellen und Scroll-Fallback. Der Sonderauftrag passt jetzt in 820×600
+  logische Pixel mit dauerhaft erreichbarem Aktionsfooter. Fachliche Freigaben,
+  Warnungen und Abbruch-/Schutzregeln bleiben erhalten.
+- Rechnungen: Kundenname im kompakten Hauptfenster nicht mehr auf wenige Zeichen
+  zusammengeschoben; mindestens 128 logische Pixel, sofern erforderlich mit
+  horizontalem Scrollen zu den übrigen Aktionen. Bei ausreichend Platz bleibt
+  die Kundenspalte flexibel. Vollständiger Name weiterhin über Tooltip/Detail.
+- Print Center bleibt eine native Qt-Oberfläche mit gemeinsamen Buttons und
+  Tabellen; der alternative native Product-Hub-Starter ist ebenfalls geprüft.
+  Die Weboberfläche selbst wurde nicht verändert.
+- [Figma · 08 · Konsolidierung](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=18-387)
+  mit editierbaren Dialog-/Statusbeispielen, vorhandenen Komponenten und
+  gebundenen Variablen. Die 27 vorhandenen Dark-Variablen stimmen mit den
+  Code-Rollen und Standardmaßen überein; keine Library-Veröffentlichung.
+
+### Visuelle Belege der Konsolidierung
+
+- [Fehler mit Wiederholung](design-rollout/phase5/module-error.png), [Ladezustand](design-rollout/phase5/module-loading.png), [Progress](design-rollout/phase5/progress.png), [Overlay](design-rollout/phase5/loading.png), [Bestätigung](design-rollout/phase5/confirm.png).
+- [Vorkasse](design-rollout/phase5/vorkasse.png), [Nachlieferungen](design-rollout/phase5/nachlieferungen.png), [Nachdruck](design-rollout/phase5/reprint.png), [PLC-Erfolg](design-rollout/phase5/plc-success.png), [Stornos](design-rollout/phase5/stornos.png), [Sonderauftrag](design-rollout/phase5/sonderauftrag.png), [Digital](design-rollout/phase5/sonderauftrag-digital.png), [Produktprüfung](design-rollout/phase5/produkt-pruefung.png), [Steuerfehler](design-rollout/phase5/steuer-fehler-details.png).
+- [Status Dark](design-rollout/phase5/status-dark.png), [Light](design-rollout/phase5/status-light.png), [Product-Hub-Starter](design-rollout/phase5/product-hub-launcher.png), [Figma](design-rollout/phase5/figma.png).
+- [Gesamtabnahme](DESKTOP_DESIGN_ACCEPTANCE.md) enthält Testzahlen, visuelle
+  Prüfmatrix, begründete Ausnahmen und die geprüften Rollout-Commits.
+
+**Abnahme Phase 5:** 414 UI-Tests und zwei Token-Tests im letzten vollständigen Lauf bestanden; 2180 Unit-Tests, 24 Integrationstests und je 20 DPI-Prüfungen bei 100/150 %. 351 native Screenshots ohne alte Navy-Pixel. Alle Phasen abgeschlossen; siehe Gesamtabnahme.

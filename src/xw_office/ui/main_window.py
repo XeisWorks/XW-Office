@@ -4,10 +4,12 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Callable
 
-from PySide6.QtCore import QCoreApplication, QTimer
+from PySide6.QtCore import QCoreApplication, QTimer, Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
+    QLabel,
+    QVBoxLayout,
     QMainWindow,
     QMessageBox,
     QStackedWidget,
@@ -25,9 +27,11 @@ from xw_office.services.wix.client import WixOrdersClient
 from xw_office.services.wix.product_details_client import WixProductDetailsClient
 from xw_office.core.performance_metrics import performance_metrics
 from xw_office.ui.performance import EventLoopGap, EventLoopWatchdog
-from xw_office.ui.sidebar import Sidebar
+from xw_office.ui.sidebar import SIDEBAR_ENTRIES, Sidebar
 from xw_office.ui.status_bar import OfficeStatusBar
 from xw_office.ui.theme import apply_app_theme
+from xw_office.ui.widgets.actions import ActionButton
+from xw_office.ui.widgets.semantic_text import set_text_role
 
 if TYPE_CHECKING:
     from xw_office.core.container import Container
@@ -47,6 +51,7 @@ class MainWindow(QMainWindow):
         self._pages: dict[str, QWidget] = {}
         self._page_factories: dict[str, Callable[[], QWidget]] = {}
         self._loading_pages: set[str] = set()
+        self._failed_pages: set[str] = set()
         self._startup_preload_worker: BackgroundWorker | None = None
         self._printer_status_worker: BackgroundWorker | None = None
         self._shutdown_in_progress = False
@@ -317,6 +322,8 @@ class MainWindow(QMainWindow):
         if factory is None:
             return
         self._loading_pages.add(module_key)
+        self._failed_pages.discard(module_key)
+        self._set_placeholder_state(placeholder, module_key, failed=False)
 
         def materialize() -> None:
             try:
@@ -329,6 +336,8 @@ class MainWindow(QMainWindow):
                 placeholder.deleteLater()
             except Exception:
                 logger.exception("Failed to build module page: %s", module_key)
+                self._failed_pages.add(module_key)
+                self._set_placeholder_state(placeholder, module_key, failed=True)
             finally:
                 self._loading_pages.discard(module_key)
 
@@ -337,21 +346,42 @@ class MainWindow(QMainWindow):
     def page(self, module_key: str | ModuleKey) -> QWidget | None:
         """Return a materialized page, excluding temporary loading shells."""
         key = module_key.value if isinstance(module_key, ModuleKey) else module_key
-        if key in self._loading_pages:
+        if key in self._loading_pages or key in self._failed_pages:
             return None
         return self._pages.get(key)
 
     def _create_placeholder(self, module_key: str) -> QWidget:
-        from PySide6.QtCore import Qt
-        from PySide6.QtWidgets import QLabel, QVBoxLayout
-
         page = QWidget()
         layout = QVBoxLayout(page)
-        label = QLabel(f"Modul '{module_key}' wird geladen...")
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        label = QLabel()
+        label.setObjectName("moduleLoadStatus")
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        label.setStyleSheet("font-size: 18px; color: #888;")
+        label.setWordWrap(True)
+        label.setStyleSheet("font-size: 16px;")
         layout.addWidget(label)
+        retry = ActionButton("Erneut versuchen", "refresh", role="primary")
+        retry.setObjectName("moduleLoadRetry")
+        retry.clicked.connect(lambda: self._build_page_async(module_key, page))
+        layout.addWidget(retry, alignment=Qt.AlignmentFlag.AlignHCenter)
+        retry.hide()
+        self._set_placeholder_state(page, module_key, failed=False)
         return page
+
+    def _set_placeholder_state(self, page: QWidget, module_key: str, *, failed: bool) -> None:
+        label = page.findChild(QLabel, "moduleLoadStatus")
+        retry = page.findChild(ActionButton, "moduleLoadRetry")
+        module_label = next((entry.label for entry in SIDEBAR_ENTRIES if entry.key.value == module_key),
+                            {ModuleKey.SETTINGS.value: "Einstellungen", ModuleKey.MOLLIE.value: "Mollie"}.get(module_key, module_key))
+        if label is not None:
+            if failed:
+                label.setText(f"Modul „{module_label}“ konnte nicht geladen werden.")
+                set_text_role(label, "danger")
+            else:
+                label.setText(f"Modul „{module_label}“ wird geladen...")
+                set_text_role(label, "muted")
+        if retry is not None:
+            retry.setVisible(failed)
 
     def _build_rechnungen_page(self) -> QWidget:
         from xw_office.ui.modules.rechnungen.tagesgeschaeft_view import TagesgeschaeftView

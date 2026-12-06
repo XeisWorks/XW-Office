@@ -570,3 +570,34 @@ def test_redelivery_quantities_use_bounded_numeric_editors(qtbot: object) -> Non
     outcome = dialog.outcome()
     assert outcome is not None
     assert [item.quantity for item in outcome.items] == [3, 4]
+
+
+def test_phase5_aftercare_screenshot(qtbot, qapp) -> None:
+    import os
+    from xw_office.ui.theme import apply_app_theme
+
+    previous = qapp.styleSheet(), qapp.palette(), qapp.property("xwDesktopTheme")
+    output = Path(".tmp/phase5")
+    output.mkdir(parents=True, exist_ok=True)
+    suffix = os.environ.get("XW_INVOICE_SCREENSHOT_SUFFIX", "")
+    try:
+        apply_app_theme(qapp, "dark_gold")
+        service = _FakeService()
+        service.case.customer_name = "Synthetischer Kunde"
+        service.case.status = "TRIGGERED"
+        service.case.dispatch_id = "synthetisch-1"
+        service.case.address_lines_json = '["Testkunde", "Teststrasse 1", "1234 Testort"]'
+        service.case.note = "Synthetische Nachlieferung"
+        tab = CustomerAftercareTab(_FakeContainer(service))
+        qtbot.addWidget(tab)
+        tab.resize(1060, 680)
+        tab.show()
+        qtbot.waitUntil(lambda: tab._items_loaded_case_id == str(service.case_id))
+        assert tab._btn_delivery_print.isEnabled()
+        assert tab._btn_cancel.property("actionRole") == "danger"
+        assert tab.grab().save(str(output / f"nachlieferungen{suffix}.png"))
+        assert not service.resolve_calls and not service.cancel_calls
+    finally:
+        qapp.setStyleSheet(previous[0])
+        qapp.setPalette(previous[1])
+        qapp.setProperty("xwDesktopTheme", previous[2])

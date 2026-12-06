@@ -6,7 +6,7 @@ from PySide6.QtGui import QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QDialogButtonBox, QPushButton, QToolButton
 
-from xw_office.ui.design_tokens import ACCENT, BORDER, DANGER, RAISED, SURFACE, TEXT, WARNING
+from xw_office.ui.design_tokens import ACCENT, BORDER, BUTTON_HEIGHT, DANGER, ICON_SIZE, RADIUS, RAISED, SURFACE, TEXT, WARNING
 
 # Original simple 24px line symbols. No external icon font or emoji dependency.
 _PATHS = {
@@ -49,7 +49,7 @@ def action_icon(name: str, color: str = TEXT) -> QIcon:
         )
         renderer = QSvgRenderer(QByteArray(svg.encode()))
         for scale in (1, 2, 3):
-            pixmap = QPixmap(16 * scale, 16 * scale)
+            pixmap = QPixmap(ICON_SIZE * scale, ICON_SIZE * scale)
             pixmap.fill(Qt.GlobalColor.transparent)
             painter = QPainter(pixmap)
             renderer.render(painter)
@@ -60,7 +60,7 @@ def action_icon(name: str, color: str = TEXT) -> QIcon:
 
 
 def configure_button(
-    button: QAbstractButton, icon: str, *, role: str = "secondary", height: int = 30, light: bool = False
+    button: QAbstractButton, icon: str, *, role: str = "secondary", height: int = BUTTON_HEIGHT, light: bool = False
 ) -> None:
     colors = {
         "secondary": (RAISED, TEXT, BORDER, "#3e3d3a"),
@@ -82,14 +82,14 @@ def configure_button(
     button.setProperty("actionRole", role)
     button.setProperty("invoiceRole", role)  # compatibility for existing invoice consumers
     button.setIcon(action_icon(icon, fg))
-    button.setIconSize(QSize(16, 16))
+    button.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
     button.setFixedHeight(height)
     if isinstance(button, QToolButton):
         button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
     button.setStyleSheet(f"""
         QPushButton, QToolButton {{
             background: {bg}; color: {fg}; border: 1px solid {border};
-            border-radius: 5px; margin: 0; padding: 3px 8px; font-size: 12px;
+            border-radius: {RADIUS}px; margin: 0; padding: 3px 8px; font-size: 12px;
             font-weight: 600; text-transform: none;
         }}
         QPushButton:hover, QToolButton:hover {{ background: {hover}; }}
@@ -109,8 +109,9 @@ def configure_button(
 class ActionButton(QPushButton):
     """Shared action button that follows the application's palette on theme changes."""
 
-    def __init__(self, text: str, icon: str, *, role: str = "secondary") -> None:
+    def __init__(self, text: str, icon: str, *, role: str = "secondary", height: int = BUTTON_HEIGHT) -> None:
         super().__init__(text)
+        self._action_height = height
         self._action_icon_name = icon
         self._action_role = role
         self._last_light: bool | None = None
@@ -134,7 +135,7 @@ class ActionButton(QPushButton):
     def _set_light(self, light: bool) -> None:
         if light != self._last_light:
             self._last_light = light
-            configure_button(self, self._action_icon_name, role=self._action_role, light=light)
+            configure_button(self, self._action_icon_name, role=self._action_role, height=self._action_height, light=light)
 
 
 def apply_managed_button_theme(button: QAbstractButton, theme_name: str) -> None:

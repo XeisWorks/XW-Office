@@ -146,28 +146,34 @@ def _customs_shipment() -> PlcShipmentDraft:
     )
 
 
-def test_success_overlay_shows_green_check_and_auto_closes(
-    qtbot: object,
-    monkeypatch: object,
-) -> None:
-    dialog = PlcLabelPrintDialog(_container(), None)
-    qtbot.addWidget(dialog)
-    dialog.show()
-    monkeypatch.setattr(plc_dialog_module, "_SUCCESS_OVERLAY_MS", 20)
+def test_success_overlay_shows_green_check_and_auto_closes(qtbot, monkeypatch, qapp) -> None:
+    import os
+    from PySide6.QtGui import QColor, QPalette
+    from xw_office.ui.theme import apply_app_theme
+    from xw_office.ui.design_tokens import SUCCESS
 
-    dialog._show_success_overlay("PLC-Label erstellt")  # noqa: SLF001
-
-    overlay = dialog._success_overlay  # noqa: SLF001
-    assert overlay is not None
-    assert overlay.isVisible()
-    assert "#16a34a" in overlay.styleSheet()
-    check = overlay.findChild(QLabel, "plcSuccessCheck")
-    assert check is not None
-    assert check.text() == "✓"
-    qtbot.waitUntil(
-        lambda: dialog.result() == int(QDialog.DialogCode.Accepted),
-        timeout=1000,
-    )
+    previous = qapp.styleSheet(), qapp.palette(), qapp.property("xwDesktopTheme")
+    try:
+        apply_app_theme(qapp, "dark_gold")
+        dialog = PlcLabelPrintDialog(_container(), None)
+        qtbot.addWidget(dialog)
+        dialog.show()
+        monkeypatch.setattr(plc_dialog_module, "_SUCCESS_OVERLAY_MS", 200)
+        dialog._show_success_overlay("PLC-Label erstellt")
+        overlay = dialog._success_overlay
+        assert overlay is not None and overlay.isVisible()
+        check = overlay.findChild(QLabel, "plcSuccessCheck")
+        assert check is not None and check.text() == "\u2713"
+        assert check.palette().color(QPalette.ColorRole.Window) == QColor(SUCCESS)
+        output = Path(".tmp/phase5")
+        output.mkdir(parents=True, exist_ok=True)
+        suffix = os.environ.get("XW_INVOICE_SCREENSHOT_SUFFIX", "")
+        assert overlay.grab().save(str(output / f"plc-success{suffix}.png"))
+        qtbot.waitUntil(lambda: dialog.result() == int(QDialog.DialogCode.Accepted), timeout=1000)
+    finally:
+        qapp.setStyleSheet(previous[0])
+        qapp.setPalette(previous[1])
+        qapp.setProperty("xwDesktopTheme", previous[2])
 
 
 def test_successful_webservice_result_uses_overlay_without_information_popup(

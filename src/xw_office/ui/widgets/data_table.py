@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QHeaderView, QTableView, QWidget, QS
 from PySide6.QtCore import QItemSelectionModel
 from PySide6.QtCore import QPoint
 
-from xw_office.ui.design_tokens import SEMANTIC_TEXT_DARK, SEMANTIC_TEXT_LIGHT
+from xw_office.ui.design_tokens import HEADER_HEIGHT, ROW_HEIGHT, SEMANTIC_TEXT_DARK, SEMANTIC_TEXT_LIGHT
 
 
 class SimpleTableModel(QAbstractTableModel):
@@ -178,7 +178,7 @@ class DataTable(QTableView):
         self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.horizontalHeader().setHighlightSections(False)
 
-    def apply_compact_density(self, *, row_height: int = 28, header_height: int = 30) -> None:
+    def apply_compact_density(self, *, row_height: int = ROW_HEIGHT, header_height: int = HEADER_HEIGHT) -> None:
         """Opt in to the desktop density without affecting specialized delegates."""
         self.verticalHeader().setDefaultSectionSize(row_height)
         self.horizontalHeader().setFixedHeight(header_height)

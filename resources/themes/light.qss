@@ -255,3 +255,20 @@ QLabel#kpiCardValueAccent { color: #8a5200; font-size: 21px; font-weight: 700; }
 
 /* Dense tool tabs: all desktop layout modes stay reachable at compact widths. */
 QTabWidget#layoutToolTabs QTabBar::tab { font-size: 12px; padding: 6px 8px; min-width: 0; margin: 0; }
+
+/* Shared dialog and inline status semantics. */
+QGroupBox::title { color: #475569; font-weight: 600; }
+QLabel[desktopTextRole="muted"] { color: #475569; }
+QLabel[desktopTextRole="success"] { color: #126442; }
+QLabel[desktopTextRole="warning"] { color: #8a5200; }
+QLabel[desktopTextRole="danger"] { color: #a32936; }
+QProgressBar { background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 5px; text-align: center; min-height: 16px; }
+QProgressBar::chunk { background: #9c7a2e; border-radius: 4px; }
+
+/* PLC confirmation: semantic content, neutral overlay and surface. */
+QFrame#plcSuccessOverlay { background: rgba(0, 0, 0, 0.65); }
+QFrame#plcSuccessCard { background: #ffffff; border: 1px solid #126442; border-radius: 8px; }
+QLabel#plcSuccessCheck { background: #126442; color: #ffffff; border-radius: 42px; font-size: 52px; font-weight: bold; }
+QLabel#plcSuccessText { background: transparent; color: #126442; font-size: 17px; font-weight: bold; }
+
+QListWidget#specialOrderList::item, QListWidget#customerAftercareList::item { padding: 3px 8px; min-height: 22px; }

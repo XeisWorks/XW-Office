@@ -1,0 +1,2477 @@
+{
+  "platform": "Windows Qt widget rendering; 100/150 effective scale on 125 percent host",
+  "legacy_colors": [
+    "#12172b",
+    "#16213e",
+    "#1e2746",
+    "#2a2a4a",
+    "#394456"
+  ],
+  "images": 351,
+  "images_by_effective_dpi_percent": {
+    "100": 117,
+    "150": 117,
+    "125": 117
+  },
+  "images_with_legacy_pixels": 0,
+  "matches": [],
+  "screenshots": [
+    {
+      "generated_path": ".tmp/phase1/dialog-confirm-100.png",
+      "width": 560,
+      "height": 260,
+      "sha256": "502d5e488103f46c5e85f20162eefd6755483064b817749e51bfd7747dc8abf3",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/dialog-confirm-150.png",
+      "width": 840,
+      "height": 390,
+      "sha256": "da4fe4de8eecdd50db71a3f3884b3f96b24c65740b6b363a032898add20d17de",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/dialog-confirm.png",
+      "width": 700,
+      "height": 325,
+      "sha256": "c79a57c72f58972abd4b06bd5e201af0774a6cf0690b9fe6c362b93964d4512c",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/dialog-pdf-100.png",
+      "width": 700,
+      "height": 500,
+      "sha256": "b732f66e7558412599b89986cc628856ebf905381a2fb7eb90f536cf3477bf22",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/dialog-pdf-150.png",
+      "width": 1050,
+      "height": 750,
+      "sha256": "602023188c3a4f7d306c1107fde9a1d6463dffcd14764b436380a31594674b3a",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/dialog-pdf.png",
+      "width": 875,
+      "height": 625,
+      "sha256": "a5ebc995eb366cfdf11595853f105a2bf4b47bc651ec16fe267a8b90f4bc034f",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/dialog-progress-100.png",
+      "width": 400,
+      "height": 123,
+      "sha256": "b4be6a7cb905bcafae1cbd1f5973a3c1572816947da17a8a7f66de31f87a997d",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/dialog-progress-150.png",
+      "width": 600,
+      "height": 185,
+      "sha256": "75aae244915a2fac87647f5b853fe8a489734861ca3232ad8e0b1e5bffb1a282",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/dialog-progress.png",
+      "width": 500,
+      "height": 154,
+      "sha256": "45c1bac37dfa23a7847390423c8140fea8b015bcd36f60f1a9fe85b041a8455a",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/dialog-text-100.png",
+      "width": 700,
+      "height": 500,
+      "sha256": "9dcafdee1fa1c74a30e4435713f080540a757eb8424aba54e5fa99fa04b3c1a8",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/dialog-text-150.png",
+      "width": 1050,
+      "height": 750,
+      "sha256": "61c68184cdd439ab65e1564a2487516a52232d900f63daab2fed69b37b4208b8",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/dialog-text.png",
+      "width": 875,
+      "height": 625,
+      "sha256": "b746cc9d390cec1be996469f8706033a2acf2f16b9fe5e1cf941d1ea34c828ff",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/home-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "3ae6cb5118ba4be938f77a866c113e2212fdaa58aa5f2e6d06e6360aab3cbd0e",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/home-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "cb465fa6389de32ee3c43df621581507cca3dba460d4f4ed15a99f3fb0ec4560",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/home-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "d8c998188983b0d54eab9e5df0cedb363eafed92bd70b346da29241a5a135100",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/home-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "a8129640ebed9636a4861092b48c3d9d9e5aa08d069cd4b523ddcc2775f1bdd7",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/home-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "7edd310abb8ae3656a579c08e355a4b824c681276b95b8022cbfd01e3a002769",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/home-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "ccee4312f858b90f924980b1369071047f946807c0b187b4618afb90b2151352",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-0-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "d3825b2f16fc8c40b927a95a81b940e8777528509457347bff424419d9617180",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-0-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "e43ff0c4eed3733c0ceb284caaf7849c75ae9a44647f12016e8cbdf3171381bb",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-0-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "414528042218b085605cab2c0f1a6856d746399a570fe5b1d0baadaf0889a9f4",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-0-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "dc1fafc68b6d0ce633ddd8531870d45d9dd158592303ae2da1c1bb24772d99ad",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-0-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "4f025d7fd1aea313abafa949529bd691938c2adaa103750bbb6241461c567259",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-0-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "3d1aa4902209b6ab921f7ffe2d90358b37cb070c2de5bb24c3b1d0cc244e95e6",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-1-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "44255ba2e472e8f35cd220977ee9bed561f2e824453dbc38f711cbd7cfa07360",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-1-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "3371007ac96ea2626f5f68c3f704f18be16f2cd8eb749d60193a699592b3ebf9",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-1-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "d5dbad27cc75cb0a112d84b0a046cbc5ce1b5b4742a5ba53561fb8d99205bcfc",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-1-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "c7d786155e3f48b28afe5490464831dc741c25869d8aa6b04a2e972903c17dd7",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-1-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "9914f33d056095150bbc5e460ed2d52334205cc1125dfaba533fc63177cd3b2e",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-1-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "04492651f2df21a877033a90660d1366b15be86e84965561c01e907938032738",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-2-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "ea1dc06902184bcceb32aed3584f4a510f6d47079689bd57e2381a9b3c3f6e48",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-2-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "2c7c4c90344444e86e250fe7145dde538cf050c873ae4a5318a1ab149e7ffd94",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-2-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "11f4f6e796d04d0fe54708fd7eeef591ef0a921115cff092fa5da81cb6e5fd3b",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-2-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "0ce0832f0d494ed66bf4d16e3ad38d76a84af4c305c82768b833da0365c25465",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-2-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "1ec44d3dcc79bba50f30636dbd67f9619092605bc280c826595ebae765d08526",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-2-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "4c6617e4063ed54af8750f04daf94377209a06b5f97983db5f71a3b09a524001",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-light-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "f0ced463e25a981bf46b422e5a6653ecbb4f84f1a22671b24b713c72834761a9",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-light-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "4f453540f4f87b75d899dd1d80273ea39841bcb0324272706c7e3c51f51d2af2",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase1/settings-light.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "6a08d58ab9dee1907105e6df4b8fd52e60c1467a659cbd9286ec9743837c8f04",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/crm-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "ff2285443364cb17d08000aa62ec834dcd8ae96a76fc4aa6c5a7a8fc8ed18b91",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/crm-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "e53d0287ae0a0974b5b09e5debcc751017763611758cf78e384df0abd453121e",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/crm-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "e2f5eddd79e2e61cb663d1be13ec05481616a3ce38078e7f469635d7802fdc39",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/crm-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "7a450594b4afbd3f8ce5bca71dee58ea04138165efc3616e29d2ddba966fe76c",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/crm-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "12fb4abf007fa4b96e973da16daf081f2e75c60887f00dae1ec27f3f996056f7",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/crm-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "fdce6b278147417ed4809405eac96a3c735b926eecf3cd15ff6c31bb973ddf07",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/druckartikel-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "31457c8d3a0993face357ecfed4263e6c4141bc18552dee6400919af7d5d8062",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/druckartikel-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "22770b6312a72f50e650f06e5c8155dcee441314f83fd0c3500a678b48fbb8bc",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/druckartikel-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "999edbb400f70c84d57d22d08ad189c6784e1b1129a2d65cba6a6148da43223a",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/druckartikel-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "5ac901ff964515727e20b6b71c4b84a3228f0f766c8cc8b83a46e6ed9219b62c",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/druckartikel-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "2b423762ac46d9bbaefb77657e8432817f2485c66f2ef0cd80e1ec4b7c90fb54",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/druckartikel-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "848a5f50bfd3e29e4d6ce3abde5ebc5482d41859fc1c215b46501283f2a3a2f8",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/gutscheine-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "3aec0a177aff1fdca94d71a3b2e0c4c0bfb03657421b47065b35e4d561ba1f2a",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/gutscheine-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "84e79eeff7ba56bb898e54b0e25e50a771805fd97db7320445b40ca86367cb25",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/gutscheine-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "281b798020b9075190a189b71d66dcfff2a8bb9fd4988d4088a4d14d5b057dbc",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/gutscheine-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "7eea4ee5f4138f5e2aea0b6945fa78a06a1f437c7c4ca589bd48ee5fcd9064e5",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/gutscheine-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "7ec0c7de73260845e9e1f547b76176d2884fe14fb66fc983933435df7390249b",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/gutscheine-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "09efaec65a6cc1bee65babec77c927fd3967bd9ffb05ce6bcfc70e2395b9ff62",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/kaeufernotiz-1280-100.png",
+      "width": 1280,
+      "height": 720,
+      "sha256": "35c8ea78e42f2efee5cff04d7cc4d020b8593fd1ed7073e3662daaf7c396dce3",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/kaeufernotiz-1280-150.png",
+      "width": 1920,
+      "height": 1080,
+      "sha256": "3379efd0528fb8bd6a975e9fce4a6e4b07d279ea491aa0f4e7ea0c2c661e26aa",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/kaeufernotiz-1280.png",
+      "width": 1600,
+      "height": 900,
+      "sha256": "59fdf57ddf024fcb88b9d55924902912d2bf06f2cc96d35f0150b7db36cd49cd",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/kaeufernotiz-1600-100.png",
+      "width": 1600,
+      "height": 1000,
+      "sha256": "14394723f2d6cdfea0735fc081d303acdbd51cee62eb33eb5ce042d03ec63dfa",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/kaeufernotiz-1600-150.png",
+      "width": 2400,
+      "height": 1415,
+      "sha256": "dd11f5761beafe6afb0d89455c4d456859c8cb370a914b4d47bf23530439e18c",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/kaeufernotiz-1600.png",
+      "width": 2000,
+      "height": 1250,
+      "sha256": "ffd1975ef23458ba1a4b5302c45d6484dd48a97e94b62fb8495cdae83ee18fc7",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/print-center-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "eea18fc8525ad64f6c92fd5805ef52917505b20e7117810a17aca8d65609318b",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/print-center-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "ce9e6c152d4d54dfdb84c3bf58be7c718131fe4975db9705777c7da8e929980e",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/print-center-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "b7987db78a364c78cb3f14ac47633f6b7eed68af2f9b34699fee4b7bfcd5eba8",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/print-center-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "8be72a2d7da00f2a850607e1bae2f673f0ef1069892d2ea27c2e48211d30641a",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/print-center-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "fd9fd7c98f1ee76812f59e7075ca498416fc54ad47512710d7a40452110b1c52",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/print-center-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "fa7cba0c55bd4ae7ef0a8a71f1124b6459bfb46aa72f84d06dad1f76332c9820",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/produkte-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "fe2ad66f674cc8b92b484cd332caabf61c36ac874619130368517521971d82cd",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/produkte-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "410b000bd43b3ce147d48b5930382f9b3e0a87a3779815572406bde7a5232be5",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/produkte-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "9ef920ccdbcdfcaa61f4b3a8e6ae322c02926c4e4f810d10db5b6c6bf128a2af",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/produkte-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "13f64b5e63e6fcc954a716f706d3870403ede75e4ef488183eb9d8ba1a144975",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/produkte-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "b6f7b0c91f08a637db7750c0445cc49c47ab9b6cb6972bd4b7d4a98abb46010f",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/produkte-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "1eadbfe27e2a9eb51d7f6b540c96b318853e808ced6ec543b2fa4edb208a8911",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/produkte-light-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "b1654b2dad677875a6540700c3ec0d5fa5afdb332118a05382bf924dc2f0b05f",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/produkte-light-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "c441a32bdce50fbe240348d7dca0306be40b3b27e52de3d967e466e64a87c867",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/produkte-light.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "57d4f5819e35a97fd27fea7eb2d04e476a6c055e226462e4d40b439f427ad421",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/sendungen-1280-100.png",
+      "width": 1280,
+      "height": 720,
+      "sha256": "bfb3d43614ea1901345abc1e9dff6b2a2fa4e16852291d3c2575fa030995db26",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/sendungen-1280-150.png",
+      "width": 1920,
+      "height": 1080,
+      "sha256": "d885ad1557eee9a8d9ae0b9529ec1fe36880e1d8b60be38e921d3d1f5d6487bd",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/sendungen-1280.png",
+      "width": 1600,
+      "height": 900,
+      "sha256": "4f086bcc3071aaa01eb229f80a8216036e648891a38efcd5b1a92013549b9a00",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/sendungen-1600-100.png",
+      "width": 1600,
+      "height": 1000,
+      "sha256": "a5c4275ee275292147dfca959832b30218d4c2fb700dbcb7e66059c05acef2bd",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/sendungen-1600-150.png",
+      "width": 2400,
+      "height": 1415,
+      "sha256": "6dea9f41bfac41bf8e1c7c31f90379f2e009e47caf8eb9890afc66d4a5ceb3b8",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase2/sendungen-1600.png",
+      "width": 2000,
+      "height": 1250,
+      "sha256": "7ae58f7832bbc43a5dd3ac0cbff65a946ff3178a89a410780e7fc36b3e9843fb",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/ausgabe-neu-100.png",
+      "width": 600,
+      "height": 430,
+      "sha256": "47fa6111281bc5076bbf154f9a08a61177bc6aac1d9de5a008bdd25821def56d",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/ausgabe-neu-150.png",
+      "width": 900,
+      "height": 645,
+      "sha256": "e3f11f2e84422ca22152915ef4a73fb6b2b0a0c30745ff8b52c36fdeca63da24",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/ausgabe-neu.png",
+      "width": 750,
+      "height": 538,
+      "sha256": "edbcfb954ef9f16f5888dee36ff31f67529f178868e9b52701c3d789afc6de54",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/ausgaben-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "fb5d080be6d639e266f31fb68c53609489b97a328695c36f000ecc6d294b9ccd",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/ausgaben-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "3644817c872c0ade5fd8171f365784b53018487f006569e1f5872a46d2a830c8",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/ausgaben-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "216fdc365f304e81011d3b3f9e08d514d3d1ace7d12cbca2fa66a8222c90e9df",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/ausgaben-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "b7c7529283472d75a2259de2a6ec40e0a60c4e281808ca2e6adc0f35a0ffc7bc",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/ausgaben-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "cb6dc15dbfaf4e8c64d2c02cf88f1eef4fddae368fa455a20affe0f4babbca89",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/ausgaben-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "1731bfa36210d348d92c0bf115fb7dfef77a42fddee90a922a279b2ffbddf92b",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/clearing-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "6db47829ebed3640133304eee70619f681f5068623125f344de1b82307784039",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/clearing-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "12022950a8041dfb3b5ba855d80e35fd2b56a1b5a63568bb71471a32dcc97338",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/clearing-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "21187e4e91c6152c161d12a4d2ca833c56cbeb8a89da9e0b2ebce0a2cdb9102b",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/clearing-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "9ad0dece2c43621dbc3a1225625e042192ec5092df75ff33bfd707cfbdecd14a",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/clearing-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "4e3c3a56bdd46210bdcf3a11758b4786d51a0ad5cb0aaa8f1decf92c065300d6",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/clearing-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "9e69be7af36e79735779d7351f9db06e1d02296e421f62bb38ec49e746ef9d2b",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/clearing-light-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "596081f7261f260519797bc4ed72d3722d7d21d356ca061aed5a2af4305cd7ea",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/clearing-light-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "6606938ebdddabdb45eb722c99da228aa309dbbbe56d3e0b47730d56b314c7a1",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/clearing-light.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "8bfd8a795ba9adb0c53c8ac90a7c136cae97a8a9344e395b982daa4c1e81251e",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/mollie-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "0bc487a2dbc7b70bce56fa4dd65ea85471807a3fc27a763d368107047f1f3612",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/mollie-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "a07233e26fd690fff48601d775161a83c2667946076e93fc40f2eea2826911fd",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/mollie-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "ea65574f3fbe20c891277aa61cef6501008269c6aba288f93654b9e74eb449c3",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/mollie-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "3e9658efece3469097ea43d3a36474797adb25edc8579086b2021645b537fc7d",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/mollie-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "5f0caabfb9c7d7767c7a0278e07fe0ee25a9e03e50670f42a94d74f83e88b3d3",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/mollie-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "1162ac200747674eba7521926ee3bf58fdf117863e4376dba0da48f1d0422bc4",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/provisionen-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "4c47c1633cdae5d6709c1e66ab5b5a10759cfd89569f651022c06ec4cde9c84e",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/provisionen-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "ae1177d021e875a1554b4b307539052a81ea2579c85037e3bb8721d9f198bdb3",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/provisionen-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "64b8021a44128e91056019006fa1bd543dcd6098f1a0655612e94f2402d6fdfc",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/provisionen-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "aa70112a0b9cb7bab6cd80fce468a852490d85b7b65ec211533678125c4cb9c2",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/provisionen-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "2b812a27a87b4b776cbaf81353f3b5f8c2950e6d6c397857c155b880c0bff5a7",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/provisionen-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "f1d31154d83381d4d8444180b172db5161a0e3011f87df611c090925a58fe8ba",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/rechnungsabruf-100.png",
+      "width": 950,
+      "height": 680,
+      "sha256": "873d4344de984e08552aa11fec0f47e929134b6ef43dafae01637acade152b79",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/rechnungsabruf-150.png",
+      "width": 1425,
+      "height": 1020,
+      "sha256": "8659eb6938757ca50e75049ca78a08e922027d36ba6ddd1a4962a69bcb659167",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/rechnungsabruf.png",
+      "width": 1188,
+      "height": 850,
+      "sha256": "311d2c817ac7b19038d1c3b1712b26940eec70ccb136ddf77852df54af503573",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/statistik-1-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "d884574e1e8bfafa10f07de907f109a0fcd153c02e68de3239c7523b00b50d1c",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/statistik-1-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "b268114bcacac6d858ca785a6f6c01513b9e52e5208f88246c5f9bc061fbc75e",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/statistik-1-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "2b57615b34313f4aff02179facc1cb42f2afa231d94a718b1d9ef9dc07789d8e",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/statistik-1-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "b7da85b87588670f57dfbd4af4657b0a9f56efa65494cf1d82ed6507f7677e7c",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/statistik-1-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "f11b1d7a0f68dcd68482377cc8de52a44bfef70cdd8e6288545d5bd542ddd7ee",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/statistik-1-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "34a0c2fa83b07c67c74dc342312f73e5106682a01caa94f4bcab0b3d11586ccd",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/statistik-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "53618b5fd08b29d1986561f22bc1cdb15566a54ce4499b3f76ea19e5c96145dc",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/statistik-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "e48faed09d362702744fca39d391ebbf5761f5e61def3d49a229930be1a1c24a",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/statistik-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "c7328cc19249f89cbd93053d8045513cab2db33817d4ca5e59e3dd6686cbbe3c",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/statistik-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "79aa72bb5c7c337754fc10e124d669d3195c836fac0d4ab9a55ed9453ce4bd81",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/statistik-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "38a266f2c6ec389b27b3e4063532bdf6446c5a2ec543b99a45b903f46072f039",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/statistik-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "525f368b0aabd1d9b84518b199d824bd95550cec23c5cec5b860f51cba8dd583",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/statistik-2-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "cc8d98f6aaa08b80c17475d18862acca6984c1d010f080047338a57beb1943a9",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/statistik-2-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "b15a30faab9e278ec94b1cdff139b8466229bf5df5a734faedefdd433dd2fa89",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/statistik-2-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "80b647033e53dd0f2fa498f60aeae62fc3d5acda8909b6cbd8508e4fe82e3d4f",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/statistik-2-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "3e8220253999541f9c5e0e790ba558953f7ba43ea4044c26b69c144df7ba175d",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/statistik-2-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "b5f03b0ca964196976aa3a545b37af36e2e7fa4c1af381a1324d540017153306",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/statistik-2-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "62e981114e5be26505e7d569a686f3f03b394e259db6b6c8fca9d514b198bb0d",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/steuern-1-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "7e4758ecddfcb5df3e8f16a23f9d93317071590be519298c88ceb4e25d8e0da2",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/steuern-1-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "3a6347b8325392389ce37ab170a5df8ea3397b4a218c86020ddd74d668610ab0",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/steuern-1-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "4063f0876dca6d2388261f6db8d919e154593d7434af857d79648064e316381e",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/steuern-1-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "6127a2924a442fa42edbfe4766e40ec5b983b09969fbc52061200dda5a1c181a",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/steuern-1-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "359898cd80c6931659ff7c63646f5cbe08556aa37cacc1151f6d253efb079879",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/steuern-1-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "0d648ed953225ad7ad4f2d079f2f1bd077fa9485fd61acd9b70259a2b60bc1d8",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/steuern-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "ee5c8af451c1dd6d313ece8ab51b70703405644237fb48a8ae1fff484abe6ac3",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/steuern-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "3bc76b8d19e59735e6ac5bb916abd2d989910cdd33df9c208dddae4a70d159c1",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/steuern-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "0a95a957ff80dd8db80ea3da6e27e2b40fbf5d79102bc2eb3bde6a3dd0a43d95",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/steuern-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "ea05a95541d621aba59d90e74c7160d184c7ae00970572f6449dfacd1f2dd554",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/steuern-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "f4a5d677b3b5eef49209cfc6871cebc37ed3a6bf02f6462623f27992d0ec0d26",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase3/steuern-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "b9369436ad17ca95fec2ed77894d3077ad380303b292166280b4ea34f4dfde10",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-0-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "571beb21efcac5ba455dc1a2117d746f39d74b50202b6ff0459ac65994f7977e",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-0-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "55d17e98ca69103a8eb5be64e8a1635b2879ef4446e68830254a6f116aa3eea2",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-0-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "8c9fe9a77b4441efa55fb6600e0b7817ddec79214642a7bee0714bf897c7b4b0",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-0-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "d662ea077db0c72fc957ca103a25ae03b0c79eee1eff6b671cdbee90bf5e147a",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-0-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "bed55d199135c696ca578db16d2adf1d5de77b9e38a81fb63c1c04047f636e86",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-0-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "2967fe6bd7eb223ad73209087be2ace339d385391e8e257cc4165255fe991a37",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-1-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "e61673b0de8b0acb1522c0ead9752a3b3f9a3a7ce20a29d50fb16748e81f5ff1",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-1-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "6a373ec4495186c9842468488d146d68f097a8eae4203a58cc3b509b89776815",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-1-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "855be149a32aa8af9b9caa83024e1bb152047c3724b23fb0c5172b50a8d893ed",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-1-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "bbabb65b548c1e94858688dc727404cc8dbb0aaa1cda12f8871909867e7c0752",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-1-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "1e45250dba50483663995a715c488007b0260c846a770eee92d32bbcb8d31e9e",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-1-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "85002beb40a1889f05dc94651f246972f157552702c7c985fdc3d9945a20b0fe",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-2-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "09a362018f2d5a08a83e32b92518728aa10d624d172c20fcbc678b4564e5fd9f",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-2-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "abe91856cabd0a019d3530aa8b764aa0a49f153b259e310bb06aced5a7769a37",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-2-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "804629c453ac5dc44ce37fda77a23d096e9359880ada84bb4c0150eda1a512a7",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-2-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "7029e499bc9c5c3daf69cfa63260f97921b3266b94f2ad2cb1ae22e36040a7a1",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-2-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "fc18ff7a5fd14da089bc3159dd628e1934ab515e97df676b4dbafd0d964c829b",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-2-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "b74aa4492191140765e13202affa1a3e17009581349d2c2f34e1f09c4eda3cfe",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-3-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "5a44089ee3b077b83cdd6dfc1c90b33796ae4ec594c9147b2fbe890c7ed1a1ed",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-3-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "9f24ec172d8ff2437be759b5c0c44106d8bb81f126d660fcd8bdb4c7fc018fdf",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-3-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "58df372cfe7f466dfa79eb7cd065205c95272baa557bc7f36445aea71dd8953f",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-3-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "f054510dde39657260001fa163b5513253481ad3ab17ff504f105038da865097",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-3-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "a27b4083072dfe7a67d524bf687e8852290609ba22ef6729e2955c7641409090",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-3-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "7e734f206e9d947a8f6c1d2a97594cc417b7164df94a091d4d1f93d84fa11f9f",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-4-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "376802bf75c536c78e1ab52762f139a4ad8d0a37553407b13160aa7ec8a72bd2",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-4-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "dea7530a3bbcaa4beba1e11d6a44480496a5ea060d493cd63eb589ccb17e9ae9",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-4-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "b4b234ea67ae78182ef6df2ba30f29516755871d7481e3d12e06257490c7d59c",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-4-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "dfc40e691bf2b735cf47678094d672b5705fdb31420c5c10aa5b73402877f876",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-4-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "0fc689baaf2aba64aa605e0c7da08499c4580839c28e2d70046b7d1bae128966",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/copilot-4-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "314a3f8c0743e63bbd60da1496993cc8bccd6142aa721e4f0f5a071cb92933fd",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-0-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "b08f77ef3a3cc47125ea06f4aa65c498477c40a65c648daf673c499c17e442fd",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-0-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "180d8c80d491c8385b7abcddd338bc80b77e797d3352ec6a3800b448a98e5bac",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-0-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "f0fda6357704841a704dcf9c6aa8868ece862f3db3f475db6de3de555627a470",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-0-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "e32ce9ef98720d21980dfd4b4ee75d036f3bdb7ea6e9ddedb47a4f8eb73ec1f6",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-0-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "9b6b7dea1e289da67cfc10762a5e5f193ead696fbe50048c77253248fdac34ee",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-0-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "e6494ff3fa39beb3485ead3b45a05a1a85cad06785774febdc5349075e5995c9",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-1-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "ffbe797237933b5462af5a1e9c73726aa3aba4ddd04fef8e1e9e3ecdc537a3d1",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-1-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "c4fde5360352bd05c27ac1be5e276124a6ad0a580dd32e5e21fcfe57f569df3e",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-1-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "811173febdab5209bf364c7ec65d70dd07f1f61aa2ae536185476b0bad6d7043",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-1-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "e4d6f558888902c5670425d580fa0d046571a4f11a8a3e8d4bc91e93d37d8a18",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-1-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "4fd5f6d99b2e61d38997d15d2f141700cec09ea55d0b850a0fbae06d463c933b",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-1-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "2cf90bbf0e597f38d482fb7e621f042da918a13884e727db03e749eefc306d6d",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-10-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "200337d98279528a2fe2cf7f252d47b985eac0646d8d3c73f8f7c91a3f904e05",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-10-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "fa53934b1ec17aa75db359334d2f156228460f44b5d49cfbe0e0d6a66c6a8a3d",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-10-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "46253b180c5829d9d5424bc819238fe04acbc0e28dc2df3c89f711da6cb6fc26",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-10-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "87a96e7fd21487118c58c60ebdeef9ee75cb7cbface70541938f582752554378",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-10-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "7104993886be81f559307ac7199faead08234f63d5a9166c7f501593081dacda",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-10-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "f460cc9a4b1320a620970510b3903bfab5a9fce889cb1949011a5511aaf28fb9",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-2-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "8ee7fc3a46b9cddab2abd7a80227acabcdd9921deb00f01b8a3ee9a415d29508",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-2-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "c8d5ba68c35b2f2a757224731c9b045afa6196562cf535128b5dedd1be41f481",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-2-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "c4aeb31db1669da409c13caa7f9ed08a1247983c6bec73d5ed9458b6544562ff",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-2-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "4457d23bbecca93e04cf00a7dd3422e9f33bf485a9bb87585b338f1167a0d934",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-2-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "7b43f5e48a3e596f2a7eb198e7484cfd22994d2a06358a757ecf0465b9c336dc",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-2-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "cfa4c048721ac7284af08174bd348e8b5411df32bfb731e0b9a050e158363b46",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-3-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "c783f99b8a89687dd84c388c9ae93bc592c4433182a603354cae6058e5c52dce",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-3-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "03f8efbdc911c3e5a7030d1aee4078613e38a42e6fc25f06eeef3419658969cc",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-3-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "a370694a6c9e10e85483276c83f1439cbb18e6064e10f3a7e1c525172f260aee",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-3-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "4b6cd100d33558538b9d8cbbb4462c0ffb0d3e8852cc12dac845425e7b61bb5f",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-3-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "8458a12eae7c646851ac6fae74553480493311ac2ac74fb9c2f40006bdeee458",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-3-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "4e00cccf576d3cd5ec3ee16e289b93b6b454c103c6743a66dd324b106df7175b",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-4-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "c359a85f1b5ba67773148692369825f3ea99b015643965ec06bbe375286e8ad9",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-4-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "bf03f7361eab1d17ff27c967248a9a201cea19a2fb625363803cb5684e0291af",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-4-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "b2e6f3ff86efa2061ed5c43cc7db77a2c8a210aa10d81728aaad00342780f735",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-4-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "a51fade7ee89bbb6dfc9af2bf87979c8f0a6751602866c159a53027344ec4917",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-4-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "3a49279f00aa33aee5a9f4302ae74b616f480ecba5da01bae153fea6f25327ca",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-4-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "8e79f2a4d448024da367ab83896f4f1d05ddb32fdcb9a901a42f6b042aa3de43",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-5-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "b6caca13650d36e5eb90d24e547bb84394a36901cb1cbf79558ba04fc3ec098f",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-5-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "7162434de5e0950a1617b23a92a92277d53403fb0e9c27118662bcb035c409d4",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-5-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "08d77a54a2cc87920cafc350a73ae6dfe98dcbfb384a1c3e8ad0a853b018e7ef",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-5-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "a477c12586e23f34789717da30349f1e58b53d98cb6b14f387666eb892be69d0",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-5-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "ce05ebe709a68334a0c9e94ea9f46aeb886d30d1e2211f5c75eaff9631773aa2",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-5-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "9ba7852027e8e867e98925f33d39ba97481cbfc3eca83d4016991711e2fea988",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-6-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "98155585846bf4069a21dd0580f333dc1d9d889d362c2a2343748872b26b0611",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-6-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "f13e874b9d9b0bce83ce57393b5ee0b7d0e34323c695b21ffbb4ce921b90fdc7",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-6-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "8f4322cdacaa8329d89eb62231fbcb3d056a25930a07b4ce0b1f7ac00cd29672",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-6-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "7f7e081de8a891a389924598346a914e4d88a3abdbf0be1295b86b1c9e6d1f30",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-6-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "ee315c271694498ef23149ebed52e7d8c060bff987937152cd1b1460956853fd",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-6-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "8afc9c8343efd08d9831e8b79d01e21867cd0834d90cbee0b7da3bbf7f93415b",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-7-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "c74ad9db1b5d3b38729b7e61b762edcf8def2016c80d9ad3ef51c0f82e8b4dae",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-7-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "bf7254bd4a9e77c7ae96f32fc211af9071d016bf5928ef17f8b93541c77a9823",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-7-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "fe473db9b0b7087b37032a3fd2ed5972241cd4bb12f082ebac2847b0c217381b",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-7-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "ae5b54d530bf27053054841c8731c5cfb011518b46ab24a9e0cbcd260033f824",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-7-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "2d1ab4a84b6ecf89f52363adbfb0ad4d203a65a6f2fa7c2fcd8d16016cd106a2",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-7-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "ecf94dcc5429ffb54964071274a026b36a238054ce445bb0833b7b682115513b",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-8-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "ce4fdd7c4e4947389cd2adeb568de0c77613a1cd94eb5de9e7aa0bc3aa6620ae",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-8-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "e62976477c408b8271dcb71bcee64ba59696aef7873066b343c4e72f703d0256",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-8-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "8e52a4fdcb63f7342c94fd295a68e31e2cfdb8c9dcf1774f77045fd24f57102b",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-8-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "fd0f12a912be3456e92fc2494ebaf123eaf4944611b03a366e15c029dffbc5c5",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-8-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "419c8664154cacee2445fe684c43ff26ff64a7c5b66b25c1dbae1c7fd886fd7e",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-8-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "c60346277cda47aca2ce9a2a3cdfa0762e2ccee0a81cb9da1ce05be5e0e61690",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-9-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "e3982e71c18592c51578b6b646a5c1dff5d98a5183d49164fa98c6c05a197f06",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-9-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "9238759f073b13e97686a46a895b34ff6c402c99e0618f81fd25a2a062999f1b",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-9-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "771fad6801f5b32e629741971e29d672195e3ebaa66cc77eb8c5eefbc9881405",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-9-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "a52018fc1525226218bd011ca0315a401829aeda03ea42e93edca56e6b8a39f5",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-9-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "794ca13dd2d5a853fe9dfdcf61fc825f42a10b362f462b730a08ec533ac06b0f",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/layout-9-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "3c387940544a278b2d4679f17093107f900856dde70644795959c6c3c5ec9566",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/marketing-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "4c0181151b0ebe2483b4736061ad4cb4b36dc072e994a0d8ba66aafd0490fe9c",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/marketing-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "37c243855474b9d1538e5d9605da9d28d9a08213794a438a5c8763525881798b",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/marketing-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "085bbd832ce8173a89235870d642abcdbf39c906a8db015fbbfb9e6b682595b8",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/marketing-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "8addc78e51fa891b94ec73ec588a84a8dfe7de2deb9fa38d704681f52bfbc634",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/marketing-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "8aa679e997579b078c57532e1dbf7aa72d44716d419a0bbf4445e307528cd3a7",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/marketing-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "425f1a4f7532119cf2585d988f3be26aa3be0cf7e4613ef3c580fca78a0da123",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/marketing-light-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "52d96f6b8ad431f3f1306be7f3c67777d5091b887789022bdb393af299801359",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/marketing-light-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "4e04e8d1353298ad2df8550db9201e84f11032d54da971ea06a4f1c6bab0b75f",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/marketing-light.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "4edf508abc1c7f0904bd011dc57989e23fd8b77e41e0883fa552d94eee570bd6",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/notensatz-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "bd944da8f373cbb702341265c65860014d4e4435e2d1073d479df42dcc37775a",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/notensatz-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "b65102f4c59632be4c6dbafe2c7831adc467b2456f96d5286d0c2e64cdf93cc0",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/notensatz-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "b42668033ab4a0431c0a70d65106572f730dd0d1e9e5c288b833479a7857478c",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/notensatz-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "cbd712bfeabc62ea6f6850b1f771c986fe1ba5d43281088c1db3a89ae91a820e",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/notensatz-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "acaf8b8400e7d7707e4ef019d2da6e7bea7046aa2916781d49203cafce6d37f1",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/notensatz-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "77071767e28f9cebe62a734b86344c9d51a8aa804a1a8dd0d01b2785a2233390",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/qr-batch-100.png",
+      "width": 1280,
+      "height": 720,
+      "sha256": "4bd7fd03d8893cc5881c61283f7002224412102de478cdf76e0b7f18fdfed4d9",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/qr-batch-150.png",
+      "width": 1920,
+      "height": 1080,
+      "sha256": "b8857b7c5ab657d49b88f62a95fb6a8cc7a8e48d3a195499eb1866042ee6bc02",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/qr-batch.png",
+      "width": 1600,
+      "height": 900,
+      "sha256": "e8b32bc70ad20e1b18fa4b75a0ea009eb5cdf22455c89b4b28d044e23bebe01b",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/qr-settings-100.png",
+      "width": 1280,
+      "height": 720,
+      "sha256": "ce2c6d36f8ef1c5667e99c453d08c56a5915eb57932a1f1f246245baa565e590",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/qr-settings-150.png",
+      "width": 1920,
+      "height": 1080,
+      "sha256": "41dd8e13239de44964561c0d32465d6ac197006c9f19247c6551fe8d2ee0e8de",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/qr-settings.png",
+      "width": 1600,
+      "height": 900,
+      "sha256": "83a0a38f86df02d0a916d582608677955eff472580a0f4790029a524f9adea17",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/wuedara-0-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "6ffff1aef7c68d998ce4879435bacee8c0c307a08cc0b0d396bb582b8ff1ffd8",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/wuedara-0-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "efe4b4c06ecb00bb8520a52214fd88af89246ea26c67da6e3b96c6746d405682",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/wuedara-0-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "8d12a2d1506f03d85556dfe28bdf8e55505369ab69186b620deb567f51fe6216",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/wuedara-0-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "27d40019d7893c6cb4db3dc87a4bb858260013edccc3a8c7d9d90ed688332a03",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/wuedara-0-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "8828b9d474de6767e0a5c2a059575f3f9c3bbcccb6adb5f2a09a635eea3d7ada",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/wuedara-0-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "34b29e6ca4f393c51a24fa76b75018df68f4982f1807471c4dd00770a4ad5fa6",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/wuedara-1-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "3c45e87b7ae77b3234f690fe98f731363b608e98c6bab4212b4d1dae360ea456",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/wuedara-1-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "4bdc4d924bf5f462e1e0d0bec079ecea5345bdbee5297497559dfa4f562f8b50",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/wuedara-1-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "966e8e81b968dacab0077e33077d009b8bed55a513a6addc4cdcda086af08738",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/wuedara-1-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "6d05d1d191b7c77b1978d071a3ec504c373b81bf629432d3d6b6132d6a07a1d9",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/wuedara-1-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "4cd3de24e397618c3673140d3c8da468ec2fb86d7915b4fb6b9ee13cb2fe0668",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/wuedara-1-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "d17fe7f214c6b7409ddbd4bac03234b4293f217d5fbc3bebf9c562e853e4478f",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/wuedara-2-1060-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "5b9a90e6c7cb46385149f182423712939ba412d13ea547ab41dd73c5e88d893d",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/wuedara-2-1060-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "8f47a47b584a4b88d4ede44677da80cd475e252a96153105f060d18033f76321",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/wuedara-2-1060.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "f56f3824e1fe766a8826120100e93bd398a0548ab3c380b125b3cbd51537c37f",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/wuedara-2-1380-100.png",
+      "width": 1380,
+      "height": 960,
+      "sha256": "99479ed8ec9605c0a3c1a4c0257ab815a797c80c909682925366f20717dff215",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/wuedara-2-1380-150.png",
+      "width": 2070,
+      "height": 1415,
+      "sha256": "650ac7c6f60dc3bf53ad92fe5679eca833e575d5228b46411b5e423aad4c83c1",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase4/wuedara-2-1380.png",
+      "width": 1725,
+      "height": 1200,
+      "sha256": "75d3ae121fd78e8b4631f455a19905ef153a06771f331d28a04110fbb1dfa100",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/confirm-100.png",
+      "width": 560,
+      "height": 260,
+      "sha256": "42c7752ab7beea35dfdb74c9a882a63fd8df02661c7b8b5b91f7677d33b0af46",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/confirm-150.png",
+      "width": 840,
+      "height": 390,
+      "sha256": "0522e5eec3c327aa0e7944da0c49e0f47edf1e0b643466e80e83a7f7387185b5",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/confirm.png",
+      "width": 700,
+      "height": 325,
+      "sha256": "ad365a5d3bd1f0b14725fce1124b8595345c192f9e982b567b873c96e002f2ac",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/loading-100.png",
+      "width": 600,
+      "height": 300,
+      "sha256": "4dfba3a953d597e0d2bc107e221d52cad03d3969591d96e0c2a9f1905c1b483d",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/loading-150.png",
+      "width": 900,
+      "height": 450,
+      "sha256": "d98d7e99065f4e79374d82f2eb88f9d037f9fba1f717a1fbbc5b9144b1d84b63",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/loading.png",
+      "width": 750,
+      "height": 375,
+      "sha256": "90a1967774af1853ff385bdd2bb0ebc11b3de9fc6c02ab73186a500f437fd12f",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/module-error-100.png",
+      "width": 1280,
+      "height": 720,
+      "sha256": "19f2bfbda01b013973b6b4ff1ea01eb9483fcd05149de2faf914558b348ccb64",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/module-error-150.png",
+      "width": 1920,
+      "height": 1080,
+      "sha256": "c620f6fcc3c107ea37554d42ea517cad2518f3c2e80d828329073afea57702b5",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/module-error.png",
+      "width": 1600,
+      "height": 900,
+      "sha256": "ce669e991c53dab993c6a256a5156f01d0dee4521ac12f11a9ac1057035d5f5c",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/module-loading-100.png",
+      "width": 1280,
+      "height": 720,
+      "sha256": "c936cfaebae0e741e5db97de0a24fec6bcbd37945152fcded7fac4be12ffa3cd",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/module-loading-150.png",
+      "width": 1920,
+      "height": 1080,
+      "sha256": "c8d78c0419f34dfee860a42b9961e5d2024c811cca2b49121e7021ff983f2b46",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/module-loading.png",
+      "width": 1600,
+      "height": 900,
+      "sha256": "5ae4e3104674defa7456ea460868ce98bc64e600d17284d0788f3e87a243c37b",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/nachlieferungen-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "094a643686b78a862f11397fc0dbff9edf2aee7e2d64b7ab5bddaef6b550acab",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/nachlieferungen-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "8e4cb4d7df8d4a05d957869414d97592d2ff7b2e12e1ace6b582480fedd44345",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/nachlieferungen.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "db4f2b82c22dd3e1e98b9d9b9c02fa2fd7bdba4b4b28a07bc70031a4985f8716",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/plc-success-100.png",
+      "width": 1180,
+      "height": 1113,
+      "sha256": "c8296087080f92aa180e31d97a0709287b2cb3056cb6877a5ec1c5553367ce3f",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/plc-success-150.png",
+      "width": 1770,
+      "height": 1674,
+      "sha256": "df168b6c3affd72b23538809c0c1291138a11a58a65f2522f1af65f4c0220d72",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/plc-success.png",
+      "width": 1475,
+      "height": 1395,
+      "sha256": "18ba7a90d13759c3253ab3b8d9c4b6fb986e570ec43d6473703d055d9365ab96",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/product-hub-launcher-100.png",
+      "width": 1060,
+      "height": 680,
+      "sha256": "c5a698f7a4e75fed7007545edb6f5bfd5cda272e4738f0839f7a103014c1a46f",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/product-hub-launcher-150.png",
+      "width": 1590,
+      "height": 1020,
+      "sha256": "dbb1ffa8f5dcc90cd8d5bf72937eaf0299d9d2a1b89e91ab50fe26d591c8da05",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/product-hub-launcher.png",
+      "width": 1325,
+      "height": 850,
+      "sha256": "a4a6797a13613a0884928dc9ec03cfab1b123515ee1a4a8c53fc9a35a658e5ad",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/produkt-pruefung-100.png",
+      "width": 980,
+      "height": 794,
+      "sha256": "5a4a9ff139b7a227c4b619d9b3c4974510e380d6efb3d07f5afde67fa7c968d9",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/produkt-pruefung-150.png",
+      "width": 1470,
+      "height": 960,
+      "sha256": "12c854ea02d2ed23b44ed8daf0049088ecc89c9187cb02be4ceb3868e166f699",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/produkt-pruefung.png",
+      "width": 1225,
+      "height": 960,
+      "sha256": "e9c289eec305fa65203c112520d1eba3615520af836e19dd7c4c28802cc5b989",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/progress-100.png",
+      "width": 400,
+      "height": 123,
+      "sha256": "65cd70e2888093fdbeef90e2f1ede8eaebb1bfeca199cf8d0d990b98d77e7c3e",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/progress-150.png",
+      "width": 600,
+      "height": 185,
+      "sha256": "9681a6b3ff40dbe1a9bb41b0e746c2d5cd6f5bc44477050068f5aa8e5a32e513",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/progress.png",
+      "width": 500,
+      "height": 154,
+      "sha256": "7c6452b57bad4313cc52b9392102783ba383ff64c6a9def353da62e4efa34289",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/reprint-100.png",
+      "width": 700,
+      "height": 500,
+      "sha256": "9d16a80334fda07b22525e1870e5c2992ea3e836a1bfaad570d51007bda765b2",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/reprint-150.png",
+      "width": 1050,
+      "height": 750,
+      "sha256": "a3ca42b020acb211faea50ab9ca11927827c9b431e7b6e5da9d6fe06c89b3663",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/reprint.png",
+      "width": 875,
+      "height": 625,
+      "sha256": "7390ba48b253eb3c7b794dc8d94b963771aaf614ca6b155788e1c6ce48d44f53",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/sonderauftrag-100.png",
+      "width": 820,
+      "height": 600,
+      "sha256": "ff58feffa8395d68936beece6ae8072819c8d2fa7446a65d161aa74d21a4f3df",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/sonderauftrag-150.png",
+      "width": 1230,
+      "height": 900,
+      "sha256": "a51edf65e32e78da9cdaee54928da7cc0aa01da646f8f4e39a3b58193d4cf71a",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/sonderauftrag-digital-100.png",
+      "width": 820,
+      "height": 600,
+      "sha256": "6b005bd05f636bf982b9dba82a8e2c1dda0e88ad458ce042f79a07fec50807c5",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/sonderauftrag-digital-150.png",
+      "width": 1230,
+      "height": 900,
+      "sha256": "7aaa5238d953553775be935d657e52df8394172da2759750166b3e24d92c4432",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/sonderauftrag-digital.png",
+      "width": 1025,
+      "height": 750,
+      "sha256": "9b16d5b38a3dd4dac09b1efad39aa70e46520e59cfe4b46d7000e98ba6729977",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/sonderauftrag.png",
+      "width": 1025,
+      "height": 750,
+      "sha256": "82cc7be500ae3286c01e8afa0786276a0042f07e409a1a73af3e2d4f0b4826ed",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/status-dark-100.png",
+      "width": 600,
+      "height": 300,
+      "sha256": "b63d59abc31cc8d4a4f20b5906387d8dbc3fdacd5c1f7692a482c086d255da53",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/status-dark-150.png",
+      "width": 900,
+      "height": 450,
+      "sha256": "95f30f397310bee04c2026ca39e2b786f057d3161afba40f3343d3ef0b931630",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/status-dark.png",
+      "width": 750,
+      "height": 375,
+      "sha256": "3f220205d7e620c6180af10b19767b2079150d7373fdf8ed483e9f9be14f07e4",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/status-light-100.png",
+      "width": 600,
+      "height": 300,
+      "sha256": "9ab87973d133f4b4ca9a4ea5124e243280e1b1623a2db55f541a59d4642c6939",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/status-light-150.png",
+      "width": 900,
+      "height": 450,
+      "sha256": "aa9e2350dc6a403efe1d9f239c81a1e766b57a1a14d4c8b9ad6275656bbd5f4d",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/status-light.png",
+      "width": 750,
+      "height": 375,
+      "sha256": "da15e2c3a36202c910fc45755a878defdd969a966f5ff3cfc847e58857f5898e",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/steuer-fehler-100.png",
+      "width": 460,
+      "height": 260,
+      "sha256": "1775e99261d0f612f697bd3120632b6ac7a1115817cafd63bc3d3191e1c628dd",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/steuer-fehler-150.png",
+      "width": 690,
+      "height": 390,
+      "sha256": "cc9e659face2ee773cdceb0cba2a9d90882de3b211434771c0e88af215dfac7e",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/steuer-fehler-details-100.png",
+      "width": 460,
+      "height": 260,
+      "sha256": "b65616bac6b23c2eb88741346ad66874b638255eaefdffe540931d46ad48d0a0",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/steuer-fehler-details-150.png",
+      "width": 690,
+      "height": 390,
+      "sha256": "7d2307a53f85cbba6b4c3c878c88e1dfaf520321412da241a09eb83af9d3f5c0",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/steuer-fehler-details.png",
+      "width": 575,
+      "height": 325,
+      "sha256": "1e519c8e321cce7afdbbe3a82f8580ebe12bc5b27d1b4464b89ea43fedd90ea6",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/steuer-fehler.png",
+      "width": 575,
+      "height": 325,
+      "sha256": "674e2f16c2f4dd62f9a7106ad12bf048dc7f78584e57b62f453afd0fe8710905",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/stornos-100.png",
+      "width": 980,
+      "height": 520,
+      "sha256": "b4323cab0419be3f65364cad4217c9987f2c9a2b8667b2bb8a7cb91b93db9c53",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/stornos-150.png",
+      "width": 1470,
+      "height": 780,
+      "sha256": "865228541a99acbe9e3be97ac9948f719d87f987b3fe8dc28b1f2d7bd1e71a93",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/stornos.png",
+      "width": 1225,
+      "height": 650,
+      "sha256": "7a5aa436b85188c665acf5093bf01de2a38757830ab373f3305fa92fe9cb3c82",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/vorkasse-100.png",
+      "width": 480,
+      "height": 540,
+      "sha256": "52cff4d4e1deecabc9e526fc75712d05bfc85c1f6e94bf5d77f40b318cbe9dd0",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/vorkasse-150.png",
+      "width": 720,
+      "height": 810,
+      "sha256": "da9687bb32c1a80379b748ff0fe185f44b15e71996995b588563486e0a15ff64",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/phase5/vorkasse.png",
+      "width": 600,
+      "height": 675,
+      "sha256": "f09d1a332c8471ae67af7dd59c340dcf471e728cbd71c8d7da8ee45841b0baa7",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/graphite-main-window-100.png",
+      "width": 1600,
+      "height": 1000,
+      "sha256": "3274814101a41fe11f4f5433d3a2bb369346c15374a2f7a062c1e80730a5a4df",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/graphite-main-window-150.png",
+      "width": 2400,
+      "height": 1415,
+      "sha256": "ac478182678b5d5c863156ea67a88a175d98f406cbed999df468875f3df1801b",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/graphite-main-window-compact-100.png",
+      "width": 1280,
+      "height": 720,
+      "sha256": "270e879c9cd867b7d5f1d655f0ffd4a0cc2ccd7ec278364972dde60cb68acf5c",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/graphite-main-window-compact-150.png",
+      "width": 1920,
+      "height": 1080,
+      "sha256": "edc623e0940b12e95cc2c89fc4560eef5d7a49be7a523e580913d2fdb051173e",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/graphite-main-window-compact.png",
+      "width": 1600,
+      "height": 900,
+      "sha256": "59d146b3bca16b1aed19af297554e4aa696c62be9bd998f569009c14fcdd0571",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/graphite-main-window.png",
+      "width": 2000,
+      "height": 1250,
+      "sha256": "467f26ebb47be88e8321068aa95761a05a4273a3521fc167a583443cf3e9f7dc",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/invoice-desktop-compact-100.png",
+      "width": 1280,
+      "height": 720,
+      "sha256": "cfc4ffc04bdcf7f8280c39da83159062ad84a1f7d1bec4dc7fb19eba155e6cc9",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/invoice-desktop-compact-150.png",
+      "width": 1920,
+      "height": 1080,
+      "sha256": "5c9bba939ba4fbeaad0d5744cbaa78be0c5e61d17fabee7dd7037f7994e13ad0",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/invoice-desktop-compact.png",
+      "width": 1600,
+      "height": 900,
+      "sha256": "e61dea3c922bc3cba4197ab719e567db7a21b97d8078781bc2b66c42dfb30239",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/invoice-desktop-dark-100.png",
+      "width": 1366,
+      "height": 860,
+      "sha256": "60a3464756da933549c47fc2b997832632ef072c89eb54fe58f95ed488ea5f1b",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/invoice-desktop-dark-150.png",
+      "width": 2049,
+      "height": 1290,
+      "sha256": "5677f083f270e88c444d093b5e4052dd163b3bd8e736afc53c4e93345060159f",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/invoice-desktop-dark.png",
+      "width": 1708,
+      "height": 1075,
+      "sha256": "d30bb3bb3dca712cb3bcc1a8273e7c1bbe0af624a1768704af1db89d7c6b426d",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/invoice-desktop-overview-100.png",
+      "width": 1366,
+      "height": 860,
+      "sha256": "305511e3d5f4e727a57191ad0743ac14621ba73e8f6e06282b7c54d254fad564",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/invoice-desktop-overview-150.png",
+      "width": 2049,
+      "height": 1290,
+      "sha256": "3bfc91e28c6cf81496b4deb189d841deb3f6069ec0ae7d0fc7eb1bb8771d0b37",
+      "legacy_color_pixels": {}
+    },
+    {
+      "generated_path": ".tmp/invoice-desktop-overview.png",
+      "width": 1708,
+      "height": 1075,
+      "sha256": "0cc2496cdcad4603ff914022b2c53329b520f317e50def52b33e7c4e96d27db3",
+      "legacy_color_pixels": {}
+    }
+  ]
+}

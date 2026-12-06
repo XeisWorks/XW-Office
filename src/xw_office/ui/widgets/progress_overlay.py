@@ -10,7 +10,9 @@ class ProgressOverlay(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setStyleSheet("background: rgba(0, 0, 0, 0.5);")
+        self.setObjectName("desktopProgressOverlay")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet("QWidget#desktopProgressOverlay { background: rgba(0, 0, 0, 0.65); }")
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
 
         layout = QVBoxLayout(self)
@@ -22,7 +24,8 @@ class ProgressOverlay(QWidget):
         layout.addWidget(self._progress)
 
         self._label = QLabel("Laden...")
-        self._label.setStyleSheet("color: white; font-size: 14px;")
+        self._label.setStyleSheet("background: transparent; color: white; font-size: 14px;")
+        self._label.setWordWrap(True)
         self._label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self._label)
         self.hide()

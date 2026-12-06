@@ -103,6 +103,7 @@ from xw_office.services.invoice_processing.shipping_plan import (
     missing_customer_name,
     valid_iso_date,
 )
+from xw_office.ui.widgets.semantic_text import set_text_role
 from xw_office.ui.modules.rechnungen.start_hold_dialog import StartHoldDialog
 from xw_office.ui.modules.rechnungen.design import (
     ACCENT, BORDER, CANVAS, DANGER, MUTED, RAISED, SELECTION, SUCCESS, SURFACE, TABLE_STYLE,
@@ -814,7 +815,7 @@ class _DraftInvoiceDialog(QDialog):
 
         self._status = QLabel("")
         self._status.setWordWrap(True)
-        self._status.setStyleSheet("color: #64748b;")
+        set_text_role(self._status, "muted")
         layout.addWidget(self._status)
 
         buttons = QDialogButtonBox(
@@ -829,7 +830,7 @@ class _DraftInvoiceDialog(QDialog):
     def _invalidate_preview(self, _text: str) -> None:
         self._preview_ok = False
         self._status.setText("Eingabe geändert. Bitte Vorschau erneut laden.")
-        self._status.setStyleSheet("color: #b91c1c;")
+        set_text_role(self._status, "danger")
 
     @property
     def wix_order_number(self) -> str:
@@ -853,10 +854,10 @@ class _DraftInvoiceDialog(QDialog):
         self._preview_ok = ok
         if ok:
             self._status.setText("Vorschau OK: Entwurf kann erstellt werden.")
-            self._status.setStyleSheet("color: #15803d;")
+            set_text_role(self._status, "success")
         else:
             self._status.setText("Vorschau enthält Probleme. Entwurf wird blockiert.")
-            self._status.setStyleSheet("color: #b91c1c;")
+            set_text_role(self._status, "danger")
 
     def set_preview_loading(self) -> None:
         """Show immediate feedback while Wix data is loaded."""
@@ -865,7 +866,7 @@ class _DraftInvoiceDialog(QDialog):
         self._btn_preview.setText("Vorschau wird geladen...")
         self._preview.setPlainText("Wix-Order und Produktzuordnungen werden geladen...")
         self._status.setText("Bitte warten...")
-        self._status.setStyleSheet("color: #64748b;")
+        set_text_role(self._status, "muted")
 
     def _accept_if_valid(self) -> None:
         value = self.wix_order_number
@@ -875,7 +876,7 @@ class _DraftInvoiceDialog(QDialog):
             return
         if not self._preview_ok:
             self._status.setText("Bitte zuerst eine gültige Vorschau laden.")
-            self._status.setStyleSheet("color: #b91c1c;")
+            set_text_role(self._status, "danger")
             return
         self.accept()
 
@@ -901,7 +902,7 @@ class _CustomLabelDialog(QDialog):
 
         self._status = QLabel("")
         self._status.setWordWrap(True)
-        self._status.setStyleSheet("color: #64748b;")
+        set_text_role(self._status, "muted")
         layout.addWidget(self._status)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel, parent=self)
@@ -1754,7 +1755,7 @@ class RechnungenView(QWidget):
         open_products_layout.addWidget(self._open_products_spinner)
         self._open_products_status = QLabel("Print-Produkte werden ermittelt...")
         self._open_products_status.setWordWrap(True)
-        self._open_products_status.setStyleSheet("color: #cbd5e1;")
+        set_text_role(self._open_products_status, "muted")
         open_products_layout.addWidget(self._open_products_status)
         self._open_products_rows = QWidget()
         self._open_products_rows.setObjectName("invoiceOverviewRows")
@@ -1792,7 +1793,7 @@ class RechnungenView(QWidget):
         unreleased_layout.addWidget(self._unreleased_spinner)
         self._unreleased_status = QLabel("Unreleased-Zuordnungen werden ermittelt...")
         self._unreleased_status.setWordWrap(True)
-        self._unreleased_status.setStyleSheet("color: #cbd5e1;")
+        set_text_role(self._unreleased_status, "muted")
         unreleased_layout.addWidget(self._unreleased_status)
         self._unreleased_rows = QWidget()
         self._unreleased_rows.setObjectName("invoiceOverviewRows")
@@ -1810,7 +1811,7 @@ class RechnungenView(QWidget):
         buyer_notes_layout.setSpacing(5)
         self._buyer_notes_status = QLabel("Käufernotizen werden ermittelt...")
         self._buyer_notes_status.setWordWrap(True)
-        self._buyer_notes_status.setStyleSheet("color: #cbd5e1;")
+        set_text_role(self._buyer_notes_status, "muted")
         buyer_notes_layout.addWidget(self._buyer_notes_status)
         self._buyer_notes_rows = QWidget()
         self._buyer_notes_rows.setObjectName("invoiceOverviewRows")
@@ -2991,7 +2992,24 @@ class RechnungenView(QWidget):
         header.setMinimumSectionSize(44)
         for column, width in enumerate((99, 62, 76, 48, 90, 190, 88, 80, 138, 51)):
             self._table.setColumnWidth(column, width)
-        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)  # Kunde takes remaining space
+        self._update_customer_column_width()
+
+    def _update_customer_column_width(self) -> None:
+        """Keep customer names readable in compact master/detail windows."""
+        header = self._table.horizontalHeader()
+        customer_col = _TABLE_COLUMNS.index("Kunde")
+        other_width = sum(
+            header.sectionSize(col) for col in range(header.count())
+            if col != customer_col and not header.isSectionHidden(col)
+        )
+        available = self._table.viewport().width() - other_width
+        minimum = 128
+        mode = (QHeaderView.ResizeMode.Stretch if available >= minimum
+                else QHeaderView.ResizeMode.Interactive)
+        if header.sectionResizeMode(customer_col) != mode:
+            header.setSectionResizeMode(customer_col, mode)
+        if mode == QHeaderView.ResizeMode.Interactive and header.sectionSize(customer_col) < minimum:
+            header.resizeSection(customer_col, minimum)
 
     def _refresh_mollie_alert_count(self) -> None:
         self._background_jobs.submit(
@@ -4781,7 +4799,7 @@ class RechnungenView(QWidget):
         layout.addLayout(header)
         note = QLabel(item.note)
         note.setWordWrap(True)
-        note.setStyleSheet("color: #cbd5e1;")
+        set_text_role(note, "muted")
         layout.addWidget(note)
         return row
 
@@ -6557,6 +6575,8 @@ class RechnungenView(QWidget):
             self._refresh_detail_for_selection()
 
     def eventFilter(self, watched: Any, event: QEvent) -> bool:
+        if watched is self._table.viewport() and event.type() == QEvent.Type.Resize:
+            self._update_customer_column_width()
         if watched is self._table.viewport() and event.type() in (
             QEvent.Type.MouseMove,
             QEvent.Type.MouseButtonPress,

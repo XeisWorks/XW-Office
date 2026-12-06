@@ -26,6 +26,9 @@ from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
 from xw_office.services.products.catalog import ProductCatalogService, UnreleasedProduct
 
 
+from xw_office.ui.widgets.semantic_text import set_text_role
+
+
 @dataclass(frozen=True)
 class UnreleasedTitleDecision:
     raw_title: str
@@ -88,7 +91,7 @@ class UnreleasedTitleDialog(QDialog):
         layout.addLayout(form)
 
         self._error = QLabel("")
-        self._error.setStyleSheet("color: #dc2626;")
+        set_text_role(self._error, "danger")
         layout.addWidget(self._error)
 
         self._create_product_requested = False
@@ -177,7 +180,7 @@ class UnreleasedTitleSplitDialog(QDialog):
         self._titles.setPlainText(initial_text)
         layout.addWidget(self._titles)
         self._error = QLabel("")
-        self._error.setStyleSheet("color: #dc2626;")
+        set_text_role(self._error, "danger")
         layout.addWidget(self._error)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
@@ -272,7 +275,7 @@ class UnreleasedProductEditDialog(QDialog):
         layout.addLayout(form)
 
         self._error = QLabel("")
-        self._error.setStyleSheet("color: #dc2626;")
+        set_text_role(self._error, "danger")
         layout.addWidget(self._error)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)

@@ -1,6 +1,7 @@
 """PLC label export dialog (ported from legacy Tkinter flow)."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.semantic_text import set_text_role
 from xw_office.ui.widgets.actions import ActionButton
 
 import json
@@ -963,7 +964,7 @@ class PlcLabelPrintDialog(QDialog):
         ordered_label.setObjectName("ordered_quantity")
         ordered_label.setStyleSheet("color: #16a34a; font-weight: 600;")
         separator = QLabel("/", widget)
-        separator.setStyleSheet("color: #94a3b8;")
+        set_text_role(separator, "muted")
         open_label = QLabel(str(open_quantity), widget)
         open_label.setObjectName("open_quantity")
         open_label.setStyleSheet("color: #dc2626; font-weight: 600;")
@@ -1104,7 +1105,7 @@ class PlcLabelPrintDialog(QDialog):
                 edit.setText(saved_weights[number - 1])
             contents = QLabel("Keine Produkte zugeordnet")
             contents.setWordWrap(True)
-            contents.setStyleSheet("color: #94a3b8;")
+            set_text_role(contents, "muted")
             row_layout.addWidget(edit)
             row_layout.addWidget(contents, 1)
             self._parcel_weight_edits.append(edit)
@@ -1669,7 +1670,7 @@ class PlcLabelPrintDialog(QDialog):
 
         intro = QLabel("Der Teilversand kann trotzdem gedruckt werden. Nicht verteilte Produkte bleiben offen.", dialog)
         intro.setWordWrap(True)
-        intro.setStyleSheet("color: #94a3b8;")
+        set_text_role(intro, "muted")
         layout.addWidget(intro)
         totals = QLabel(
             f'<span style="color:#16a34a; font-weight:700;">{assigned_total} Stk. verteilt</span>'
@@ -1706,12 +1707,10 @@ class PlcLabelPrintDialog(QDialog):
 
         buttons = QHBoxLayout()
         buttons.addStretch()
-        cancel = QPushButton("✕ Zurück und prüfen", dialog)
-        cancel.setStyleSheet("color: #dc2626; font-weight: 700;")
+        cancel = ActionButton("Zurück und prüfen", "close")
         cancel.clicked.connect(dialog.reject)
-        proceed = QPushButton(f"✓ {action} trotzdem", dialog)
+        proceed = ActionButton(f"{action} trotzdem", "alert", role="warning")
         proceed.setDefault(True)
-        proceed.setStyleSheet("color: #16a34a; font-weight: 700;")
         proceed.clicked.connect(dialog.accept)
         buttons.addWidget(cancel)
         buttons.addWidget(proceed)
@@ -2385,29 +2384,7 @@ class PlcLabelPrintDialog(QDialog):
         overlay = QFrame(self)
         overlay.setObjectName("plcSuccessOverlay")
         overlay.setGeometry(self.rect())
-        overlay.setStyleSheet(
-            "QFrame#plcSuccessOverlay {"
-            "background-color: rgba(15, 23, 42, 220);"
-            "border-radius: 10px;"
-            "}"
-            "QFrame#plcSuccessCard {"
-            "background-color: #f8fafc;"
-            "border: 2px solid #22c55e;"
-            "border-radius: 16px;"
-            "}"
-            "QLabel#plcSuccessCheck {"
-            "background-color: #16a34a;"
-            "color: white;"
-            "border-radius: 42px;"
-            "font-size: 52px;"
-            "font-weight: bold;"
-            "}"
-            "QLabel#plcSuccessText {"
-            "color: #14532d;"
-            "font-size: 17px;"
-            "font-weight: bold;"
-            "}"
-        )
+        overlay.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         overlay_layout = QVBoxLayout(overlay)
         overlay_layout.addStretch()
         card = QFrame(overlay)

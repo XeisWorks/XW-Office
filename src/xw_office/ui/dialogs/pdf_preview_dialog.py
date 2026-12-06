@@ -14,6 +14,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from xw_office.ui.widgets.semantic_text import set_text_role
+
+
 logger = logging.getLogger(__name__)
 
 PDF_PREVIEW_DPI = 150
@@ -54,7 +57,7 @@ class PdfPreviewDialog(QDialog):
         except Exception as exc:
             logger.error("PDF preview failed: %s", exc)
             err = QLabel(f"PDF konnte nicht geladen werden:\n{exc}")
-            err.setStyleSheet("color: #ef5350;")
+            set_text_role(err, "danger")
             self._img_layout.addWidget(err)
 
         scroll.setWidget(container)

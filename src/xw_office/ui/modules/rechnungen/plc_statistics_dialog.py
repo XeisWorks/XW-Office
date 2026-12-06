@@ -1,6 +1,7 @@
 """Compact PLC overview with historical Post and local print data."""
 from __future__ import annotations
 
+from xw_office.ui.widgets.semantic_text import set_text_role
 from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
 
 from PySide6.QtCore import Qt
@@ -43,7 +44,7 @@ class _StatisticsPage(QWidget):
         layout.addLayout(summary_row)
 
         self._range = QLabel("")
-        self._range.setStyleSheet("color: #64748b;")
+        set_text_role(self._range, "muted")
         layout.addWidget(self._range)
 
         self._table = QTableWidget(0, 4)
@@ -122,7 +123,7 @@ class PlcStatisticsDialog(QDialog):
         layout.addLayout(top)
 
         self._status = QLabel("Lade PLC-Statistik …")
-        self._status.setStyleSheet("color: #64748b;")
+        set_text_role(self._status, "muted")
         layout.addWidget(self._status)
 
         self._tabs = QTabWidget()

@@ -36,6 +36,7 @@ from xw_office.services.sevdesk.invoice_client import InvoiceClient
 from xw_office.services.sendungen.service import OffeneSendungenService, SendungProductLine
 from xw_office.core.worker import BackgroundWorker
 from xw_office.ui.modules.rechnungen.redelivery_dialog import RedeliveryDialog
+from xw_office.ui.widgets.actions import ActionButton
 
 
 _STATUS_LABELS = {
@@ -79,13 +80,17 @@ class CustomerAftercareTab(QWidget):
         top = QHBoxLayout()
         self._count = QLabel("-")
         top.addWidget(self._count, stretch=1)
-        self._refresh_button = QPushButton("Aktualisieren")
+        self._refresh_button = ActionButton("Aktualisieren", "refresh")
         self._refresh_button.clicked.connect(self.refresh)
         top.addWidget(self._refresh_button)
         root.addLayout(top)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self._list = QListWidget()
+        self._list.setObjectName("customerAftercareList")
+        self._list.setMinimumWidth(210)
+        self._list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._list.currentRowChanged.connect(self._select)
         splitter.addWidget(self._list)
 
@@ -110,13 +115,13 @@ class CustomerAftercareTab(QWidget):
 
         actions = QHBoxLayout()
         self._case_action_buttons: list[QPushButton] = []
-        for label, callback in (
-            ("Bearbeiten…", self._edit),
-            ("Originalrechnung anzeigen", self._show_invoice),
-            ("Snoozen…", self._snooze),
-            ("Sofort versenden", self._immediate),
+        for label, icon, role, callback in (
+            ("Bearbeiten", "settings", "secondary", self._edit),
+            ("Rechnung", "eye", "secondary", self._show_invoice),
+            ("Später", "next", "secondary", self._snooze),
+            ("Sofort versenden", "send", "warning", self._immediate),
         ):
-            button = QPushButton(label)
+            button = ActionButton(label, icon, role=role)
             button.clicked.connect(callback)
             self._case_action_buttons.append(button)
             actions.addWidget(button)
@@ -124,28 +129,28 @@ class CustomerAftercareTab(QWidget):
         detail_lay.addLayout(actions)
 
         dispatch_actions = QHBoxLayout()
-        self._btn_delivery_show = QPushButton("Lieferschein zeigen")
+        self._btn_delivery_show = ActionButton("Lieferschein", "eye")
         self._btn_delivery_show.setToolTip(
             "Erstellt den Lieferschein im selben Layout wie OFFENE SENDUNGEN"
         )
         self._btn_delivery_show.clicked.connect(self._show_delivery_note)
         dispatch_actions.addWidget(self._btn_delivery_show)
-        self._btn_delivery_print = QPushButton("Lieferschein drucken")
+        self._btn_delivery_print = ActionButton("Lieferschein", "print")
         self._btn_delivery_print.setToolTip(
             "Druckt den Lieferschein über den Rechnungsdrucker"
         )
         self._btn_delivery_print.clicked.connect(self._print_delivery_note)
         dispatch_actions.addWidget(self._btn_delivery_print)
-        self._btn_label_print = QPushButton("Label drucken")
+        self._btn_label_print = ActionButton("Label", "print")
         self._btn_label_print.setToolTip("Druckt ein Versandlabel mit der bestätigten Lieferadresse")
         self._btn_label_print.clicked.connect(self._print_label)
         dispatch_actions.addWidget(self._btn_label_print)
         dispatch_actions.addStretch(1)
-        self._btn_resolve = QPushButton("Erledigt")
+        self._btn_resolve = ActionButton("Erledigt", "check")
         self._btn_resolve.clicked.connect(self._resolve)
         self._case_action_buttons.append(self._btn_resolve)
         dispatch_actions.addWidget(self._btn_resolve)
-        self._btn_cancel = QPushButton("Stornieren")
+        self._btn_cancel = ActionButton("Stornieren", "close", role="danger")
         self._btn_cancel.clicked.connect(self._cancel)
         self._case_action_buttons.append(self._btn_cancel)
         dispatch_actions.addWidget(self._btn_cancel)
@@ -231,6 +236,7 @@ class CustomerAftercareTab(QWidget):
             if refs:
                 label += f" — {refs}"
             item = QListWidgetItem(label)
+            item.setToolTip(label)
             item.setData(Qt.ItemDataRole.UserRole, str(case.id))
             self._list.addItem(item)
             if str(case.id) == selected_id:

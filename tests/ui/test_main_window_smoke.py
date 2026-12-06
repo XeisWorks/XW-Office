@@ -51,6 +51,7 @@ def test_travel_costs_is_not_offered_in_navigation(window: MainWindow) -> None:
     assert ModuleKey.TRAVEL_COSTS.value not in window._page_factories  # noqa: SLF001
 
 
+@pytest.mark.qt_application_exit
 def test_close_hides_window_and_exits_after_workers_stop(window: MainWindow, qapp) -> None:
     started = Event()
     release = Event()
@@ -86,6 +87,7 @@ def test_close_hides_window_and_exits_after_workers_stop(window: MainWindow, qap
     assert window._shutdown_finished  # noqa: SLF001
     assert not worker.isRunning()
 
+@pytest.mark.qt_application_exit
 def test_shutdown_forces_event_loop_exit_after_all_workers_stop(window: MainWindow, qapp) -> None:
     """A vetoed Quit event must not leave an invisible process behind."""
     from PySide6.QtCore import QEvent, QObject
@@ -119,3 +121,65 @@ def test_shutdown_forces_event_loop_exit_after_all_workers_stop(window: MainWind
     assert worker.cancelled
     assert not worker.isRunning()
     assert window._shutdown_finished
+
+
+def test_all_navigation_routes_and_module_load_retry(window: MainWindow, qtbot, qapp) -> None:
+    """Exercise real navigation, lazy loading and recovery without live services."""
+    from pathlib import Path
+    import os
+
+    from xw_office.ui.theme import apply_app_theme
+    from xw_office.ui.widgets.actions import ActionButton
+
+    previous = qapp.styleSheet(), qapp.palette(), qapp.property("xwDesktopTheme")
+    output = Path(".tmp/phase5")
+    output.mkdir(parents=True, exist_ok=True)
+    suffix = os.environ.get("XW_INVOICE_SCREENSHOT_SUFFIX", "")
+    try:
+        apply_app_theme(qapp, "dark_gold")
+        # Retain all real factory registrations, but no external service startup.
+        keys = set(window._page_factories)
+        assert keys == ({entry.key.value for entry in SIDEBAR_ENTRIES} - {ModuleKey.HOME.value}) | {
+            ModuleKey.SETTINGS.value, ModuleKey.MOLLIE.value,
+        }
+        for key in keys:
+            window._page_factories[key] = lambda key=key: QLabel(f"Synthetisches Modul: {key}")
+        calls = []
+
+        def flaky_factory():
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("synthetischer Ladefehler")
+            return QLabel("Synthetischer Wiederholungsversuch")
+
+        key = ModuleKey.PRODUCTS.value
+        window._page_factories[key] = flaky_factory
+        window.resize(1280, 720)
+        window.show()
+        window._sidebar._buttons[key].click()
+        placeholder = window._stack.currentWidget()
+        assert "wird geladen" in placeholder.findChild(QLabel, "moduleLoadStatus").text()
+        assert window.grab().save(str(output / f"module-loading{suffix}.png"))
+        qtbot.waitUntil(lambda: key in window._failed_pages)
+        retry = placeholder.findChild(ActionButton, "moduleLoadRetry")
+        assert retry.isVisible() and window.page(key) is None
+        assert window.grab().save(str(output / f"module-error{suffix}.png"))
+        retry.click()
+        qtbot.waitUntil(lambda: isinstance(window.page(key), QLabel))
+        assert calls == [1, 1]
+        for entry in SIDEBAR_ENTRIES:
+            key = entry.key.value
+            window._sidebar._buttons[key].click()
+            qtbot.waitUntil(lambda: window.page(key) is not None)
+            assert window._stack.currentWidget() is window.page(key)
+            assert window._sidebar._buttons[key].isChecked()
+        window._sidebar._settings_btn.click()
+        qtbot.waitUntil(lambda: window.page(ModuleKey.SETTINGS) is not None)
+        assert window._stack.currentWidget() is window.page(ModuleKey.SETTINGS)
+        window._navigate_to(ModuleKey.MOLLIE.value)
+        qtbot.waitUntil(lambda: window.page(ModuleKey.MOLLIE) is not None)
+        assert window._stack.currentWidget() is window.page(ModuleKey.MOLLIE)
+    finally:
+        qapp.setStyleSheet(previous[0])
+        qapp.setPalette(previous[1])
+        qapp.setProperty("xwDesktopTheme", previous[2])
