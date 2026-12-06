@@ -642,7 +642,7 @@ class TagesgeschaeftView(QWidget):
         QTimer.singleShot(0, self._materialize_rechnungen_view)
 
     def _materialize_rechnungen_view(self) -> None:
-        if self._rechnungen_view is not None:
+        if self._shutdown_requested or self._rechnungen_view is not None:
             return
         view = RechnungenView(self._container)
         view.set_badge_refresh_managed_externally(True)
@@ -715,6 +715,8 @@ class TagesgeschaeftView(QWidget):
         return button
 
     def _refresh_badges(self) -> None:
+        if self._shutdown_requested:
+            return
         self._background_jobs.submit(
             queue=_BADGE_JOB_QUEUE,
             priority=10,
@@ -728,10 +730,13 @@ class TagesgeschaeftView(QWidget):
             return None
 
         def job() -> dict[str, int]:
+            worker.raise_if_cancelled()
             invoice_service: InvoiceProcessingService = self._container.resolve(InvoiceProcessingService)
             open_count = invoice_service.count_invoices(status=100)
+            worker.raise_if_cancelled()
             service: DailyBusinessService = self._container.resolve(DailyBusinessService)
             counts = service.load_counts(open_invoice_count=open_count)
+            worker.raise_if_cancelled()
             sendungen_service: OffeneSendungenService = self._container.resolve(OffeneSendungenService)
             drucke_service: OffeneDruckeService = self._container.resolve(OffeneDruckeService)
             now = time.monotonic()
@@ -743,13 +748,16 @@ class TagesgeschaeftView(QWidget):
                 self._sendungen_live_refresh_ts = now
             else:
                 counts["sendungen"] = max(0, int(sendungen_service.open_count()))
+            worker.raise_if_cancelled()
             if now - self._drucke_live_refresh_ts >= 300.0:
                 counts["drucke"] = max(0, int(drucke_service.refresh_count_from_graph_silent()))
                 self._drucke_live_refresh_ts = now
             else:
                 counts["drucke"] = max(0, int(drucke_service.open_count()))
+            worker.raise_if_cancelled()
             digital_licenses: DigitalLicenseService = self._container.resolve(DigitalLicenseService)
             counts["digital_licenses"] = max(0, int(digital_licenses.open_count(limit=30, use_cache=True)))
+            worker.raise_if_cancelled()
             if not self._container.config.transfers.alarm_enabled:
                 # Deactivated in favor of XW-Flow's "ÜBERWEISUNG:"-Task
                 # (config/default.yaml: transfers.alarm_enabled) — no Graph
@@ -772,20 +780,24 @@ class TagesgeschaeftView(QWidget):
                 except Exception:  # noqa: BLE001
                     counts["transfer"] = max(0, int(counts.get("transfers", 0)))
                     counts["transfer_login_required"] = 0
+            worker.raise_if_cancelled()
             aftercare_service: CustomerAftercareService = self._container.resolve(CustomerAftercareService)
             aftercare_config = self._container.config.customer_aftercare.polling
             aftercare_now = time.monotonic()
             if aftercare_now - self._lieferkorrektur_due_check_ts >= aftercare_config.due_check_seconds:
                 aftercare_service.check_due_cases()
                 self._lieferkorrektur_due_check_ts = aftercare_now
+            worker.raise_if_cancelled()
             if aftercare_now - self._lieferkorrektur_wix_check_ts >= aftercare_config.wix_order_check_seconds:
                 aftercare_service.check_new_orders_for_waiting_cases()
                 self._lieferkorrektur_wix_check_ts = aftercare_now
+            worker.raise_if_cancelled()
             new_review_cases = 0
             if aftercare_now - self._lieferkorrektur_inbox_poll_ts >= aftercare_config.inbox_seconds:
                 poll_result = aftercare_service.poll_inbox(allow_interactive_auth=False)
                 new_review_cases = poll_result.new_cases
                 self._lieferkorrektur_inbox_poll_ts = aftercare_now
+            worker.raise_if_cancelled()
             counts["lieferkorrektur_review"] = max(0, int(aftercare_service.count_pending_review()))
             counts["lieferkorrektur_due"] = max(0, int(aftercare_service.count_due()))
             # Keep the canonical regular-sendungen count here.  TODAY merges
@@ -793,6 +805,7 @@ class TagesgeschaeftView(QWidget):
             # OFFENE-SENDUNGEN dialog itself keeps Nachlieferungen in its own tab.
             counts["sendungen"] = max(0, int(sendungen_service.open_count()))
             counts["lieferkorrektur_new_review_cases"] = new_review_cases
+            worker.raise_if_cancelled()
             try:
                 b2b_service: B2bCreditService = self._container.resolve(B2bCreditService)
                 b2b_summaries = invoice_service.load_invoice_summaries(status=100, limit=1000, offset=0)
@@ -806,13 +819,16 @@ class TagesgeschaeftView(QWidget):
                 counts["b2b_credit"] = 0
             return counts
 
-        self._badge_worker = BackgroundWorker(job)
+        worker = BackgroundWorker(job)
+        self._badge_worker = worker
         self._badge_worker.signals.result.connect(self._on_badges_result)
         self._badge_worker.signals.error.connect(self._on_badges_error)
         self._badge_worker.signals.finished.connect(lambda: setattr(self, "_badge_worker", None))
         return self._badge_worker
 
     def _on_badges_result(self, result: object) -> None:
+        if self._shutdown_requested:
+            return
         counts = result if isinstance(result, dict) else {}
         open_count = _count_or_zero(counts.get("rechnungen", 0))
         mollie_count = _count_or_zero(counts.get("mollie", 0))

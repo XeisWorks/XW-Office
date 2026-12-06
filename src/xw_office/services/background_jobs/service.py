@@ -253,6 +253,12 @@ class BackgroundJobManager:
 
         workers: list[BackgroundWorker] = []
         seen: set[int] = set()
+        # A worker cancellation and a managed job's CancelToken are distinct.
+        # Cancel every handle before waiting, including jobs owned by no widget.
+        for jobs in self._active_jobs.values():
+            for job in jobs:
+                if job.handle is not None:
+                    job.handle.cancel()
         for active in self._active.values():
             for worker in active:
                 if id(worker) in seen or not worker.isRunning():
@@ -267,7 +273,16 @@ class BackgroundJobManager:
             if worker.isRunning() and not worker.wait(remaining_ms):
                 now = time.monotonic()
                 if now - self._last_shutdown_warning >= 5:
-                    logger.warning("Background worker still running during application shutdown")
+                    logger.warning(
+                        "Background jobs still running during application shutdown: %s",
+                        ", ".join(
+                            f"{job.queue}/{job.coalesce_key.split(':', 1)[0]} "
+                            f"({time.perf_counter() - job.handle.started_at:.1f}s)"
+                            for jobs in self._active_jobs.values()
+                            for job in jobs
+                            if job.handle is not None and job.handle.running
+                        ),
+                    )
                     self._last_shutdown_warning = now
                 return False
 
@@ -290,6 +305,8 @@ class BackgroundJobManager:
         self._queues.setdefault(queue, []).sort(key=lambda job: (job.priority, job.order))
 
     def _try_start(self, queue: str) -> None:
+        if self._shutting_down:
+            return
         self._prune_finished(queue)
         limit = self._queue_limits.get(queue, self._queue_limits["default"])
         while self.active_count(queue) < limit:

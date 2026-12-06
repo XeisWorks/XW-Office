@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import TYPE_CHECKING, Callable
 
 from PySide6.QtCore import QCoreApplication, QTimer, Qt
@@ -56,6 +57,7 @@ class MainWindow(QMainWindow):
         self._printer_status_worker: BackgroundWorker | None = None
         self._shutdown_in_progress = False
         self._shutdown_finished = False
+        self._last_shutdown_log = 0.0
         self._shutdown_timer = QTimer(self)
         self._shutdown_timer.setSingleShot(True)
         self._shutdown_timer.timeout.connect(self._continue_background_shutdown)
@@ -187,14 +189,16 @@ class MainWindow(QMainWindow):
             from xw_office.services.secrets.service import SecretService
             from xw_office.services.invoice_processing.service import InvoiceProcessingService
 
+            worker.raise_if_cancelled()
             secret_service = self._container.resolve(SecretService)
             preload_secrets = getattr(secret_service, "preload", None)
             if callable(preload_secrets):
                 preload_secrets()
+            worker.raise_if_cancelled()
             service: InvoiceProcessingService = self._container.resolve(InvoiceProcessingService)
             warm = getattr(service, "warm_startup_batches", None)
             if callable(warm):
-                result = warm(draft_limit=5, open_limit=5)
+                result = warm(draft_limit=5, open_limit=5, check_cancelled=worker.raise_if_cancelled)
                 if (
                     isinstance(result, tuple)
                     and len(result) == 2
@@ -204,7 +208,8 @@ class MainWindow(QMainWindow):
                     return result[0], result[1]
             return (0, 0)
 
-        self._startup_preload_worker = BackgroundWorker(job)
+        worker = BackgroundWorker(job)
+        self._startup_preload_worker = worker
         self._startup_preload_worker.signals.result.connect(self._on_startup_preload_result)
         self._startup_preload_worker.signals.error.connect(self._on_startup_preload_error)
         self._startup_preload_worker.signals.finished.connect(lambda: setattr(self, "_startup_preload_worker", None))
@@ -299,6 +304,8 @@ class MainWindow(QMainWindow):
         self._register_page_factory(ModuleKey.SETTINGS, self._build_settings_page)
 
     def _navigate_to(self, module_key: str) -> None:
+        if self._shutdown_in_progress:
+            return
         if module_key in self._page_factories and module_key not in self._pages:
             placeholder = self._create_placeholder(module_key)
             self._register_page(module_key, placeholder)
@@ -327,6 +334,8 @@ class MainWindow(QMainWindow):
 
         def materialize() -> None:
             try:
+                if self._shutdown_in_progress:
+                    return
                 widget = factory()
                 self._pages[module_key] = widget
                 self._stack.addWidget(widget)
@@ -476,7 +485,7 @@ class MainWindow(QMainWindow):
         self._begin_background_shutdown()
         # A Python QThread cannot be stopped safely in the middle of arbitrary
         # work.  Keep the event loop alive while the cancellation request drains
-        # the workers, but make the app disappear immediately for the user.
+        # the workers. Keep the shutdown state visible until the lock is freed.
         event.ignore()
 
     def _begin_background_shutdown(self) -> None:
@@ -486,6 +495,9 @@ class MainWindow(QMainWindow):
         logger.info("Application shutdown requested; cancelling background work")
         self._eventloop_watchdog.stop()
         BackgroundWorker.cancel_running()
+        background_jobs = self._container.get_if_resolved(BackgroundJobManager)
+        if background_jobs is not None:
+            background_jobs.shutdown(0)
         self._printer_status_timer.stop()
 
         for widget in self._pages.values():
@@ -497,16 +509,28 @@ class MainWindow(QMainWindow):
             if worker is not None and worker.isRunning():
                 worker.cancel()
 
-        # Do not leave a visible window behind while a blocking network call or
-        # the Windows print spooler is winding down.  The timer below keeps the
-        # process alive and finishes the shutdown without another user action.
-        self.hide()
+        # Hide the active page (stopping its visibility-based refresh timers),
+        # not the application. An invisible process looks like a failed restart.
+        self._sidebar.setEnabled(False)
+        shutdown_page = QLabel(
+            "Office wird beendet ...\n\n"
+            "Laufende Hintergrundarbeiten werden gestoppt.\n"
+            "Bitte warten, bis sich dieses Fenster automatisch schließt."
+        )
+        shutdown_page.setObjectName("shutdownStatus")
+        shutdown_page.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        shutdown_page.setWordWrap(True)
+        shutdown_page.setStyleSheet("font-size: 18px; padding: 24px;")
+        self._stack.addWidget(shutdown_page)
+        self._stack.setCurrentWidget(shutdown_page)
+        self._status_bar.showMessage("Office wird beendet ...")
         self._shutdown_timer.start(0)
 
     def _continue_background_shutdown(self) -> None:
         if not self._shutdown_in_progress:
             return
 
+        BackgroundWorker.cancel_running()
         background_jobs = self._container.get_if_resolved(BackgroundJobManager)
         background_jobs_stopped = background_jobs is None or background_jobs.shutdown(0)
         print_queue = self._container.get_if_resolved(PrintQueueService)
@@ -524,6 +548,14 @@ class MainWindow(QMainWindow):
         all_workers_stopped = not BackgroundWorker.has_running_workers()
         if not all((background_jobs_stopped, print_queue_stopped, window_workers_stopped,
                     pages_stopped, all_workers_stopped)):
+            now = time.monotonic()
+            if now - self._last_shutdown_log >= 5:
+                logger.info(
+                    "Shutdown waiting: jobs=%s printing=%s pages=%s workers=%s",
+                    not background_jobs_stopped, not print_queue_stopped, not pages_stopped,
+                    ", ".join(BackgroundWorker.running_worker_names()),
+                )
+                self._last_shutdown_log = now
             self._shutdown_timer.start(_SHUTDOWN_POLL_INTERVAL_MS)
             return
 

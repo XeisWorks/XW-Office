@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import types
+from concurrent.futures import CancelledError
+from threading import Event
+
+import pytest
 
 from xw_office.services.sevdesk.invoice_client import InvoiceSummary
 from xw_office.ui.modules.rechnungen.open_invoice_overview import (
@@ -8,6 +12,30 @@ from xw_office.ui.modules.rechnungen.open_invoice_overview import (
     resolve_open_invoice_overview,
     unknown_open_invoice_summaries,
 )
+
+
+def test_cancelled_overview_skips_queued_wix_lookups(monkeypatch) -> None:
+    cancelled = Event()
+    calls = []
+
+    def resolve(summary, **_kwargs):
+        calls.append(summary.id)
+        cancelled.set()
+        return {}
+
+    def check_cancelled():
+        if cancelled.is_set():
+            raise CancelledError
+
+    monkeypatch.setattr("xw_office.ui.modules.rechnungen.open_invoice_overview._resolve_one_summary", resolve)
+    with pytest.raises(CancelledError):
+        resolve_open_invoice_overview(
+            [InvoiceSummary(id=str(i)) for i in range(20)],
+            seq=1, invoice_service=types.SimpleNamespace(),
+            wix_client=types.SimpleNamespace(has_credentials=lambda: True),
+            check_cancelled=check_cancelled,
+        )
+    assert 1 <= len(calls) <= 4
 
 
 def test_open_invoice_overview_uses_cache_for_immediate_counts() -> None:

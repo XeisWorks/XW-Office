@@ -257,6 +257,7 @@ def resolve_open_invoice_overview(
     wix_client: WixOrdersClient,
     digital_cache: dict[str, bool] | None = None,
     sku_filter: Callable[[str], bool] | None = None,
+    check_cancelled: Callable[[], None] | None = None,
 ) -> OpenInvoiceOverview:
     """Resolve Wix-backed overview values without blocking the UI thread."""
     known_digital = dict(digital_cache or {})
@@ -270,37 +271,31 @@ def resolve_open_invoice_overview(
     products = _ProductAccumulator(sku_filter=sku_filter)
     buyer_notes = _BuyerNoteAccumulator()
     unreleased = _UnreleasedAccumulator()
+
+    def resolve(summary: InvoiceSummary) -> dict[str, object]:
+        if check_cancelled is not None:
+            check_cancelled()
+        return _resolve_one_summary(
+            summary,
+            invoice_service=invoice_service,
+            wix_client=wix_client,
+            known_digital=known_digital,
+            has_wix_credentials=has_wix_credentials,
+        )
+
     # Each row is an independent, network-bound Wix lookup (digital-only check
     # plus line items). Resolving them concurrently instead of one-by-one is
     # what actually shortens the wait for the real print-product list.
     if len(summaries) > 1:
         with ThreadPoolExecutor(max_workers=min(4, len(summaries))) as executor:
-            rows = list(
-                executor.map(
-                    lambda summary: _resolve_one_summary(
-                        summary,
-                        invoice_service=invoice_service,
-                        wix_client=wix_client,
-                        known_digital=known_digital,
-                        has_wix_credentials=has_wix_credentials,
-                    ),
-                    summaries,
-                )
-            )
+            rows = list(executor.map(resolve, summaries))
     else:
-        rows = [
-            _resolve_one_summary(
-                summary,
-                invoice_service=invoice_service,
-                wix_client=wix_client,
-                known_digital=known_digital,
-                has_wix_credentials=has_wix_credentials,
-            )
-            for summary in summaries
-        ]
+        rows = [resolve(summary) for summary in summaries]
 
     cache_updates: dict[str, bool] = {}
     for row in rows:
+        if check_cancelled is not None:
+            check_cancelled()
         if row["has_ref"]:
             with_ref += 1
         if row["unknown"]:

@@ -52,7 +52,7 @@ def test_travel_costs_is_not_offered_in_navigation(window: MainWindow) -> None:
 
 
 @pytest.mark.qt_application_exit
-def test_close_hides_window_and_exits_after_workers_stop(window: MainWindow, qapp) -> None:
+def test_close_shows_shutdown_status_and_exits_after_workers_stop(window: MainWindow, qapp) -> None:
     started = Event()
     release = Event()
 
@@ -69,7 +69,13 @@ def test_close_hides_window_and_exits_after_workers_stop(window: MainWindow, qap
     assert window._printer_status_timer.isActive()  # noqa: SLF001
     window.close()
 
-    assert not window.isVisible()
+    assert window.isVisible()
+    status = window.findChild(QLabel, "shutdownStatus")
+    assert status is not None and status.isVisible()
+    assert "Office wird beendet" in status.text()
+    assert not window._sidebar.isEnabled()
+    window._navigate_to(ModuleKey.RECHNUNGEN.value)
+    assert window._stack.currentWidget() is status
     assert not window._printer_status_timer.isActive()  # noqa: SLF001
     assert worker.cancelled
     assert not window._shutdown_finished  # noqa: SLF001
@@ -86,6 +92,7 @@ def test_close_hides_window_and_exits_after_workers_stop(window: MainWindow, qap
         watchdog.stop()
     assert window._shutdown_finished  # noqa: SLF001
     assert not worker.isRunning()
+    assert not window.isVisible()
 
 @pytest.mark.qt_application_exit
 def test_shutdown_forces_event_loop_exit_after_all_workers_stop(window: MainWindow, qapp) -> None:
@@ -121,6 +128,38 @@ def test_shutdown_forces_event_loop_exit_after_all_workers_stop(window: MainWind
     assert worker.cancelled
     assert not worker.isRunning()
     assert window._shutdown_finished
+
+
+def test_shutdown_does_not_materialize_queued_page_and_renders_status(window, qtbot, qapp) -> None:
+    from pathlib import Path
+    from xw_office.ui.theme import apply_app_theme
+
+    previous = qapp.styleSheet(), qapp.palette(), qapp.property("xwDesktopTheme")
+    started, release = Event(), Event()
+    worker = BackgroundWorker(lambda: (started.set(), release.wait(5)))
+    worker.start()
+    try:
+        assert started.wait(1)
+        apply_app_theme(qapp, "dark_gold")
+        window.resize(1024, 700)
+        window.show()
+        calls = []
+        window._page_factories[ModuleKey.RECHNUNGEN.value] = lambda: (calls.append(True), QWidget())[1]
+        window._navigate_to(ModuleKey.RECHNUNGEN.value)
+        window.close()
+        qtbot.wait(100)
+        assert calls == []
+        label = window.findChild(QLabel, "shutdownStatus")
+        assert label.isVisible() and label.height() >= label.heightForWidth(label.width())
+        output = Path(".tmp/shutdown")
+        output.mkdir(parents=True, exist_ok=True)
+        assert window.grab().save(str(output / "shutdown-status.png"))
+    finally:
+        release.set()
+        qtbot.waitUntil(lambda: window._shutdown_finished, timeout=3000)
+        qapp.setStyleSheet(previous[0])
+        qapp.setPalette(previous[1])
+        qapp.setProperty("xwDesktopTheme", previous[2])
 
 
 def test_all_navigation_routes_and_module_load_retry(window: MainWindow, qtbot, qapp) -> None:

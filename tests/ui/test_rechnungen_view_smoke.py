@@ -4688,11 +4688,11 @@ def test_inventory_badge_load_keeps_gui_responsive_and_coalesces(
     calls = []
 
     class SlowInventory:
-        def list_open_alert_details(self) -> list[object]:
+        def count_open_alerts(self) -> int:
             calls.append(1)
             entered.set()
             assert release.wait(3)
-            return [object(), object()]
+            return 2
 
     container.register(InventoryV2Service, lambda _: SlowInventory())
     view = RechnungenView(container)

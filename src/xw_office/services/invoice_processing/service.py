@@ -520,9 +520,14 @@ class InvoiceProcessingService:
                 self._batch_cache[key] = (time.perf_counter(), list(final_rows), list(summaries))  # type: ignore[index]
         return final_rows, summaries
 
-    def warm_startup_batches(self, *, draft_limit: int = 5, open_limit: int = 5) -> tuple[int, int]:
+    def warm_startup_batches(
+        self, *, draft_limit: int = 5, open_limit: int = 5,
+        check_cancelled: Callable[[], None] | None = None,
+    ) -> tuple[int, int]:
         """Warm short-lived batch cache for the first Rechnungen screen render."""
         draft_rows, _ = self.load_invoice_batch(status=100, limit=draft_limit, offset=0)
+        if check_cancelled is not None:
+            check_cancelled()
         open_rows, _ = self.load_recent_non_draft_batch(limit=open_limit, offset=0)
         return len(draft_rows), len(open_rows)
 
@@ -2475,10 +2480,15 @@ class InvoiceProcessingService:
             "shipping_source": shipping_source,
         }
 
-    def _load_all_open_drafts(self, *, limit_per_page: int, max_pages: int) -> list[InvoiceSummary]:
+    def _load_all_open_drafts(
+        self, *, limit_per_page: int, max_pages: int,
+        check_cancelled: Callable[[], None] | None = None,
+    ) -> list[InvoiceSummary]:
         all_rows: list[InvoiceSummary] = []
         offset = 0
         for page_index in range(max_pages):
+            if check_cancelled is not None:
+                check_cancelled()
             batch = self.load_invoice_summaries(status=100, limit=limit_per_page, offset=offset)
             if not batch:
                 break
@@ -2496,7 +2506,8 @@ class InvoiceProcessingService:
         return all_rows
 
     def load_all_open_invoice_summaries(
-        self, *, limit_per_page: int = 100, max_pages: int = 100
+        self, *, limit_per_page: int = 100, max_pages: int = 100,
+        check_cancelled: Callable[[], None] | None = None,
     ) -> list[InvoiceSummary]:
         """Load every currently open sevDesk invoice for cross-invoice planning.
 
@@ -2510,6 +2521,7 @@ class InvoiceProcessingService:
         return self._load_all_open_drafts(
             limit_per_page=page_size,
             max_pages=page_limit,
+            check_cancelled=check_cancelled,
         )
 
     def _load_start_target_summaries(

@@ -2588,6 +2588,8 @@ class RechnungenView(QWidget):
         self._update_plc_controls()
 
     def _initialize_printer_status(self) -> None:
+        if self._shutting_down:
+            return
         service: PrinterStatusService = self._container.resolve(PrinterStatusService)
         self._on_printer_status(service.snapshot().printing_allowed)
 
@@ -2956,7 +2958,7 @@ class RechnungenView(QWidget):
     def _prefetch_sendungen_summaries(self, token: CancelToken) -> None:
         token.raise_if_cancelled()
         service: OffeneSendungenService = self._container.resolve(OffeneSendungenService)
-        service.prefetch_open_case_details(limit=2)
+        service.prefetch_open_case_details(limit=2, check_cancelled=token.raise_if_cancelled)
 
     def _submit_side_job(
         self,
@@ -3033,6 +3035,8 @@ class RechnungenView(QWidget):
             header.resizeSection(customer_col, minimum)
 
     def _refresh_mollie_alert_count(self) -> None:
+        if self._shutting_down:
+            return
         self._background_jobs.submit(
             queue="badge-refresh",
             priority=20,
@@ -3046,19 +3050,26 @@ class RechnungenView(QWidget):
             return None
 
         def job() -> dict[str, int]:
+            worker.raise_if_cancelled()
             service: DailyBusinessService = self._container.resolve(DailyBusinessService)
             counts = service.load_counts(open_invoice_count=0)
+            worker.raise_if_cancelled()
             sendungen_service: OffeneSendungenService = self._container.resolve(OffeneSendungenService)
+            sendungen_count = sendungen_service.refresh_count_from_graph_silent()
+            worker.raise_if_cancelled()
             drucke_service: OffeneDruckeService = self._container.resolve(OffeneDruckeService)
+            drucke_count = drucke_service.refresh_count_from_graph_silent()
+            worker.raise_if_cancelled()
             digital_licenses: DigitalLicenseService = self._container.resolve(DigitalLicenseService)
             return {
                 "mollie": max(0, int(counts.get("mollie", 0))),
-                "sendungen": max(0, int(sendungen_service.refresh_count_from_graph_silent())),
-                "drucke": max(0, int(drucke_service.refresh_count_from_graph_silent())),
+                "sendungen": max(0, int(sendungen_count)),
+                "drucke": max(0, int(drucke_count)),
                 "digital_licenses": max(0, int(digital_licenses.open_count(limit=30, use_cache=True))),
             }
 
-        self._mollie_badge_worker = BackgroundWorker(job)
+        worker = BackgroundWorker(job)
+        self._mollie_badge_worker = worker
         self._mollie_badge_worker.signals.result.connect(self._on_mollie_badge_result)
         self._mollie_badge_worker.signals.finished.connect(lambda: setattr(self, "_mollie_badge_worker", None))
         return self._mollie_badge_worker
@@ -3140,7 +3151,7 @@ class RechnungenView(QWidget):
 
         def job() -> int:
             service = self._container.resolve(InventoryV2Service)
-            return len(service.list_open_alert_details())
+            return service.count_open_alerts()
 
         worker = BackgroundWorker(job)
         self._inventory_alert_worker = worker
@@ -3488,6 +3499,7 @@ class RechnungenView(QWidget):
         )
 
         def job() -> dict[str, OpenInvoiceOverview]:
+            worker.raise_if_cancelled()
             service: InvoiceProcessingService = self._container.resolve(InvoiceProcessingService)
             wix_client: WixOrdersClient = self._container.resolve(WixOrdersClient)
             batch = resolve_open_invoice_overview(
@@ -3497,14 +3509,17 @@ class RechnungenView(QWidget):
                 wix_client=wix_client,
                 digital_cache=digital_cache,
                 sku_filter=service.is_flagged_sku,
+                check_cancelled=worker.raise_if_cancelled,
             )
             payload = {"batch": batch}
             if is_final_batch:
+                worker.raise_if_cancelled()
                 all_rows = loaded_rows
                 try:
                     fetched_rows = service.load_all_open_invoice_summaries(
                         limit_per_page=100,
                         max_pages=100,
+                        check_cancelled=worker.raise_if_cancelled,
                     )
                     by_id = {
                         str(summary.id or "").strip(): summary
@@ -3513,10 +3528,12 @@ class RechnungenView(QWidget):
                     }
                     all_rows = list(by_id.values())
                 except Exception:  # noqa: BLE001 - retain the visible-page fallback.
+                    worker.raise_if_cancelled()
                     logger.exception(
                         "Rechnungen open-overview full sevDesk pagination failed; "
                         "using currently loaded rows"
                     )
+                worker.raise_if_cancelled()
                 payload["final"] = resolve_open_invoice_overview(
                     all_rows,
                     seq=seq,
@@ -3524,10 +3541,12 @@ class RechnungenView(QWidget):
                     wix_client=wix_client,
                     digital_cache=digital_cache,
                     sku_filter=service.is_flagged_sku,
+                    check_cancelled=worker.raise_if_cancelled,
                 )
             return payload
 
-        self._open_overview_worker = BackgroundWorker(job)
+        worker = BackgroundWorker(job)
+        self._open_overview_worker = worker
         self._open_overview_worker.signals.result.connect(self._on_open_overview_result)
         self._open_overview_worker.signals.error.connect(self._on_open_overview_error)
         self._open_overview_worker.signals.finished.connect(self._on_open_overview_finished)

@@ -49,6 +49,36 @@ def test_badges_result_updates_lieferkorrektur_buttons(qtbot: object) -> None:
     assert not view._btn_lieferkorrektur_due_alert.isHidden()  # noqa: SLF001
 
 
+def test_badge_shutdown_skips_remaining_network_phases(qtbot) -> None:
+    from xw_office.services.daily_business.service import DailyBusinessService
+
+    container = _build_container()
+    entered, release = Event(), Event()
+    calls = []
+
+    def count_invoices(**_kwargs):
+        entered.set()
+        release.wait(3)
+        return 1
+
+    container.register(InvoiceProcessingService, lambda _: SimpleNamespace(count_invoices=count_invoices))
+    container.register(DailyBusinessService, lambda _: SimpleNamespace(load_counts=lambda **kw: calls.append(kw)))
+    view = TagesgeschaeftView(container)
+    qtbot.addWidget(view)
+    worker = view._create_badge_refresh_worker()
+    assert worker is not None
+    worker.start()
+    try:
+        assert entered.wait(1)
+        view.request_shutdown()
+        assert worker.cancelled
+    finally:
+        release.set()
+        qtbot.waitUntil(view.shutdown_complete, timeout=3000)
+    assert calls == []
+    assert view._rechnungen_view is None
+
+
 def test_today_open_shipments_badge_includes_unreviewed_aftercare(qtbot: object) -> None:
     container = _build_container()
     view = TagesgeschaeftView(container)

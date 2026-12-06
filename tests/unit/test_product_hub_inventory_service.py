@@ -288,9 +288,11 @@ def test_threshold_update_reconciles_existing_stock_without_movement(
     alerts = inventory_repo.list_open_alerts()
     assert len(alerts) == 1
     assert alerts[0].type == "low_stock"
+    assert service.count_open_alerts() == len(service.list_open_alert_details()) == 1
 
     service.update_thresholds(variant_id=variant_id, reorder_point=3)
     assert inventory_repo.list_open_alerts() == []
+    assert service.count_open_alerts() == 0
 
 
 def test_record_movement_crossing_to_zero_opens_out_of_stock_alert(

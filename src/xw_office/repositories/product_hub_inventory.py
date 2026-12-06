@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
+from xw_office.models.product_hub import ProductVariant
 from xw_office.models.product_hub_inventory import (
     InventoryAlert,
     InventoryLocation,
@@ -390,6 +391,16 @@ class InventoryRepository:
         with self._scope() as session:
             stmt = select(InventoryAlert).where(InventoryAlert.status == "open")
             return list(session.scalars(stmt).all())
+
+    def count_open_alerts(self) -> int:
+        """Count displayable alerts in one query, without loading detail rows."""
+        with self._scope() as session:
+            stmt = (
+                select(func.count(InventoryAlert.id))
+                .join(ProductVariant, ProductVariant.id == InventoryAlert.variant_id)
+                .where(InventoryAlert.status == "open")
+            )
+            return int(session.scalar(stmt) or 0)
 
     def get_alert(self, alert_id: uuid.UUID) -> InventoryAlert | None:
         with self._scope() as session:

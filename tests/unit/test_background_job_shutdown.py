@@ -49,3 +49,26 @@ def test_shutdown_rejects_new_background_jobs() -> None:
 
     assert handle.worker is None
     assert handle.token.cancelled
+
+
+def test_shutdown_cancels_active_callable_token_and_logs_job(caplog, qtbot) -> None:
+    started, release = Event(), Event()
+    manager = BackgroundJobManager()
+    continued = []
+
+    def job(token):
+        started.set()
+        release.wait(2)
+        token.raise_if_cancelled()
+        continued.append(True)
+
+    handle = manager.submit_callable(queue="network-background", priority=1, key="test-prefetch", fn=job)
+    try:
+        assert started.wait(1)
+        assert manager.shutdown(0) is False
+        assert handle.token.cancelled
+        assert "network-background/test-prefetch" in caplog.text
+    finally:
+        release.set()
+        assert manager.shutdown(1000)
+    assert continued == []

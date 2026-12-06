@@ -55,6 +55,27 @@ class _Secrets:
         return self.values.get(key, "")
 
 
+def test_prefetch_cancellation_skips_second_extraction(monkeypatch) -> None:
+    from concurrent.futures import CancelledError
+    from types import SimpleNamespace
+
+    secrets = _Secrets()
+    secrets.values["OPENAI_API_KEY"] = "synthetic-test-value"
+    service = OffeneSendungenService(_Repo(), secrets)  # type: ignore[arg-type]
+    calls = []
+    monkeypatch.setattr(service, "load_open_cases", lambda: [SimpleNamespace(id="1"), SimpleNamespace(id="2")])
+    monkeypatch.setattr(service, "_load_saved_extraction", lambda _: None)
+    monkeypatch.setattr(service, "extract_case_details", lambda case_id: calls.append(case_id))
+
+    def check_cancelled():
+        if calls:
+            raise CancelledError
+
+    with pytest.raises(CancelledError):
+        service.prefetch_open_case_details(limit=2, check_cancelled=check_cancelled)
+    assert calls == ["1"]
+
+
 def _message(
     msg_id: str,
     subject: str,

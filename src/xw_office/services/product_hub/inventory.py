@@ -522,6 +522,10 @@ class InventoryV2Service:
         """Resolve exact Hub SKUs and aliases with batched repository reads."""
         return self._products.resolve_skus(skus)
 
+    def count_open_alerts(self) -> int:
+        """Read the badge count without product/location/stock lookups per alert."""
+        return self._inventory.count_open_alerts()
+
     def list_open_alert_details(self) -> list[InventoryAlertDetail]:
         """Return open alerts enriched for the RECHNUNGEN popup."""
         details: list[InventoryAlertDetail] = []

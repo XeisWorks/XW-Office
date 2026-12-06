@@ -2250,12 +2250,18 @@ class OffeneSendungenService:
             if isinstance((value := saved.get(case.id)), dict) and value.get("summary")
         }
 
-    def prefetch_open_case_details(self, *, limit: int = 2) -> None:
+    def prefetch_open_case_details(
+        self, *, limit: int = 2, check_cancelled: Callable[[], None] | None = None,
+    ) -> None:
         """Warm only the first open cases after invoice loading, without UI work."""
         if not self._secrets.get_secret("OPENAI_API_KEY"):
             return
         for case in self.load_open_cases()[: max(0, min(limit, 2))]:
+            if check_cancelled is not None:
+                check_cancelled()
             if self._load_saved_extraction(case.id) is None:
+                if check_cancelled is not None:
+                    check_cancelled()
                 try:
                     self.extract_case_details(case.id)
                 except Exception as exc:  # noqa: BLE001 - optional warmup

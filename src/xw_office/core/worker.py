@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from concurrent.futures import CancelledError
 from threading import Event
 import traceback
 from typing import Any, Callable
@@ -79,6 +80,14 @@ class BackgroundWorker(QThread):
     def has_running_workers(cls) -> bool:
         return any(worker.isRunning() for worker in tuple(cls._running_workers))
 
+    @classmethod
+    def running_worker_names(cls) -> list[str]:
+        """Log callable names, never arguments or customer/configuration data."""
+        return sorted(
+            getattr(worker._fn, "__qualname__", type(worker._fn).__name__)
+            for worker in tuple(cls._running_workers) if worker.isRunning()
+        )
+
     def cancel(self) -> None:
         """Request cooperative cancellation of the callable.
 
@@ -93,6 +102,11 @@ class BackgroundWorker(QThread):
     def cancelled(self) -> bool:
         """Return whether cancellation was requested."""
         return self._cancelled.is_set() or self.isInterruptionRequested()
+
+    def raise_if_cancelled(self) -> None:
+        """Stop before starting another operation, not midway through a write."""
+        if self.cancelled:
+            raise CancelledError
 
     def run(self) -> None:
         self.signals.started.emit()

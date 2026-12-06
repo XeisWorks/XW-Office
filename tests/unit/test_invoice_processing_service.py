@@ -1069,6 +1069,23 @@ def test_load_all_open_invoice_summaries_pages_until_exhausted() -> None:
 
     assert [summary.id for summary in loaded] == ["open-1", "open-2", "open-3"]
 
+    # Cancellation between pages must not publish a partial invoice scope.
+    from concurrent.futures import CancelledError
+
+    checks = 0
+
+    def check_cancelled() -> None:
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            raise CancelledError
+
+    with pytest.raises(CancelledError):
+        service.load_all_open_invoice_summaries(
+            limit_per_page=2, max_pages=5, check_cancelled=check_cancelled,
+        )
+    assert checks == 2
+
 
 def test_start_fullflow_auto_books_paid_wix_payment() -> None:
     summary = InvoiceSummary(id="21", invoiceNumber="RE-TEST-21", order_reference="20519", sum_gross="29.90")
