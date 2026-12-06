@@ -85,3 +85,37 @@ def test_close_hides_window_and_exits_after_workers_stop(window: MainWindow, qap
         watchdog.stop()
     assert window._shutdown_finished  # noqa: SLF001
     assert not worker.isRunning()
+
+def test_shutdown_forces_event_loop_exit_after_all_workers_stop(window: MainWindow, qapp) -> None:
+    """A vetoed Quit event must not leave an invisible process behind."""
+    from PySide6.QtCore import QEvent, QObject
+
+    class QuitVeto(QObject):
+        def eventFilter(self, watched, event):
+            if event.type() == QEvent.Type.Quit:
+                return True
+            return super().eventFilter(watched, event)
+
+    veto = QuitVeto()
+    qapp.installEventFilter(veto)
+    started = Event()
+    release = Event()
+    worker = BackgroundWorker(lambda: (started.set(), release.wait(2)))
+    worker.start()
+    assert started.wait(1)
+    window.show()
+    watchdog = QTimer()
+    watchdog.setSingleShot(True)
+    watchdog.timeout.connect(lambda: qapp.exit(42))
+    QTimer.singleShot(0, window.close)
+    QTimer.singleShot(100, release.set)
+    watchdog.start(2000)
+    try:
+        assert qapp.exec() == 0
+    finally:
+        release.set()
+        watchdog.stop()
+        qapp.removeEventFilter(veto)
+    assert worker.cancelled
+    assert not worker.isRunning()
+    assert window._shutdown_finished

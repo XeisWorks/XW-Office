@@ -1,37 +1,37 @@
-"""Windowless bootstrap with visible, logged startup failures."""
+"""Standalone print-center launcher sharing the desktop update guard."""
 from __future__ import annotations
 
-import ctypes
-import logging
 import os
-from pathlib import Path
 import sys
 
+from xw_desktop_lifecycle import (
+    LAUNCH_BUSY, LAUNCH_NOT_READY, ROOT, BusyError, ensure_start_ready, log, log_exception, message, session_lock,
+)
 
-def main() -> None:
-    root = Path(__file__).resolve().parent.parent
+
+def main() -> int:
+    os.chdir(ROOT)
+    sys.path.insert(0, str(ROOT / "src"))
     try:
-        os.chdir(root)
-        sys.path.insert(0, str(root / "src"))
-        (root / "logs").mkdir(exist_ok=True)
-        logging.basicConfig(
-            filename=str(root / "logs" / "xw_print_center_bootstrap.log"),
-            level=logging.INFO, encoding="utf-8",
-        )
-        from xw_office.print_center.__main__ import main as start
-
-        start()
+        with session_lock(ROOT, "print-center"):
+            if ensure_start_ready(ROOT, "print-center", lambda: False, update_check=False):
+                message("XeisWorks Druckcenter", "Installation nicht bereit. "
+                        "Bitte Office-Update ausfuehren; Details in logs.", 0x10)
+                return LAUNCH_NOT_READY
+            sys.argv = [arg for arg in sys.argv if arg != "--managed"]
+            from xw_office.print_center.__main__ import main as start
+            start()
+    except BusyError:
+        message("XeisWorks Druckcenter", "Druckcenter laeuft bereits oder wird noch beendet.")
+        return LAUNCH_BUSY
     except Exception as exc:
-        logging.exception("Print center startup failed")
-        if sys.platform == "win32":
-            ctypes.windll.user32.MessageBoxW(
-                0, f"Das Druckcenter konnte nicht gestartet werden:\n\n{exc}\n\n"
-                "Details: logs\\xw_print_center_bootstrap.log",
-                "XeisWorks Druckcenter", 0x10,
-            )
-        else:
-            raise
+        log_exception(ROOT, "Druckcenter-Startfehler", exc)
+        message("XeisWorks Druckcenter", "Start fehlgeschlagen. Details in logs.", 0x10)
+        return LAUNCH_NOT_READY
+    finally:
+        log(ROOT, "Druckcenter-Startprozess beendet")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

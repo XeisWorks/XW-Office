@@ -5,6 +5,7 @@ import logging
 import os
 import platform
 import sys
+import time
 
 from sqlalchemy import text
 from PySide6.QtGui import QIcon
@@ -25,7 +26,6 @@ from xw_office.core.logging_setup import (
     setup_logging,
 )
 from xw_office.core.signals import AppSignals
-from xw_office.core.updater import check_and_update
 from xw_office.core.printer_detect import discover_printers
 from xw_office.repositories import PcRegistryRepository
 from xw_office.ui.theme import apply_app_theme
@@ -112,10 +112,7 @@ def create_application() -> QApplication:
     install_qt_message_handler()
     log_startup_info(start_mode, APP_VERSION)
     logger.info("Starting XeisWorks Office...")
-
-    update_result = check_and_update(enabled=False)
-    if update_result.updated:
-        logger.info("Code updated from remote. Restart recommended.")
+    started = time.monotonic()
 
     config = load_config()
     app = QApplication(sys.argv)
@@ -139,7 +136,9 @@ def create_application() -> QApplication:
     container.register(AppSignals, lambda _: AppSignals())
     register_default_services(container)
 
+    db_started = time.monotonic()
     db_error = _check_database_connection(config)
+    logger.info("Startup database check took %.2fs", time.monotonic() - db_started)
     if db_error:
         logger.warning("Database connectivity check failed: %s", db_error)
         QMessageBox.warning(
@@ -150,7 +149,9 @@ def create_application() -> QApplication:
             f"Fehler: {db_error}",
         )
     else:
+        registry_started = time.monotonic()
         _register_workstation(container)
+        logger.info("Startup workstation registration took %.2fs", time.monotonic() - registry_started)
 
     from xw_office.ui.main_window import MainWindow
     window = MainWindow(container)
@@ -158,5 +159,6 @@ def create_application() -> QApplication:
         window.setWindowIcon(app_icon)
     _retain_main_window(app, window)
     window.showMaximized()
+    logger.info("Office main window ready after %.2fs", time.monotonic() - started)
 
     return app

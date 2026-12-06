@@ -9,7 +9,7 @@ rem gebraucht wird.
 
 set "ROOT=%~dp0"
 set "VENV_PY=%ROOT%.venv\Scripts\python.exe"
-set "ENTRYPOINT=-m xw_office"
+set "ENTRYPOINT=%ROOT%scripts\xw_office_gui.pyw"
 set "PY_EXE="
 set "PY_ARGS="
 set "XW_OFFICE_START_MODE=debug"
@@ -54,8 +54,13 @@ if "%DOPPLER_EXE%"=="" (
     popd
     exit /b 1
 )
-call "%DOPPLER_EXE%" run --no-fallback --project xw-office-desktop --config prd -- "%PY_EXE%" %PY_ARGS% %ENTRYPOINT%
+call "%DOPPLER_EXE%" run --no-fallback --project xw-office-desktop --config prd -- "%PY_EXE%" %PY_ARGS% "%ENTRYPOINT%" --managed
 set "EXIT_CODE=%ERRORLEVEL%"
+
+if "%EXIT_CODE%"=="20" (
+    popd
+    exit /b 2
+)
 
 if not "%EXIT_CODE%"=="0" (
     echo.

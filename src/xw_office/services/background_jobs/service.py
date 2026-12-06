@@ -94,6 +94,7 @@ class BackgroundJobManager:
         self._active: dict[str, list[BackgroundWorker]] = {}
         self._active_jobs: dict[str, list[_QueuedJob]] = {}
         self._shutting_down = False
+        self._last_shutdown_warning = float("-inf")
         self._queue_limits = dict(_DEFAULT_QUEUE_LIMITS)
         if queue_limits:
             self._queue_limits.update({str(key): max(1, int(value)) for key, value in queue_limits.items()})
@@ -264,7 +265,10 @@ class BackgroundJobManager:
         for worker in workers:
             remaining_ms = max(0, int((deadline - time.monotonic()) * 1000))
             if worker.isRunning() and not worker.wait(remaining_ms):
-                logger.warning("Background worker still running during application shutdown")
+                now = time.monotonic()
+                if now - self._last_shutdown_warning >= 5:
+                    logger.warning("Background worker still running during application shutdown")
+                    self._last_shutdown_warning = now
                 return False
 
         for queue_name in list(self._active):

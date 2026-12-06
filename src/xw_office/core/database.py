@@ -85,7 +85,13 @@ def _validate_database_url(database_url: str) -> str:
 def create_engine_from_config(config: AppConfig) -> Engine:
     """Create a SQLAlchemy engine from ``DATABASE_URL``."""
     database_url = _validate_database_url(config.database_url or "")
-    return create_engine(database_url, pool_pre_ping=True, future=True)
+    # A disconnected workstation must not keep startup/shutdown waiting for
+    # the driver's unbounded TCP connect default. Preserve explicit URL options.
+    url = make_url(database_url)
+    options = {}
+    if url.get_backend_name() == "postgresql" and "connect_timeout" not in url.query:
+        options["connect_timeout"] = 5
+    return create_engine(database_url, pool_pre_ping=True, future=True, connect_args=options)
 
 
 def ensure_core_tables(engine: Engine) -> tuple[str, ...]:

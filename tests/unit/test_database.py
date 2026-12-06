@@ -54,3 +54,17 @@ def test_ensure_core_tables_creates_missing_tables() -> None:
         assert ensure_core_tables(engine) == ()
     finally:
         engine.dispose()
+
+def test_postgresql_connection_timeout_is_bounded(monkeypatch) -> None:
+    from xw_office.core import database
+
+    calls = []
+    monkeypatch.setattr(database, "create_engine", lambda *a, **kw: calls.append(kw))
+    database.create_engine_from_config(AppConfig(database_url="postgresql://test@localhost/db"))
+    database.create_engine_from_config(
+        AppConfig(database_url="postgresql://test@localhost/db?connect_timeout=9")
+    )
+    database.create_engine_from_config(AppConfig(database_url="sqlite:///:memory:"))
+    assert calls[0]["connect_args"] == {"connect_timeout": 5}
+    assert calls[1]["connect_args"] == {}
+    assert calls[2]["connect_args"] == {}

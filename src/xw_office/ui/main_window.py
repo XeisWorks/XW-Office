@@ -455,6 +455,7 @@ class MainWindow(QMainWindow):
         self._shutdown_in_progress = True
         logger.info("Application shutdown requested; cancelling background work")
         self._eventloop_watchdog.stop()
+        BackgroundWorker.cancel_running()
         self._printer_status_timer.stop()
 
         for widget in self._pages.values():
@@ -490,7 +491,9 @@ class MainWindow(QMainWindow):
             if callable(shutdown_complete) and not bool(shutdown_complete()):
                 pages_stopped = False
                 break
-        if not all((background_jobs_stopped, print_queue_stopped, window_workers_stopped, pages_stopped)):
+        all_workers_stopped = not BackgroundWorker.has_running_workers()
+        if not all((background_jobs_stopped, print_queue_stopped, window_workers_stopped,
+                    pages_stopped, all_workers_stopped)):
             self._shutdown_timer.start(_SHUTDOWN_POLL_INTERVAL_MS)
             return
 
@@ -502,5 +505,7 @@ class MainWindow(QMainWindow):
         self._shutdown_finished = True
         logger.info("All background work stopped; closing application window")
         self.close()
-        # The window was already hidden, so Qt does not emit lastWindowClosed.
-        QCoreApplication.quit()
+        # quit() is a request that QApplication can reject (e.g. another
+        # top-level window vetoes QEvent.Quit). We have drained every managed
+        # operation and closed the window; end the event loop explicitly.
+        QCoreApplication.exit(0)

@@ -68,6 +68,17 @@ class BackgroundWorker(QThread):
         # (covered by the worker lifecycle test), so releasing here is safe.
         type(self)._running_workers.discard(self)
 
+    @classmethod
+    def cancel_running(cls) -> None:
+        """Include workers from pages that do not implement request_shutdown."""
+        for worker in tuple(cls._running_workers):
+            if worker.isRunning():
+                worker.cancel()
+
+    @classmethod
+    def has_running_workers(cls) -> bool:
+        return any(worker.isRunning() for worker in tuple(cls._running_workers))
+
     def cancel(self) -> None:
         """Request cooperative cancellation of the callable.
 

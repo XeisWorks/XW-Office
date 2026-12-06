@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from xw_desktop_lifecycle import LAUNCH_BUSY, LAUNCH_NOT_READY, log
+
 
 PROJECT = "xw-office-desktop"
 CONFIG = "prd"
@@ -44,12 +46,14 @@ def main() -> int:
         _show_error("Ungueltiger XW-Office-Startmodus.")
         return 2
 
+    repo_root = Path(__file__).resolve().parent.parent
+    log(repo_root, f"Doppler {mode} Start angefordert")
     doppler = _doppler_executable()
     if doppler is None:
+        log(repo_root, "Doppler CLI nicht gefunden")
         _show_error("Doppler CLI fehlt. Bitte Doppler installieren und erneut starten.")
         return 1
 
-    repo_root = Path(__file__).resolve().parent.parent
     child = repo_root / "scripts" / entry_point
     if not child.is_file():
         _show_error("XW-Office-Startdatei fehlt. Bitte Installation pruefen.")
@@ -68,6 +72,7 @@ def main() -> int:
                 "--",
                 sys.executable,
                 str(child),
+                "--managed",
             ],
             cwd=repo_root,
             stdin=subprocess.DEVNULL,
@@ -77,12 +82,14 @@ def main() -> int:
             check=False,
         )
     except OSError:
+        log(repo_root, "Doppler CLI konnte nicht gestartet werden")
         _show_error("Doppler konnte nicht gestartet werden. Bitte Installation pruefen.")
         return 1
-    if result.returncode:
+    log(repo_root, f"Doppler {mode} beendet: Exit-Code {result.returncode}")
+    if result.returncode not in (0, LAUNCH_BUSY, LAUNCH_NOT_READY):
         _show_error(
-            "XW-Office konnte nicht mit Doppler gestartet werden. "
-            "Bitte Doppler-Anmeldung und Internetverbindung pruefen oder den Debug-Start verwenden."
+            "Der Office-Startprozess wurde mit einem Fehler beendet. "
+            "Details: logs/xw_office_bootstrap.log. Bei Bedarf Debug-Start verwenden; Doppler-Anmeldung und Internetverbindung pruefen."
         )
     return result.returncode
 

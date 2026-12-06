@@ -228,11 +228,9 @@ Fachliche Quelle:
   `origin/main`.
 - Temporaere Arbeitsbranches wie `agent/*` muessen nach Abschluss in `main` integriert werden
   und duerfen nicht als dauerhafter Betriebsstand eines PCs verbleiben.
-- Code-Updates laufen ueber einen automatischen, lautlosen Check vor dem normalen Start (siehe
-  Abschnitt 5): nur bei sauberem Arbeitsbaum, Branch `main`/Upstream `origin/main` und
-  tatsaechlich vorhandenem Update erscheint eine Ja/Nein-Rueckfrage; sonst startet die App
-  unveraendert weiter. Der Alltagsstart wird dadurch nie laenger als um ein kurzes
-  Netzwerk-Timeout verzoegert und haengt nie zwingend von GitHub ab.
+- Code-Updates laufen vor dem Import der Anwendung (siehe Abschnitt 5). Ein lokaler
+  Betrieb ist moeglich, wenn GitHub nicht erreichbar ist und der letzte Code-Stand
+  erfolgreich geprueft wurde. Doppler bleibt fuer den Produktionsstart erforderlich.
 
 Normaler Betrieb pro PC:
 - Alltagsstart ueber die Startmenue-/Taskleisten-Verknuepfung "XeisWorks Office" (fensterlos,
@@ -260,15 +258,34 @@ Empfehlung Rollenmodell:
 - Auf einem PC, der nie automatisch geprueft werden soll (z. B. bewusst pinned Version), vor dem
   Start `XW_OFFICE_SKIP_UPDATE_CHECK=1` setzen.
 
-Der Update-Schritt (`scripts\update_xw_office.ps1`), automatisch wie manuell gleich:
-1. Bricht ab, wenn XW-Office noch laeuft, lokale Aenderungen offen sind, der Branch nicht `main`
-   ist oder der Upstream nicht `origin/main` ist. In keinem dieser Faelle wird automatisch
-   gemergt, gestasht oder verworfen.
-2. `git fetch origin main`, danach ausschliesslich `git pull --ff-only origin main`.
-3. Installiert Abhaengigkeiten neu, wenn sich `pyproject.toml` geaendert hat.
-4. Meldet geaenderte Datenbankmigrationen nur, fuehrt sie aber nicht automatisch aus (siehe unten).
-5. Fuehrt einen kurzen Smoke-Preflight (Modul-Import) aus.
-6. Protokolliert Alt-/Neu-Commit und Ergebnis in `logs\xw_office_update.log`.
+Der zentrale Desktop-Lifecycle (`scripts/xw_desktop_lifecycle.py`):
+1. Betriebssystem-Sperren unter `state/` verhindern parallele Office- bzw.
+   Druckcenter-Instanzen. Office und Druckcenter duerfen parallel laufen,
+   ein Source-Update oder eine Venv-Reparatur jedoch nur ohne andere Instanz.
+   Alte Launcher werden beim Umstieg zusaetzlich ueber ihre Prozesse erkannt.
+   Sperrdateien bleiben bestehen; die Betriebssystem-Sperre verschwindet beim
+   Prozessende, auch nach einem Absturz. Keine Sperrdateien manuell loeschen.
+2. Prueft sauberen Arbeitsbaum, `main`, Upstream `origin/main`, und fetch mit
+   Timeout. Nur ein echter Fast-Forward des bereits geholten origin/main-Commits
+   wird angeboten und mit `git merge --ff-only <commit>` angewandt (entspricht
+   einem Fast-Forward-Pull ohne zweiten Netzwerkabruf). Niemals automatisch
+   stashen, resetten, Branch wechseln oder lokale Commits verwerfen.
+3. Installiert/repariert die lokale Umgebung bei Aenderung des
+   Abhaengigkeits-Fingerabdrucks (Python/Venv und Dependency-Dateien).
+   Prueft `pip check` nach der Installation und importiert Office sowie Druckcenter.
+4. Speichert erfolgreiche Dependency- und Commit-Pruefung lokal unter `state/`.
+   Ein abgebrochenes Update, fehlerhafter Import oder geaenderter Commit wird
+   auch dann erneut geprueft, wenn Git inzwischen bereits aktuell ist.
+   Ein nicht erfolgreich gepruefter neuer Stand wird nicht produktiv gestartet
+   (kein automatischer Rollback, keine Datenbankmigration).
+5. Meldet geaenderte Migrationen nur; fuehrt sie nicht aus.
+6. Protokolliert jede Entscheidung, PID, Alt-/Neu-Commit und Preflight-Ergebnis
+   in `logs/xw_office_update.log`; Start/Ende in `logs/xw_office_bootstrap.log`.
+   Office wiederholt den Update-Check nur beim regulaeren GUI-Start, waehrend
+   Debug/Konsole und Druckcenter denselben Sperr- und Reparaturpfad verwenden.
+   Manueller Aufruf mit `-StartAfterUpdate` verwendet Doppler und fragt nicht erneut.
+   Exit-Codes des Updaters: 0 bereit, 1 Updatefehler, 2 aktive Instanz, 3 Installation nicht bereit.
+   GUI-Start: 20 aktive Instanz, 21 Installation/Start nicht bereit.
 
 Manuelle Aktualisierung (Fallback, z. B. wenn PowerShell-Skripte gesperrt sind):
 1. App schliessen.
@@ -301,8 +318,7 @@ Debug-Start gestartet wurde:
 
 - `xw_office.log` — laufendes Anwendungslog (Rotating, Standard 8 MB x 8 Backups; ueber
   `XW_OFFICE_LOG_MAX_BYTES`/`XW_OFFICE_LOG_BACKUP_COUNT` anpassbar).
-- `xw_office_bootstrap.log` — nur bei Fehlern vor dem eigentlichen App-Start (z. B. defektes
-  `.venv`, Importfehler), geschrieben vom GUI-Bootstrap.
+- `xw_office_bootstrap.log` — Start-/Ende und Fehler vor dem eigentlichen App-Start inklusive PID und Doppler-Status.
 - `xw_office_crash.log` — harte Python-Abstuerze (`faulthandler`).
 - `xw_office_update.log` — Ergebnis jedes Laufs von `scripts\update_xw_office.ps1`.
 
