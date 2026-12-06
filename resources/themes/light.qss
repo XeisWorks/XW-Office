@@ -201,3 +201,40 @@ QPushButton#sidebarControl {
 }
 
 QPushButton#sidebarControl[compactIcon="true"] { font-size: 18px; }
+
+/* Shared cards and page hierarchy */
+QFrame#desktopCard { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; }
+QFrame#desktopCard:hover { background: #f7f0df; }
+QFrame#desktopCard:focus { border: 1px solid #9c7a2e; }
+QFrame#desktopCard QLabel { background: transparent; }
+QLabel#desktopCardTitle { color: #0f172a; font-size: 15px; font-weight: 600; }
+QLabel#desktopCardSubtitle, QLabel#desktopMuted { color: #475569; font-size: 12px; }
+QLabel#desktopPageTitle { color: #0f172a; font-size: 24px; font-weight: 700; }
+QWidget#searchStatusBanner { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 5px; }
+QWidget#searchStatusBanner QLabel { color: #0f172a; background: transparent; }
+QWidget#searchStatusBanner QPushButton { background: transparent; color: #9c7a2e; border: none; font-weight: 600; padding: 2px 8px; }
+QWidget#searchStatusBanner QPushButton:hover { text-decoration: underline; }
+
+/* Shared compact form panels, opt-in for migrated views. */
+QWidget#desktopSettings QGroupBox {
+    background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px;
+    color: #475569; margin-top: 9px; padding: 8px; font-size: 12px; font-weight: 600;
+    text-transform: none;
+}
+QWidget#desktopSettings QGroupBox::title {
+    subcontrol-origin: margin; left: 9px; padding: 0 4px;
+    background: #ffffff; color: #475569; text-transform: none;
+}
+QWidget#desktopSettings QLabel { background: transparent; }
+QWidget#desktopSettings QLineEdit, QWidget#desktopSettings QPlainTextEdit,
+QWidget#desktopSettings QTextBrowser {
+    background: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 5px; padding: 5px;
+}
+QWidget#desktopSettings QLineEdit:focus, QWidget#desktopSettings QPlainTextEdit:focus {
+    border-color: #9c7a2e;
+}
+
+QLabel#desktopStatusChip { background: #f1f5f9; border: 1px solid #cbd5e1; color: #0f172a; border-radius: 5px; padding: 3px 6px; font-weight: 600; }
+QLabel#desktopStatusChip[statusRole="success"] { background: #e6f5ec; color: #166534; }
+QLabel#desktopStatusChip[statusRole="warning"] { background: #fff6e6; color: #77501a; }
+QLabel#desktopStatusChip[statusRole="danger"] { background: #fff1f1; color: #992f38; }

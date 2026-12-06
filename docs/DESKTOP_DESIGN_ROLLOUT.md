@@ -124,3 +124,62 @@ umgefärbt.
   Quellmodule ohne Fehler. Figma-Variablen erfolgreich aktualisiert.
 - BrowserStack und Playwright sind kein Ersatz für native Qt-Tests;
   keine Cloud-Testsession oder produktiven externen Aktionen.
+
+
+## Phase 1 — gemeinsame Komponenten
+
+- Die bisher rechnungsbezogenen SVG-Icons und Buttonrollen sind in
+  `ui/widgets/actions.py` ausgelagert. `ActionButton`, verwaltete
+  Standarddialog-Buttons und die Toolbar können sie mit Dark-/Light-Rollen
+  verwenden; die Rechnungsansicht nutzt dieselbe Implementierung.
+- Gemeinsame Karten mit Tastaturfokus, kompakter Tabellen-Dichte (opt-in),
+  Formular-/Filterhilfen, Statuschips, Detailpanel, Suchfeedback und
+  aufklappbaren Bereichen. Alte blaue Suchbanner entfernt.
+- Startseite verwendet eine responsive Kartenstruktur; Gutscheine,
+  Ausgabenprüfung und XW-Copilot sind zusätzlich direkt erreichbar.
+- Einstellungen: vertikal scrollbare Tabs, kompakte Formpanels, unabhängige
+  Systemspalten, semantische Statuschips und Mail-Vorlage mit separaten
+  Aktionen für Vorschau/Speichern/Test. Die Eingabe- und Preview-Bereiche
+  sind ohne horizontales Überlaufen erreichbar.
+- Generische Bestätigungs-, Fortschritts- und Textdialoge verwenden
+  gemeinsame Aktionen; lange Bestätigungstexte scrollen. Unreleased-Dialoge
+  nutzen die gemeinsamen Buttons, bestehende Rollen und Signalverbindungen
+  bleiben. PDF-Vorschau wird mit unverändertem synthetischen Dokument geprüft.
+- Figma: [04 · Gemeinsame Desktop-Komponenten](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=11-240)
+  ergänzt die bestehende Vorlage um Karten, Formularfeld, Statusfeedback
+  und Dialogbeispiel. Bestehende Rollen und Variablen bleiben gebunden.
+
+### Phase-1-Prüfung
+
+Native Testfälle: `tests/ui/test_desktop_phase1.py` (Startseite,
+Einstellungen, gemeinsame Komponenten, Dialoge und PDF-Vorschau).
+Die Größen 1380×960 und 1060×680 sind die Inhaltsflächen der Zielgröße
+1600×1000 bzw. 1280×720 nach Abzug Navigation/Statusleiste. Geprüft werden
+Tastaturnavigation, lange Texte, Scrollen, Disabled, Theme-Wechsel,
+Abbruch/Schließen und PDF-Dokumentintegrität. Die Screenshots sind
+synthetisch; keine produktiven Anmeldungen oder Schreibaktionen.
+
+**Abnahme Phase 1:** 432 Tests bestanden (gesamte Desktop-UI-Suite,
+Design-Token-Vertrag, OSS-Darstellung und sevDesk-Invoice-Client).
+Die vier nativen Phase-1-Prüfungen bestanden zusätzlich bei 100 %
+und 150 % effektiver DPI-Skalierung (125-%-Host mit Faktor 0,8/1,2).
+Ruff ohne Fehler, strikte gezielte mypy-Prüfung von 24 Quellmodulen
+ohne Fehler. Der native Screenshot-Test deckt Theme-Wechsel, lange
+Bestätigungstexte, Abbruch und PDF-Integrität ab.
+BrowserStack/Playwright sind für diese native Qt-Aufgabe kein Ersatz;
+keine Cloud-Tests. Weiterer modulinterner Dialogumbau folgt in Phase 2–5.
+
+Screenshots (Windows, 125 %):
+
+- [Startseite kompakt](design-rollout/phase1/home-1060.png)
+  und [groß](design-rollout/phase1/home-1380.png)
+- [System](design-rollout/phase1/settings-0-1060.png),
+  [START-Daten](design-rollout/phase1/settings-1-1060.png),
+  [Mail-Templates](design-rollout/phase1/settings-2-1060.png),
+  [Light](design-rollout/phase1/settings-light.png)
+- [Bestätigung](design-rollout/phase1/dialog-confirm.png),
+  [Fortschritt](design-rollout/phase1/dialog-progress.png),
+  [Text](design-rollout/phase1/dialog-text.png),
+  [PDF](design-rollout/phase1/dialog-pdf.png)
+
+**Status: Phase 1 abgeschlossen. Phase 2 folgt.**

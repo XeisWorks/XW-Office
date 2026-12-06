@@ -6,10 +6,12 @@ from PySide6.QtWidgets import (
     QDialog,
     QLabel,
     QProgressBar,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
+
+
+from xw_office.ui.widgets.actions import ActionButton
 
 
 class ProgressDialog(QDialog):
@@ -27,13 +29,14 @@ class ProgressDialog(QDialog):
         layout = QVBoxLayout(self)
 
         self._label = QLabel(title)
+        self._label.setWordWrap(True)
         self._label.setStyleSheet("font-size: 14px;")
         layout.addWidget(self._label)
 
         self._progress = QProgressBar()
         layout.addWidget(self._progress)
 
-        self._cancel_btn = QPushButton("Abbrechen")
+        self._cancel_btn = ActionButton("Abbrechen", "close")
         self._cancel_btn.clicked.connect(self.reject)
         layout.addWidget(self._cancel_btn)
 

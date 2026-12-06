@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (
 )
 
 
+from xw_office.ui.widgets.actions import style_dialog_buttons
+
 class TextDialog(QDialog):
     """Simple read-only text viewer."""
 
@@ -28,4 +30,5 @@ class TextDialog(QDialog):
 
         bbox = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         bbox.rejected.connect(self.close)
+        style_dialog_buttons(bbox)
         layout.addWidget(bbox)

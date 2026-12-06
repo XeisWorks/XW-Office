@@ -4,19 +4,19 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QMouseEvent
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QLabel,
     QScrollArea,
-    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
 from xw_office.core.types import ModuleKey
+from xw_office.ui.widgets.card import Card
 
 if TYPE_CHECKING:
     from xw_office.core.container import Container
@@ -36,53 +36,14 @@ DASHBOARD_CARDS = [
     {"key": ModuleKey.WUEDARAMUSI, "title": "WuedaraMusi", "subtitle": "WuedaraMusi Rechnungen", "color": "#d4e157"},
     {"key": ModuleKey.MARKETING, "title": "Marketing", "subtitle": "Content, Social Media, Newsletter", "color": "#ff7043"},
     {"key": ModuleKey.NOTATION, "title": "Notensatz", "subtitle": "Etueden, Transpositionen, Digitalisierung", "color": "#5c6bc0"},
+    {"key": ModuleKey.GUTSCHEINE, "title": "Gutscheine", "subtitle": "Gutscheine verwalten", "color": "#e1bf76"},
+    {"key": ModuleKey.EXPENSE_REVIEW, "title": "Ausgabenprüfung", "subtitle": "Belege und Zuordnungen prüfen", "color": "#efc478"},
+    {"key": ModuleKey.XW_COPILOT, "title": "XW-Copilot", "subtitle": "Assistenz und Werkzeuge", "color": "#aeb7c4"},
 ]
 
 
-class DashboardCard(QFrame):
-    """Clickable card widget for the home dashboard."""
-
-    clicked = Signal()
-
-    def __init__(
-        self, title: str, subtitle: str, accent_color: str,
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self._accent = accent_color
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(120)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setStyleSheet(f"""
-            DashboardCard {{
-                border: 1px solid #333;
-                border-left: 4px solid {accent_color};
-                border-radius: 8px;
-                padding: 16px;
-            }}
-            DashboardCard:hover {{
-                border-color: {accent_color};
-                background-color: rgba(255, 255, 255, 0.03);
-            }}
-        """)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 12, 12, 12)
-
-        title_label = QLabel(title)
-        title_label.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {accent_color};")
-        layout.addWidget(title_label)
-
-        sub_label = QLabel(subtitle)
-        sub_label.setStyleSheet("font-size: 12px; color: #aaa;")
-        sub_label.setWordWrap(True)
-        layout.addWidget(sub_label)
-        layout.addStretch()
-
-    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit()
-        super().mousePressEvent(event)
+class DashboardCard(Card):
+    """Dashboard specialization of the shared desktop card."""
 
 
 class HomeView(QWidget):
@@ -91,18 +52,21 @@ class HomeView(QWidget):
     def __init__(self, container: Container, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._container = container
+        self._cards: list[DashboardCard] = []
+        self._columns = 0
         self._build_ui()
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(24, 24, 24, 24)
+        outer.setContentsMargins(20, 20, 20, 20)
+        outer.setSpacing(10)
 
         header = QLabel("Willkommen bei XeisWorks Office")
-        header.setStyleSheet("font-size: 24px; font-weight: bold; margin-bottom: 8px;")
+        header.setObjectName("desktopPageTitle")
         outer.addWidget(header)
 
-        subtitle = QLabel("Waehle ein Modul, um zu starten.")
-        subtitle.setStyleSheet("font-size: 14px; color: #999; margin-bottom: 24px;")
+        subtitle = QLabel("Wähle ein Modul, um zu starten.")
+        subtitle.setObjectName("desktopMuted")
         outer.addWidget(subtitle)
 
         scroll = QScrollArea()
@@ -111,9 +75,11 @@ class HomeView(QWidget):
 
         grid_widget = QWidget()
         self._grid = QGridLayout(grid_widget)
-        self._grid.setSpacing(16)
+        self._grid.setSpacing(10)
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setAlignment(Qt.AlignmentFlag.AlignTop)
 
-        for i, card_def in enumerate(DASHBOARD_CARDS):
+        for card_def in DASHBOARD_CARDS:
             card = DashboardCard(
                 title=card_def["title"],
                 subtitle=card_def["subtitle"],
@@ -121,11 +87,24 @@ class HomeView(QWidget):
             )
             key = card_def["key"]
             card.clicked.connect(lambda k=key: self._on_card_click(k))
-            row, col = divmod(i, 3)
-            self._grid.addWidget(card, row, col)
+            self._cards.append(card)
 
         scroll.setWidget(grid_widget)
         outer.addWidget(scroll, stretch=1)
+        self._reflow_cards()
+
+    def _reflow_cards(self) -> None:
+        columns = max(1, min(4, (self.width() - 50) // 260))
+        if columns == self._columns:
+            return
+        self._columns = columns
+        for i, card in enumerate(self._cards):
+            self._grid.addWidget(card, *divmod(i, columns))
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "_grid"):
+            self._reflow_cards()
 
     def _on_card_click(self, key: ModuleKey) -> None:
         from xw_office.core.signals import AppSignals

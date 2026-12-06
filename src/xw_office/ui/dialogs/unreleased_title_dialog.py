@@ -16,13 +16,13 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPlainTextEdit,
-    QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
+from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
 from xw_office.services.products.catalog import ProductCatalogService, UnreleasedProduct
 
 
@@ -92,7 +92,7 @@ class UnreleasedTitleDialog(QDialog):
         layout.addWidget(self._error)
 
         self._create_product_requested = False
-        create_product = QPushButton("Neues Produkt anlegen...")
+        create_product = ActionButton("Neues Produkt anlegen...", "draft", role="secondary")
         create_product.setToolTip(
             "Neues Unreleased-Produkt mit dem Titel aus der Rechnung als Alias anlegen"
         )
@@ -102,6 +102,7 @@ class UnreleasedTitleDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
+        style_dialog_buttons(buttons)
         self._submit_button = buttons.button(QDialogButtonBox.StandardButton.Save)
         self._submit_button.setText("NEXT")
         buttons.accepted.connect(self._validate_and_accept)
@@ -181,6 +182,7 @@ class UnreleasedTitleSplitDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
+        style_dialog_buttons(buttons)
         buttons.accepted.connect(self._validate_and_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -274,6 +276,7 @@ class UnreleasedProductEditDialog(QDialog):
         layout.addWidget(self._error)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        style_dialog_buttons(buttons)
         self._submit_button = buttons.addButton(
             continue_label or "SAVE",
             QDialogButtonBox.ButtonRole.AcceptRole,
@@ -348,21 +351,21 @@ class UnreleasedCatalogDialog(QDialog):
         layout.addWidget(self._table, stretch=1)
 
         btn_layout = QHBoxLayout()
-        self._add_btn = QPushButton("Neu anlegen...")
+        self._add_btn = ActionButton("Neu anlegen...", "draft", role="primary")
         self._add_btn.clicked.connect(self._on_add_clicked)
         btn_layout.addWidget(self._add_btn)
 
-        self._edit_btn = QPushButton("Bearbeiten...")
+        self._edit_btn = ActionButton("Bearbeiten...", "file", role="secondary")
         self._edit_btn.clicked.connect(self._on_edit_clicked)
         btn_layout.addWidget(self._edit_btn)
 
-        self._delete_btn = QPushButton("Löschen")
+        self._delete_btn = ActionButton("Löschen", "close", role="danger")
         self._delete_btn.clicked.connect(self._on_delete_clicked)
         btn_layout.addWidget(self._delete_btn)
 
         btn_layout.addStretch(1)
 
-        close_btn = QPushButton("Schließen")
+        close_btn = ActionButton("Schließen", "close", role="secondary")
         close_btn.clicked.connect(self.accept)
         btn_layout.addWidget(close_btn)
 

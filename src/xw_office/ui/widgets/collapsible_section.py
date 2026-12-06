@@ -21,6 +21,8 @@ class CollapsibleSection(QWidget):
             "text-align: left; padding: 8px 12px; border: none; "
             "font-weight: bold; font-size: 13px;"
         )
+        self._header.setAccessibleName(title)
+        self._header.setToolTip("Abschnitt ein-/ausklappen")
         self._header.setCursor(Qt.CursorShape.PointingHandCursor)
         self._header.clicked.connect(self._toggle)
         layout.addWidget(self._header)

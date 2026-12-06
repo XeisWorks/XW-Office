@@ -140,6 +140,12 @@ class DataTable(QTableView):
         self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.horizontalHeader().setHighlightSections(False)
 
+    def apply_compact_density(self, *, row_height: int = 28, header_height: int = 30) -> None:
+        """Opt in to the desktop density without affecting specialized delegates."""
+        self.verticalHeader().setDefaultSectionSize(row_height)
+        self.horizontalHeader().setFixedHeight(header_height)
+        self.setTextElideMode(Qt.TextElideMode.ElideRight)
+
     def keyPressEvent(self, event: QKeyEvent) -> None:
         """Copy the visible table selection as tab-separated text."""
         if event.matches(QKeySequence.StandardKey.Copy):

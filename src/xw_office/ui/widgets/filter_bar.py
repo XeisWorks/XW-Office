@@ -14,17 +14,19 @@ class FilterBar(QWidget):
         super().__init__(parent)
         self._layout = QHBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
-        self._layout.setSpacing(12)
+        self._layout.setSpacing(8)
         self._combos: dict[str, QComboBox] = {}
 
     def add_filter(self, key: str, label: str, options: list[str]) -> QComboBox:
         lbl = QLabel(label)
-        lbl.setStyleSheet("font-size: 12px; color: #999;")
+        lbl.setObjectName("desktopMuted")
         self._layout.addWidget(lbl)
 
         combo = QComboBox()
         combo.addItems(options)
         combo.setMinimumWidth(120)
+        combo.setMinimumHeight(30)
+        combo.setAccessibleName(label)
         combo.currentTextChanged.connect(lambda text, k=key: self.filter_changed.emit(k, text))
         self._combos[key] = combo
         self._layout.addWidget(combo)

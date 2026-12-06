@@ -5,7 +5,7 @@ import logging
 from pathlib import Path
 
 from PySide6.QtGui import QColor, QPalette
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QAbstractButton, QApplication
 
 from xw_office.ui.design_tokens import (
     ACCENT, BORDER, CANVAS, DANGER, MUTED, RAISED, SELECTION, SUCCESS,
@@ -59,6 +59,18 @@ def apply_app_theme(app: QApplication, theme_name: str) -> None:
         return
 
     app.setStyleSheet(f"{app.styleSheet()}\n\n{override_qss}")
+
+    # Qt style-sheet repolishing does not reliably emit PaletteChange for
+    # hidden widgets carrying a local style sheet. Apply their semantic role
+    # explicitly after the global theme is installed.
+    from xw_office.ui.widgets.actions import ActionButton, apply_managed_button_theme
+
+    app.setProperty("xwDesktopTheme", theme_name)
+    for widget in app.allWidgets():
+        if isinstance(widget, ActionButton):
+            widget.apply_theme_name(theme_name)
+        elif isinstance(widget, QAbstractButton) and widget.property("desktopActionIcon"):
+            apply_managed_button_theme(widget, theme_name)
 
 
 def _apply_native_palette(app: QApplication, theme_name: str) -> None:

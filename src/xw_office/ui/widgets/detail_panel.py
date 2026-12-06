@@ -5,11 +5,13 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFrame,
     QLabel,
-    QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
 )
+
+
+from xw_office.ui.widgets.actions import ActionButton
 
 
 class DetailPanel(QFrame):
@@ -29,16 +31,18 @@ class DetailPanel(QFrame):
         header_layout.setContentsMargins(16, 12, 16, 8)
 
         top_row = QWidget()
-        top_layout = QVBoxLayout(top_row)
+        from PySide6.QtWidgets import QHBoxLayout
+        top_layout = QHBoxLayout(top_row)
         top_layout.setContentsMargins(0, 0, 0, 0)
         self._title = QLabel(title)
         self._title.setStyleSheet("font-size: 16px; font-weight: bold;")
         top_layout.addWidget(self._title)
         header_layout.addWidget(top_row)
 
-        close_btn = QPushButton("Schliessen")
+        close_btn = ActionButton("Schließen", "close")
         close_btn.clicked.connect(self.hide)
-        header_layout.addWidget(close_btn)
+        top_layout.addStretch()
+        top_layout.addWidget(close_btn)
         outer.addWidget(header)
 
         scroll = QScrollArea()

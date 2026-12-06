@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QMouseEvent
+from PySide6.QtGui import QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import QFrame, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 
@@ -15,36 +15,32 @@ class Card(QFrame):
         self,
         title: str,
         subtitle: str = "",
-        accent_color: str = "#c9a24d",
+        accent_color: str = "#e1bf76",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName(title)
+        self.setToolTip(subtitle or title)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setFixedHeight(110)
-        self.setStyleSheet(f"""
-            Card {{
-                border: 1px solid #333;
-                border-left: 4px solid {accent_color};
-                border-radius: 8px;
-            }}
-            Card:hover {{
-                border-color: {accent_color};
-                background-color: rgba(255, 255, 255, 0.03);
-            }}
-        """)
+        self.setFixedHeight(84)
+        self.setObjectName("desktopCard")
+        # The accent marks the module, never competes with the readable title.
+        self.setStyleSheet(f"QFrame#desktopCard {{ border-left: 3px solid {accent_color}; }}")
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(4)
 
         self._title = QLabel(title)
-        self._title.setStyleSheet(f"font-size: 15px; font-weight: bold; color: {accent_color};")
+        self._title.setObjectName("desktopCardTitle")
+        self._title.setWordWrap(True)
         layout.addWidget(self._title)
 
         if subtitle:
             self._subtitle = QLabel(subtitle)
-            self._subtitle.setStyleSheet("font-size: 12px; color: #999;")
+            self._subtitle.setObjectName("desktopCardSubtitle")
             self._subtitle.setWordWrap(True)
             layout.addWidget(self._subtitle)
 
@@ -69,5 +65,14 @@ class Card(QFrame):
         self._badge_label.show()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        self.clicked.emit()
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
         super().mousePressEvent(event)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            if not event.isAutoRepeat():
+                self.clicked.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)

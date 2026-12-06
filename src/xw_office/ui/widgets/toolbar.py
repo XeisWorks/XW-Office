@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QWidget
+from xw_office.ui.widgets.actions import ActionButton
 
 
 class Toolbar(QWidget):
@@ -11,18 +12,20 @@ class Toolbar(QWidget):
         super().__init__(parent)
         self._layout = QHBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
-        self._layout.setSpacing(8)
+        self._layout.setSpacing(5)
         self._buttons: dict[str, QPushButton] = {}
 
     def add_button(
         self, key: str, label: str, style: str = "", tooltip: str = "",
+        *, icon: str | None = None, role: str = "secondary",
     ) -> QPushButton:
-        btn = QPushButton(label)
+        btn = ActionButton(label, icon, role=role) if icon else QPushButton(label)
         if style:
             btn.setStyleSheet(style)
         if tooltip:
             btn.setToolTip(tooltip)
-        btn.setMinimumHeight(36)
+        if icon is None:
+            btn.setMinimumHeight(30)
         self._buttons[key] = btn
         self._layout.addWidget(btn)
         return btn

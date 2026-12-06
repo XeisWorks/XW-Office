@@ -4,12 +4,13 @@ from __future__ import annotations
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
+from xw_office.ui.design_tokens import ACCENT
 
 
 class BusySpinner(QWidget):
     """Rotating arc spinner; the timer only runs while the widget is visible."""
 
-    def __init__(self, parent: QWidget | None = None, *, size: int = 18, color: str = "#1d4ed8") -> None:
+    def __init__(self, parent: QWidget | None = None, *, size: int = 18, color: str = ACCENT) -> None:
         super().__init__(parent)
         self._angle = 0
         self._color = QColor(color)
@@ -55,18 +56,12 @@ class SearchStatusBanner(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("searchStatusBanner")
-        self.setStyleSheet(
-            "#searchStatusBanner { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; }"
-            "#searchStatusBanner QLabel { color: #1e3a8a; background: transparent; }"
-            "#searchStatusBanner QPushButton { color: #1d4ed8; border: none; font-weight: 600; padding: 2px 8px; }"
-            "#searchStatusBanner QPushButton:hover { text-decoration: underline; }"
-        )
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 5, 10, 5)
         layout.setSpacing(8)
         self._spinner = BusySpinner(self)
         self._label = QLabel("")
-        self._reset = QPushButton("✕ Suche zurücksetzen")
+        self._reset = QPushButton("Suche zurücksetzen")
         self._reset.setCursor(Qt.CursorShape.PointingHandCursor)
         self._reset.clicked.connect(self.reset_requested)
         layout.addWidget(self._spinner)

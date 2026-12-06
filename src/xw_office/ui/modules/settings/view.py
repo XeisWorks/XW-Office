@@ -5,6 +5,7 @@ import json
 import logging
 from typing import TYPE_CHECKING
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFormLayout,
     QGridLayout,
@@ -14,13 +15,15 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
-    QPushButton,
     QTabWidget,
+    QScrollArea,
     QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
 
+from xw_office.ui.widgets.actions import ActionButton
+from xw_office.ui.widgets.badge import StatusChip
 from xw_office.core.signals import AppSignals
 from xw_office.core.worker import BackgroundWorker
 from xw_office.repositories.settings_kv import SettingKvRepository
@@ -151,9 +154,7 @@ _DEFAULT_ALLOWED_COUNTRIES = json.dumps(
 
 
 def _pill(text: str, ok: bool) -> QLabel:
-    lbl = QLabel(text)
-    lbl.setStyleSheet(_OK_STYLE if ok else _WARN_STYLE)
-    return lbl
+    return StatusChip(text, role="success" if ok else "warning")
 
 
 class SettingsView(QWidget):
@@ -171,13 +172,20 @@ class SettingsView(QWidget):
         self._build_ui()
 
     def _build_ui(self) -> None:
+        self.setObjectName("desktopSettings")
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
 
         tabs = QTabWidget(self)
-        tabs.addTab(self._build_system_tab(), "System")
-        tabs.addTab(self._build_preflight_tab(), "START-Daten")
-        tabs.addTab(self._build_mail_templates_tab(), "Mail-Templates")
+        for panel, title in (
+            (self._build_system_tab(), "System"),
+            (self._build_preflight_tab(), "START-Daten"),
+            (self._build_mail_templates_tab(), "Mail-Templates"),
+        ):
+            scroll = QScrollArea(tabs)
+            scroll.setWidgetResizable(True)
+            scroll.setWidget(panel)
+            tabs.addTab(scroll, title)
         outer.addWidget(tabs)
 
         self._load_queue_settings()
@@ -200,15 +208,15 @@ class SettingsView(QWidget):
         self._db_status_lbl = QLabel("—")
         self._db_status_lbl.setStyleSheet("color: #9e9e9e;")
         form_db.addRow("Verbindung:", self._db_status_lbl)
-        btn_test = QPushButton("Verbindung testen")
-        btn_test.setFixedWidth(160)
+        btn_test = ActionButton("Verbindung testen", "check", role="secondary")
+        btn_test.setMinimumWidth(160)
         btn_test.clicked.connect(self._test_db)
         btn_test.setEnabled(bool(db_url))
         row_btn = QHBoxLayout()
         row_btn.addWidget(btn_test)
         row_btn.addStretch()
         form_db.addRow("", row_btn)
-        grid.addWidget(gb_db, 0, 0)
+        grid.addWidget(gb_db, 0, 0, alignment=Qt.AlignmentFlag.AlignTop)
 
         gb_secrets = QGroupBox("API-Zugangsdaten")
         form_sec = QFormLayout(gb_secrets)
@@ -238,7 +246,7 @@ class SettingsView(QWidget):
                 form_pr.addRow(f"Drucker {i}:", QLabel(name))
         else:
             form_pr.addRow("Drucker:", _pill("keine konfiguriert", False))
-        grid.addWidget(gb_printer, 1, 0)
+        grid.addWidget(gb_printer, 1, 0, alignment=Qt.AlignmentFlag.AlignTop)
 
         gb_clickup = QGroupBox("ClickUp Schnellanlage")
         clickup_form = QFormLayout(gb_clickup)
@@ -248,14 +256,14 @@ class SettingsView(QWidget):
         self._clickup_title.setPlaceholderText("Kurzbeschreibung der Aufgabe")
         self._clickup_description = QPlainTextEdit()
         self._clickup_description.setPlaceholderText("Details, Kontext, naechste Schritte")
-        self._clickup_description.setMinimumHeight(90)
+        self._clickup_description.setFixedHeight(90)
         clickup_form.addRow("Listen-ID:", self._clickup_list_id)
         clickup_form.addRow("Titel:", self._clickup_title)
         clickup_form.addRow("Beschreibung:", self._clickup_description)
         self._clickup_status = QLabel("—")
         self._clickup_status.setStyleSheet("color: #9e9e9e;")
         clickup_form.addRow("Status:", self._clickup_status)
-        self._clickup_create_btn = QPushButton("Task in ClickUp erstellen")
+        self._clickup_create_btn = ActionButton("Task in ClickUp erstellen", "draft", role="secondary")
         self._clickup_create_btn.clicked.connect(self._create_clickup_task)
         clickup_form.addRow("", self._clickup_create_btn)
         grid.addWidget(gb_clickup, 1, 1)
@@ -266,7 +274,7 @@ class SettingsView(QWidget):
         self._transfer_graph_scopes = QLabel("—")
         self._transfer_graph_status = QLabel("—")
         self._transfer_graph_status.setStyleSheet("color: #9e9e9e;")
-        btn_transfer_check = QPushButton("Check aktualisieren")
+        btn_transfer_check = ActionButton("Check aktualisieren", "refresh", role="secondary")
         btn_transfer_check.clicked.connect(self._refresh_transfer_graph_check)
         transfer_form.addRow("Mailbox:", self._transfer_graph_mailbox)
         transfer_form.addRow("Mindest-Scopes:", self._transfer_graph_scopes)
@@ -302,7 +310,7 @@ class SettingsView(QWidget):
         self._secret_status = QLabel("—")
         self._secret_status.setStyleSheet("color: #9e9e9e;")
         sec_edit.addRow("Status:", self._secret_status)
-        btn_save_tokens = QPushButton("Tokens sicher speichern")
+        btn_save_tokens = ActionButton("Tokens sicher speichern", "save", role="primary")
         btn_save_tokens.clicked.connect(self._save_tokens)
         sec_edit.addRow("", btn_save_tokens)
         grid.addWidget(gb_secret_edit, 3, 0, 1, 2)
@@ -360,7 +368,7 @@ class SettingsView(QWidget):
         self._plc_status = QLabel("—")
         self._plc_status.setStyleSheet("color: #9e9e9e;")
         plc_form.addRow("Status:", self._plc_status)
-        plc_save = QPushButton("PLC-Konfiguration sicher speichern")
+        plc_save = ActionButton("PLC-Konfiguration sicher speichern", "save", role="primary")
         plc_save.clicked.connect(self._save_plc_settings)
         plc_form.addRow("", plc_save)
         grid.addWidget(gb_plc, 4, 0, 1, 2)
@@ -369,6 +377,15 @@ class SettingsView(QWidget):
 
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
+        # Independent columns avoid a blank gap beneath short status panels.
+        for column, groups in enumerate(((gb_db, gb_printer, gb_transfer_graph), (gb_secrets, gb_clickup))):
+            stack = QVBoxLayout()
+            stack.setSpacing(10)
+            stack.setAlignment(Qt.AlignmentFlag.AlignTop)
+            for group in groups:
+                grid.removeWidget(group)
+                stack.addWidget(group)
+            grid.addLayout(stack, 0, column)
         grid.setRowStretch(5, 1)
         return panel
 
@@ -516,7 +533,7 @@ class SettingsView(QWidget):
         self._queue_status.setStyleSheet("color: #9e9e9e;")
         footer.addWidget(self._queue_status)
         footer.addStretch()
-        save_queue = QPushButton("Queue speichern")
+        save_queue = ActionButton("Queue speichern", "save", role="primary")
         save_queue.clicked.connect(self._save_queue_settings)
         save_queue.setEnabled(self._has_settings_repo())
         footer.addWidget(save_queue)
@@ -553,27 +570,29 @@ class SettingsView(QWidget):
         template_layout.addWidget(body_lbl)
 
         self._mail_template_editor = QPlainTextEdit()
-        self._mail_template_editor.setMinimumHeight(320)
+        self._mail_template_editor.setMinimumHeight(180)
         self._mail_template_editor.setPlaceholderText(_DEFAULT_FULFILLMENT_TEMPLATE)
         template_layout.addWidget(self._mail_template_editor)
 
         mail_btn_row = QHBoxLayout()
-        btn_preview = QPushButton("Vorschau aktualisieren")
+        btn_preview = ActionButton("Vorschau aktualisieren", "eye", role="secondary")
         btn_preview.clicked.connect(self._render_fulfillment_preview)
         mail_btn_row.addWidget(btn_preview)
-        btn_save_template = QPushButton("Vorlage speichern")
+        btn_save_template = ActionButton("Vorlage speichern", "save", role="primary")
         btn_save_template.clicked.connect(self._save_fulfillment_mail_template)
         btn_save_template.setEnabled(self._has_settings_repo())
         mail_btn_row.addWidget(btn_save_template)
+        mail_btn_row.addStretch()
+        template_layout.addLayout(mail_btn_row)
+        test_row = QHBoxLayout()
         self._mail_test_recipient = QLineEdit(_DEFAULT_TEST_MAIL_RECIPIENT)
         self._mail_test_recipient.setPlaceholderText("Empfänger Test-Mail")
         self._mail_test_recipient.setMinimumWidth(240)
-        mail_btn_row.addWidget(self._mail_test_recipient)
-        btn_send_test = QPushButton("Rechnungsmail testen")
+        test_row.addWidget(self._mail_test_recipient, 1)
+        btn_send_test = ActionButton("Rechnungsmail testen", "mail", role="secondary")
         btn_send_test.clicked.connect(self._send_template_test_mail)
-        mail_btn_row.addWidget(btn_send_test)
-        mail_btn_row.addStretch()
-        template_layout.addLayout(mail_btn_row)
+        test_row.addWidget(btn_send_test)
+        template_layout.addLayout(test_row)
 
         self._mail_template_status = QLabel("—")
         self._mail_template_status.setStyleSheet("color: #9e9e9e;")
@@ -596,12 +615,11 @@ class SettingsView(QWidget):
         self._mail_template_plain_preview.setMinimumHeight(420)
         plain_layout.addWidget(self._mail_template_plain_preview)
 
-        grid.addWidget(gb_template, 0, 0)
-        grid.addWidget(gb_html, 0, 1)
-        grid.addWidget(gb_plain, 0, 2)
-        grid.setColumnStretch(0, 3)
-        grid.setColumnStretch(1, 2)
-        grid.setColumnStretch(2, 2)
+        grid.addWidget(gb_template, 0, 0, 1, 2)
+        grid.addWidget(gb_html, 1, 0)
+        grid.addWidget(gb_plain, 1, 1)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
         return panel
 
     def _test_db(self) -> None:
