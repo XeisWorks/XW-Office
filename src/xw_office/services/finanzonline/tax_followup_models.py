@@ -71,6 +71,19 @@ def build_transfer_body(payment: TaxPayment, *, reference: str = "") -> str:
         f"Verwendungszweck: {payment.remittance}", f"Rechnung Nr.: {payment.filing_kind.upper()}-{payment.period}",
         f"Fällig: {payment.due_date}",
     ]
+    if payment.filing_kind == "uva":
+        # A real tax payment has separate account and allocation fields.
+        # The old combined YYMM+tax_numberU was not a valid allocation.
+        tax_number = _tax_number(payment.remittance)
+        if tax_number:
+            month, year = payment.period.split("/")
+            lines.extend([
+                f"Steuernummer: {tax_number}",
+                "Abgabenart: U",
+                "Meldung: U30",
+                f"Abgabenzeitraum: {month}/{year}",
+                f"Verrechnungsweisung: {year[-2:]}{month}+{int(payment.amount * 100)}U",
+            ])
     if reference:
         lines.append(f"FinanzOnline-Referenz: {reference}")
     return "\n".join(lines)
@@ -93,11 +106,22 @@ def _tax_number(value: str) -> str:
 
 
 def build_uva_payment_reference(year: int, month: int, tax_number: str) -> str:
-    """Build the historic Finanzamt reference shape for a monthly UVA."""
+    """Return the separate nine-digit tax account for a monthly UVA."""
     number = _tax_number(tax_number)
     if not number or not 1 <= int(month) <= 12 or not 2000 <= int(year) <= 2099:
         return ""
-    return f"{int(year) % 100:02d}{int(month):02d}+{number}U"
+    if not valid_tax_account(number):
+        return ""
+    return number
+
+
+def valid_tax_account(value: str) -> bool:
+    """Austrian tax account check digit (PSA Finanzamtszahlung)."""
+    if len(value) != 9 or not value.isascii() or not value.isdigit():
+        return False
+    total = sum((digit * 2 - 9 if digit * 2 > 9 else digit * 2) if index % 2 else digit
+                for index, digit in enumerate(map(int, value)))
+    return total % 10 == 0
 
 
 def build_oss_payment_reference(year: int, quarter: int, tax_number: str) -> str:

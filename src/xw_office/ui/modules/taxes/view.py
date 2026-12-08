@@ -731,41 +731,73 @@ class TaxesView(QWidget):
         bic = (os.getenv("XW_UVA_PAYMENT_BIC", "").strip()
                or os.getenv("TAX_BIC_UVA", "").strip()
                or "BUNDATWW")
-        reference = (os.getenv("XW_UVA_PAYMENT_REFERENCE", "").strip()
-                     or build_uva_payment_reference(
-                         year, month, self._container.resolve(FinanzOnlineClient).uva_payment_tax_number()))
+        reference = build_uva_payment_reference(
+            year, month, self._container.resolve(FinanzOnlineClient).uva_payment_tax_number())
         due_date = (os.getenv("XW_UVA_PAYMENT_DUE_DATE", "").strip()
                     or build_uva_payment_due_date(year, month))
         payment = None
-        if amount > 0 and all((recipient, iban, reference, due_date)):
-            payment = TaxPayment("uva", period, calculation_hash, recipient, iban, bic, amount, reference, due_date)
+        payment_error = ""
+        if amount > 0:
+            if not all((recipient, iban, reference, due_date)):
+                payment_error = "UVA-Zahlungsprofil unvollständig (Empfänger, IBAN, Steuernummer oder Fälligkeit)."
+            else:
+                try:
+                    payment = TaxPayment("uva", period, calculation_hash, recipient, iban, bic, amount, reference, due_date)
+                except ValueError:
+                    payment_error = "UVA-Zahlungsprofil ungültig. IBAN, BIC und Betrag prüfen."
 
-        def job() -> None:
-            followup.send_once(
-                filing_kind="uva", period=period, calculation_hash=calculation_hash,
-                recipient_kind="sevdesk_autobox", attachment=report,
-                send=lambda: mail_service.send_mail(
-                    to_email=report_recipient, subject=f"UVA U30 {period} – erfolgreich übermittelt",
-                    text_body=f"UVA-Bericht für {period}.\nFinanzOnline-Übermittlung erfolgreich.\nReferenz: {res.reference_id or '-'}",
-                    attachments=[MailAttachment(filename=f"UVA_U30_{year}-{month:02d}.pdf", content=report)],
-                    sender_mailbox=TAX_MAIL_SENDER, require_exact_sender=True,
-                ),
-            )
-            if payment is not None:
-                followup.send_once(
+        def job() -> tuple[str, str, bool]:
+            report_state, transfer_state = "", ""
+            failed = False
+            try:
+                outcome = followup.send_once(
                     filing_kind="uva", period=period, calculation_hash=calculation_hash,
-                    recipient_kind="xw_flow_transfer",
+                    recipient_kind="sevdesk_autobox", attachment=report,
                     send=lambda: mail_service.send_mail(
-                    to_email=XW_FLOW_TRANSFER, subject=f"[XW-PAYMENT] Zahlung UVA {period}",
-                        text_body=build_transfer_body(payment, reference=res.reference_id or ""),
+                        to_email=report_recipient, subject=f"UVA U30 {period} – erfolgreich übermittelt",
+                        text_body=f"UVA-Bericht für {period}.\nFinanzOnline-Übermittlung erfolgreich.\nReferenz: {res.reference_id or '-'}",
+                        attachments=[MailAttachment(filename=f"UVA_U30_{year}-{month:02d}.pdf", content=report)],
                         sender_mailbox=TAX_MAIL_SENDER, require_exact_sender=True,
                     ),
                 )
+                report_state = "sevDesk: bereits gesendet" if outcome.status == "already_sent" else "sevDesk: gesendet"
+            except Exception:
+                failed = True
+                report_state = "sevDesk: Versand nicht bestätigt"
+            if payment_error:
+                failed = True
+                transfer_state = payment_error
+            if payment is not None:
+                try:
+                    outcome = followup.send_once(
+                        filing_kind="uva", period=period, calculation_hash=calculation_hash,
+                        recipient_kind="xw_flow_transfer",
+                        send=lambda: mail_service.send_mail(
+                            to_email=XW_FLOW_TRANSFER, subject=f"[XW-PAYMENT] Zahlung UVA {period}",
+                            text_body=build_transfer_body(payment),
+                            sender_mailbox=TAX_MAIL_SENDER, require_exact_sender=True,
+                        ),
+                    )
+                    transfer_state = ("transfer@: bereits gesendet" if outcome.status == "already_sent"
+                                      else "transfer@: gesendet") + "; Import in XW-Flow erfolgt separat."
+                except Exception:
+                    failed = True
+                    transfer_state = "transfer@: Versand nicht bestätigt"
+            elif not payment_error:
+                transfer_state = "Keine positive Zahllast; keine Überweisung erforderlich."
+            return report_state, transfer_state, failed
+
+        def show_outcome(value: tuple[str, str, bool]) -> None:
+            report_state, transfer_state, failed = value
+            OperationResultDialog(
+                self, tone="warning" if failed else "success", title="UVA-Weitergabe",
+                summary="Weitergabe nicht vollständig bestätigt" if failed else "Weitergabe abgeschlossen",
+                context=f"{report_state}\n{transfer_state}",
+                details="Erfolgreiche Empfänger werden nicht erneut versendet." if failed else "",
+            ).exec()
         worker = BackgroundWorker(job)
         self._tax_followup_worker = worker
-        worker.signals.result.connect(lambda _value: OperationResultDialog(self, tone="success", title="Weitergabe abgeschlossen",
-            summary="Bericht und Zahlungsauftrag weitergegeben" if payment else "Bericht an sevDesk weitergegeben",
-            context="Zahlungsauftrag wegen unvollständigem Profil nicht versendet." if amount > 0 and payment is None else "").exec())
+        worker.signals.result.connect(show_outcome)
         worker.signals.error.connect(lambda exc: OperationResultDialog(self, tone="error", title="Weitergabe teilweise oder nicht abgeschlossen",
             summary="Weitergabe konnte nicht vollständig abgeschlossen werden", context="Bereits erfolgreiche Empfänger werden beim nächsten Versuch nicht erneut versendet.", details=str(exc)).exec())
         worker.signals.finished.connect(lambda: setattr(self, "_tax_followup_worker", None))

@@ -1,5 +1,17 @@
 # Entwicklungs- und Testwerkzeuge
 
+## UVA-Zahlungsweitergabe an XW-Flow (08.12.2026)
+
+- Lesender Abgleich der zuletzt bestätigten produktiven UVA mit dem lokalen
+  Snapshot: Berechnungshash übereinstimmend, positive Zahllast. Das
+  Dispatch-Journal bestätigte beide Empfänger (sevDesk und transfer@) je einmal
+  als gesendet. Keine Belegdaten, Zugangswerte oder Beträge ausgegeben.
+- Neue UVA-Zahlungsdaten: separate Abgabenkontonummer mit Prüfziffer, U30/U,
+  Zeitraum, Betrag und Verrechnungsweisung in Cent. Getrennte Folgeaktionen
+  und wahrheitsgemäße Versandstatusanzeigen. 46 gezielte Python-/pytest-qt-
+  Tests, Ruff und mypy erfolgreich. Native Dark-Gold-Screenshotprüfung
+  `.tmp/uva-followup-result.png`. Kein erneuter Versand oder Bankauftrag.
+
 ## FinanzOnline-Konfiguration (08.12.2026)
 
 - Doppler-Abgleich ausschließlich nach Namen, Belegungszustand und internem
