@@ -11,6 +11,17 @@
   und wahrheitsgemäße Versandstatusanzeigen. 46 gezielte Python-/pytest-qt-
   Tests, Ruff und mypy erfolgreich. Native Dark-Gold-Screenshotprüfung
   `.tmp/uva-followup-result.png`. Kein erneuter Versand oder Bankauftrag.
+- XW-Flow: 79 Backend-Tests, 6 Vitest-Tests, erfolgreicher Build und Lint
+  (vorbestehende Warnungen), 2 Chromium-E2E-Tests mit Desktop- und
+  Android-Viewport sowie visueller Kontrolle der Dialoge. Gitleaks über
+  Historie und staged Diff ohne Findings. Backend und Frontend automatisch
+  deployt (Commit `da8e21b6`, Status SUCCESS).
+- Produktive, ausschließlich lesende Abnahme nach Rollout: genau ein offener
+  Fall zur bestätigten UVA, Status ready; Zeitraum und Betrag stimmen mit
+  der bestätigten lokalen Berechnung überein. Prüfziffer gültig. QR im
+  Speicher erzeugt und dekodiert; Betrag, TAXS und Steuernummer stimmen mit
+  dem Fall überein. Keine Werte, QR-Inhalte oder Zugangsdaten ausgegeben.
+  Bank-App-Import der Verrechnungsweisung bleibt eine manuelle Prüfung.
 
 ## FinanzOnline-Konfiguration (08.12.2026)
 
