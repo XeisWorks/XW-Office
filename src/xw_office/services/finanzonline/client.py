@@ -104,6 +104,10 @@ class FinanzOnlineClient:
         """True when all three FON credentials are available."""
         return bool(self.participant_id() and self.user_id() and self.fon_pin())
 
+    def uva_payment_tax_number(self) -> str:
+        """Use the filing tax number unless a separate payment number is configured."""
+        return (os.getenv("TAX_NR_UVA", "") or "").strip() or self.fastnr() or ""
+
     def has_submission_credentials(self) -> bool:
         """True when U30 login and XML identity fields are available."""
         return bool(self.has_credentials() and self.manufacturer_id() and self.fastnr())

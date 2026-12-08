@@ -400,6 +400,18 @@ def test_finanzonline_client_uses_fileupload_backend_with_submission_credentials
     assert client.fastnr() == "989999999"
 
 
+def test_uva_payment_tax_number_reuses_filing_number(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TAX_NR_UVA", raising=False)
+    secrets = _SecretsStub({"FON_STEUERNUMMER": "123456789"})
+    client = FinanzOnlineClient(AppConfig(), secret_service=secrets)  # type: ignore[arg-type]
+
+    assert client.uva_payment_tax_number() == "123456789"
+    monkeypatch.setenv("TAX_NR_UVA", " 987654321 ")
+    assert client.uva_payment_tax_number() == "987654321"
+    monkeypatch.setenv("TAX_NR_UVA", " ")
+    assert client.uva_payment_tax_number() == "123456789"
+
+
 def test_uva_service_builds_submission_payload_from_kennzahlen() -> None:
     mock = MockUvaSoapBackend()
     client = FinanzOnlineClient(AppConfig(), uva_backend=mock)

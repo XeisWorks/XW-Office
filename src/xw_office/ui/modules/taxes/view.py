@@ -41,6 +41,7 @@ from xw_office.core.worker import BackgroundWorker
 from xw_office.services.clearing.service import ClearingRow, PaymentClearingService
 from xw_office.services.finanzonline import (
     FilingStatus,
+    FinanzOnlineClient,
     OssQuarterResult,
     OssService,
     OssXmlExport,
@@ -731,7 +732,8 @@ class TaxesView(QWidget):
                or os.getenv("TAX_BIC_UVA", "").strip()
                or "BUNDATWW")
         reference = (os.getenv("XW_UVA_PAYMENT_REFERENCE", "").strip()
-                     or build_uva_payment_reference(year, month, os.getenv("TAX_NR_UVA", "")))
+                     or build_uva_payment_reference(
+                         year, month, self._container.resolve(FinanzOnlineClient).uva_payment_tax_number()))
         due_date = (os.getenv("XW_UVA_PAYMENT_DUE_DATE", "").strip()
                     or build_uva_payment_due_date(year, month))
         payment = None

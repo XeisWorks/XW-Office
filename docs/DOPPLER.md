@@ -49,3 +49,22 @@ Bei Doppler-Starts liest `load_config()` keine lokale `.env`.
 Die Desktop-Starts verwenden `--no-fallback`: Sie lesen die aktuelle Doppler-
 Konfiguration bei jedem Start und schlagen bei fehlendem API-Zugriff fehl.
 Die Doppler-Anmeldung pro PC ist weiterhin erforderlich.
+
+## FinanzOnline (Steuern)
+
+In `xw-office-desktop/prd` werden für UVA (U30) und ZM (U13) die folgenden
+Einträge benötigt:
+
+- `FON_TEILNEHMER_ID`, `FON_BENUTZER_ID`, `FON_PIN`: Zugang des in
+  FinanzOnline angelegten Webservice-Benutzers (nicht der persönliche Portalzugang).
+- `FINANZONLINE_UID`: UID des Softwareherstellers für die Session-Anmeldung.
+- `FON_STEUERNUMMER`: neunstellige Steuernummer des meldenden Unternehmens.
+- `FON_SOAP_TEST_MODE`: `true` für Testübermittlung, `false` für echte Abgabe.
+  Nach Änderungen an Doppler die Desktop-App vollständig neu starten.
+
+Die WSDL-Adressen sind bereits in der Standardkonfiguration enthalten. Eine
+zweite UVA-Steuernummer (`TAX_NR_UVA`) ist nicht nötig, sofern die Zahlungs-
+und Abgaben-Steuernummer übereinstimmen; der Zahlungszweck verwendet dann
+die FinanzOnline-Steuernummer. Ein abweichender expliziter Zahlungswert bleibt
+als optionaler Override unterstützt. Die separaten IBANs und die
+EU-OSS-Zahlungsnummer bleiben erhalten; EU-OSS wird im Portal eingereicht.

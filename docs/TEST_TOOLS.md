@@ -1,5 +1,16 @@
 # Entwicklungs- und Testwerkzeuge
 
+## FinanzOnline-Konfiguration (08.12.2026)
+
+- Doppler-Abgleich ausschließlich nach Namen, Belegungszustand und internem
+  Gleichheitsvergleich, ohne Ausgabe von Zugangswerten. UVA-Zahlungsreferenz
+  verwendet die FinanzOnline-Steuernummer, sofern kein abweichender
+  `TAX_NR_UVA`-Override gesetzt ist; EU-OSS bleibt unverändert.
+- 116 gezielte pytest-/pytest-qt-Tests (UVA-SOAP-Mock, UVA- und ZM-Service,
+  Steuerfolgeaktionen, EU-OSS und Ergebnisdialog) bestanden; Ruff und
+  gezieltes mypy erfolgreich. Keine sichtbare UI-Änderung, kein FinanzOnline-
+  Login, keine echte Übermittlung oder Zahlung; kein BrowserStack erforderlich.
+
 ## Auswahl und Abnahme
 
 | Änderung | Verbindliche Prüfung |
