@@ -288,6 +288,7 @@ class _StartPostTask:
     manual_licensed: bool = False
     buyer_note_selection: BuyerNoteReviewSelection | None = None
     deferred_warning: str = ""
+    payment_only: bool = False
 
 
 class InvoiceProcessingService:
@@ -1237,6 +1238,7 @@ class InvoiceProcessingService:
             label = summary.invoice_number or summary.order_reference or summary.id
             flags = self.read_fulfillment_flags(summary.id)
             deferred_warning = ""
+            finalized = False
 
             try:
                 delivery_kind = delivery_kinds[id(original_summary)]
@@ -1287,6 +1289,7 @@ class InvoiceProcessingService:
                     ),
                 )
                 summary = self._refresh_finalized_start_summary(summary)
+                finalized = summary.status_code in {200, 300, 1000}
                 if self._start_stock_booking_enabled and not any(
                     marker in flags.last_warning
                     for marker in (
@@ -1374,16 +1377,26 @@ class InvoiceProcessingService:
                 )
             except Exception as exc:
                 failed_ids.add(str(summary.id))
-                persist(summary, self._with_error(flags, exc))
+                flags = persist(summary, self._with_error(flags, exc))
+                if finalized and summary.order_reference.strip() and not flags.payment_booked:
+                    # A confirmed invoice can be paid even if paper output
+                    # failed. Keep that error and do not dispatch Wix/mail.
+                    post_tasks.append(_StartPostTask(
+                        summary=summary, flags=flags, digital_only=False,
+                        deferred_warning=deferred_warning, payment_only=True,
+                    ))
 
         if post_tasks and progress_callback is not None:
-            progress_callback("START: Fulfillment und Mail werden nachgelagert...")
+            progress_callback("START: Zahlungen, Fulfillment und Mail werden nachgelagert...")
 
         def run_post_task(task: _StartPostTask) -> tuple[str, FulfillmentFlags, bool | None]:
             summary = task.summary
             label = summary.invoice_number or summary.order_reference or summary.id
             flags = task.flags
             try:
+                if task.payment_only:
+                    flags = self._run_payment_after_output_failure(task)
+                    return str(summary.id), flags, False
                 if self.get_start_hold(str(summary.id)) is not None:
                     return str(summary.id), flags, None
                 # A manual licensed delivery is also technically digital-only.
@@ -2851,8 +2864,14 @@ class InvoiceProcessingService:
                     )
                 )
             except Exception as exc:
-                failures += 1
-                persist(summary, self._with_error(flags, exc))
+                flags = persist(summary, self._with_error(flags, exc))
+                if summary.order_reference.strip() and not flags.payment_booked:
+                    post_tasks.append(_StartPostTask(
+                        summary=summary, flags=flags, digital_only=False,
+                        deferred_warning=inventory_warning, payment_only=True,
+                    ))
+                else:
+                    failures += 1
                 logger.warning(
                     "START resume physical invoice=%s outcome=failed: %s", summary.id, exc
                 )
@@ -2862,6 +2881,9 @@ class InvoiceProcessingService:
             flags = task.flags
             label = summary.invoice_number or summary.order_reference or summary.id
             try:
+                if task.payment_only:
+                    persist(summary, self._run_payment_after_output_failure(task))
+                    return str(summary.id), False
                 if self.get_start_hold(str(summary.id)) is not None:
                     return str(summary.id), None
                 if progress_callback is not None:
@@ -3396,6 +3418,37 @@ class InvoiceProcessingService:
             except Exception:
                 continue
         return None
+
+    def _run_payment_after_output_failure(self, task: _StartPostTask) -> FulfillmentFlags:
+        """Book a confirmed invoice without clearing the outstanding output failure."""
+        flags = task.flags
+        summary = task.summary
+        try:
+            if self.get_start_hold(str(summary.id)) is not None:
+                return flags
+            current = self._load_summary_by_id(summary.id)
+            if current.status_code not in {200, 300, 1000}:
+                return flags
+            if not self._matches_reviewed_invoice(current, summary):
+                return flags
+            self._assert_prepayment_allowed(current)
+            booked = self._run_payment_step(current, flags)
+        except Exception as exc:
+            logger.warning("START payment after output failure invoice=%s failed: %s", summary.id, exc)
+            booked = self._next_flags(
+                flags, payment_applicable=True, payment_booked=False, last_warning=str(exc)
+            )
+        # _run_payment_step clears last_error on success; the printer error
+        # must survive so START still offers the missing output for recovery.
+        return replace(
+            booked,
+            last_error=flags.last_error,
+            last_warning=(
+                task.deferred_warning
+                or (flags.last_warning if flags.last_warning != flags.payment_warning else "")
+                or booked.last_warning
+            ),
+        )
 
     def _run_payment_step(
         self, summary: InvoiceSummary, flags: FulfillmentFlags

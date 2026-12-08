@@ -1129,6 +1129,132 @@ def test_start_fullflow_auto_books_paid_wix_payment() -> None:
     assert flags.payment_booked is True
 
 
+@pytest.mark.parametrize("resume", [False, True])
+@pytest.mark.parametrize("failed_step", ["invoice", "label"])
+@pytest.mark.parametrize("payment_status", ["PAID", "NOT_PAID"])
+def test_start_books_confirmed_payment_even_when_printing_fails(
+    monkeypatch: pytest.MonkeyPatch, resume: bool, failed_step: str, payment_status: str,
+) -> None:
+    summary = InvoiceSummary(
+        id="210", invoiceNumber="RE-TEST-210", order_reference="20519",
+        status=200 if resume else 100, sum_gross="29.90",
+    )
+    client = _InvoiceClientStub([summary])
+    client.invoice_payloads[summary.id] = {
+        "id": summary.id, "invoiceNumber": summary.invoice_number,
+        "status": summary.status_code, "sumGross": "29.90",
+        "customerInternalNote": summary.order_reference,
+        "contact": {"emails": [{"value": "max@example.test"}]},
+    }
+    wix = _WixOrdersStub()
+    wix.orders[summary.order_reference] = {
+        "id": "wix-order-210",
+        "buyerInfo": {"firstName": "Max", "lastName": "Mustermann"},
+    }
+    wix.payment_details["wix-order-210"] = {
+        "paymentStatus": payment_status, "provider": "stripe",
+        "providerTransactionId": "pi_test210", "amount": "29.90",
+        "paymentCreatedDate": "2026-12-08T08:00:00Z",
+    }
+    mailer = _MailServiceStub()
+    service = InvoiceProcessingService(
+        AppConfig(), client, _RepoStub({}), wix, mailer,  # type: ignore[arg-type]
+    )
+
+    def finalize(invoice_id: str, **_kwargs: object) -> None:
+        client.invoice_payloads[invoice_id]["status"] = 200
+
+    def print_invoice(_summary: InvoiceSummary, flags: FulfillmentFlags) -> FulfillmentFlags:
+        if failed_step == "invoice":
+            raise RuntimeError("printer offline")
+        return service._next_flags(flags, invoice_printed=True)
+
+    def print_label(_summary: InvoiceSummary, _flags: FulfillmentFlags, **_kwargs: object) -> FulfillmentFlags:
+        raise RuntimeError("printer offline")
+
+    book_transaction = client.book_invoice_with_transaction
+
+    def book(invoice_id: int, amount: float, **kwargs: object) -> dict[str, object]:
+        result = book_transaction(invoice_id, amount, **kwargs)  # type: ignore[arg-type]
+        client.invoice_payloads[str(invoice_id)]["status"] = int(str(result["invoice_status"]))
+        return result
+
+    monkeypatch.setattr(client, "send_invoice_document", finalize)
+    monkeypatch.setattr(client, "book_invoice_with_transaction", book)
+    monkeypatch.setattr(service, "_run_invoice_print_step", print_invoice)
+    monkeypatch.setattr(service, "_run_label_print_step", print_label)
+    if resume:
+        # Simulate the journal left behind by an older START with a failed printer.
+        service.write_fulfillment_flags(summary.id, FulfillmentFlags(
+            last_run_iso=datetime.now(timezone.utc).isoformat(),
+            last_error="printer offline", payment_applicable=True,
+            invoice_printed=failed_step == "label",
+        ))
+        first = service._resume_incomplete_fulfillment(
+            should_abort=None, progress_callback=None, mail_recipient_override=None,
+        )
+    else:
+        first = service.run_start_fullflow(full_mode=True, invoice_ids=[summary.id])
+
+    paid = payment_status == "PAID"
+    assert first["processed"] == first["failures"] == 1
+    assert first["successful"] == 0
+    flags = service.read_fulfillment_flags(summary.id)
+    assert flags.last_error == "printer offline"
+    assert flags.invoice_printed == (failed_step == "label")
+    assert not flags.label_printed and not flags.mail_sent and not flags.wix_fulfilled
+    assert flags.payment_applicable and flags.payment_booked == paid
+    assert len(client.created_transactions) == len(client.booked_transactions) == int(paid)
+    assert wix.create_fulfillment_calls == 0 and not mailer.calls
+    assert service.load_invoice_summary_by_id(summary.id).status_color() == (
+        "#22c55e" if paid else "#facc15"
+    )
+    if not paid:
+        assert "NOT_PAID" in flags.payment_warning
+
+    # A further retry while the printer is still offline must not book twice.
+    second = service._resume_incomplete_fulfillment(
+        should_abort=None, progress_callback=None, mail_recipient_override=None,
+    )
+    assert second["failures"] == 1
+    assert len(client.created_transactions) == len(client.booked_transactions) == int(paid)
+    assert service.read_fulfillment_flags(summary.id).last_error == "printer offline"
+
+
+@pytest.mark.parametrize("failure", ["finalize", "cancelled"])
+def test_start_never_books_unconfirmed_or_cancelled_invoice_after_failure(
+    monkeypatch: pytest.MonkeyPatch, failure: str,
+) -> None:
+    summary = InvoiceSummary(id="211", invoiceNumber="RE-TEST-211", order_reference="20520", status=100)
+    client = _InvoiceClientStub([summary])
+    client.invoice_payloads[summary.id] = {
+        "id": summary.id, "invoiceNumber": summary.invoice_number,
+        "status": 100, "customerInternalNote": summary.order_reference,
+    }
+    service = InvoiceProcessingService(
+        AppConfig(), client, _RepoStub({}), _WixOrdersStub(), _MailServiceStub(),  # type: ignore[arg-type]
+    )
+
+    def finalize(invoice_id: str, **_kwargs: object) -> None:
+        if failure == "finalize":
+            raise RuntimeError("finalization failed")
+        client.invoice_payloads[invoice_id]["status"] = 200
+
+    def print_invoice(_summary: InvoiceSummary, _flags: FulfillmentFlags) -> FulfillmentFlags:
+        client.invoice_payloads[summary.id]["status"] = 1001
+        raise RuntimeError("printer offline")
+
+    def book(*_args: object) -> FulfillmentFlags:
+        pytest.fail("Payment booking must not run for a draft or cancelled invoice")
+
+    monkeypatch.setattr(client, "send_invoice_document", finalize)
+    monkeypatch.setattr(service, "_run_invoice_print_step", print_invoice)
+    monkeypatch.setattr(service, "_run_payment_step", book)
+    result = service.run_start_fullflow(full_mode=True, invoice_ids=[summary.id])
+    assert result["failures"] == 1
+    assert not service.read_fulfillment_flags(summary.id).payment_booked
+
+
 def test_start_fullflow_uses_same_payee_format_for_stripe() -> None:
     summary = InvoiceSummary(id="25", invoiceNumber="RE-TEST-25", order_reference="20519", sum_gross="29.90")
     client = _InvoiceClientStub([summary])
