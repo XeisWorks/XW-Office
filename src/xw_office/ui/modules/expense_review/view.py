@@ -9,7 +9,7 @@ from html import escape
 import textwrap
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -87,7 +87,7 @@ if TYPE_CHECKING:
     from xw_office.core.container import Container
 
 
-_HEADERS = ["Datum", "Empfänger", "Zweck / Referenz", "Betrag", "Kategorie", "Beleg"]
+_HEADERS = ["Datum", "Empfänger", "Zweck / Referenz", "Betrag", "Kategorie", "Beleg", "+"]
 _ROOT = Path(__file__).resolve().parents[5]
 _GERMAN_MONTHS = (
     "Januar",
@@ -159,6 +159,10 @@ class _ExpenseValueDelegate(_SemanticTableDelegate):
 class _PositionDelegate(QStyledItemDelegate):
     position_clicked = Signal(str, str)
 
+    def __init__(self, parent: QWidget | None = None, *, diameter: int = 25) -> None:
+        super().__init__(parent)
+        self._diameter = diameter
+
     def paint(self, painter: QPainter, option: Any, index: Any) -> None:
         super().paint(painter, option, index)
         painter.save()
@@ -167,10 +171,10 @@ class _PositionDelegate(QStyledItemDelegate):
         row = index.data(Qt.ItemDataRole.UserRole) or {}
         positions = row.get("__positions") or []
         active = str(row.get("__position_key") or "")
-        for rect, position in self._button_rects(option.rect, positions):
+        for rect, position in self._button_rects(option.rect, positions, self._diameter):
             color = QColor(str(position.get("color") or "#777777"))
             painter.setBrush(color if position.get("key") == active else Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(color, 2))
+            painter.setPen(QPen(color, 1.5 if self._diameter < 25 else 2))
             painter.drawEllipse(rect)
             light_theme = option.palette.base().color().lightness() > 128
             active_text = QColor("#161616") if color.lightness() > 140 else QColor("white")
@@ -178,21 +182,34 @@ class _PositionDelegate(QStyledItemDelegate):
             painter.setPen(active_text if position.get("key") == active else inactive_text)
             font = painter.font()
             font.setBold(True)
-            font.setPointSize(7 if len(str(position.get("initials") or "")) > 2 else 8)
+            initials = str(position.get("initials") or "")
+            font.setPointSize(7 if len(initials) > 2 else 8)
+            if self._diameter < 25:
+                # Fit even four-letter initials (PRIV) at the smaller diameter.
+                font.setPixelSize(9 if len(initials) > 2 else 11)
+                painter.setFont(font)
+                while painter.fontMetrics().horizontalAdvance(initials) > rect.width() - 3 and font.pixelSize() > 6:
+                    font.setPixelSize(font.pixelSize() - 1)
+                    painter.setFont(font)
             painter.setFont(font)
-            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, str(position.get("initials") or ""))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, initials)
         painter.restore()
 
     def sizeHint(self, option: Any, index: Any) -> QSize:
         row = index.data(Qt.ItemDataRole.UserRole) or {}
-        return QSize(len(row.get("__positions") or []) * 30 + 8, 30)
+        gap = 4 if self._diameter < 25 else 5
+        return QSize(len(row.get("__positions") or []) * (self._diameter + gap) + 8, self._diameter + 4)
 
     def editorEvent(self, event: QEvent, model: Any, option: Any, index: Any) -> bool:
-        if event.type() != QEvent.Type.MouseButtonRelease or not isinstance(event, QMouseEvent):
+        if (
+            event.type() != QEvent.Type.MouseButtonRelease or not isinstance(event, QMouseEvent)
+            or event.button() != Qt.MouseButton.LeftButton
+        ):
             return False
         row = index.data(Qt.ItemDataRole.UserRole) or {}
-        for rect, position in self._button_rects(option.rect, row.get("__positions") or []):
-            if rect.contains(event.position().toPoint()):
+        for rect, position in self._button_rects(option.rect, row.get("__positions") or [], self._diameter):
+            hit_rect = rect.adjusted(-2, -2, 2, 2).intersected(option.rect) if self._diameter < 25 else rect
+            if hit_rect.contains(event.position().toPoint()):
                 self.position_clicked.emit(
                     str(row.get("__transaction_id") or ""), str(position.get("key") or "")
                 )
@@ -200,9 +217,10 @@ class _PositionDelegate(QStyledItemDelegate):
         return False
 
     @staticmethod
-    def _button_rects(cell: QRect, positions: list[dict[str, str]]) -> list[tuple[QRect, dict[str, str]]]:
-        diameter = 25
-        gap = 5
+    def _button_rects(
+        cell: QRect, positions: list[dict[str, str]], diameter: int = 25
+    ) -> list[tuple[QRect, dict[str, str]]]:
+        gap = 4 if diameter < 25 else 5
         content_width = len(positions) * diameter + max(0, len(positions) - 1) * gap
         left = cell.left() + max(0, (cell.width() - content_width) // 2)
         top = cell.top() + max(1, (cell.height() - diameter) // 2)
@@ -212,18 +230,24 @@ class _PositionDelegate(QStyledItemDelegate):
         ]
 
 
+_DocumentColumn = Literal["combined", "receipt", "portal"]
+
+
 class _DocumentDelegate(QStyledItemDelegate):
     url_clicked = Signal(str)
     supplier_link_requested = Signal(object)
     attachment_requested = Signal(object)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, parent: QWidget | None = None, *, mode: _DocumentColumn = "combined"
+    ) -> None:
         super().__init__(parent)
+        self._mode = mode
         self._sevdesk = QIcon(str(_ROOT / "icons" / "sevdesk.png"))
 
     def paint(self, painter: QPainter, option: Any, index: Any) -> None:
         row = index.data(Qt.ItemDataRole.UserRole) or {}
-        icons = self._icon_rects(option.rect, row)
+        icons = self._icon_rects(option.rect, row, mode=self._mode)
         painter.save()
         painter.setClipRect(option.rect)
         opt = QStyleOptionViewItem(option)
@@ -239,38 +263,94 @@ class _DocumentDelegate(QStyledItemDelegate):
             elif kind == "attachment":
                 icon = QApplication.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
                 icon.paint(painter, rect)
+            elif self._mode == "portal":
+                self._paint_plus(painter, rect, option.palette.text().color())
             else:
                 self._paint_link_add(painter, rect, option.palette.text().color())
-        text_rect = option.rect.adjusted(6 + len(icons) * 27, 0, -4, 0)
         painter.setPen(option.palette.text().color())
-        painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter, str(index.data() or ""))
+        if self._mode == "combined":
+            text_rect = option.rect.adjusted(6 + len(icons) * 27, 0, -4, 0)
+            painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter, str(index.data() or ""))
+        elif not icons:
+            painter.drawText(option.rect, Qt.AlignmentFlag.AlignCenter, str(index.data() or ""))
         painter.restore()
 
     def sizeHint(self, option: Any, index: Any) -> QSize:
         row = index.data(Qt.ItemDataRole.UserRole) or {}
+        if self._mode != "combined":
+            return QSize(28, 24)
         count = len(self._icon_rects(QRect(0, 0, 0, 30), row))
         text = str(index.data() or "").strip()
         return QSize(12 + count * 27 + option.fontMetrics.horizontalAdvance(text), 30)
 
     def editorEvent(self, event: QEvent, model: Any, option: Any, index: Any) -> bool:
-        if event.type() != QEvent.Type.MouseButtonRelease or not isinstance(event, QMouseEvent):
+        if (
+            event.type() != QEvent.Type.MouseButtonRelease or not isinstance(event, QMouseEvent)
+            or event.button() != Qt.MouseButton.LeftButton
+        ):
             return False
         row = index.data(Qt.ItemDataRole.UserRole) or {}
-        for rect, kind, url in self._icon_rects(option.rect, row):
+        for rect, kind, url in self._icon_rects(option.rect, row, mode=self._mode):
             if not rect.contains(event.position().toPoint()):
                 continue
             if kind == "add_supplier":
                 self.supplier_link_requested.emit(row)
             elif kind == "attachment":
                 self.attachment_requested.emit({**row, "__attachment_id": url})
+            elif self._mode != "combined":
+                links = self._bank_links(row, self._mode)
+                if len(links) > 1:
+                    self._open_link_menu(option.widget, event.globalPosition().toPoint(), links)
+                elif links and links[0][1].startswith("https://"):
+                    self.url_clicked.emit(links[0][1])
             elif url.startswith("https://"):
                 self.url_clicked.emit(url)
-                return True
             return True
         return False
 
+    def _open_link_menu(
+        self, parent: QWidget | None, point: QPoint, links: list[tuple[str, str]]
+    ) -> None:
+        menu = QMenu(parent)
+        menu.setToolTipsVisible(True)
+        for label, url in links:
+            action = menu.addAction(label)
+            action.setToolTip(url)
+            action.setEnabled(url.startswith("https://"))
+            action.triggered.connect(lambda checked=False, value=url: self.url_clicked.emit(value))
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(point)
+
     @staticmethod
-    def _icon_rects(cell: QRect, row: dict[str, Any]) -> list[tuple[QRect, str, str]]:
+    def _bank_links(row: dict[str, Any], mode: _DocumentColumn) -> list[tuple[str, str]]:
+        documents = row.get("__documents") or []
+        if mode == "receipt":
+            return [
+                (f"sevDesk: {doc.get('document_number') or number}", str(doc.get("url") or ""))
+                for number, doc in enumerate(documents, 1)
+            ]
+        if documents:
+            return []
+        urls = row.get("__supplier_urls") or (row.get("__supplier_url"),)
+        return [
+            (f"Portal {number}: {_short_reference(str(url))}", str(url))
+            for number, url in enumerate(dict.fromkeys(value for value in urls if value), 1)
+        ]
+
+    @staticmethod
+    def _icon_rects(
+        cell: QRect, row: dict[str, Any], *, mode: _DocumentColumn = "combined"
+    ) -> list[tuple[QRect, str, str]]:
+        if mode != "combined":
+            links = _DocumentDelegate._bank_links(row, mode)
+            rect = QRect(0, 0, 18, 18)
+            rect.moveCenter(cell.center())
+            if links:
+                kind = "sevdesk" if mode == "receipt" else "website"
+                return [(rect, kind, links[0][1] if len(links) == 1 else "")]
+            if mode == "portal" and not row.get("__documents"):
+                return [(rect, "add_supplier", "")]
+            return []
         result: list[tuple[QRect, str, str]] = []
         left = cell.left() + 6
         top = cell.top() + max(2, (cell.height() - 22) // 2)
@@ -309,6 +389,18 @@ class _DocumentDelegate(QStyledItemDelegate):
         painter.drawLine(
             int(area.left()), int(area.center().y()), int(area.right()), int(area.center().y())
         )
+        painter.restore()
+
+    @staticmethod
+    def _paint_plus(painter: QPainter, rect: QRect, color: QColor) -> None:
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = QPen(color, 2)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        center = rect.center()
+        painter.drawLine(center.x() - 5, center.y(), center.x() + 5, center.y())
+        painter.drawLine(center.x(), center.y() - 5, center.x(), center.y() + 5)
         painter.restore()
 
     @staticmethod
@@ -722,8 +814,10 @@ class ExpenseReviewView(QWidget):
             header.setStretchLastSection(False)
             header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
             header.setResizeContentsPrecision(-1)
-        self._position_delegate = _PositionDelegate(self)
+        self._position_delegate = _PositionDelegate(self, diameter=19)
         self._document_delegate = _DocumentDelegate(self)
+        self._bank_document_delegate = _DocumentDelegate(self, mode="receipt")
+        self._portal_delegate = _DocumentDelegate(self, mode="portal")
         self._build_ui()
         self._start.dateChanged.connect(self._queue_period_reload)
         self._end.dateChanged.connect(self._queue_period_reload)
@@ -900,14 +994,15 @@ class ExpenseReviewView(QWidget):
         self._period.setCurrentIndex(self._period.findData(_CUSTOM_PERIOD))
 
     def _configure_expense_table(self, table: DataTable) -> None:
-        table.apply_compact_density(row_height=32)
+        table.apply_compact_density(row_height=28)
         header = table.horizontalHeader()
         header.setStretchLastSection(False)
         for column in (0, 3):
             table.setItemDelegateForColumn(column, _ExpenseValueDelegate(table))
         table.setItemDelegateForColumn(4, self._position_delegate)
-        table.setItemDelegateForColumn(5, self._document_delegate)
-        header.setMinimumSectionSize(48)
+        table.setItemDelegateForColumn(5, self._bank_document_delegate)
+        table.setItemDelegateForColumn(6, self._portal_delegate)
+        header.setMinimumSectionSize(28)
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         header.setResizeContentsPrecision(-1)
         table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
@@ -969,8 +1064,9 @@ class ExpenseReviewView(QWidget):
         self._configure_manual_table()
         layout.addWidget(self._manual_table)
         self._position_delegate.position_clicked.connect(self._assign_position)
-        self._document_delegate.url_clicked.connect(self._open_url)
-        self._document_delegate.supplier_link_requested.connect(self._add_supplier_link_from_row)
+        for delegate in (self._document_delegate, self._bank_document_delegate, self._portal_delegate):
+            delegate.url_clicked.connect(self._open_url)
+        self._portal_delegate.supplier_link_requested.connect(self._add_supplier_link_from_row)
         self._document_delegate.attachment_requested.connect(self._open_manual_attachment)
         return page
 
@@ -1468,6 +1564,9 @@ class ExpenseReviewView(QWidget):
                     "Betrag": self._amount_text(row, receipt_mode=receipt_mode),
                     "Kategorie": "",
                     "Beleg": self._document_text(row),
+                    "+": "",
+                    "__sort__Beleg": len(row.documents),
+                    "__sort__+": 0 if row.documents else 1 if (row.supplier_urls or row.supplier_url) else 2,
                     "__transaction_id": row.transaction_id,
                     "__iban": row.iban,
                     "__payee": row.payee,
@@ -1501,6 +1600,8 @@ class ExpenseReviewView(QWidget):
                     ) + "\nDoppelklick: Verwendungszweck für diesen Empfänger bereinigen"),
                     "__tooltip__Kategorie": self._position_tooltip(row),
                     "__tooltip__Beleg": _wrapped_tooltip(self._document_tooltip(row)),
+                    "__tooltip__+": _wrapped_tooltip(self._portal_tooltip(row)) if not row.documents else "",
+                    "__align__Beleg": "center",
                     "__align__Betrag": "right",
                     "__align__Kategorie": "center",
                     "__semantic__Betrag": "danger" if row.amount < 0 else "success" if row.amount > 0 else "",
@@ -1517,19 +1618,28 @@ class ExpenseReviewView(QWidget):
 
     @staticmethod
     def _document_text(row: BankExpenseRow) -> str:
-        if not row.document_link_scan_complete:
-            return "nicht geprüft"
-        return "" if row.documents else "fehlt"
+        return "" if row.documents else "-"
 
     @staticmethod
     def _document_tooltip(row: BankExpenseRow) -> str:
         parts = ["Belegscan unvollständig" if not row.document_link_scan_complete
                  else "Beleg vorhanden" if row.documents else "Kein sevDesk-Beleg verknüpft"]
         parts.extend(f"sevDesk öffnen: {doc.document_number}" for doc in row.documents)
-        supplier_urls = row.supplier_urls or ((row.supplier_url,) if row.supplier_url else ())
-        parts.extend(f"Portal öffnen: {url}" for url in supplier_urls)
-        parts.append("Weiteren Lieferantenportal-Link anlegen" if supplier_urls else "Lieferantenportal-Link anlegen")
+        if len(row.documents) > 1:
+            parts.append("Klick: Beleg auswählen")
         return "\n".join(parts)
+
+    @staticmethod
+    def _portal_tooltip(row: BankExpenseRow) -> str:
+        if row.documents:
+            return ""
+        supplier_urls = row.supplier_urls or ((row.supplier_url,) if row.supplier_url else ())
+        if not supplier_urls:
+            return "Lieferantenportal-Link hinzufügen"
+        return "\n".join(
+            ["Lieferantenportal öffnen" if len(supplier_urls) == 1 else "Lieferantenportal auswählen"]
+            + list(supplier_urls)
+        )
 
     @staticmethod
     def _position_tooltip(row: BankExpenseRow) -> str:

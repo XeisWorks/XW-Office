@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from PySide6.QtCore import QDate, QRect, QSize, Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QTabWidget, QPlainTextEdit, QDialogButtonBox
+from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QTabWidget, QPlainTextEdit, QDialogButtonBox, QMenu
 from pytestqt.qtbot import QtBot
 from shiboken6 import isValid
 
@@ -705,7 +705,9 @@ def test_period_change_discards_stale_manual_expenses_and_reloads_current_period
     assert applied == [view._selected_period()]
 
 @pytest.mark.parametrize("theme", ["dark_gold", "light_gold"])
-def test_compact_bank_cells_and_purpose_preview(qtbot: QtBot, theme: str) -> None:
+def test_compact_bank_cells_and_purpose_preview(
+    qtbot: QtBot, theme: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     app = QApplication.instance()
     assert isinstance(app, QApplication)
     original_style = app.styleSheet()
@@ -713,6 +715,9 @@ def test_compact_bank_cells_and_purpose_preview(qtbot: QtBot, theme: str) -> Non
         apply_app_theme(app, theme)
         view, service = _loaded_view(qtbot, 0)
         view.resize(1180, 740)
+        monkeypatch.setattr(service, "list_positions", lambda **kwargs: [
+            *DEFAULT_EXPENSE_POSITIONS, ExpensePositionView("mus", "Musik", "MUS", "#aa55ee", 60),
+        ])
         purpose = "Abrechnung 2026 - " + "Wiederkehrender Text " * 4
         day = view._selected_period()[0] - timedelta(days=1)
         service.rows = [
@@ -723,7 +728,15 @@ def test_compact_bank_cells_and_purpose_preview(qtbot: QtBot, theme: str) -> Non
                     documents=(ExpenseDocumentView("Voucher", "1", "R-1", "https://example.test/voucher"),),
                     supplier_urls=("https://example.test/portal", "https://example.test/receipts")),
             replace(service.rows[1], value_date=day + timedelta(days=1), purpose="Kurzer Zweck"),
-            replace(service.rows[2], value_date=day + timedelta(days=2), document_link_scan_complete=False),
+            replace(service.rows[2], value_date=day + timedelta(days=2), supplier_url="",
+                    document_link_scan_complete=False),
+            replace(service.rows[3], value_date=day + timedelta(days=3),
+                    documents=(
+                        ExpenseDocumentView("Voucher", "1", "R-1", "https://example.test/voucher"),
+                        ExpenseDocumentView("Voucher", "2", "R-2", "https://example.test/voucher2"),
+                    )),
+            replace(service.rows[4], value_date=day + timedelta(days=4),
+                    supplier_urls=("https://example.test/portal", "https://example.test/receipts")),
         ]
         view._load(refresh=False)
         qtbot.waitUntil(lambda: not view._workers)
@@ -739,23 +752,74 @@ def test_compact_bank_cells_and_purpose_preview(qtbot: QtBot, theme: str) -> Non
             padding = 20 if column in (0, 3) else 0
             assert table.columnWidth(column) >= table.fontMetrics().horizontalAdvance(str(table.model().index(0, column).data())) + padding
         category_cell = table.visualRect(table.model().index(0, 4))
-        circles = _PositionDelegate._button_rects(category_cell, row["__positions"])
-        assert circles and all(category_cell.contains(rect) for rect, _position in circles)
-        assert all(rect.width() == 25 and rect.height() == 25 for rect, _ in circles)
+        circles = _PositionDelegate._button_rects(category_cell, row["__positions"], 19)
+        assert len(circles) == 6 and all(category_cell.contains(rect) for rect, _position in circles)
+        assert all(rect.width() == 19 and rect.height() == 19 for rect, _ in circles)
+        assert all(not first[0].intersects(second[0]) for first, second in zip(circles, circles[1:]))
+        category_clicks: list[tuple[str, str]] = []
+        view._position_delegate.position_clicked.disconnect(view._assign_position)
+        view._position_delegate.position_clicked.connect(lambda transaction, key: category_clicks.append((transaction, key)))
+        for rect, position in circles:
+            QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+            assert category_clicks[-1] == (row["__transaction_id"], position["key"])
+        assert len(category_clicks) == 6
+        assert table.model().headerData(6, Qt.Orientation.Horizontal) == "+"
         doc_cell = table.visualRect(table.model().index(0, 5))
-        icons = _DocumentDelegate._icon_rects(doc_cell, row)
-        assert [kind for _rect, kind, _url in icons] == ["sevdesk", "website", "website", "add_supplier"]
-        assert all(doc_cell.contains(rect) for rect, _kind, _url in icons)
-        assert all(not first[0].intersects(second[0]) for first, second in zip(icons, icons[1:]))
-        assert category_cell.right() < doc_cell.left()
+        portal_cell = table.visualRect(table.model().index(0, 6))
+        assert category_cell.right() < doc_cell.left() < portal_cell.left()
+        assert table.columnWidth(6) < table.columnWidth(5)
         opened: list[str] = []
-        view._document_delegate.url_clicked.connect(opened.append)
-        view._document_delegate.url_clicked.disconnect(view._open_url)
-        # Click each icon with real native mouse coordinates, no external URL opens.
-        for rect, kind, url in icons:
-            if kind != "add_supplier":
-                QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
-                assert opened[-1] == url
+        added: list[object] = []
+        selected_menu: list[list[str]] = []
+        for delegate in (view._bank_document_delegate, view._portal_delegate):
+            delegate.url_clicked.disconnect(view._open_url)
+            delegate.url_clicked.connect(opened.append)
+        view._portal_delegate.supplier_link_requested.disconnect(view._add_supplier_link_from_row)
+        view._portal_delegate.supplier_link_requested.connect(added.append)
+
+        expected = [
+            ("sevdesk", None, ""),
+            (None, "website", "-"),
+            (None, "add_supplier", "-"),
+            ("sevdesk", None, ""),
+            (None, "website", "-"),
+        ]
+        for number, (receipt_kind, portal_kind, value) in enumerate(expected):
+            model = table.model()
+            assert model.index(number, 5).data() == value
+            data = model.index(number, 5).data(Qt.ItemDataRole.UserRole)
+            for column, mode, kind in ((5, "receipt", receipt_kind), (6, "portal", portal_kind)):
+                cell = table.visualRect(model.index(number, column))
+                icons = _DocumentDelegate._icon_rects(cell, data, mode=mode)
+                assert [icon_kind for _, icon_kind, _ in icons] == ([kind] if kind else [])
+                if icons:
+                    rect = icons[0][0]
+                    assert cell.contains(rect)
+                    assert rect.center() == cell.center()
+                    QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+                    if number in (3, 4):
+                        qtbot.waitUntil(lambda: isinstance(app.activePopupWidget(), QMenu))
+                        menu = app.activePopupWidget()
+                        assert isinstance(menu, QMenu)
+                        selected_menu.append([action.text() for action in menu.actions()])
+                        QTest.mouseClick(menu, Qt.MouseButton.LeftButton,
+                                         pos=menu.actionGeometry(menu.actions()[-1]).center())
+                        qtbot.waitUntil(lambda: app.activePopupWidget() is None)
+                else:
+                    before = (list(opened), list(added))
+                    QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=cell.center())
+                    assert before == (opened, added)
+        assert opened == [
+            "https://example.test/voucher", "https://example.com",
+            "https://example.test/voucher2", "https://example.test/receipts",
+        ]
+        assert len(added) == 1 and added[0] == table.source_rows_data()[2]
+        assert len(selected_menu) == 2
+        assert selected_menu[0] == ["sevDesk: R-1", "sevDesk: R-2"]
+        assert selected_menu[1][0].startswith("Portal 1:")
+        # Incomplete scans are still distinguishable without widening the receipt column.
+        assert "unvollständig" in table.source_rows_data()[2]["__tooltip__Beleg"]
+        assert not table.source_rows_data()[0]["__tooltip__+"]
         dialog = _PurposeRuleDialog(label=row["Empfänger"], payee=row["Empfänger"],
                                     sample=purpose, original_details=row["__original_details"])
         qtbot.addWidget(dialog)
