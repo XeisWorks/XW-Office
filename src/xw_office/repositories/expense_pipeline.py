@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
 
-from sqlalchemy import and_, delete, select
+from sqlalchemy import and_, delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
@@ -459,28 +459,48 @@ class ExpensePipelineRepository:
         url: str,
         source: str = "manual",
     ) -> ExpenseSupplierLink:
+        return self.save_supplier_links(
+            profile_key=profile_key, payee_normalized=payee_normalized,
+            counterparty_iban=counterparty_iban, label=label, urls=[url], source=source,
+        )[0]
+
+    def save_supplier_links(
+        self, *, profile_key: str, payee_normalized: str, counterparty_iban: str,
+        label: str, urls: list[str], source: str = "manual", link_id: uuid.UUID | None = None,
+    ) -> list[ExpenseSupplierLink]:
+        """Persist all portal URLs in one transaction, scoped by tenant and optional IBAN."""
         with self._scope() as session:
-            existing = session.scalar(
-                select(ExpenseSupplierLink).where(
+            primary = session.get(ExpenseSupplierLink, link_id) if link_id else None
+            if link_id and (primary is None or primary.profile_key not in (
+                {profile_key, ""} if profile_key == "xw" else {profile_key}
+            )):
+                raise ValueError("Lieferantenlink wurde nicht gefunden")
+            rows: list[ExpenseSupplierLink] = []
+            for index, url in enumerate(dict.fromkeys(urls)):
+                existing = session.scalar(select(ExpenseSupplierLink).where(
                     ExpenseSupplierLink.profile_key == profile_key,
                     ExpenseSupplierLink.payee_normalized == payee_normalized,
+                    ExpenseSupplierLink.counterparty_iban == counterparty_iban,
                     ExpenseSupplierLink.url == url,
-                )
-            )
-            if existing is not None:
-                return existing
-            row = ExpenseSupplierLink(
-                profile_key=profile_key,
-                payee_normalized=payee_normalized,
-                counterparty_iban=counterparty_iban,
-                label=label,
-                url=url,
-                source=source,
-            )
-            session.add(row)
-            session.flush()
-            session.refresh(row)
-            return row
+                ).order_by(ExpenseSupplierLink.enabled.desc(), ExpenseSupplierLink.created_at).limit(1))
+                row = primary if index == 0 and primary is not None else existing
+                if row is None:
+                    row = ExpenseSupplierLink(profile_key=profile_key, source=source)
+                    session.add(row)
+                if existing is not None and existing is not row:
+                    # Editing must not silently deactivate or overwrite a different rule.
+                    raise ValueError("Dieses Lieferantenportal ist bereits hinterlegt.")
+                row.profile_key = profile_key
+                row.payee_normalized = payee_normalized
+                row.counterparty_iban = counterparty_iban
+                row.label = label
+                row.url = url
+                if row is not primary:
+                    row.enabled = True
+                session.flush()
+                session.refresh(row)
+                rows.append(row)
+            return rows
 
     def list_supplier_links(
         self, *, profile_key: str = "", payee_normalized: str = "", iban: str = ""
@@ -547,10 +567,13 @@ class ExpensePipelineRepository:
                 select(ExpensePurposeRule).where(
                     ExpensePurposeRule.tenant_key == tenant_key,
                     ExpensePurposeRule.payee_normalized == payee_normalized,
-                    ExpensePurposeRule.remove_text == remove_text,
+                    func.lower(ExpensePurposeRule.remove_text) == remove_text.lower(),
                 )
             )
             if existing is not None:
+                existing.enabled = True
+                existing.label = label
+                session.flush()
                 return existing
             row = ExpensePurposeRule(
                 tenant_key=tenant_key,

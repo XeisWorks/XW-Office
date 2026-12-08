@@ -5,6 +5,8 @@ from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
 
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
+from html import escape
+import textwrap
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -14,11 +16,11 @@ import httpx
 from PySide6.QtCore import (
     QDate,
     QEvent,
+    QPoint,
     QModelIndex,
     QRect,
     QRectF,
     QSignalBlocker,
-    QSettings,
     QSize,
     Qt,
     QTimer,
@@ -29,6 +31,7 @@ from PySide6.QtGui import (
     QColor, QDesktopServices, QIcon, QMouseEvent, QPainter, QPen, QShowEvent, QTransform,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QColorDialog,
     QComboBox,
@@ -40,6 +43,10 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMenu,
+    QPlainTextEdit,
+    QScrollArea,
+    QStyleOptionViewItem,
     QMessageBox,
     QPushButton,
     QStyle,
@@ -51,10 +58,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from shiboken6 import isValid
+from sqlalchemy.exc import SQLAlchemyError
 
 from xw_office.core.worker import BackgroundWorker
 from xw_office.services.commission.service import format_euro_amount
-from xw_office.services.expenses.reference_parser import format_expense_original_details
+from xw_office.services.expenses.reference_parser import (
+    format_expense_original_details, remove_purpose_text,
+)
 from xw_office.services.expenses.service import (
     BankExpenseLoad,
     BankExpenseRow,
@@ -71,7 +81,7 @@ from xw_office.ui.modules.expense_review.additional_expenses import (
 )
 from xw_office.ui.modules.expense_review.manual_expense_dialog import ManualExpenseDialog
 from xw_office.ui.modules.expense_review.invoice_collector_dialog import InvoiceCollectorDialog
-from xw_office.ui.widgets.data_table import DataTable
+from xw_office.ui.widgets.data_table import DataTable, _SemanticTableDelegate
 
 if TYPE_CHECKING:
     from xw_office.core.container import Container
@@ -95,6 +105,23 @@ _GERMAN_MONTHS = (
 )
 _CUSTOM_PERIOD = "custom"
 logger = logging.getLogger(__name__)
+_PERIOD_OVERLAP_DAYS = 5
+
+
+def _short_reference(text: str) -> str:
+    return text if len(text) <= 40 else text[:40] + "..."
+
+
+def _rule_error_text(exc: Exception) -> str:
+    if isinstance(exc, SQLAlchemyError):
+        return "Speichern fehlgeschlagen. Bitte Datenbankverbindung prüfen und erneut versuchen."
+    return str(exc)
+
+
+def _wrapped_tooltip(text: str) -> str:
+    lines = [escape(part) for line in text.splitlines()
+             for part in textwrap.wrap(line, width=80, break_long_words=True)]
+    return "<qt>" + "<br>".join(lines) + "</qt>"
 
 
 @dataclass(frozen=True)
@@ -121,11 +148,22 @@ def _show_copyable_message(
     box.exec()
 
 
+class _ExpenseValueDelegate(_SemanticTableDelegate):
+    """Reserve the extra paint padding used by the semantic text renderer."""
+
+    def sizeHint(self, option: Any, index: Any) -> QSize:
+        size = super().sizeHint(option, index)
+        return QSize(size.width() + 16, size.height())
+
+
 class _PositionDelegate(QStyledItemDelegate):
     position_clicked = Signal(str, str)
 
     def paint(self, painter: QPainter, option: Any, index: Any) -> None:
+        super().paint(painter, option, index)
         painter.save()
+        painter.setClipRect(option.rect)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         row = index.data(Qt.ItemDataRole.UserRole) or {}
         positions = row.get("__positions") or []
         active = str(row.get("__position_key") or "")
@@ -134,7 +172,10 @@ class _PositionDelegate(QStyledItemDelegate):
             painter.setBrush(color if position.get("key") == active else Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(color, 2))
             painter.drawEllipse(rect)
-            painter.setPen(QColor("white") if position.get("key") == active else color.lighter(145))
+            light_theme = option.palette.base().color().lightness() > 128
+            active_text = QColor("#161616") if color.lightness() > 140 else QColor("white")
+            inactive_text = color.darker(145) if light_theme else color.lighter(145)
+            painter.setPen(active_text if position.get("key") == active else inactive_text)
             font = painter.font()
             font.setBold(True)
             font.setPointSize(7 if len(str(position.get("initials") or "")) > 2 else 8)
@@ -144,7 +185,7 @@ class _PositionDelegate(QStyledItemDelegate):
 
     def sizeHint(self, option: Any, index: Any) -> QSize:
         row = index.data(Qt.ItemDataRole.UserRole) or {}
-        return QSize(max(120, len(row.get("__positions") or []) * 34 + 8), 34)
+        return QSize(len(row.get("__positions") or []) * 30 + 8, 30)
 
     def editorEvent(self, event: QEvent, model: Any, option: Any, index: Any) -> bool:
         if event.type() != QEvent.Type.MouseButtonRelease or not isinstance(event, QMouseEvent):
@@ -160,7 +201,7 @@ class _PositionDelegate(QStyledItemDelegate):
 
     @staticmethod
     def _button_rects(cell: QRect, positions: list[dict[str, str]]) -> list[tuple[QRect, dict[str, str]]]:
-        diameter = 28
+        diameter = 25
         gap = 5
         content_width = len(positions) * diameter + max(0, len(positions) - 1) * gap
         left = cell.left() + max(0, (cell.width() - content_width) // 2)
@@ -181,15 +222,35 @@ class _DocumentDelegate(QStyledItemDelegate):
         self._sevdesk = QIcon(str(_ROOT / "icons" / "sevdesk.png"))
 
     def paint(self, painter: QPainter, option: Any, index: Any) -> None:
-        super().paint(painter, option, index)
         row = index.data(Qt.ItemDataRole.UserRole) or {}
-        for rect, kind, _url in self._icon_rects(option.rect, row):
+        icons = self._icon_rects(option.rect, row)
+        painter.save()
+        painter.setClipRect(option.rect)
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.text = ""
+        style = opt.widget.style() if opt.widget else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+        for rect, kind, _url in icons:
             if kind == "sevdesk":
                 self._sevdesk.paint(painter, rect)
             elif kind == "website":
                 self._paint_globe(painter, rect)
+            elif kind == "attachment":
+                icon = QApplication.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
+                icon.paint(painter, rect)
             else:
-                self._paint_link_add(painter, rect)
+                self._paint_link_add(painter, rect, option.palette.text().color())
+        text_rect = option.rect.adjusted(6 + len(icons) * 27, 0, -4, 0)
+        painter.setPen(option.palette.text().color())
+        painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter, str(index.data() or ""))
+        painter.restore()
+
+    def sizeHint(self, option: Any, index: Any) -> QSize:
+        row = index.data(Qt.ItemDataRole.UserRole) or {}
+        count = len(self._icon_rects(QRect(0, 0, 0, 30), row))
+        text = str(index.data() or "").strip()
+        return QSize(12 + count * 27 + option.fontMetrics.horizontalAdvance(text), 30)
 
     def editorEvent(self, event: QEvent, model: Any, option: Any, index: Any) -> bool:
         if event.type() != QEvent.Type.MouseButtonRelease or not isinstance(event, QMouseEvent):
@@ -201,7 +262,7 @@ class _DocumentDelegate(QStyledItemDelegate):
             if kind == "add_supplier":
                 self.supplier_link_requested.emit(row)
             elif kind == "attachment":
-                self.attachment_requested.emit(row)
+                self.attachment_requested.emit({**row, "__attachment_id": url})
             elif url.startswith("https://"):
                 self.url_clicked.emit(url)
                 return True
@@ -223,10 +284,12 @@ class _DocumentDelegate(QStyledItemDelegate):
         for supplier_url in supplier_urls:
             result.append((QRect(left, top, 22, 22), "website", supplier_url))
             left += 27
-        if not supplier_urls and not row.get("__manual_id") and not row.get("__read_only"):
+        if not row.get("__manual_id") and not row.get("__read_only"):
             result.append((QRect(left, top, 22, 22), "add_supplier", ""))
-        if row.get("__manual_attachment_ids"):
-            result.append((QRect(left, top, 22, 22), "attachment", ""))
+            left += 27
+        for attachment_id in row.get("__manual_attachment_ids") or []:
+            result.append((QRect(left, top, 22, 22), "attachment", str(attachment_id)))
+            left += 27
         return result
 
     @staticmethod
@@ -249,10 +312,9 @@ class _DocumentDelegate(QStyledItemDelegate):
         painter.restore()
 
     @staticmethod
-    def _paint_link_add(painter: QPainter, rect: QRect) -> None:
+    def _paint_link_add(painter: QPainter, rect: QRect, color: QColor) -> None:
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        color = QColor("#e5e7eb")
         pen = QPen(color, 3.0)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
@@ -379,47 +441,65 @@ class _SupplierDialog(QDialog):
         self.payee = QLineEdit(payee)
         self.iban = QLineEdit(iban)
         self.url = QLineEdit(url or "https://")
-        self.url.setMinimumWidth(820)
+        self.url.setMinimumWidth(300)
         self._url_fields = [self.url]
         self._url_layout = QVBoxLayout()
         self._url_layout.setContentsMargins(0, 0, 0, 0)
         self._url_layout.setSpacing(6)
         self._url_layout.addWidget(self.url)
-        self._add_url_button = QPushButton("+")
+        self._add_url_button = QPushButton("+ Weiteres Portal")
         self._add_url_button.setAccessibleName("Weiteren Lieferantenportal-Link hinzufügen")
         self._add_url_button.setToolTip("Weiteren Lieferantenportal-Link hinzufügen")
-        self._add_url_button.setFixedWidth(32)
         self._add_url_button.clicked.connect(self._add_url_field)
-        self._url_layout.addWidget(self._add_url_button, alignment=Qt.AlignmentFlag.AlignLeft)
         url_widget = QWidget()
         url_widget.setLayout(self._url_layout)
         layout.addRow("Bezeichnung", self.label)
         layout.addRow("Empfänger exakt", self.payee)
         layout.addRow("IBAN optional", self.iban)
-        layout.addRow("Website", url_widget)
+        scroll = QScrollArea()
+        self._url_scroll = scroll
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(url_widget)
+        scroll.setMinimumHeight(110)
+        layout.addRow("Websites (HTTPS)", scroll)
+        layout.addRow("", self._add_url_button)
+        hint = QLabel("Optional: IBAN leeren, um das Portal für alle Zahlungen dieses Empfängers zu verwenden.")
+        hint.setWordWrap(True)
+        layout.addRow("", hint)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
         style_dialog_buttons(buttons)
-        buttons.accepted.connect(self.accept)
+        buttons.accepted.connect(self._accept_if_valid)
         buttons.rejected.connect(self.reject)
         layout.addRow(buttons)
-        self.setMinimumWidth(1_100)
+        self.resize(min(850, self.screen().availableGeometry().width() - 80), 340)
+        for editor in (self.label, self.payee, self.iban, self.url):
+            editor.setCursorPosition(0)
         _make_labels_copyable(self)
 
     def _add_url_field(self) -> None:
         field = QLineEdit("https://")
-        field.setMinimumWidth(820)
+        field.setMinimumWidth(300)
         self._url_fields.append(field)
-        self._url_layout.insertWidget(self._url_layout.count() - 1, field)
+        self._url_layout.addWidget(field)
         field.setFocus()
+        QTimer.singleShot(0, lambda: self._url_scroll.ensureWidgetVisible(field))
+
+    def _accept_if_valid(self) -> None:
+        try:
+            ExpenseReviewView._supplier_urls_from_dialog(self)
+        except ValueError as exc:
+            _show_copyable_message(self, "Lieferantenportal", _rule_error_text(exc), QMessageBox.Icon.Warning)
+            return
+        self.accept()
 
     def urls(self) -> list[str]:
-        return [
+        return list(dict.fromkeys([
             field.text().strip()
             for field in self._url_fields
             if field.text().strip() and field.text().strip() != "https://"
-        ]
+        ]))
 
 
 class _PurposeRuleDialog(QDialog):
@@ -430,6 +510,7 @@ class _PurposeRuleDialog(QDialog):
         payee: str = "",
         remove_text: str = "",
         sample: str = "",
+        original_details: str = "",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -444,10 +525,31 @@ class _PurposeRuleDialog(QDialog):
         layout.addRow("Empfänger", self.payee)
         layout.addRow("Text entfernen", self.remove_text)
         if sample:
-            preview = QLabel(sample)
-            preview.setWordWrap(True)
-            preview.setStyleSheet("color: #9ca3af;")
-            layout.addRow("Aktuelle Anzeige", preview)
+            original = QPlainTextEdit(sample)
+            original.setReadOnly(True)
+            original.setFixedHeight(85)
+            layout.addRow("Aktuelle Anzeige", original)
+            select_text = QPushButton("Markierten Text ausblenden")
+            select_text.clicked.connect(
+                lambda: self.remove_text.setText(original.textCursor().selectedText())
+            )
+            layout.addRow("", select_text)
+            self.preview = QPlainTextEdit()
+            self.preview.setReadOnly(True)
+            self.preview.setFixedHeight(85)
+            layout.addRow("Vorschau", self.preview)
+            self.remove_text.textChanged.connect(
+                lambda value: self.preview.setPlainText(remove_purpose_text(sample, value))
+            )
+            self.preview.setPlainText(remove_purpose_text(sample, remove_text))
+        if original_details:
+            details = QPlainTextEdit(original_details)
+            details.setReadOnly(True)
+            details.setFixedHeight(100)
+            layout.addRow("Bank-Original", details)
+        hint = QLabel("Nur die Anzeige wird geändert. Die Regel gilt für diesen Empfänger im ausgewählten Mandanten.")
+        hint.setWordWrap(True)
+        layout.addRow("", hint)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
@@ -487,7 +589,7 @@ class _PurposeRuleDialog(QDialog):
             metrics = line_edit.fontMetrics()
             text_width = max(
                 metrics.horizontalAdvance(line_edit.text() or line_edit.placeholderText()),
-                metrics.horizontalAdvance(self._sample),
+                min(metrics.horizontalAdvance(self._sample), 480),
             )
             option = QStyleOptionFrame()
             line_edit.initStyleOption(option)
@@ -501,7 +603,7 @@ class _PurposeRuleDialog(QDialog):
             line_edit.setMinimumWidth(field_width)
         self.resize(
             min(max(self.width(), self.sizeHint().width()), max_dialog_width),
-            self.sizeHint().height(),
+            min(self.sizeHint().height(), self.screen().availableGeometry().height() - 64),
         )
 
     def _accept_if_valid(self) -> None:
@@ -557,8 +659,9 @@ class ExpenseReviewView(QWidget):
             str, tuple[list[BankExpenseRow], list[ExpensePositionView], tuple[date, date]]
         ] = {}
         self._tenant_period_states: dict[str, tuple[date, date]] = {}
+        self._tenant_custom_periods: set[str] = set()
         self._document_refresh_tenants: set[str] = set()
-        self._supplier_link_reload_tenants: set[str] = set()
+        self._rule_reload_tenants: set[str] = set()
         self._missing_refresh_button: QPushButton | None = None
         self._invoice_button: QPushButton | None = None
         self._missing_refresh_icon = QIcon()
@@ -589,10 +692,6 @@ class ExpenseReviewView(QWidget):
         self._manual_expenses: list[FlowExpense] = []
         self._shared_bank_expenses: list[BankExpenseRow] = []
         self._source_reload_pending = False
-        self._settings = QSettings("XeisWorks", "XW Office")
-        self._header_save_timer = QTimer(self)
-        self._header_save_timer.setSingleShot(True)
-        self._header_save_timer.timeout.connect(self._save_table_header)
         self._period = QComboBox()
         self._period_sync = False
         self._start = QDateEdit()
@@ -618,6 +717,11 @@ class ExpenseReviewView(QWidget):
         self._supplier_table.apply_compact_density()
         self._purpose_rule_table = DataTable(["Bezeichnung", "Empfänger", "Text entfernen", "Aktiv"])
         self._purpose_rule_table.apply_compact_density()
+        for table in (self._position_table, self._rule_table, self._supplier_table, self._purpose_rule_table):
+            header = table.horizontalHeader()
+            header.setStretchLastSection(False)
+            header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+            header.setResizeContentsPrecision(-1)
         self._position_delegate = _PositionDelegate(self)
         self._document_delegate = _DocumentDelegate(self)
         self._build_ui()
@@ -659,6 +763,9 @@ class ExpenseReviewView(QWidget):
         controls.addWidget(self._start)
         controls.addWidget(QLabel("Bis:"))
         controls.addWidget(self._end)
+        overlap_label = QLabel("± 5 Tage bei Auswahl")
+        self._overlap_label = overlap_label
+        controls.addWidget(overlap_label)
         self._period.currentIndexChanged.connect(self._apply_period_preset)
         self._start.dateChanged.connect(self._mark_custom_period)
         self._end.dateChanged.connect(self._mark_custom_period)
@@ -671,7 +778,8 @@ class ExpenseReviewView(QWidget):
         root.addWidget(self._sync_status)
         root.addWidget(self._build_bank_tab(), stretch=1)
         self._settings_dialog = QDialog(self)
-        self._settings_dialog.resize(1000, 650)
+        screen = self.screen().availableGeometry()
+        self._settings_dialog.resize(min(1000, screen.width() - 60), min(650, screen.height() - 80))
         settings_layout = QVBoxLayout(self._settings_dialog)
         settings_layout.addWidget(self._build_settings_tab())
         close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
@@ -708,6 +816,7 @@ class ExpenseReviewView(QWidget):
     def _apply_period_preset(self, index: int) -> None:
         period = self._period_range(self._period.itemData(index))
         if period is None:
+            self._queue_period_reload()
             return
         start, end = period
         self._period_sync = True
@@ -740,12 +849,23 @@ class ExpenseReviewView(QWidget):
 
     def _save_period_state(self) -> None:
         self._tenant_period_states[self._tenant_key] = self._selected_period()
+        if self._period.currentData() == _CUSTOM_PERIOD:
+            self._tenant_custom_periods.add(self._tenant_key)
+        else:
+            self._tenant_custom_periods.discard(self._tenant_key)
 
     def _selected_period(self) -> tuple[date, date]:
         return (
             cast(date, self._start.date().toPython()),
             cast(date, self._end.date().toPython()),
         )
+
+    def _query_period(self) -> tuple[date, date]:
+        start, end = self._selected_period()
+        if self._period_range(self._period.currentData()) == (start, end):
+            overlap = timedelta(days=_PERIOD_OVERLAP_DAYS)
+            return start - overlap, end + overlap
+        return start, end
 
     def _restore_period_state(self) -> None:
         saved = self._tenant_period_states.get(self._tenant_key)
@@ -765,7 +885,10 @@ class ExpenseReviewView(QWidget):
                     ),
                     self._period.findData(_CUSTOM_PERIOD),
                 )
-                self._period.setCurrentIndex(matching_index)
+                self._period.setCurrentIndex(
+                    self._period.findData(_CUSTOM_PERIOD)
+                    if self._tenant_key in self._tenant_custom_periods else matching_index
+                )
             self._start.setDate(QDate(saved[0].year, saved[0].month, saved[0].day))
             self._end.setDate(QDate(saved[1].year, saved[1].month, saved[1].day))
         finally:
@@ -780,19 +903,13 @@ class ExpenseReviewView(QWidget):
         table.apply_compact_density(row_height=32)
         header = table.horizontalHeader()
         header.setStretchLastSection(False)
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        for column in (0, 3):
+            table.setItemDelegateForColumn(column, _ExpenseValueDelegate(table))
         table.setItemDelegateForColumn(4, self._position_delegate)
         table.setItemDelegateForColumn(5, self._document_delegate)
-        if table is self._table:
-            state = self._settings.value("expense_review/bank_table_header")
-            if state is not None:
-                header.restoreState(state)
-            else:
-                for column, width in ((0, 102), (1, 170), (3, 112), (4, 100), (5, 94)):
-                    table.setColumnWidth(column, width)
-                header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-            header.sectionResized.connect(lambda *_args: self._schedule_table_header_save())
-            header.sectionMoved.connect(lambda *_args: self._schedule_table_header_save())
+        header.setMinimumSectionSize(48)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setResizeContentsPrecision(-1)
         table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
 
     def _build_bank_tab(self) -> QWidget:
@@ -839,6 +956,11 @@ class ExpenseReviewView(QWidget):
         layout.addLayout(action_row)
         self._configure_expense_table(self._table)
         self._table.doubleClicked.connect(self._on_bank_double_clicked)
+        for table in (self._table, self._manual_table):
+            table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            table.customContextMenuRequested.connect(
+                lambda point, target=table: self._open_row_menu(target, point)
+            )
         layout.addWidget(self._table, stretch=1)
         manual_header = QHBoxLayout()
         manual_header.addWidget(self._manual_heading)
@@ -865,15 +987,12 @@ class ExpenseReviewView(QWidget):
         self._manual_table.apply_compact_density(row_height=32)
         header = self._manual_table.horizontalHeader()
         header.setStretchLastSection(False)
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setResizeContentsPrecision(-1)
+        self._manual_table.setItemDelegateForColumn(3, _ExpenseValueDelegate(self._manual_table))
         self._manual_table.setItemDelegateForColumn(6, self._position_delegate)
         self._manual_table.setItemDelegateForColumn(7, self._document_delegate)
-        state = self._settings.value(f"expense_review/{self._tenant_key}/manual_table_header")
-        if state is not None:
-            header.restoreState(state)
         self._manual_table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
-        header.sectionResized.connect(lambda *_args: self._schedule_table_header_save())
-        header.sectionMoved.connect(lambda *_args: self._schedule_table_header_save())
         header.geometriesChanged.connect(self._resize_manual_table)
         self._manual_table.horizontalScrollBar().rangeChanged.connect(self._resize_manual_table)
         self._resize_manual_table()
@@ -888,6 +1007,42 @@ class ExpenseReviewView(QWidget):
             + 2 * table.frameWidth()
             + scroll_height
         )
+
+    def _open_row_menu(self, table: DataTable, point: QPoint) -> None:
+        index = table.indexAt(point)
+        if not index.isValid():
+            index = table.currentIndex()
+        if not index.isValid():
+            return
+        row = index.data(Qt.ItemDataRole.UserRole) or {}
+        table.selectRow(index.row())
+        menu = QMenu(table)
+        for number, document in enumerate(row.get("__documents") or [], 1):
+            action = menu.addAction(f"sevDesk: {document.get('document_number') or number}")
+            action.triggered.connect(lambda checked=False, url=document.get("url", ""): self._open_url(url))
+        urls = row.get("__supplier_urls") or ((row["__supplier_url"],) if row.get("__supplier_url") else ())
+        for number, url in enumerate(urls, 1):
+            action = menu.addAction(f"Portal {number} öffnen")
+            action.setToolTip(url)
+            action.triggered.connect(lambda checked=False, value=url: self._open_url(value))
+        for number, attachment_id in enumerate(row.get("__manual_attachment_ids") or [], 1):
+            action = menu.addAction(f"Anhang {number} öffnen")
+            action.triggered.connect(lambda checked=False, value=attachment_id: self._open_manual_attachment(
+                {**row, "__attachment_id": value}
+            ))
+        if table is self._table:
+            menu.addSeparator()
+            menu.addAction("Lieferantenportal hinzufügen …", lambda: self._add_supplier_link_from_row(row))
+            menu.addAction("Lieferantenportale verwalten …", lambda: self._open_settings_tab(2))
+            menu.addAction("Zweck / Referenz bereinigen …", self._add_purpose_rule_from_selected)
+            menu.addAction("Zweckregeln verwalten …", lambda: self._open_settings_tab(3))
+        if not menu.isEmpty():
+            menu.exec(table.viewport().mapToGlobal(point))
+        menu.deleteLater()
+
+    def _open_settings_tab(self, index: int) -> None:
+        self._settings_tabs.setCurrentIndex(index)
+        self._open_settings()
 
     def _on_bank_double_clicked(self, index: QModelIndex) -> None:
         if index.column() == 2:
@@ -935,6 +1090,7 @@ class ExpenseReviewView(QWidget):
         tabs.addTab(rules, "Zuordnungsregeln")
 
         suppliers = QWidget()
+        self._supplier_table.doubleClicked.connect(lambda _index: self._edit_selected_supplier())
         supplier_layout = QVBoxLayout(suppliers)
         supplier_layout.addWidget(self._supplier_table)
         supplier_actions = QHBoxLayout()
@@ -952,6 +1108,7 @@ class ExpenseReviewView(QWidget):
         tabs.addTab(suppliers, "Lieferantenportale")
 
         purpose_rules = QWidget()
+        self._purpose_rule_table.doubleClicked.connect(lambda _index: self._edit_selected_purpose_rule())
         purpose_layout = QVBoxLayout(purpose_rules)
         purpose_layout.addWidget(self._purpose_rule_table)
         purpose_actions = QHBoxLayout()
@@ -986,9 +1143,8 @@ class ExpenseReviewView(QWidget):
             "Gespeicherter Stand bleibt sichtbar · Aktualisierung im Hintergrund …"
             if refresh else "Gespeicherte Kontobewegungen werden geladen …"
         )
-        start = cast(date, self._start.date().toPython())
-        end = cast(date, self._end.date().toPython())
-        period = (start, end)
+        period = self._query_period()
+        start, end = period
         if refresh:
             self._document_refresh_tenants.add(tenant_key)
             self._sync_missing_refresh_indicator()
@@ -1028,7 +1184,7 @@ class ExpenseReviewView(QWidget):
         worker.signals.error.connect(
             lambda exc: self._on_load_error(tenant_key, exc)
             if isValid(self) and (
-                tenant_key != self._tenant_key or period == self._selected_period()
+                tenant_key != self._tenant_key or period == self._query_period()
             )
             else None
         )
@@ -1049,7 +1205,7 @@ class ExpenseReviewView(QWidget):
             self._sync_status.setText("Bitte einen gültigen Zeitraum wählen: Von darf nicht nach Bis liegen.")
             return
         cached = self._tenant_loads.get(self._tenant_key)
-        if cached is not None and cached[2] != self._selected_period():
+        if cached is not None and cached[2] != self._query_period():
             self._manual_expenses = []
             self._shared_bank_expenses = []
             self._manual_table.set_data([])
@@ -1057,7 +1213,14 @@ class ExpenseReviewView(QWidget):
 
     def _queue_period_reload(self) -> None:
         if not self._period_sync:
+            self._update_overlap_label()
             self._period_reload_timer.start()
+
+    def _update_overlap_label(self) -> None:
+        start, end = self._query_period()
+        overlap = (start, end) != self._selected_period()
+        self._overlap_label.setText("± 5 Tage" if overlap else "Exakt")
+        self._overlap_label.setToolTip(f"Anzeige und Synchronisierung: {start:%d.%m.%Y} – {end:%d.%m.%Y}")
 
     def _poll_cache(self) -> None:
         if self.isVisible() and self._tenant_key not in self._workers:
@@ -1070,9 +1233,8 @@ class ExpenseReviewView(QWidget):
         existing_worker = self._manual_workers.get(tenant_key)
         if existing_worker is not None:
             return
-        start = cast(date, self._start.date().toPython())
-        end = cast(date, self._end.date().toPython())
-        period = (start, end)
+        period = self._query_period()
+        start, end = period
         client = self.flow_expense_client
         service = self.service
 
@@ -1094,11 +1256,11 @@ class ExpenseReviewView(QWidget):
         self._manual_workers[tenant_key] = worker
         worker.signals.result.connect(
             lambda payload: self._on_manual_loaded(tenant_key, payload)
-            if isValid(self) and period == self._selected_period() else None
+            if isValid(self) and period == self._query_period() else None
         )
         worker.signals.error.connect(
             lambda exc: self._on_manual_error(tenant_key, exc)
-            if isValid(self) and period == self._selected_period() else None
+            if isValid(self) and period == self._query_period() else None
         )
         worker.signals.finished.connect(
             lambda: self._on_manual_load_finished(tenant_key, worker, period)
@@ -1111,7 +1273,7 @@ class ExpenseReviewView(QWidget):
         if self._manual_workers.get(tenant_key) is not worker:
             return
         self._manual_workers.pop(tenant_key)
-        if isValid(self) and tenant_key == self._tenant_key and period != self._selected_period():
+        if isValid(self) and tenant_key == self._tenant_key and period != self._query_period():
             self._load_manual_expenses()
         self._reload_shared_sources_if_ready()
 
@@ -1145,11 +1307,11 @@ class ExpenseReviewView(QWidget):
             return
         worker = BackgroundWorker(
             lambda: self.flow_expense_client.attachment_view_url(
-                expense_id=expense_id, attachment_id=attachment_ids[0]
+                expense_id=expense_id, attachment_id=str(data.get("__attachment_id") or attachment_ids[0])
             )
         )
-        worker.signals.result.connect(self._open_url)
-        worker.signals.error.connect(self._on_error)
+        worker.signals.result.connect(lambda url: self._open_url(url) if isValid(self) else None)
+        worker.signals.error.connect(lambda exc: self._on_error(exc) if isValid(self) else None)
         worker.start()
 
     def _on_load_finished(
@@ -1168,11 +1330,11 @@ class ExpenseReviewView(QWidget):
             return
         if tenant_key == self._tenant_key:
             self._sync_missing_refresh_indicator()
-            if period != self._selected_period():
+            if period != self._query_period():
                 self._load_cached_then_sync()
-            elif tenant_key in self._supplier_link_reload_tenants:
-                self._supplier_link_reload_tenants.discard(tenant_key)
-                self._load(refresh=False)
+            elif tenant_key in self._rule_reload_tenants:
+                self._rule_reload_tenants.discard(tenant_key)
+                self._load(refresh=False, sync_after=sync_after, load_manual_expenses=False)
             elif sync_after:
                 self._load(refresh=True, automatic=True, load_manual_expenses=False)
         self._reload_shared_sources_if_ready()
@@ -1192,7 +1354,7 @@ class ExpenseReviewView(QWidget):
         all_rows = payload.bank.rows
         positions = payload.positions
         self._tenant_loads[tenant_key] = (all_rows, positions, period)
-        if tenant_key != self._tenant_key or self._selected_period() != period:
+        if tenant_key != self._tenant_key or self._query_period() != period:
             return
         self._shared_bank_expenses = payload.shared_bank
         self._apply_tenant_load(all_rows, positions)
@@ -1241,27 +1403,19 @@ class ExpenseReviewView(QWidget):
         if tenant_key == self._tenant_key:
             return
         self._save_period_state()
-        self._header_save_timer.stop()
-        self._save_table_header()
         self._tenant_key = tenant_key
         self._source_reload_pending = False
         self._account_label.setText(f"Konto: {self._tenant_label}")
         self._restore_period_state()
+        self._update_overlap_label()
         self._period_reload_timer.stop()
-        state_key = f"expense_review/{self._tenant_key}/bank_table_header"
-        state = self._settings.value(state_key)
-        if state is not None:
-            self._table.horizontalHeader().restoreState(state)
-        manual_state = self._settings.value(f"expense_review/{self._tenant_key}/manual_table_header")
-        if manual_state is not None:
-            self._manual_table.horizontalHeader().restoreState(manual_state)
         for table in (self._table, self._manual_table):
             table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         self._apply_tenant_controls()
         self._manual_expenses = []
         self._shared_bank_expenses = []
         cached = self._tenant_loads.get(tenant_key)
-        has_cached_period = cached is not None and cached[2] == self._selected_period()
+        has_cached_period = cached is not None and cached[2] == self._query_period()
         if cached is not None and has_cached_period:
             self._apply_tenant_load(cached[0], cached[1])
         else:
@@ -1298,14 +1452,19 @@ class ExpenseReviewView(QWidget):
         self, table: DataTable, rows: list[BankExpenseRow], *, receipt_mode: bool = False
     ) -> None:
         position_payload = [position.__dict__ for position in self._positions]
+        period_start, period_end = self._selected_period()
         table.set_data(
             [
                 {
                     "Datum": row.value_date.strftime("%d.%m.%Y"),
                     "__sort__Datum": row.value_date.isoformat(),
+                    "__tooltip__Datum": "Überlappender Zeitraum (± 5 Tage)"
+                    if not period_start <= row.value_date <= period_end else row.value_date.strftime("%d.%m.%Y"),
+                    "__semantic__Datum": "warning" if not period_start <= row.value_date <= period_end else "",
                     "__sort__Betrag": row.amount,
                     "Empfänger": row.payee,
-                    "Zweck / Referenz": row.purpose,
+                    "Zweck / Referenz": _short_reference(row.purpose),
+                    "__sort__Zweck / Referenz": row.purpose,
                     "Betrag": self._amount_text(row, receipt_mode=receipt_mode),
                     "Kategorie": "",
                     "Beleg": self._document_text(row),
@@ -1314,27 +1473,34 @@ class ExpenseReviewView(QWidget):
                     "__payee": row.payee,
                     "__purpose": row.purpose,
                     "__raw_payee": row.raw_payee,
-                    "__positions": position_payload,
-                    "__position_key": row.position_key,
-                    "__documents": [document.__dict__ for document in row.documents],
-                    "__supplier_url": row.supplier_url,
-                    "__supplier_urls": row.supplier_urls,
-                    "__tooltip__Empfänger": format_expense_original_details(
+                    "__original_details": format_expense_original_details(
                         raw_payee=row.raw_payee,
                         raw_payment_reference=row.raw_payment_reference,
                         raw_purpose=row.raw_purpose,
                         source=row.display_source,
                         confidence=row.display_confidence,
                     ),
-                    "__tooltip__Zweck / Referenz": format_expense_original_details(
+                    "__positions": position_payload,
+                    "__position_key": row.position_key,
+                    "__documents": [document.__dict__ for document in row.documents],
+                    "__supplier_url": row.supplier_url,
+                    "__supplier_urls": row.supplier_urls,
+                    "__tooltip__Empfänger": _wrapped_tooltip(format_expense_original_details(
                         raw_payee=row.raw_payee,
                         raw_payment_reference=row.raw_payment_reference,
                         raw_purpose=row.raw_purpose,
                         source=row.display_source,
                         confidence=row.display_confidence,
-                    ) + "\nDoppelklick: Verwendungszweck für diesen Empfänger bereinigen",
+                    )),
+                    "__tooltip__Zweck / Referenz": _wrapped_tooltip(f"Anzeige: {row.purpose or '—'}\n" + format_expense_original_details(
+                        raw_payee=row.raw_payee,
+                        raw_payment_reference=row.raw_payment_reference,
+                        raw_purpose=row.raw_purpose,
+                        source=row.display_source,
+                        confidence=row.display_confidence,
+                    ) + "\nDoppelklick: Verwendungszweck für diesen Empfänger bereinigen"),
                     "__tooltip__Kategorie": self._position_tooltip(row),
-                    "__tooltip__Beleg": self._document_tooltip(row),
+                    "__tooltip__Beleg": _wrapped_tooltip(self._document_tooltip(row)),
                     "__align__Betrag": "right",
                     "__align__Kategorie": "center",
                     "__semantic__Betrag": "danger" if row.amount < 0 else "success" if row.amount > 0 else "",
@@ -1342,7 +1508,7 @@ class ExpenseReviewView(QWidget):
                 for row in rows
             ]
         )
-        # Keep chosen header widths and the flexible purpose column during refresh.
+        table.resizeColumnsToContents()
 
     @staticmethod
     def _amount_text(row: BankExpenseRow, *, receipt_mode: bool) -> str:
@@ -1351,24 +1517,19 @@ class ExpenseReviewView(QWidget):
 
     @staticmethod
     def _document_text(row: BankExpenseRow) -> str:
-        supplier_urls = row.supplier_urls or ((row.supplier_url,) if row.supplier_url else ())
-        if row.documents:
-            return "     " * (len(row.documents) + len(supplier_urls))
-        if supplier_urls:
-            return "      " * len(supplier_urls)
-        return "nicht geprüft" if not row.document_link_scan_complete else "      "
+        if not row.document_link_scan_complete:
+            return "nicht geprüft"
+        return "" if row.documents else "fehlt"
 
     @staticmethod
     def _document_tooltip(row: BankExpenseRow) -> str:
-        parts = [f"sevDesk: {doc.document_number}" for doc in row.documents]
+        parts = ["Belegscan unvollständig" if not row.document_link_scan_complete
+                 else "Beleg vorhanden" if row.documents else "Kein sevDesk-Beleg verknüpft"]
+        parts.extend(f"sevDesk öffnen: {doc.document_number}" for doc in row.documents)
         supplier_urls = row.supplier_urls or ((row.supplier_url,) if row.supplier_url else ())
-        if supplier_urls:
-            parts.extend("Lieferantenportal öffnen" for _url in supplier_urls)
-        else:
-            parts.append("Lieferantenportal-Link anlegen")
-        return "\n".join(parts) or (
-            "Belegscan unvollständig" if not row.document_link_scan_complete else "Kein Link hinterlegt"
-        )
+        parts.extend(f"Portal öffnen: {url}" for url in supplier_urls)
+        parts.append("Weiteren Lieferantenportal-Link anlegen" if supplier_urls else "Lieferantenportal-Link anlegen")
+        return "\n".join(parts)
 
     @staticmethod
     def _position_tooltip(row: BankExpenseRow) -> str:
@@ -1396,7 +1557,7 @@ class ExpenseReviewView(QWidget):
         self._tenant_loads[self._tenant_key] = (
             self._all_rows,
             self._positions,
-            self._selected_period(),
+            self._query_period(),
         )
         self._apply_bank_filters()
         self._table.clearSelection()
@@ -1569,7 +1730,9 @@ class ExpenseReviewView(QWidget):
                     "Bezeichnung": str(getattr(item, "label", "")),
                     "Empfänger": str(getattr(item, "payee_normalized", "")),
                     "IBAN": _RuleDialog._masked_iban(str(getattr(item, "counterparty_iban", ""))),
-                    "Website": str(getattr(item, "url", "")),
+                    "Website": _short_reference(str(getattr(item, "url", ""))),
+                    "__tooltip__Website": _wrapped_tooltip(str(getattr(item, "url", ""))),
+                    "__sort__Website": str(getattr(item, "url", "")),
                     "Aktiv": "ja" if getattr(item, "enabled", False) else "nein",
                     "__id": str(getattr(item, "id", "")),
                     "__enabled": bool(getattr(item, "enabled", False)),
@@ -1582,7 +1745,9 @@ class ExpenseReviewView(QWidget):
                 {
                     "Bezeichnung": str(getattr(item, "label", "")),
                     "Empfänger": str(getattr(item, "payee_normalized", "")),
-                    "Text entfernen": str(getattr(item, "remove_text", "")),
+                    "Text entfernen": _short_reference(str(getattr(item, "remove_text", ""))),
+                    "__tooltip__Text entfernen": _wrapped_tooltip(str(getattr(item, "remove_text", ""))),
+                    "__sort__Text entfernen": str(getattr(item, "remove_text", "")),
                     "Aktiv": "ja" if getattr(item, "enabled", False) else "nein",
                     "__id": str(getattr(item, "id", "")),
                     "__enabled": bool(getattr(item, "enabled", False)),
@@ -1620,7 +1785,7 @@ class ExpenseReviewView(QWidget):
         self._tenant_loads[self._tenant_key] = (
             self._all_rows,
             self._positions,
-            self._selected_period(),
+            self._query_period(),
         )
         self._apply_tenant_load(self._all_rows, self._positions)
 
@@ -1650,23 +1815,23 @@ class ExpenseReviewView(QWidget):
             return
         try:
             self._save_new_supplier_links(dialog)
-        except ValueError as exc:
-            _show_copyable_message(self, "Lieferantenportal", str(exc), QMessageBox.Icon.Warning)
+        except (ValueError, RuntimeError, SQLAlchemyError) as exc:
+            _show_copyable_message(self, "Lieferantenportal", _rule_error_text(exc), QMessageBox.Icon.Warning)
             return
-        self._refresh_settings()
+        self._refresh_rules_in_table()
 
     def _add_supplier_link_from_row(self, row: object) -> None:
         data = row if isinstance(row, dict) else {}
         payee = str(data.get("__raw_payee") or data.get("__payee") or "")
-        dialog = _SupplierDialog(label=str(data.get("__payee") or payee), payee=payee, parent=self)
+        dialog = _SupplierDialog(label=str(data.get("__payee") or payee), payee=payee, iban=str(data.get("__iban") or ""), parent=self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         try:
-            self._save_new_supplier_links(dialog, iban=str(data.get("__iban") or ""))
-        except ValueError as exc:
-            _show_copyable_message(self, "Lieferantenportal", str(exc), QMessageBox.Icon.Warning)
+            self._save_new_supplier_links(dialog)
+        except (ValueError, RuntimeError, SQLAlchemyError) as exc:
+            _show_copyable_message(self, "Lieferantenportal", _rule_error_text(exc), QMessageBox.Icon.Warning)
             return
-        self._refresh_supplier_links_in_table()
+        self._refresh_rules_in_table()
 
     def _edit_selected_supplier(self) -> None:
         selected = self._supplier_table.selected_row_data()
@@ -1688,59 +1853,54 @@ class ExpenseReviewView(QWidget):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         try:
-            urls = self._supplier_urls_from_dialog(dialog)
-            self.service.update_supplier_link(
-                link_id=str(supplier.id),
-                payee=dialog.payee.text(),
-                iban=dialog.iban.text(),
-                label=dialog.label.text(),
-                url=urls[0],
+            self.service.save_supplier_links(
+                link_id=str(supplier.id), payee=dialog.payee.text(),
+                iban=dialog.iban.text(), label=dialog.label.text(),
+                urls=self._supplier_urls_from_dialog(dialog),
             )
-            for url in urls[1:]:
-                self.service.add_supplier_link(
-                    payee=dialog.payee.text(),
-                    iban=dialog.iban.text(),
-                    label=dialog.label.text(),
-                    url=url,
-                )
-        except ValueError as exc:
-            _show_copyable_message(self, "Lieferantenportal", str(exc), QMessageBox.Icon.Warning)
+        except (ValueError, RuntimeError, SQLAlchemyError) as exc:
+            _show_copyable_message(self, "Lieferantenportal", _rule_error_text(exc), QMessageBox.Icon.Warning)
             return
-        self._refresh_supplier_links_in_table()
+        self._refresh_rules_in_table()
 
-    def _save_new_supplier_links(self, dialog: _SupplierDialog, *, iban: str | None = None) -> None:
-        urls = self._supplier_urls_from_dialog(dialog)
-        for url in urls:
-            self.service.add_supplier_link(
-                payee=dialog.payee.text(),
-                iban=dialog.iban.text() if iban is None else iban,
-                label=dialog.label.text(),
-                url=url,
-            )
+    def _save_new_supplier_links(self, dialog: _SupplierDialog) -> None:
+        self.service.save_supplier_links(
+            payee=dialog.payee.text(), iban=dialog.iban.text(),
+            label=dialog.label.text(), urls=self._supplier_urls_from_dialog(dialog),
+        )
 
     @staticmethod
     def _supplier_urls_from_dialog(dialog: _SupplierDialog) -> list[str]:
         urls = dialog.urls()
         if not urls:
             raise ValueError("Bitte mindestens einen Lieferantenlink eingeben")
-        if any(not url.startswith("https://") for url in urls):
-            raise ValueError("Lieferantenlinks müssen mit https:// beginnen")
+        if not dialog.payee.text().strip():
+            raise ValueError("Bitte einen Empfänger eingeben")
+        if any(not QUrl(url).isValid() or QUrl(url).scheme() != "https" or not QUrl(url).host() for url in urls):
+            raise ValueError("Bitte vollständige HTTPS-Adressen eingeben (z. B. https://portal.example.com)")
         return urls
 
-    def _refresh_supplier_links_in_table(self) -> None:
-        """Immediately make newly saved portals available in the Beleg column."""
+    def _refresh_rules_in_table(self) -> None:
+        """Reload persisted portal and purpose rules, even during an in-flight sync."""
         self._refresh_settings()
-        self._supplier_link_reload_tenants.add(self._tenant_key)
+        self._rule_reload_tenants.add(self._tenant_key)
         if self._tenant_key not in self._workers:
-            self._supplier_link_reload_tenants.discard(self._tenant_key)
-            self._load(refresh=False)
+            self._rule_reload_tenants.discard(self._tenant_key)
+            self._load(refresh=False, load_manual_expenses=False)
 
     def _toggle_selected_supplier(self) -> None:
         selected = self._supplier_table.selected_row_data()
-        if selected and self.service.set_supplier_link_enabled(
-            str(selected.get("__id") or ""), not bool(selected.get("__enabled"))
-        ):
-            self._refresh_settings()
+        if not selected:
+            return
+        try:
+            changed = self.service.set_supplier_link_enabled(
+                str(selected.get("__id") or ""), not bool(selected.get("__enabled"))
+            )
+        except (ValueError, RuntimeError, SQLAlchemyError) as exc:
+            _show_copyable_message(self, "Lieferantenportal", _rule_error_text(exc), QMessageBox.Icon.Warning)
+            return
+        if changed:
+            self._refresh_rules_in_table()
 
     def _add_purpose_rule_from_selected(self) -> None:
         selected = self._table.selected_row_data()
@@ -1752,6 +1912,7 @@ class ExpenseReviewView(QWidget):
             label=payee,
             payee=payee,
             sample=str(selected.get("__purpose") or ""),
+            original_details=str(selected.get("__original_details") or ""),
             parent=self,
         )
         if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -1762,10 +1923,10 @@ class ExpenseReviewView(QWidget):
                 remove_text=dialog.remove_text.text(),
                 label=dialog.label.text(),
             )
-        except ValueError as exc:
-            _show_copyable_message(self, "Zweckbereinigung", str(exc), QMessageBox.Icon.Warning)
+        except (ValueError, RuntimeError, SQLAlchemyError) as exc:
+            _show_copyable_message(self, "Zweckbereinigung", _rule_error_text(exc), QMessageBox.Icon.Warning)
             return
-        self._load(refresh=False)
+        self._refresh_rules_in_table()
 
     def _add_purpose_rule(self) -> None:
         dialog = _PurposeRuleDialog(parent=self)
@@ -1777,10 +1938,10 @@ class ExpenseReviewView(QWidget):
                 remove_text=dialog.remove_text.text(),
                 label=dialog.label.text(),
             )
-        except ValueError as exc:
-            _show_copyable_message(self, "Zweckbereinigung", str(exc), QMessageBox.Icon.Warning)
+        except (ValueError, RuntimeError, SQLAlchemyError) as exc:
+            _show_copyable_message(self, "Zweckbereinigung", _rule_error_text(exc), QMessageBox.Icon.Warning)
             return
-        self._refresh_settings()
+        self._refresh_rules_in_table()
 
     def _edit_selected_purpose_rule(self) -> None:
         selected = self._purpose_rule_table.selected_row_data()
@@ -1807,31 +1968,24 @@ class ExpenseReviewView(QWidget):
                 remove_text=dialog.remove_text.text(),
                 label=dialog.label.text(),
             )
-        except ValueError as exc:
-            _show_copyable_message(self, "Zweckbereinigung", str(exc), QMessageBox.Icon.Warning)
+        except (ValueError, RuntimeError, SQLAlchemyError) as exc:
+            _show_copyable_message(self, "Zweckbereinigung", _rule_error_text(exc), QMessageBox.Icon.Warning)
             return
-        self._load(refresh=False)
+        self._refresh_rules_in_table()
 
     def _toggle_selected_purpose_rule(self) -> None:
         selected = self._purpose_rule_table.selected_row_data()
-        if selected and self.service.set_purpose_rule_enabled(
-            str(selected.get("__id") or ""), not bool(selected.get("__enabled"))
-        ):
-            self._refresh_settings()
-
-    def _schedule_table_header_save(self) -> None:
-        self._header_save_timer.start(350)
-
-    def _save_table_header(self) -> None:
-        self._settings.setValue(
-            f"expense_review/{self._tenant_key}/bank_table_header",
-            self._table.horizontalHeader().saveState(),
-        )
-        self._settings.setValue(
-            f"expense_review/{self._tenant_key}/manual_table_header",
-            self._manual_table.horizontalHeader().saveState(),
-        )
-        self._settings.sync()
+        if not selected:
+            return
+        try:
+            changed = self.service.set_purpose_rule_enabled(
+                str(selected.get("__id") or ""), not bool(selected.get("__enabled"))
+            )
+        except (ValueError, RuntimeError, SQLAlchemyError) as exc:
+            _show_copyable_message(self, "Zweckbereinigung", _rule_error_text(exc), QMessageBox.Icon.Warning)
+            return
+        if changed:
+            self._refresh_rules_in_table()
 
     def _add_manual_expense(self) -> None:
         if not hasattr(self._container, "config"):
@@ -1843,10 +1997,6 @@ class ExpenseReviewView(QWidget):
         dialog = ManualExpenseDialog(self.flow_expense_client, self._tenant_key, self._positions, self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self._load_manual_expenses()
-
-    def closeEvent(self, event: Any) -> None:
-        self._save_table_header()
-        super().closeEvent(event)
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)

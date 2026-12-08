@@ -851,3 +851,43 @@ def test_document_resolver_skips_unchanged_cached_document(
 
     assert retried.resolved_document_count == 1
     assert calls == ["/Voucher/V-7/getCheckAccountTransactions"]
+
+def test_portal_and_purpose_rules_are_shared_idempotent_and_scoped(
+    session_factory: sessionmaker[Session],
+) -> None:
+    pipeline = ExpensePipelineRepository(session_factory)
+    provider = _BankProviderStub([_bank_row()])
+    service = ExpenseAuditService(bank_provider=provider, pipeline_repo=pipeline)  # type: ignore[arg-type]
+    start, end = date(2026, 9, 1), date(2026, 9, 30)
+    args = dict(payee="Hosting GmbH", iban="", label="Hosting")
+    service.save_supplier_links(**args, urls=["https://example.test/one", "https://example.test/two"])
+    links = service.list_supplier_links()
+    assert len(links) == 2
+    first = next(link for link in links if link.url.endswith("/one"))
+    service.set_supplier_link_enabled(str(first.id), False)
+    rows = service.list_bank_expenses(start=start, end=end)
+    assert rows[0].supplier_urls == ("https://example.test/two",)
+    service.save_supplier_links(**args, urls=["https://example.test/one", "https://example.test/one"])
+    assert len(service.list_supplier_links()) == 2
+    assert all(link.enabled for link in service.list_supplier_links())
+    service.save_supplier_links(**{**args, "iban": "AT OTHER"}, urls=["https://example.test/one"])
+    assert len(service.list_supplier_links()) == 3
+    assert len(service.list_bank_expenses(start=start, end=end)[0].supplier_urls) == 2
+    with pytest.raises(ValueError):
+        service.save_supplier_links(**args, urls=["https://example.test/new", "https://"])
+    assert len(service.list_supplier_links()) == 3
+    with pytest.raises(ValueError):
+        service.save_supplier_links(
+            **args, urls=["https://example.test/two"], link_id=str(first.id)
+        )
+    assert len(service.list_supplier_links()) == 3
+    assert all(link.enabled for link in service.list_supplier_links())
+
+    service.add_purpose_rule(payee="Hosting GmbH", remove_text="Hosting")
+    rule = service.list_purpose_rules()[0]
+    service.set_purpose_rule_enabled(str(rule.id), False)
+    service.add_purpose_rule(payee="Hosting GmbH", remove_text="HOSTING")
+    rules = service.list_purpose_rules()
+    assert len(rules) == 1 and rules[0].enabled
+    assert ExpenseAuditService._apply_purpose_rules("Hosting", "hosting gmbh", rules) == "—"
+    assert ExpenseAuditService._apply_purpose_rules("Hosting", "different", rules) == "Hosting"

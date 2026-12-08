@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+import os
+from pathlib import Path
 from dataclasses import replace
 from decimal import Decimal
 from threading import Event
@@ -9,7 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from PySide6.QtCore import QDate, QRect, QSize, Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QTabWidget
+from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QTabWidget, QPlainTextEdit, QDialogButtonBox
 from pytestqt.qtbot import QtBot
 from shiboken6 import isValid
 
@@ -22,6 +24,7 @@ from xw_office.services.expenses.service import (
 )
 from xw_office.ui.modules.expense_review.view import (
     ExpenseReviewView,
+    _PositionDelegate,
     _DocumentDelegate,
     _PurposeRuleDialog,
     _SupplierDialog,
@@ -386,8 +389,8 @@ def test_supplier_dialog_is_wide_and_accepts_multiple_urls(qtbot: QtBot) -> None
     qtbot.addWidget(dialog)
     dialog.show()
 
-    assert dialog.minimumWidth() >= 1_100
-    assert dialog.url.minimumWidth() >= 820
+    assert dialog.width() <= dialog.screen().availableGeometry().width() - 30
+    assert dialog.url.width() >= 300
     QTest.mouseClick(dialog._add_url_button, Qt.MouseButton.LeftButton)
     assert len(dialog._url_fields) == 2
     dialog._url_fields[0].setText("https://portal.example.test/invoices")
@@ -407,6 +410,7 @@ def test_document_delegate_makes_each_supplier_url_selectable() -> None:
     assert [(kind, url) for _rect, kind, url in icons] == [
         ("website", "https://portal.example.test/one"),
         ("website", "https://portal.example.test/two"),
+        ("add_supplier", ""),
     ]
 
 
@@ -613,8 +617,8 @@ def test_period_change_loads_cache_before_refreshing_new_period(qtbot: QtBot) ->
     cached, refreshed = service.calls[-2:]
     assert cached["refresh"] is False
     assert refreshed["refresh"] is True and refreshed["force"] is False
-    assert cached["start"] == view._start.date().toPython()
-    assert refreshed["end"] == view._end.date().toPython()
+    assert cached["start"] == view._start.date().toPython() - timedelta(days=5)
+    assert refreshed["end"] == view._end.date().toPython() + timedelta(days=5)
 
 
 def test_background_sync_can_finish_after_view_is_destroyed(
@@ -691,11 +695,171 @@ def test_period_change_discards_stale_manual_expenses_and_reloads_current_period
         view._period.setCurrentIndex(0)
         qtbot.waitUntil(
             lambda: not view._workers
-            and view._tenant_loads["xw"][2] == view._selected_period()
+            and view._tenant_loads["xw"][2] == view._query_period()
         )
     finally:
         release.set()
     qtbot.waitUntil(lambda: len(fetched) == 2 and not view._manual_workers)
     assert fetched[0] != fetched[1]
-    assert fetched[1] == view._selected_period()
+    assert fetched[1] == view._query_period()
     assert applied == [view._selected_period()]
+
+@pytest.mark.parametrize("theme", ["dark_gold", "light_gold"])
+def test_compact_bank_cells_and_purpose_preview(qtbot: QtBot, theme: str) -> None:
+    app = QApplication.instance()
+    assert isinstance(app, QApplication)
+    original_style = app.styleSheet()
+    try:
+        apply_app_theme(app, theme)
+        view, service = _loaded_view(qtbot, 0)
+        view.resize(1180, 740)
+        purpose = "Abrechnung 2026 - " + "Wiederkehrender Text " * 4
+        day = view._selected_period()[0] - timedelta(days=1)
+        service.rows = [
+            replace(service.rows[0], value_date=day,
+                    payee="Musikvertrieb und Veranstaltungsservice GmbH",
+                    purpose=purpose, amount=Decimal("-123456.78"),
+                    raw_purpose=purpose + " Original",
+                    documents=(ExpenseDocumentView("Voucher", "1", "R-1", "https://example.test/voucher"),),
+                    supplier_urls=("https://example.test/portal", "https://example.test/receipts")),
+            replace(service.rows[1], value_date=day + timedelta(days=1), purpose="Kurzer Zweck"),
+            replace(service.rows[2], value_date=day + timedelta(days=2), document_link_scan_complete=False),
+        ]
+        view._load(refresh=False)
+        qtbot.waitUntil(lambda: not view._workers)
+        qtbot.wait(80)
+        table = view._table
+        row = table.source_rows_data()[0]
+        assert row["Zweck / Referenz"] == purpose[:40] + "..."
+        assert row["__purpose"] == purpose
+        assert row["__sort__Zweck / Referenz"] == purpose
+        assert row["__semantic__Datum"] == "warning"
+        assert "Original" in row["__original_details"]
+        for column in (0, 1, 2, 3):
+            padding = 20 if column in (0, 3) else 0
+            assert table.columnWidth(column) >= table.fontMetrics().horizontalAdvance(str(table.model().index(0, column).data())) + padding
+        category_cell = table.visualRect(table.model().index(0, 4))
+        circles = _PositionDelegate._button_rects(category_cell, row["__positions"])
+        assert circles and all(category_cell.contains(rect) for rect, _position in circles)
+        assert all(rect.width() == 25 and rect.height() == 25 for rect, _ in circles)
+        doc_cell = table.visualRect(table.model().index(0, 5))
+        icons = _DocumentDelegate._icon_rects(doc_cell, row)
+        assert [kind for _rect, kind, _url in icons] == ["sevdesk", "website", "website", "add_supplier"]
+        assert all(doc_cell.contains(rect) for rect, _kind, _url in icons)
+        assert all(not first[0].intersects(second[0]) for first, second in zip(icons, icons[1:]))
+        assert category_cell.right() < doc_cell.left()
+        opened: list[str] = []
+        view._document_delegate.url_clicked.connect(opened.append)
+        view._document_delegate.url_clicked.disconnect(view._open_url)
+        # Click each icon with real native mouse coordinates, no external URL opens.
+        for rect, kind, url in icons:
+            if kind != "add_supplier":
+                QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+                assert opened[-1] == url
+        dialog = _PurposeRuleDialog(label=row["Empfänger"], payee=row["Empfänger"],
+                                    sample=purpose, original_details=row["__original_details"])
+        qtbot.addWidget(dialog)
+        dialog.show()
+        dialog.remove_text.setText("Wiederkehrender Text")
+        qtbot.wait(30)
+        assert dialog.preview.toPlainText() == "Abrechnung 2026"
+        dialog.remove_text.setText(purpose)
+        assert dialog.preview.toPlainText() == "—"
+        original = dialog.findChildren(QPlainTextEdit)[0]
+        original.selectAll()
+        action = next(button for button in dialog.findChildren(QPushButton)
+                      if button.text() == "Markierten Text ausblenden")
+        QTest.mouseClick(action, Qt.MouseButton.LeftButton)
+        assert dialog.remove_text.text() == purpose
+        assert dialog.width() <= dialog.screen().availableGeometry().width() - 40
+        screenshots = os.environ.get("XW_EXPENSE_SCREENSHOTS")
+        if screenshots:
+            destination = Path(screenshots)
+            destination.mkdir(parents=True, exist_ok=True)
+            dialog.grab().save(str(destination / f"purpose-{theme}.png"))
+            dialog.close()
+            view.grab().save(str(destination / f"table-{theme}.png"))
+        dialog.close()
+    finally:
+        app.setStyleSheet(original_style)
+
+
+def test_month_overlap_exact_and_custom_range(qtbot: QtBot) -> None:
+    view, service = _loaded_view(qtbot, 0)
+    view._period.addItem("November 2026", (2026, 11))
+    view._period.setCurrentIndex(view._period.count() - 1)
+    qtbot.waitUntil(lambda: not view._period_reload_timer.isActive() and not view._workers)
+    assert view._selected_period() == (date(2026, 11, 1), date(2026, 11, 30))
+    assert view._query_period() == (date(2026, 10, 27), date(2026, 12, 5))
+    assert all(call["start"] == date(2026, 10, 27) and call["end"] == date(2026, 12, 5)
+               for call in service.calls[-2:])
+    view._period.setCurrentIndex(view._period.findData("custom"))
+    qtbot.waitUntil(lambda: not view._period_reload_timer.isActive() and not view._workers)
+    assert view._query_period() == (date(2026, 11, 1), date(2026, 11, 30))
+    assert service.calls[-1]["start"] == date(2026, 11, 1)
+    view._start.setDate(QDate(2026, 11, 2))
+    qtbot.waitUntil(lambda: not view._period_reload_timer.isActive() and not view._workers)
+    assert view._query_period() == (date(2026, 11, 2), date(2026, 11, 30))
+    assert service.calls[-1]["start"] == date(2026, 11, 2)
+
+
+def test_supplier_dialog_scroll_and_validate_multiple_links(qtbot: QtBot) -> None:
+    dialog = _SupplierDialog(payee="Sehr langer Empfänger GmbH")
+    qtbot.addWidget(dialog)
+    dialog.show()
+    for i in range(9):
+        if i:
+            QTest.mouseClick(dialog._add_url_button, Qt.MouseButton.LeftButton)
+        dialog._url_fields[-1].setText(f"https://example.test/portal/{i}")
+    qtbot.wait(30)
+    assert dialog._url_scroll.verticalScrollBar().maximum() > 0
+    assert len(dialog.urls()) == 9
+    dialog._url_fields[-1].setText("https://example.test/portal/0")
+    assert len(ExpenseReviewView._supplier_urls_from_dialog(dialog)) == 8
+    dialog._url_fields[-1].setText("https://")
+    # An untouched placeholder does not create a bogus URL.
+    assert len(ExpenseReviewView._supplier_urls_from_dialog(dialog)) == 8
+    dialog._url_fields[-1].setText("https:///invalid")
+    with pytest.raises(ValueError):
+        ExpenseReviewView._supplier_urls_from_dialog(dialog)
+    dialog._url_fields[-1].setText("https://example.test/final")
+    buttons = dialog.findChild(QDialogButtonBox)
+    assert buttons is not None
+    screenshots = os.environ.get("XW_EXPENSE_SCREENSHOTS")
+    if screenshots:
+        dialog.grab().save(str(Path(screenshots) / "supplier.png"))
+    QTest.mouseClick(buttons.button(QDialogButtonBox.StandardButton.Save), Qt.MouseButton.LeftButton)
+    assert dialog.result() == QDialog.DialogCode.Accepted
+
+
+def test_manual_attachments_have_individual_actions() -> None:
+    icons = _DocumentDelegate._icon_rects(
+        QRect(0, 0, 120, 32),
+        {"__manual_id": "expense", "__manual_attachment_ids": ["a", "b"]},
+    )
+    assert [(kind, value) for _, kind, value in icons] == [("attachment", "a"), ("attachment", "b")]
+
+def test_rule_reload_after_inflight_sync(qtbot: QtBot, monkeypatch: pytest.MonkeyPatch) -> None:
+    view, service = _loaded_view(qtbot, 0)
+    started, release = Event(), Event()
+    old_rows = list(service.rows)
+
+    def delayed_sync(*args: object, **kwargs: object) -> BankExpenseLoad:
+        started.set()
+        release.wait(timeout=3)
+        return BankExpenseLoad(old_rows, document_scan_complete=True)
+
+    monkeypatch.setattr(service, "synchronize_bank_expenses", delayed_sync)
+    view._load(refresh=True)
+    qtbot.waitUntil(started.is_set)
+    try:
+        service.rows = [replace(row, purpose="Bereinigt", supplier_urls=("https://example.test/new",))
+                        for row in service.rows]
+        view._refresh_rules_in_table()
+        assert "xw" in view._rule_reload_tenants
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not view._workers)
+    assert view._table.source_rows_data()[0]["Zweck / Referenz"] == "Bereinigt"
+    assert view._table.source_rows_data()[0]["__supplier_urls"] == ("https://example.test/new",)
+    assert not view._rule_reload_tenants

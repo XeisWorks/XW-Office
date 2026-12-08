@@ -31,7 +31,7 @@ def manual_expense_rows(
             "USt.": f"{item.tax_rate_bps / 100:g} %" if item.tax_rate_bps is not None else "unbekannt",
             "Zahlungsart": item.payment_source,
             "Kategorie": "",
-            "Beleg": "      " if item.attachment_ids else "fehlt",
+            "Beleg": "" if item.attachment_ids else "fehlt",
             "Prüfung": item.accounting_status,
             "Rückzahlung": item.reimbursement_status,
             "Herkunft": "XeisWorks · manuell" if item.tenant_key == "xw" else "WüdaraMusi · manuell",
@@ -45,7 +45,10 @@ def manual_expense_rows(
             "__align__Betrag": "right",
             "__align__Kategorie": "center",
             "__semantic__Betrag": "danger",
-            "__tooltip__Beleg": "Beleg öffnen" if item.attachment_ids else "Kein Beleg angehängt",
+            "__tooltip__Beleg": (
+                f"{len(item.attachment_ids)} Anhang/Anhänge öffnen"
+                if item.attachment_ids else "Kein Beleg angehängt"
+            ),
         }
         for item in expenses
         if item.tenant_key == tenant_key
@@ -66,7 +69,7 @@ def shared_bank_expense_rows(expenses: list[BankExpenseRow]) -> list[dict[str, A
             "USt.": "unbekannt",
             "Zahlungsart": "XeisWorks-Konto",
             "Kategorie": "",
-            "Beleg": "     " * (len(row.documents) + 1),
+            "Beleg": "nicht geprüft" if not row.document_link_scan_complete else "" if row.documents else "fehlt",
             "Prüfung": "Belegscan unvollständig" if not row.document_link_scan_complete else "",
             "Rückzahlung": "",
             "Herkunft": "XeisWorks · Konto",

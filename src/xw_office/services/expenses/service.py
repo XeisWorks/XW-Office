@@ -14,6 +14,7 @@ import io
 import json
 import logging
 import re
+from urllib.parse import urlsplit
 import threading
 import uuid
 from collections.abc import Sequence
@@ -38,7 +39,7 @@ from xw_office.services.expenses.bank_provider import (
     SevdeskBankAccount,
     SevdeskExpenseProvider,
 )
-from xw_office.services.expenses.reference_parser import project_expense_text
+from xw_office.services.expenses.reference_parser import project_expense_text, remove_purpose_text
 from xw_office.services.sevdesk.urls import sevdesk_document_url
 
 if TYPE_CHECKING:
@@ -762,7 +763,7 @@ class ExpenseAuditService:
             if self._pipeline_repo is not None:
                 matches = self._matching_supplier_links(
                     supplier_links, row.payee_normalized, row.counterparty_iban
-                ) or self._matching_supplier_links(
+                ) + self._matching_supplier_links(
                     supplier_links, projection.merchant_key, row.counterparty_iban
                 )
                 supplier_urls = tuple(dict.fromkeys(link.url for link in matches))
@@ -809,9 +810,9 @@ class ExpenseAuditService:
         """Return every matching supplier portal in its persisted order."""
         matches: list[ExpenseSupplierLink] = []
         for link in links:
-            if link.payee_normalized != payee_normalized:
+            if not link.enabled or link.payee_normalized != payee_normalized:
                 continue
-            if iban and link.counterparty_iban not in ("", iban):
+            if link.counterparty_iban not in ("", iban):
                 continue
             matches.append(link)
         return matches
@@ -826,10 +827,8 @@ class ExpenseAuditService:
         for rule in rules:
             if rule.payee_normalized != normalized_payee or not rule.remove_text.strip():
                 continue
-            result = re.sub(re.escape(rule.remove_text.strip()), "", result, flags=re.IGNORECASE)
-        result = re.sub(r"\s{2,}", " ", result)
-        result = re.sub(r"\s+([,.;:])", r"\1", result).strip(" \t-–—,;")
-        return result or purpose
+            result = remove_purpose_text(result, rule.remove_text)
+        return result
 
     @staticmethod
     def _match_position_rule(
@@ -988,35 +987,31 @@ class ExpenseAuditService:
     def update_supplier_link(
         self, *, link_id: str, payee: str, iban: str, label: str, url: str
     ) -> None:
-        if self._pipeline_repo is None:
-            raise RuntimeError("Datenbank für Lieferantenlinks nicht verfügbar")
-        normalized_url = url.strip()
-        if not normalized_url.startswith("https://"):
-            raise ValueError("Lieferantenlinks müssen mit https:// beginnen")
-        updated = self._pipeline_repo.update_supplier_link(
-            link_id=uuid.UUID(link_id),
-            payee_normalized=normalize_german_text(payee),
-            counterparty_iban=iban.replace(" ", "").upper().strip(),
-            label=label.strip() or payee.strip(),
-            url=normalized_url,
-        )
-        if updated is None:
-            raise ValueError("Lieferantenlink wurde nicht gefunden")
+        self.save_supplier_links(payee=payee, iban=iban, label=label, urls=[url], link_id=link_id)
 
     def add_supplier_link(
         self, *, payee: str, iban: str, label: str, url: str
     ) -> None:
+        self.save_supplier_links(payee=payee, iban=iban, label=label, urls=[url])
+
+    def save_supplier_links(
+        self, *, payee: str, iban: str, label: str, urls: list[str], link_id: str | None = None
+    ) -> None:
         if self._pipeline_repo is None:
             raise RuntimeError("Datenbank für Lieferantenlinks nicht verfügbar")
-        normalized_url = url.strip()
-        if not normalized_url.startswith("https://"):
-            raise ValueError("Lieferantenlinks müssen mit https:// beginnen")
-        self._pipeline_repo.add_supplier_link(
-            profile_key=self._tenant_key,
-            payee_normalized=normalize_german_text(payee),
-            counterparty_iban=iban.replace(" ", "").upper().strip(),
-            label=label.strip() or payee.strip(),
-            url=normalized_url,
+        normalized_payee = normalize_german_text(payee)
+        normalized_urls = list(dict.fromkeys(url.strip() for url in urls if url.strip()))
+        if not normalized_payee or not normalized_urls:
+            raise ValueError("Empfänger und mindestens eine Portaladresse sind erforderlich")
+        for url in normalized_urls:
+            parsed = urlsplit(url)
+            if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+                raise ValueError("Bitte vollständige HTTPS-Adressen ohne Zugangsdaten eingeben")
+        self._pipeline_repo.save_supplier_links(
+            profile_key=self._tenant_key, payee_normalized=normalized_payee,
+            counterparty_iban="".join(iban.split()).upper(),
+            label=label.strip() or payee.strip(), urls=normalized_urls,
+            link_id=uuid.UUID(link_id) if link_id else None,
         )
 
     def list_purpose_rules(self) -> list[ExpensePurposeRule]:
@@ -1027,7 +1022,7 @@ class ExpenseAuditService:
     def add_purpose_rule(self, *, payee: str, remove_text: str, label: str = "") -> None:
         if self._pipeline_repo is None:
             raise RuntimeError("Datenbank für Zweckregeln nicht verfügbar")
-        if not payee.strip() or not remove_text.strip():
+        if not normalize_german_text(payee) or not remove_text.strip():
             raise ValueError("Empfänger und zu entfernender Text sind erforderlich")
         self._pipeline_repo.add_purpose_rule(
             tenant_key=self._tenant_key,
@@ -1041,7 +1036,7 @@ class ExpenseAuditService:
     ) -> None:
         if self._pipeline_repo is None:
             raise RuntimeError("Datenbank für Zweckregeln nicht verfügbar")
-        if not payee.strip() or not remove_text.strip():
+        if not normalize_german_text(payee) or not remove_text.strip():
             raise ValueError("Empfänger und zu entfernender Text sind erforderlich")
         updated = self._pipeline_repo.update_purpose_rule(
             rule_id=uuid.UUID(rule_id),

@@ -3,12 +3,11 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 from threading import Event
 from unittest.mock import MagicMock
 
 import pytest
-from PySide6.QtCore import QDate, QRect, QSettings, Qt
+from PySide6.QtCore import QDate, QRect, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog, QLabel
 from pytestqt.qtbot import QtBot
@@ -24,25 +23,11 @@ from xw_office.services.expenses.xw_flow_expense_client import FlowExpense, XwFl
 from xw_office.services.secrets.service import SecretService
 from xw_office.ui.modules.expense_review.manual_expense_dialog import ManualExpenseDialog
 from xw_office.ui.modules.expense_review.view import ExpenseReviewView, _DocumentDelegate
-from xw_office.ui.widgets.data_table import DataTable
 
 
-def test_expense_tables_start_in_date_order_despite_saved_sort(
-    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_expense_tables_start_in_date_order(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    settings = QSettings(str(tmp_path / "expense-sort.ini"), QSettings.Format.IniFormat)
-    monkeypatch.setattr(
-        "xw_office.ui.modules.expense_review.view.QSettings", lambda *args: settings
-    )
-    for suffix, column_count in (("bank_table_header", 6), ("manual_table_header", 11)):
-        table = DataTable([str(index) for index in range(column_count)])
-        qtbot.addWidget(table)
-        table.sortByColumn(2, Qt.SortOrder.DescendingOrder)
-        state = table.horizontalHeader().saveState()
-        settings.setValue(f"expense_review/{suffix}", state)
-        for tenant in ("xw", "wuedara"):
-            settings.setValue(f"expense_review/{tenant}/{suffix}", state)
-
     view, service, expenses = _shared_view(qtbot, monkeypatch)
     service.rows = [
         replace(service.rows[0], transaction_id=f"day-{day}", value_date=date(2026, 9, day))

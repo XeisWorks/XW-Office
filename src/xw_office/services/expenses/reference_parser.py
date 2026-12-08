@@ -223,3 +223,15 @@ def format_expense_original_details(
     if raw_purpose.strip():
         lines.append(f"Original-Verwendungszweck: {raw_purpose.strip()}")
     return "\n".join(lines)
+
+
+def remove_purpose_text(purpose: str, remove_text: str) -> str:
+    """Preview and apply the same literal, case-insensitive display-only rule."""
+    if not remove_text.strip():
+        return purpose
+    result = re.sub(re.escape(remove_text.strip()), "", purpose, flags=re.IGNORECASE)
+    if result == purpose:
+        return purpose
+    result = re.sub(r"\s{2,}", " ", result)
+    result = re.sub(r"\s+([,.;:])", r"\1", result).strip(" \t-–—,;")
+    return result or "—"
