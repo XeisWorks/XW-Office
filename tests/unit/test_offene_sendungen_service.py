@@ -1227,6 +1227,74 @@ def test_openai_extract_uses_strict_schema_and_authoritative_product_index(monke
     assert request["text"]["format"]["strict"] is True  # type: ignore[index]
     assert "short_note" in request["text"]["format"]["schema"]["required"]  # type: ignore[index]
     assert request["store"] is False
+    assert "IMMER auf Deutsch" in request["input"][1]["content"]
+    assert "zu druckende und zu versendende Objekt" in request["input"][1]["content"]
     assert extraction.short_note == "Die fehlende Stimme liegt dieser Sendung bei."
     assert extraction.products[0].name == "ZST T&G#1_2B-hoch"
     assert extraction.products[0].sku == "XW-521.13-P"
+
+def test_unlabelled_compact_address_and_print_object_pdf(monkeypatch, tmp_path):
+    import fitz
+    mail = "Hallo,\n\nAnna Beispiel\n\nMusterweg 42, 4020 Linz\nÖsterreich\n\nBitte PDF ausdrucken und versenden."
+    with fitz.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((50, 50), "Lieferadresse: Andere Person, Fremdweg 9, 1010 Wien")
+        raw = pdf.tobytes()
+
+    downloads = []
+
+    class Graph:
+        def list_inbox_messages(self, **kwargs):
+            return [{**_message("pdfmail", "Bitte drucken"), "hasAttachments": True}]
+        def get_message_body(self, _id):
+            return mail
+        def get_conversation_thread_text(self, *_args, **_kwargs):
+            return "Älterer Verlauf ohne Versandauftrag."
+        def list_pdf_attachments(self, _id):
+            return [{"id": "pdf1", "name": "Noten.pdf", "size": len(raw)}]
+        def download_attachment_bytes(self, _id, _attachment_id):
+            downloads.append(_attachment_id)
+            return raw
+
+    service = OffeneSendungenService(_Repo(), _Secrets())
+    monkeypatch.setattr(service, "_graph_client", lambda **kwargs: Graph())
+    service.refresh_from_graph()
+    extraction = service.extract_case_details("pdfmail")
+    assert extraction.address_lines == ["Anna Beispiel", "Musterweg 42", "4020 Linz", "Österreich"]
+    assert extraction.pdf_attachments[0].name == "Noten.pdf"
+    assert "PDF-Anhang vorhanden" in extraction.summary
+    assert "Andere Person" not in extraction.thread_text
+    assert service.extract_case_details("pdfmail").pdf_attachments == extraction.pdf_attachments
+    assert downloads == []  # No PDF parsing for a pure print object.
+    path = service.download_pdf_attachment("pdfmail", extraction.pdf_attachments[0])
+    try:
+        assert path.read_bytes() == raw
+        assert downloads == ["pdf1"]
+    finally:
+        path.unlink()
+
+    # A successful AI response with no address must not lose the explicit
+    # current address, even when a product was already identified.
+    service._secrets.values["OPENAI_API_KEY"] = "synthetic-test-key"
+    def mocked_ai(case, _key, *, thread_text, context):
+        assert "Noten.pdf" in thread_text
+        assert "Andere Person" not in thread_text  # print object is not shipping instructions
+        return SendungExtraction(
+            summary="PDF ausdrucken und versenden.",
+            address_lines=[],
+            products=[SendungProductLine(name="Noten.pdf")],
+            thread_text=thread_text,
+            source="openai",
+        )
+    monkeypatch.setattr(service, "_openai_extract", mocked_ai)
+    ai_extraction = service.extract_case_details("pdfmail", force=True)
+    assert ai_extraction.address_lines == extraction.address_lines
+    assert ai_extraction.summary.startswith("Versandaktion: PDF ausdrucken")
+    assert ai_extraction.products[0].name == "Noten.pdf"
+    # Customer-facing note must not overwrite the main information in Flow.
+    service.save_manual_fields("pdfmail", address_lines=ai_extraction.address_lines,
+                               products=ai_extraction.products, manual_text="Vielen Dank!",
+                               baseline=ai_extraction)
+    mirrored = service._flow_shipping_details(service.load_open_cases()[0])
+    assert mirrored["summary"] == ai_extraction.summary
+    assert mirrored["pdf_attachment_names"] == ["Noten.pdf"]

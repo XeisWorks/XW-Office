@@ -233,7 +233,7 @@ class GraphMailClient:
         cutoff = _utc_cutoff_iso(days)
         base_url = f"https://graph.microsoft.com/v1.0/{self._mailbox_segment}/mailFolders/inbox/messages"
         fallback_url = f"https://graph.microsoft.com/v1.0/{self._mailbox_segment}/messages"
-        select_fields = "id,internetMessageId,subject,from,receivedDateTime,bodyPreview,conversationId,isRead,flag"
+        select_fields = "id,internetMessageId,subject,from,receivedDateTime,bodyPreview,conversationId,isRead,flag,hasAttachments"
         if include_body:
             select_fields += ",body"
         params = {

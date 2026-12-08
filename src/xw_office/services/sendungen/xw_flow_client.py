@@ -24,6 +24,7 @@ class FlowShippingEmailCase:
     title: str
     received_at: str
     details: dict[str, object] | None = None
+    pdf_attachments: list[dict[str, object]] | None = None
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,7 @@ class XwFlowShipmentClient:
                     "title": case.title[:300],
                     "received_at": case.received_at or None,
                     "details": case.details,
+                    "pdf_attachments": case.pdf_attachments,
                 }
                 for case in cases
             ]

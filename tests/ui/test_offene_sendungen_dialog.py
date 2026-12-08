@@ -15,6 +15,7 @@ from xw_office.services.sendungen.service import (
     OffeneSendungenService,
     SendungCase,
     SendungExtraction,
+    SendungPdfAttachment,
     SendungProductLine,
 )
 from xw_office.ui.modules.rechnungen.offene_sendungen_dialog import OffeneSendungenDialog
@@ -268,7 +269,7 @@ def test_initial_detail_load_survives_silent_refresh(qtbot: object) -> None:
 
     qtbot.waitUntil(lambda: service.refresh_called == 1, timeout=3000)
     qtbot.waitUntil(lambda: "Ein Musikbuch" in dialog._summary.text(), timeout=3000)  # noqa: SLF001
-    assert dialog._detail_status.text().startswith("Quelle: openai")  # noqa: SLF001
+    assert "Quelle:" not in dialog._detail_status.text()  # noqa: SLF001
 
 
 def test_cached_summary_is_visible_while_details_are_still_loading(qtbot: object) -> None:
@@ -458,3 +459,74 @@ def test_dialog_stays_open_until_action_worker_finishes(qtbot: object, monkeypat
     dialog.close()
     assert dialog._closing is True  # noqa: SLF001
     assert not dialog.isVisible()
+
+
+def test_shipping_pdf_preview_and_external_viewer(qtbot, monkeypatch, tmp_path):
+    import fitz
+    from PySide6.QtGui import QDesktopServices
+
+    path = tmp_path / "synthetic.pdf"
+    with fitz.open() as pdf:
+        pdf.new_page().insert_text((30, 50), "Synthetic print object")
+        pdf.save(path)
+
+    class PdfService(_FakeSendungenService):
+        def extract_case_details(self, case_id, *, force=False):
+            return replace(super().extract_case_details(case_id, force=force),
+                           pdf_attachments=(SendungPdfAttachment("pdf1", "Noten.pdf", 100),))
+
+        def download_pdf_attachment(self, case_id, attachment):
+            assert case_id == "m1" and attachment.id == "pdf1"
+            return path
+
+    dialog = OffeneSendungenDialog(_FakeContainer(PdfService()))
+    qtbot.addWidget(dialog)
+    dialog.show()
+    _wait_dialog_loaded(qtbot, dialog)
+    assert dialog._pdf_select.currentText() == "Noten.pdf"
+    previewed = []
+    opened = []
+    monkeypatch.setattr(dialog, "_show_pdf_preview", lambda path, name: previewed.append((path, name)))
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()) or True)
+    qtbot.mouseClick(dialog._btn_pdf_preview, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: bool(previewed))
+    qtbot.waitUntil(lambda: dialog._action_worker is None)
+    qtbot.mouseClick(dialog._btn_pdf_open, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: bool(opened))
+    assert previewed == [(path, "Noten.pdf")]
+    assert Path(opened[0]) == path
+    qtbot.waitUntil(lambda: dialog._action_worker is None)
+
+
+def test_pdf_preview_renders_and_closes_at_native_window_size(qtbot, qapp, tmp_path):
+    import fitz
+    from PySide6.QtPdfWidgets import QPdfView
+    from xw_office.ui.theme import apply_app_theme
+
+    path = tmp_path / "synthetic-preview.pdf"
+    with fitz.open() as pdf:
+        pdf.new_page().insert_text((30, 50), "Synthetic print object")
+        pdf.new_page().insert_text((30, 50), "Page 2")
+        pdf.save(path)
+
+    apply_app_theme(qapp, "dark_gold")
+    dialog = OffeneSendungenDialog(_FakeContainer(_FakeSendungenService()))
+    qtbot.addWidget(dialog)
+    dialog.resize(1100, 700)
+    dialog.show()
+    _wait_dialog_loaded(qtbot, dialog)
+    inspected = []
+
+    def inspect_and_close():
+        preview = qapp.activeModalWidget()
+        if not isinstance(preview, QDialog) or preview is dialog:
+            QTimer.singleShot(50, inspect_and_close)
+            return
+        view = preview.findChild(QPdfView)
+        inspected.append((view.document().pageCount(), view.isVisible(), preview.width()))
+        preview.accept()
+
+    QTimer.singleShot(100, inspect_and_close)
+    dialog._show_pdf_preview(path, "Langes synthetisches Druckdokument.pdf")
+    assert inspected[0][0:2] == (2, True)
+    assert inspected[0][2] >= 600

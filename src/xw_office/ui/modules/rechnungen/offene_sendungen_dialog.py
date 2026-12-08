@@ -19,8 +19,11 @@ from PySide6.QtCore import (
     QUrl,
 )
 from PySide6.QtGui import QCloseEvent, QDesktopServices
+from PySide6.QtPdf import QPdfDocument
+from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import (
     QDialog,
+    QComboBox,
     QAbstractItemView,
     QFrame,
     QHBoxLayout,
@@ -47,6 +50,7 @@ from xw_office.services.sendungen.service import (
     OffeneSendungenService,
     SendungCase,
     SendungExtraction,
+    SendungPdfAttachment,
     SendungProductLine,
 )
 from xw_office.ui.modules.rechnungen.customer_aftercare_tab import CustomerAftercareTab
@@ -264,9 +268,16 @@ class OffeneSendungenDialog(QDialog):
         self._summary.setStyleSheet(
             "background-color: rgba(22, 163, 74, 0.16);"
             "border-left: 3px solid #22a75a; border-radius: 4px;"
-            "font-size: 12px; font-weight: normal; padding: 10px;"
+            "font-size: 16px; font-weight: normal; padding: 12px;"
         )
-        mail_lay.addWidget(self._summary)
+        self._summary.setTextFormat(Qt.TextFormat.PlainText)
+        summary_scroll = QScrollArea()
+        summary_scroll.setWidgetResizable(True)
+        summary_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        summary_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        summary_scroll.setMinimumHeight(170)
+        summary_scroll.setWidget(self._summary)
+        mail_lay.addWidget(summary_scroll, stretch=3)
 
         self._meta = QLabel("")
         self._meta.setWordWrap(True)
@@ -278,9 +289,27 @@ class OffeneSendungenDialog(QDialog):
         self._thread = QPlainTextEdit()
         self._thread.setReadOnly(True)
         self._thread.setPlaceholderText("Mailtext wird geladen…")
-        mail_lay.addWidget(self._thread, stretch=1)
+        self._thread.setMinimumHeight(90)
+        mail_lay.addWidget(self._thread, stretch=2)
 
-        self._detail_status = QLabel("Quelle: -")
+        self._pdf_label = QLabel("PDF-ANHÄNGE")
+        mail_lay.addWidget(self._pdf_label)
+        self._pdf_select = QComboBox()
+        self._pdf_select.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self._pdf_select.currentTextChanged.connect(self._pdf_select.setToolTip)
+        mail_lay.addWidget(self._pdf_select)
+        pdf_actions = QHBoxLayout()
+        self._btn_pdf_preview = ActionButton("Vorschau", "file")
+        self._btn_pdf_open = ActionButton("PDF öffnen", "file")
+        self._btn_pdf_preview.clicked.connect(lambda: self._open_pdf_attachment(preview=True))
+        self._btn_pdf_open.clicked.connect(lambda: self._open_pdf_attachment(preview=False))
+        pdf_actions.addWidget(self._btn_pdf_preview)
+        pdf_actions.addWidget(self._btn_pdf_open)
+        mail_lay.addLayout(pdf_actions)
+        self._set_pdf_attachments(())
+
+        self._detail_status = QLabel("")
+        self._detail_status.setTextFormat(Qt.TextFormat.PlainText)
         self._detail_status.setWordWrap(True)
         self._detail_status.setObjectName("desktopMuted")
         mail_lay.addWidget(self._detail_status)
@@ -705,9 +734,9 @@ class OffeneSendungenDialog(QDialog):
         self._manual_text.setPlainText(
             manual_text if (manual_text or explicit_note) and not legacy_summary else extraction.short_note
         )
-        notes = ", ".join(extraction.confidence_notes or [])
-        suffix = f" | {notes}" if notes else ""
-        self._detail_status.setText(f"Quelle: {extraction.source}{suffix}")
+        self._set_pdf_attachments(extraction.pdf_attachments)
+        notes = "\n".join(extraction.confidence_notes or [])
+        self._detail_status.setText(notes)
         self._loaded_detail = (case_id, extraction)
         self._set_actions_enabled(True)
         self._schedule_silent_refresh()
@@ -750,12 +779,13 @@ class OffeneSendungenDialog(QDialog):
             return
         if seq != self._detail_seq:
             return
-        self._detail_status.setText("Quelle: Laden fehlgeschlagen")
+        self._detail_status.setText("Laden fehlgeschlagen")
         self._btn_extract.setEnabled(True)
         self._schedule_silent_refresh()
         QMessageBox.warning(self, "OFFENE SENDUNGEN", f"Details konnten nicht geladen werden:\n\n{exc}")
 
     def _set_detail_loading(self, message: str) -> None:
+        self._set_pdf_attachments(())
         self._summary.setText("Laden...")
         self._detail_status.setText(message)
         self._address.setPlainText("")
@@ -764,14 +794,87 @@ class OffeneSendungenDialog(QDialog):
         self._set_actions_enabled(False)
 
     def _clear_detail(self, message: str) -> None:
+        self._set_pdf_attachments(())
         self._summary.setText(message)
         self._meta.setText("")
         self._thread.setPlainText("")
-        self._detail_status.setText("Quelle: -")
+        self._detail_status.setText("")
         self._address.setPlainText("")
         self._products_model.set_products([])
         self._manual_text.setPlainText("")
         self._set_actions_enabled(False)
+
+    def _set_pdf_attachments(self, attachments: tuple[SendungPdfAttachment, ...]) -> None:
+        self._pdf_select.clear()
+        for attachment in attachments:
+            self._pdf_select.addItem(attachment.name, attachment)
+            self._pdf_select.setItemData(self._pdf_select.count() - 1, attachment.name, Qt.ItemDataRole.ToolTipRole)
+        for widget in (self._pdf_label, self._pdf_select, self._btn_pdf_preview, self._btn_pdf_open):
+            widget.setVisible(bool(attachments))
+            widget.setEnabled(bool(attachments))
+
+    def _open_pdf_attachment(self, *, preview: bool) -> None:
+        case = self._current_case()
+        attachment = self._pdf_select.currentData()
+        if case is None or not isinstance(attachment, SendungPdfAttachment):
+            return
+        seq = self._detail_seq
+
+        def loaded(payload: object) -> None:
+            if not isinstance(payload, Path):
+                return
+            if seq != self._detail_seq:
+                payload.unlink(missing_ok=True)
+                return
+            if preview:
+                self._show_pdf_preview(payload, attachment.name)
+            elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(payload))):
+                QMessageBox.warning(self, "PDF", "PDF konnte nicht im Standardprogramm geöffnet werden.")
+
+        self._start_action(
+            self._btn_pdf_preview if preview else self._btn_pdf_open,
+            "Lade PDF…",
+            lambda: self._require_service().download_pdf_attachment(case.id, attachment),
+            loaded,
+        )
+
+    def _show_pdf_preview(self, path: Path, name: str) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"PDF-Vorschau – {name}")
+        dialog.resize(850, 750)
+        layout = QVBoxLayout(dialog)
+        document = QPdfDocument(dialog)
+        view = QPdfView(dialog)
+        view.setDocument(document)
+        view.setPageMode(QPdfView.PageMode.MultiPage)
+        view.setZoomMode(QPdfView.ZoomMode.FitToWidth)
+        error = document.load(str(path))
+        if error == QPdfDocument.Error.None_ and document.pageCount():
+            layout.addWidget(view, stretch=1)
+        else:
+            layout.addWidget(QLabel("Vorschau nicht verfügbar. PDF im Standardprogramm öffnen."))
+        open_button = ActionButton("Im Standardprogramm öffnen", "file")
+        opened = False
+
+        def open_external() -> None:
+            nonlocal opened
+            opened = QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))) or opened
+            if not opened:
+                QMessageBox.warning(dialog, "PDF", "PDF konnte nicht geöffnet werden.")
+
+        open_button.clicked.connect(open_external)
+        layout.addWidget(open_button)
+        dialog.exec()
+        document.close()
+        if not opened:
+            try:
+                path.unlink(missing_ok=True)
+            except PermissionError:
+                # Qt/Windows can retain a file handle until the preview is
+                # destroyed. The service-owned temporary directory is cleaned
+                # up when the process exits.
+                pass
+        dialog.deleteLater()
 
     @staticmethod
     def _compact_thread_text(value: str) -> str:
@@ -1057,3 +1160,5 @@ class OffeneSendungenDialog(QDialog):
             return
         button.setEnabled(self._current_detail() is not None)
         button.setText(idle_text)
+        if self._loaded_detail is not None:
+            self._detail_status.setText("\n".join(self._loaded_detail[1].confidence_notes or []))
