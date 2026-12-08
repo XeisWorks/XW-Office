@@ -71,18 +71,30 @@ def build_transfer_body(payment: TaxPayment, *, reference: str = "") -> str:
         f"Verwendungszweck: {payment.remittance}", f"Rechnung Nr.: {payment.filing_kind.upper()}-{payment.period}",
         f"Fällig: {payment.due_date}",
     ]
-    if payment.filing_kind == "uva":
+    if payment.filing_kind in {"uva", "eu_oss"}:
         # A real tax payment has separate account and allocation fields.
         # The old combined YYMM+tax_numberU was not a valid allocation.
         tax_number = _tax_number(payment.remittance)
-        if tax_number:
-            month, year = payment.period.split("/")
+        if valid_tax_account(tax_number):
+            if payment.filing_kind == "uva":
+                month, year = map(int, payment.period.split("/"))
+                period_label = f"{month:02d}/{year}"
+                allocation = build_uva_allocation(year, month, payment.amount)
+                tax_code, filing = "U", "U30"
+            else:
+                year, quarter = map(int, payment.period.split("-Q"))
+                start = (quarter - 1) * 3 + 1
+                period_label = f"{start:02d}/{start + 2:02d}/{year}"
+                allocation = build_oss_allocation(year, quarter, payment.amount)
+                tax_code, filing = "UU", "EU-OSS"
+            if not allocation:
+                raise ValueError("Ungültige Verrechnungsweisung.")
             lines.extend([
                 f"Steuernummer: {tax_number}",
-                "Abgabenart: U",
-                "Meldung: U30",
-                f"Abgabenzeitraum: {month}/{year}",
-                f"Verrechnungsweisung: {year[-2:]}{month}+{int(payment.amount * 100)}U",
+                f"Abgabenart: {tax_code}",
+                f"Meldung: {filing}",
+                f"Abgabenzeitraum: {period_label}",
+                f"Verrechnungsweisung: {allocation}",
             ])
     if reference:
         lines.append(f"FinanzOnline-Referenz: {reference}")
@@ -125,12 +137,34 @@ def valid_tax_account(value: str) -> bool:
 
 
 def build_oss_payment_reference(year: int, quarter: int, tax_number: str) -> str:
-    """Build the historic Finanzamt reference shape for an EU-OSS quarter."""
+    """Return the separate OSS tax account, not the allocation amount."""
     number = _tax_number(tax_number)
     if not number or not 1 <= int(quarter) <= 4 or not 2000 <= int(year) <= 2099:
         return ""
-    start_month = (int(quarter) - 1) * 3 + 1
-    return f"{int(year) % 100:02d}{start_month:02d}/{start_month + 2:02d}+{number}UU"
+    return number if valid_tax_account(number) else ""
+
+
+def _allocation_cents(amount: Decimal) -> int | None:
+    """PSA requires a positive amount in whole cents, at most 11 digits."""
+    if not amount.is_finite() or amount <= 0 or amount * 100 != (amount * 100).to_integral_value():
+        return None
+    cents = int(amount * 100)
+    return cents if cents <= 99_999_999_999 else None
+
+
+def build_uva_allocation(year: int, month: int, amount: Decimal) -> str:
+    cents = _allocation_cents(amount)
+    if cents is None or not 1 <= month <= 12 or not 2000 <= year <= 2099:
+        return ""
+    return f"{year % 100:02d}{month:02d}+{cents}U"
+
+
+def build_oss_allocation(year: int, quarter: int, amount: Decimal) -> str:
+    cents = _allocation_cents(amount)
+    if cents is None or not 1 <= quarter <= 4 or not 2000 <= year <= 2099:
+        return ""
+    start = (quarter - 1) * 3 + 1
+    return f"{year % 100:02d}{start:02d}/{start + 2:02d}+{cents}UU"
 
 
 def build_uva_payment_due_date(year: int, month: int) -> str:

@@ -56,6 +56,7 @@ from xw_office.services.finanzonline.tax_followup_models import (
     XW_FLOW_TRANSFER,
     TaxPayment,
     build_oss_payment_due_date,
+    build_oss_allocation,
     build_oss_payment_reference,
     build_transfer_body,
     build_uva_payment_due_date,
@@ -1254,18 +1255,25 @@ class TaxesView(QWidget):
             bic = (os.getenv("XW_OSS_PAYMENT_BIC", "").strip()
                    or os.getenv("TAX_BIC_EUOSS", "").strip()
                    or "BUNDATWW")
-            reference = (os.getenv("XW_OSS_PAYMENT_REFERENCE", "").strip()
-                         or build_oss_payment_reference(export_snapshot.year, export_snapshot.quarter,
-                                                        os.getenv("TAX_NR_EUOSS", "")))
+            reference = build_oss_payment_reference(
+                export_snapshot.year, export_snapshot.quarter, os.getenv("TAX_NR_EUOSS", ""))
+            amount = tax_amount(export_snapshot.total_tax_amount)
+            allocation = build_oss_allocation(export_snapshot.year, export_snapshot.quarter, amount)
+            portal_reference = os.getenv("XW_OSS_PAYMENT_REFERENCE", "").strip()
             due_date = (os.getenv("XW_OSS_PAYMENT_DUE_DATE", "").strip()
                         or build_oss_payment_due_date(export_snapshot.year, export_snapshot.quarter))
-            if not all((recipient, iban, reference, due_date)):
+            if portal_reference and portal_reference not in {reference, allocation}:
+                OperationResultDialog(self, tone="warning", title="EU-OSS-Portalreferenz prüfen",
+                    summary="Abweichende Portalreferenz",
+                    context="Bitte die im Portal ausgewiesenen Zahlungsdaten prüfen. Es wird kein Zahlungsauftrag erzeugt.").exec()
+                return
+            if not all((recipient, iban, reference, due_date, allocation)):
                 OperationResultDialog(self, tone="warning", title="Zahlungsdaten fehlen",
                     summary="Zahlungsdaten sind noch unvollständig",
-                    context="OSS-Empfänger, IBAN, Portalreferenz und Fälligkeit müssen ausdrücklich konfiguriert sein.").exec()
+                    context="OSS-Empfänger, IBAN, separates Abgabenkonto und Fälligkeit müssen konfiguriert sein.").exec()
                 return
             payment = TaxPayment("eu_oss", f"{export_snapshot.year}-Q{export_snapshot.quarter}", export_snapshot.calculation_hash,
-                recipient, iban, bic, tax_amount(export_snapshot.total_tax_amount), reference, due_date)
+                recipient, iban, bic, amount, reference, due_date)
             payment_button.setEnabled(False)
             mail_service = self._container.resolve(MailDeliveryService)
             followup_service = self._container.resolve(TaxFollowupService)

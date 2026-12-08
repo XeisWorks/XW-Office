@@ -1,5 +1,23 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Finanzamtszahlung UVA und EU-OSS (08.12.2026)
+
+- Offizielle BMF-Bankverbindung der Dienststelle Judenburg Liezen mit
+  Doppler intern abgeglichen; Empfänger für UVA und EU-OSS konfiguriert.
+  Beide getrennten Abgabenkontonummern formal gültig und unterschiedlich.
+  Bereits offener UVA-Fall exakt zum bestätigten Hash geprüft und nur
+  dessen Empfänger korrigiert, QR regeneriert. Keine Banktransaktion.
+- PSA: Verrechnungsweisung enthält Zeitraum, ganzzahligen Centbetrag
+  und Abgabenart U bzw. UU; separate Steuernummer gehört nicht hinter das
+  Plus. Beide vom Anwender genannten Formate exakt reproduziert.
+  82 gezielte Office-Tests, 80 Flow-Backendtests, Ruff und Office-mypy
+  erfolgreich. EU-OSS-Beleg weiterhin im Portal abgeben und separates
+  Abgabenkonto/Bankverbindung anhand der Portalinformation bestätigen.
+- Native Dark-Gold-Ansicht der Portalreferenz-Warnung kontrolliert
+  (`.tmp/oss-payment-reference-warning.png`); Flow-Build und Lint erfolgreich
+  (vorbestehende Warnungen), 2 Chromium-E2E-Tests in Desktop- und
+  Android-Viewport einschließlich sichtbarer Verrechnungsweisung und QR.
+
 ## UVA-Zahlungsweitergabe an XW-Flow (08.12.2026)
 
 - Lesender Abgleich der zuletzt bestätigten produktiven UVA mit dem lokalen

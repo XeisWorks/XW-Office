@@ -68,3 +68,14 @@ und Abgaben-Steuernummer übereinstimmen; der Zahlungszweck verwendet dann
 die FinanzOnline-Steuernummer. Ein abweichender expliziter Zahlungswert bleibt
 als optionaler Override unterstützt. Die separaten IBANs und die
 EU-OSS-Zahlungsnummer bleiben erhalten; EU-OSS wird im Portal eingereicht.
+
+Für Finanzamtszahlungen gilt `TAX_PAYMENT_RECIPIENT` für beide Meldearten,
+sofern kein spezifischer `XW_UVA_PAYMENT_RECIPIENT` bzw.
+`XW_OSS_PAYMENT_RECIPIENT` gesetzt ist. Bankverbindungen und
+Abgabenkontonummern getrennt pflegen (`TAX_IBAN_UVA`, `TAX_IBAN_EUOSS`,
+`TAX_NR_EUOSS`, ggf. `TAX_NR_UVA` als abweichender Override).
+Die Verrechnungsweisung wird pro Meldung ausschließlich aus Zeitraum und
+Zahllast in Cent gebildet (UVA: YYMM+BetragU; EU-OSS: YYMM/MM+BetragUU).
+Das separate EU-OSS-Abgabenkonto und die vom Portal ausgewiesene
+Bankverbindung sind maßgeblich. Abweichende feste Portalreferenzen führen
+zur Prüfung statt zu einem automatischen Zahlungsauftrag.
