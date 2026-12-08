@@ -3559,6 +3559,45 @@ def test_product_print_partial_failure_books_completed_copies(qtbot: object, mon
     ]
 
 
+@mark.parametrize("confirm", [False, True])
+def test_product_print_legacy_claim_reconciliation_dialog(qtbot, qapp, monkeypatch, confirm):
+    from xw_office.services.invoice_processing.operation_claims import OperationClaim
+    from xw_office.services.products.print_decision import MISSING_PART_AFTER_PRINT
+    from xw_office.ui.theme import apply_app_theme
+
+    container, _invoice_service = _build_rechnungen_test_container()
+    view = RechnungenView(container)
+    qtbot.addWidget(view)
+    claim = OperationClaim("XW-NEW", "physical_product_print", "old-print", "unknown", False,
+                           MISSING_PART_AFTER_PRINT)
+    reconciled = []
+    engine = container.resolve(PrintDecisionEngine)
+    monkeypatch.setattr(engine, "reconcile_missing_part_print", lambda value: reconciled.append(value), raising=False)
+    style, palette = qapp.styleSheet(), qapp.palette()
+    apply_app_theme(qapp, "dark_gold")
+    observed = []
+
+    def answer():
+        dialog = qapp.activeModalWidget()
+        if not isinstance(dialog, QMessageBox):
+            QTimer.singleShot(25, answer)
+            return
+        observed.append(dialog.defaultButton() == dialog.button(QMessageBox.StandardButton.No))
+        if not confirm and sys.platform == "win32":
+            Path(".tmp").mkdir(exist_ok=True)
+            observed.append(dialog.grab().save(".tmp/contra-claim-dialog.png"))
+        dialog.button(QMessageBox.StandardButton.Yes if confirm else QMessageBox.StandardButton.No).click()
+
+    try:
+        QTimer.singleShot(50, answer)
+        view._on_product_print_result({"sku": "XW-NEW", "claim_warning": "Druck gesperrt", "blocked_claim": claim})
+        assert all(observed) and observed
+        assert reconciled == ([claim] if confirm else [])
+    finally:
+        qapp.setStyleSheet(style)
+        qapp.setPalette(palette)
+
+
 def test_invoice_product_rows_are_selected_for_batch_print_by_default(qtbot: object) -> None:
     container, _invoice_service = _build_rechnungen_test_container()
     view = RechnungenView(container)

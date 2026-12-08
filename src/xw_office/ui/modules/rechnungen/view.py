@@ -124,7 +124,9 @@ from xw_office.services.products.catalog import (
     clean_unreleased_match_title,
     normalize_legacy_title,
 )
+from xw_office.services.invoice_processing.operation_claims import OperationClaim
 from xw_office.services.products.print_decision import (
+    MISSING_PART_AFTER_PRINT,
     PieceBlock,
     PrintDecisionEngine,
     resolve_piece_print_config,
@@ -9582,6 +9584,9 @@ class RechnungenView(QWidget):
             if printed:
                 message += f" Erfolgreich gedruckt: {printed}"
             signals.status_message.emit(message, 12000)
+            blocked_claim = data.get("blocked_claim")
+            if isinstance(blocked_claim, OperationClaim) and not self._shutting_down:
+                self._show_product_print_blocked(sku, blocked_claim, message)
         elif print_warning and warning:
             signals.status_message.emit(
                 f"{sku}: nur {qty}x gedruckt, Bestand nicht gebucht ({warning}). Rest abgebrochen: {print_warning}",
@@ -9601,6 +9606,36 @@ class RechnungenView(QWidget):
             )
         else:
             signals.status_message.emit(f"{sku}: Druckauftrag {qty}x bestaetigt; Bestand aktualisiert.", 5000)
+
+    def _show_product_print_blocked(self, sku: str, claim: OperationClaim, message: str) -> None:
+        """Do not silently release a previously confirmed, unbooked production run."""
+        if claim.state != "unknown" or claim.error != MISSING_PART_AFTER_PRINT:
+            QMessageBox.warning(self, "Produktdruck gesperrt", message)
+            return
+        answer = QMessageBox.question(
+            self,
+            "Vorherigen Produktdruck abgleichen",
+            f"{sku}: Ein vorheriger Druck wurde vom Drucksystem bestaetigt, aber nicht im Bestand gebucht, "
+            "weil die sevDesk-Verknuepfung fehlte.\n\n"
+            "Bitte zuerst den Papierausdruck, die Windows-Druckwarteschlange und den sevDesk-Bestand "
+            "abgleichen und den Bestand bei Bedarf korrigieren.\n\n"
+            "Sind der vorherige Druck und der Bestand abgeglichen und keine alten Druckauftraege mehr offen?\n\n"
+            "Ja hebt nur die Sperre auf. Ein neuer Druck startet erst bei einem weiteren Klick.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        from xw_office.ui.modules.rechnungen.print_dialog import _run_worker_with_ui_pump
+
+        engine = self._container.resolve(PrintDecisionEngine)
+        _result, failure = _run_worker_with_ui_pump(self, engine.reconcile_missing_part_print, claim)
+        if failure is not None:
+            QMessageBox.warning(self, "Produktdruck gesperrt", str(failure))
+            return
+        self._container.resolve(AppSignals).status_message.emit(
+            f"{sku}: Vorheriger Druck abgeglichen. Neuer Druck kann gestartet werden.", 12000
+        )
 
     def _on_product_print_error(self, exc: Exception) -> None:
         if self._shutting_down:

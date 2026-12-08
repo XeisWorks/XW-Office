@@ -28,6 +28,13 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+MISSING_PART_AFTER_PRINT = "Druck bestaetigt, aber kein sevDesk-Part zugeordnet"
+_PRODUCT_PRINT_OPERATION = "physical_product_print"
+
+
+class ProductPrintLinkageError(RuntimeError):
+    """No stock article could be verified before dispatch."""
+
 
 class PrintInventoryRecorder(Protocol):
     @property
@@ -159,6 +166,11 @@ def resolve_piece_print_config(
             product,
             name=configured_name or product.name,
             print_file_path=configured_path,
+            sevdesk_part_id=product.sevdesk_part_id or (
+                piece.product.sevdesk_part_id
+                if piece.product is not None and piece.product.sku.strip().upper() == sku
+                else ""
+            ),
         )
     piece.sku = sku
     piece.name = configured_name
@@ -414,13 +426,52 @@ class PrintDecisionEngine:
 
     def acquire_product_print_claim(self, piece: PieceBlock) -> OperationClaim:
         """Claim one physical Part print across the app and configured workstations."""
-        part_id = str(
-            piece.product.sevdesk_part_id if piece.product is not None else ""
-        ).strip()
-        identity = part_id or str(piece.sku or "").strip().upper()
-        if not identity:
-            raise ValueError("SKU oder sevDesk-Part-ID fehlt fuer den Druck-Claim")
-        return self._print_claims.acquire_new_run(identity, "physical_product_print")
+        sku = str(piece.sku or "").strip().upper()
+        # A legacy print without a Part used its SKU as the claim identity.
+        # Resolving the Part must not silently bypass an unresolved print.
+        if sku:
+            legacy = self._print_claims.get(sku, _PRODUCT_PRINT_OPERATION)
+            if legacy is not None and legacy.state in {"running", "unknown"}:
+                return legacy
+        product = piece.product
+        part_id = str(product.sevdesk_part_id if product is not None else "").strip()
+        if not part_id and sku:
+            # The locally configured print PDF may exist before the next product
+            # synchronization. At print time, resolve the exact article instead
+            # of physically printing something that cannot be booked afterwards.
+            try:
+                part = self._part_client.find_part_by_sku(sku, strict=True)
+            except Exception as exc:
+                raise ProductPrintLinkageError(
+                    f"{sku}: sevDesk-Artikel konnte nicht geprueft werden. Kein Druck gestartet."
+                ) from exc
+            if part is not None and part.sku.strip().upper() == sku and part.id.strip() and part.stock_enabled:
+                part_id = part.id.strip()
+                product = product or self._catalog.upsert_from_sevdesk(part)
+                piece.product = replace(product, sevdesk_part_id=part_id)
+                logger.info("Resolved missing sevDesk print linkage: sku=%s part=%s", sku, part_id)
+        if not part_id:
+            raise ProductPrintLinkageError(
+                f"{sku}: kein sevDesk-Artikel fuer die Bestandsbuchung gefunden. Kein Druck gestartet."
+            )
+        return self._print_claims.acquire_new_run(part_id, _PRODUCT_PRINT_OPERATION)
+
+    def reconcile_missing_part_print(self, claim: OperationClaim) -> OperationClaim:
+        """Release only an old confirmed print after operator stock readback."""
+        current = self._print_claims.get(claim.invoice_id, _PRODUCT_PRINT_OPERATION)
+        if (
+            claim.operation != _PRODUCT_PRINT_OPERATION
+            or current is None
+            or current.operation_id != claim.operation_id
+            or current.state != "unknown"
+            or current.error != MISSING_PART_AFTER_PRINT
+        ):
+            raise ValueError("Drucksperre hat sich geaendert oder erfordert einen manuellen Abgleich.")
+        return self._print_claims.reconcile_unknown(
+            claim.invoice_id, _PRODUCT_PRINT_OPERATION, claim.operation_id, "succeeded",
+            reconciled_by="Office-Bediener",
+            evidence="Bediener hat vorherigen physischen Druck und die Bestandsbuchung abgeglichen.",
+        )
 
     def finish_product_print_claim(
         self,

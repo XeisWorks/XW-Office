@@ -92,6 +92,7 @@ class InvoiceOperationClaimStore:
                     acquired=False,
                     operation_id=previous.get("operation_id", ""),
                     state=state,
+                    error=previous.get("error", ""),
                 )
                 return raw or "{}"
             operation_id = (
@@ -110,6 +111,7 @@ class InvoiceOperationClaimStore:
             operation_id=str(decision.get("operation_id", "")),
             state=cast(ClaimState, str(decision.get("state", "unknown"))),
             acquired=bool(decision.get("acquired", False)),
+            error=str(decision.get("error", "")),
         )
 
     def finish(

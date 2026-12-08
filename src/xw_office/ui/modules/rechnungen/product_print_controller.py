@@ -6,7 +6,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from xw_office.services.inventory import InventoryService
-from xw_office.services.products.print_decision import PieceBlock, PrintDecisionEngine
+from xw_office.services.products.print_decision import (
+    MISSING_PART_AFTER_PRINT, PieceBlock, PrintDecisionEngine, ProductPrintLinkageError,
+)
 from xw_office.services.printing.planned_pdf_printer import PrintPlanPartialFailure
 
 logger = logging.getLogger(__name__)
@@ -51,6 +53,8 @@ class InvoiceProductPrintController:
             except Exception as exc:
                 if isinstance(exc, ProductPdfPreparationError):
                     status = "PDF konnte vor dem Druck nicht vorbereitet werden"
+                elif isinstance(exc, ProductPrintLinkageError):
+                    status = "Kein Druck gestartet"
                 elif isinstance(exc, PrintPlanPartialFailure) and exc.completed_copies <= 0:
                     status = "Keine Kopie wurde gedruckt"
                 else:
@@ -89,12 +93,18 @@ class InvoiceProductPrintController:
     ) -> dict[str, object]:
         claim = self._engine.acquire_product_print_claim(piece)
         if not claim.acquired:
+            logger.warning(
+                "Product print blocked: sku=%s claim=%s state=%s error=%s",
+                piece.sku, claim.operation_id, claim.state, claim.error,
+            )
             return {
                 "sku": piece.sku,
                 "quantity": 0,
+                "blocked_claim": claim,
                 "claim_warning": (
                     f"Druck ist durch einen {claim.state}-Claim gesperrt. "
-                    "Bei unklarem Druckergebnis erst den physischen Lauf abgleichen."
+                    "Bei unklarem Druckergebnis erst den physischen Lauf abgleichen. "
+                    f"{claim.error}"
                 ),
             }
 
@@ -121,7 +131,7 @@ class InvoiceProductPrintController:
         part_id = str(piece.product.sevdesk_part_id or "").strip() if piece.product else ""
         if not part_id:
             self._engine.finish_product_print_claim(
-                claim, "unknown", error="Druck bestaetigt, aber kein sevDesk-Part zugeordnet"
+                claim, "unknown", error=MISSING_PART_AFTER_PRINT
             )
             return {
                 "sku": piece.sku,
