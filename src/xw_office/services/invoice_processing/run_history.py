@@ -1,7 +1,9 @@
 """Merge completed START snapshots from the desktop and shared settings."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import re
 from typing import Any
 
 START_HISTORY_LIMIT = 5
@@ -53,10 +55,85 @@ def merge_start_history(
         return incoming
     by_id: dict[tuple[object, ...], dict[str, Any]] = {}
     for run in [*_runs(incoming), *previous_runs]:
-        by_id.setdefault(start_run_identity(run), run)
+        key = start_run_identity(run)
+        prior = by_id.get(key)
+        quality = (bool(run.get("membership_verified")), bool(run.get("products_complete")))
+        prior_quality = (bool(prior and prior.get("membership_verified")), bool(prior and prior.get("products_complete")))
+        if prior is None or quality > prior_quality:
+            by_id[key] = run
     runs = sorted(by_id.values(), key=_saved_at, reverse=True)[:START_HISTORY_LIMIT]
     return {
         "schema_version": max(_schema_version(stored), _schema_version(incoming)),
         "saved_at": runs[0].get("saved_at", "") if runs else "",
         "runs": runs,
     }
+
+
+def recover_run_membership_from_logs(payload: dict[str, object], log_paths: list[Path]) -> dict[str, object]:
+    """Repair legacy success-only snapshots only with an exact local START receipt.
+
+    A known member, matching timestamp, finalized count and missing count must
+    all agree. Never guess membership from a neighboring run or from open invoices.
+    """
+    runs = _runs(payload)
+    if not any(run.get("failures") and not run.get("membership_verified") for run in runs):
+        return payload
+    receipts: list[tuple[datetime, int, int, set[str], set[str]]] = []
+    finalized: set[str] | None = None
+    physical: set[str] = set()
+    phase = re.compile(r"START phase invoice=(\S+) phase=(\w+) .*outcome=(\w+)")
+    end = re.compile(r"START metric total_ms=\d+ processed=(\d+) failures=(\d+) full_mode=True")
+    for path in log_paths:
+        try:
+            with path.open("r", encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    if "xw_office.services.invoice_processing.service:" not in line:
+                        continue
+                    if "START execution plan:" in line:
+                        finalized, physical = set(), set()
+                    elif finalized is not None and (match := phase.search(line)):
+                        invoice_id, step, outcome = match.groups()
+                        if step == "finalize" and outcome == "ok":
+                            finalized.add(invoice_id)
+                        if step in {"aftercare_delivery_note", "invoice_print", "label_print", "delivery_note_generate"}:
+                            physical.add(invoice_id)
+                    elif finalized is not None and (match := end.search(line)):
+                        try:
+                            stamp = datetime.fromisoformat(line[:19])
+                        except ValueError:
+                            finalized = None
+                            continue
+                        receipts.append((stamp, int(match[1]), int(match[2]), finalized, physical))
+                        finalized = None
+        except OSError:
+            continue
+    changed = False
+    for run in runs:
+        if not run.get("failures") or run.get("membership_verified"):
+            continue
+        raw_customers = run.get("customers")
+        customers = [row for row in raw_customers if isinstance(row, dict)] if isinstance(raw_customers, list) else []
+        known = {str(row.get("invoice_id") or "") for row in customers} - {""}
+        if not known:
+            continue
+        try:
+            stamp = _saved_at(run).astimezone().replace(tzinfo=None)
+        except (OverflowError, OSError, ValueError):
+            continue
+        candidates = [receipt for receipt in receipts if (
+            timedelta(0) <= stamp - receipt[0] <= timedelta(minutes=10)
+            and receipt[2] > 0 and len(receipt[3]) == receipt[1]
+            and known <= receipt[3] and len(receipt[3] - known) == receipt[2]
+        )]
+        if len(candidates) != 1:
+            continue
+        _, count, failures, ids, print_ids = candidates[0]
+        missing = sorted(ids - known)
+        run["customers"] = [*customers, *({"invoice_id": invoice_id} for invoice_id in missing)]
+        for field in ("invoice_print_ids", "label_print_ids"):
+            previous = run.get(field)
+            targets = [str(item) for item in previous if item] if isinstance(previous, list) else []
+            run[field] = list(dict.fromkeys([*targets, *sorted(print_ids.intersection(missing))]))
+        run.update(processed=count, failures=failures, products_complete=False, membership_verified=True)
+        changed = True
+    return {**payload, "runs": runs, "_legacy_repaired": True} if changed else payload

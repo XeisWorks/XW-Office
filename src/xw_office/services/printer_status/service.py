@@ -4,8 +4,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from xw_office.core.config import AppConfig
-from xw_office.core.printer_detect import discover_printers_cached, evaluate_printer_status
+from xw_office.core.printer_detect import discover_printers_cached, evaluate_printer_status, printer_is_ready
 from xw_office.core.types import PrinterStatus
+from xw_office.services.printing.invoice_printer import InvoicePrinter
+from xw_office.services.printing.label_printer import LabelPrinter
 
 
 @dataclass(frozen=True)
@@ -30,6 +32,23 @@ class PrinterStatusService:
 
     def snapshot(self) -> PrinterStatusSnapshot:
         return self._snapshot
+
+    def start_printer_targets(self) -> dict[str, str]:
+        """Resolve precisely the same targets used by START's two print lanes."""
+        printing = self._config.printing
+        return {
+            "invoice": InvoicePrinter(printing)._printer_name(),
+            "label": LabelPrinter(printing)._printer_name(),
+        }
+
+    def unavailable_start_printers(self) -> dict[str, str]:
+        targets = self.start_printer_targets()
+        # No named printer configuration (e.g. demo/test installation).
+        if not any(targets.values()):
+            return {}
+        readiness = {name: printer_is_ready(name) for name in set(targets.values()) if name}
+        return {role: name or "Nicht konfiguriert" for role, name in targets.items()
+                if not readiness.get(name, False)}
 
     def refresh(self, *, force: bool = False) -> PrinterStatusSnapshot:
         names = list(self._config.printing.configured_printer_names)

@@ -13,7 +13,7 @@ import time
 from collections.abc import Sequence
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock, RLock
@@ -188,6 +188,7 @@ class FulfillmentFlags:
     product_applicable: bool = False
     wix_applicable: bool = False
     mail_applicable: bool = False
+    pending_delivery_note: dict[str, Any] | None = None
 
     def as_row_payload(self) -> dict[str, object]:
         return {
@@ -205,6 +206,7 @@ class FulfillmentFlags:
             "product_applicable": self.product_applicable,
             "wix_applicable": self.wix_applicable,
             "mail_applicable": self.mail_applicable,
+            "pending_delivery_note": self.pending_delivery_note,
         }
 
     @classmethod
@@ -228,6 +230,7 @@ class FulfillmentFlags:
             ),
             wix_applicable=bool(payload.get("wix_applicable", payload.get("wix_fulfilled", False))),
             mail_applicable=bool(payload.get("mail_applicable", True)),
+            pending_delivery_note=payload.get("pending_delivery_note") if isinstance(payload.get("pending_delivery_note"), dict) else None,
         )
 
 
@@ -289,6 +292,7 @@ class _StartPostTask:
     buyer_note_selection: BuyerNoteReviewSelection | None = None
     deferred_warning: str = ""
     payment_only: bool = False
+    deferred_output: str = ""
 
 
 class InvoiceProcessingService:
@@ -886,6 +890,7 @@ class InvoiceProcessingService:
         buyer_note_actions: dict[str, tuple[BuyerNoteCase, BuyerNoteReviewSelection]] | None = None,
         reviewed_drafts: Sequence[InvoiceSummary] | None = None,
         reviewed_resumes: Sequence[InvoiceSummary] | None = None,
+        unavailable_print_roles: frozenset[str] = frozenset(),
     ) -> dict[str, object]:
         """Execute invoice processing flow for all open drafts (status=100)."""
         started = time.perf_counter()
@@ -909,6 +914,7 @@ class InvoiceProcessingService:
                     mail_recipient_override=mail_recipient_override,
                     buyer_note_actions=buyer_note_actions,
                     reviewed_resumes=reviewed_resumes,
+                    unavailable_print_roles=unavailable_print_roles,
                     **({"selected_prepayment_ids": invoice_ids} if invoice_ids is not None else {}),
                 )
             else:
@@ -951,6 +957,7 @@ class InvoiceProcessingService:
                 mail_recipient_override=mail_recipient_override,
                 buyer_note_actions=buyer_note_actions,
                 reviewed_by_id=reviewed_by_id,
+                unavailable_print_roles=unavailable_print_roles,
             )
             result["processed"] = int(cast(int, result["processed"])) + int(
                 cast(int, resume_result["processed"])
@@ -963,6 +970,7 @@ class InvoiceProcessingService:
             )
             result["aborted"] = bool(result["aborted"]) or bool(resume_result["aborted"])
             result["resumed"] = int(cast(int, resume_result["processed"]))
+            result["resumed_deferred_output_ids"] = resume_result.get("deferred_output_ids", [])
             result["resume_failures"] = int(cast(int, resume_result["failures"]))
             result["successful_resume_ids"] = resume_result.get("successful_invoice_ids", [])
             result["changed_review_invoice_ids"] = [
@@ -1160,6 +1168,7 @@ class InvoiceProcessingService:
         mail_recipient_override: str | None,
         buyer_note_actions: dict[str, tuple[BuyerNoteCase, BuyerNoteReviewSelection]] | None,
         reviewed_by_id: dict[str, InvoiceSummary] | None = None,
+        unavailable_print_roles: frozenset[str] = frozenset(),
     ) -> dict[str, object]:
         """Execute full START with all physical output before Wix/mail follow-up."""
         updates: dict[str, FulfillmentFlags] = {}
@@ -1173,6 +1182,8 @@ class InvoiceProcessingService:
         invoice_print_ids: list[str] = []
         label_print_ids: list[str] = []
         stock_consumed_invoice_ids: list[str] = []
+        finalized_summaries: dict[str, InvoiceSummary] = {}
+        deferred_output_ids: set[str] = set()
         aborted = False
         persist_lock = Lock()
 
@@ -1290,6 +1301,8 @@ class InvoiceProcessingService:
                 )
                 summary = self._refresh_finalized_start_summary(summary)
                 finalized = summary.status_code in {200, 300, 1000}
+                if finalized:
+                    finalized_summaries[str(summary.id)] = summary
                 if self._start_stock_booking_enabled and not any(
                     marker in flags.last_warning
                     for marker in (
@@ -1300,14 +1313,15 @@ class InvoiceProcessingService:
                     stock_consumed_invoice_ids.append(str(summary.id))
                 if flags.last_warning.startswith("Product-Hub-Bestandsbuchung"):
                     deferred_warning = flags.last_warning
-                flags = persist(
-                    summary,
-                    run_phase(
+                if "invoice" not in unavailable_print_roles:
+                    flags = persist(
                         summary,
-                        "aftercare_delivery_note",
-                        lambda: self._run_aftercare_delivery_note_step(summary, flags),
-                    ),
-                )
+                        run_phase(
+                            summary,
+                            "aftercare_delivery_note",
+                            lambda: self._run_aftercare_delivery_note_step(summary, flags),
+                        ),
+                    )
                 if note_action is not None and note_action[1].action == "delivery_note":
                     case, selection = note_action
                     address_lines = normalized_lines(selection.address_lines or case.address_lines)
@@ -1315,64 +1329,60 @@ class InvoiceProcessingService:
                         raise RuntimeError(
                             "Lieferschein kann ohne Lieferadresse nicht gedruckt werden"
                         )
+                    context = DeliveryNoteContext(
+                        invoice_number=str(summary.invoice_number or "").strip(),
+                        order_reference=str(summary.order_reference or "").strip(),
+                        customer_name=case.customer_name or str(summary.contact_name or "").strip(),
+                        address_lines=address_lines, products=case.products,
+                        buyer_note=case.note_text, manual_note=selection.manual_note,
+                    )
+                    if unavailable_print_roles:
+                        flags = persist(summary, replace(flags, pending_delivery_note=asdict(context)))
+                    if "invoice" not in unavailable_print_roles:
+                        if progress_callback is not None:
+                            progress_callback(f"START: Lieferschein fuer {label} wird gedruckt...")
+                        delivery_note = run_phase(summary, "delivery_note_generate", lambda: self._delivery_notes.generate_pdf(context))
+                        run_phase(summary, "delivery_note_print", lambda: self._invoice_printer.print_pdf_bytes(delivery_note.read_bytes(), wait=True))
+                        if flags.pending_delivery_note:
+                            flags = persist(summary, replace(flags, pending_delivery_note={**flags.pending_delivery_note, "printed": True}))
+                if "invoice" not in unavailable_print_roles:
+                    flags = persist(summary, run_phase(
+                        summary, "invoice_print", lambda: self._run_invoice_print_step(summary, flags),
+                    ))
+                if "label" not in unavailable_print_roles:
                     if progress_callback is not None:
-                        progress_callback(f"START: Lieferschein fuer {label} wird gedruckt...")
-                    delivery_note = run_phase(
+                        progress_callback(f"START: Label fuer {label} wird gedruckt...")
+                    flags = persist(
                         summary,
-                        "delivery_note_generate",
-                        lambda: self._delivery_notes.generate_pdf(
-                            DeliveryNoteContext(
-                                invoice_number=str(summary.invoice_number or "").strip(),
-                                order_reference=str(summary.order_reference or "").strip(),
-                                customer_name=case.customer_name
-                                or str(summary.contact_name or "").strip(),
-                                address_lines=address_lines,
-                                products=case.products,
-                                buyer_note=case.note_text,
-                                manual_note=selection.manual_note,
-                            )
-                        ),
-                    )
-                    run_phase(
-                        summary,
-                        "delivery_note_print",
-                        lambda: self._invoice_printer.print_pdf_bytes(
-                            delivery_note.read_bytes(), wait=True
-                        ),
-                    )
-                flags = persist(
-                    summary,
-                    run_phase(
-                        summary,
-                        "invoice_print",
-                        lambda: self._run_invoice_print_step(summary, flags),
-                    ),
-                )
-                if progress_callback is not None:
-                    progress_callback(f"START: Label fuer {label} wird gedruckt...")
-                flags = persist(
-                    summary,
-                    run_phase(
-                        summary,
-                        "label_print",
-                        lambda: self._run_label_print_step_compat(
+                        run_phase(
                             summary,
-                            flags,
-                            shipping_lines=(
-                                note_action[1].address_lines
-                                if note_action is not None
-                                and note_action[1].action == "delivery_note"
-                                else ()
+                            "label_print",
+                            lambda: self._run_label_print_step_compat(
+                                summary,
+                                flags,
+                                shipping_lines=(
+                                    note_action[1].address_lines
+                                    if note_action is not None
+                                    and note_action[1].action == "delivery_note"
+                                    else ()
+                                ),
+                                allow_without_invoice_print="invoice" in unavailable_print_roles,
                             ),
                         ),
-                    ),
-                )
+                    )
+                deferred_output = self._deferred_print_error(flags, unavailable_print_roles)
+                if flags.pending_delivery_note and flags.invoice_printed and flags.label_printed:
+                    flags = persist(summary, replace(flags, pending_delivery_note=None))
+                if deferred_output:
+                    flags = persist(summary, self._with_error(flags, RuntimeError(deferred_output)))
+                    deferred_output_ids.add(str(summary.id))
                 post_tasks.append(
                     _StartPostTask(
                         summary=summary,
                         flags=flags,
                         digital_only=False,
                         deferred_warning=deferred_warning,
+                        deferred_output=deferred_output,
                     )
                 )
             except Exception as exc:
@@ -1408,6 +1418,9 @@ class InvoiceProcessingService:
                             f"START: {label} wird als digitale Lieferung vorbereitet..."
                         )
                     summary = self.finalize_invoice_without_delivery(summary)
+                    if summary.status_code in {200, 300, 750, 1000}:
+                        with persist_lock:
+                            finalized_summaries[str(summary.id)] = summary
                     flags = persist(
                         summary,
                         run_phase(
@@ -1415,6 +1428,9 @@ class InvoiceProcessingService:
                         ),
                     )
                     summary = self._refresh_finalized_start_summary(summary)
+                    if summary.status_code in {200, 300, 750, 1000}:
+                        with persist_lock:
+                            finalized_summaries[str(summary.id)] = summary
                     with persist_lock:
                         pending_manual_license_ids.append(str(summary.id))
                     return str(summary.id), flags, True
@@ -1438,6 +1454,9 @@ class InvoiceProcessingService:
                         ),
                     )
                     summary = self._refresh_finalized_start_summary(summary)
+                    if summary.status_code in {200, 300, 750, 1000}:
+                        with persist_lock:
+                            finalized_summaries[str(summary.id)] = summary
                     flags = persist(
                         summary,
                         run_phase(
@@ -1472,6 +1491,8 @@ class InvoiceProcessingService:
                 )
                 if task.deferred_warning:
                     flags = self._next_flags(flags, last_warning=task.deferred_warning)
+                if task.deferred_output:
+                    flags = self._with_error(flags, RuntimeError(task.deferred_output))
                 return str(summary.id), flags, True
             except Exception as exc:
                 return str(summary.id), self._with_error(flags, exc), False
@@ -1523,6 +1544,8 @@ class InvoiceProcessingService:
             "run_summaries": [
                 summary for summary in summaries if str(summary.id) in processed_ids
             ],
+            "finalized_run_summaries": list(finalized_summaries.values()),
+            "deferred_output_ids": sorted(deferred_output_ids),
             "failures": failures,
             "successful": successful,
             "skipped": len(skipped_ids),
@@ -1566,8 +1589,14 @@ class InvoiceProcessingService:
         flags: FulfillmentFlags,
         *,
         shipping_lines: tuple[str, ...] = (),
+        allow_without_invoice_print: bool = False,
     ) -> FulfillmentFlags:
         """Use the review-confirmed address while preserving legacy adapters."""
+        if allow_without_invoice_print:
+            return self._run_label_print_step(
+                summary, flags, shipping_lines_override=shipping_lines,
+                allow_without_invoice_print=True,
+            )
         if not shipping_lines:
             return self._run_label_print_step(summary, flags)
         try:
@@ -1580,6 +1609,16 @@ class InvoiceProcessingService:
             if "unexpected keyword argument" not in str(exc):
                 raise
             return self._run_label_print_step(summary, flags)
+
+    @staticmethod
+    def _deferred_print_error(flags: FulfillmentFlags, unavailable: frozenset[str]) -> str:
+        missing = [label for role, label, done in (
+            ("invoice", "Rechnungsdruck", flags.invoice_printed),
+            ("label", "Etikettendruck", flags.label_printed),
+        ) if role in unavailable and not done]
+        if "invoice" in unavailable and flags.pending_delivery_note and not flags.pending_delivery_note.get("printed"):
+            missing.append("Lieferschein")
+        return "Druck nachholen: " + ", ".join(missing) if missing else ""
 
     @staticmethod
     def _start_datetime(value: object) -> datetime | None:
@@ -2611,6 +2650,7 @@ class InvoiceProcessingService:
                 flags.last_error
                 or not flags.mail_sent
                 or (flags.payment_applicable and not flags.payment_booked)
+                or flags.pending_delivery_note is not None
                 or self._inventory_booking_retry_pending(flags.last_warning)
             )
         ]
@@ -2655,7 +2695,8 @@ class InvoiceProcessingService:
             if (
                 (invoice_id not in paid_cases or int(summary.status_code or 0) == 1000)
                 and int(summary.status_code or 0) in {200, 300, 1000}
-                and summary.order_reference.strip()
+                and (summary.order_reference.strip() or states[invoice_id].last_error.startswith("Druck nachholen:")
+                     or states[invoice_id].pending_delivery_note is not None)
             ):
                 summaries.append(summary)
 
@@ -2687,6 +2728,7 @@ class InvoiceProcessingService:
                     flags.last_error
                     or not flags.invoice_printed
                     or not flags.label_printed
+                    or flags.pending_delivery_note is not None
                     or not flags.mail_sent
                     or (flags.payment_applicable and not flags.payment_booked)
                     or (flags.wix_applicable and not flags.wix_fulfilled)
@@ -2706,6 +2748,7 @@ class InvoiceProcessingService:
                             and (
                                 not flags.invoice_printed
                                 or not flags.label_printed
+                                or flags.pending_delivery_note is not None
                                 or self._inventory_booking_retry_pending(flags.last_warning)
                             )
                         )
@@ -2732,6 +2775,7 @@ class InvoiceProcessingService:
         buyer_note_actions: dict[str, tuple[BuyerNoteCase, BuyerNoteReviewSelection]] | None = None,
         reviewed_resumes: Sequence[InvoiceSummary] | None = None,
         selected_prepayment_ids: list[str] | None = None,
+        unavailable_print_roles: frozenset[str] = frozenset(),
     ) -> dict[str, object]:
         """Resume finalized invoices using the existing output and operation journal."""
         states, resumable, blocked_mail_claim_ids, failures = self._prepare_start_resume(
@@ -2746,6 +2790,7 @@ class InvoiceProcessingService:
         processed = 0
         processed_summaries: list[InvoiceSummary] = []
         successful_ids: list[str] = []
+        deferred_output_ids: list[str] = []
         changed_review_ids: list[str] = []
         aborted = False
         persist_lock = Lock()
@@ -2847,20 +2892,40 @@ class InvoiceProcessingService:
                         )
                 if not inventory_warning and self._inventory_booking_retry_pending(flags.last_warning):
                     flags = persist(summary, self._next_flags(flags, last_warning=""))
-                if not flags.invoice_printed:
+                if not flags.invoice_printed and "invoice" not in unavailable_print_roles:
                     flags = persist(
                         summary,
                         self._run_optional_aftercare_delivery_note_step(summary, flags),
                     )
+                if ("invoice" not in unavailable_print_roles and flags.pending_delivery_note
+                        and not flags.pending_delivery_note.get("printed")):
+                    self._print_deferred_delivery_note(flags.pending_delivery_note)
+                    flags = persist(summary, replace(flags, pending_delivery_note={**flags.pending_delivery_note, "printed": True}))
+                if not flags.invoice_printed and "invoice" not in unavailable_print_roles:
                     flags = persist(summary, self._run_invoice_print_step(summary, flags))
-                if not flags.label_printed:
-                    flags = persist(summary, self._run_label_print_step_compat(summary, flags))
+                if not flags.label_printed and "label" not in unavailable_print_roles:
+                    shipping_lines = normalized_lines((flags.pending_delivery_note or {}).get("address_lines"))
+                    if shipping_lines or "invoice" in unavailable_print_roles:
+                        flags = persist(summary, self._run_label_print_step_compat(
+                            summary, flags, allow_without_invoice_print="invoice" in unavailable_print_roles,
+                            shipping_lines=shipping_lines,
+                        ))
+                    else:
+                        flags = persist(summary, self._run_label_print_step_compat(summary, flags))
+                if (flags.pending_delivery_note and flags.pending_delivery_note.get("printed")
+                        and flags.invoice_printed and flags.label_printed):
+                    flags = persist(summary, replace(flags, pending_delivery_note=None))
+                deferred_output = self._deferred_print_error(flags, unavailable_print_roles)
+                if deferred_output:
+                    deferred_output_ids.append(str(summary.id))
+                    flags = persist(summary, self._with_error(flags, RuntimeError(deferred_output)))
                 post_tasks.append(
                     _StartPostTask(
                         summary=summary,
                         flags=flags,
                         digital_only=False,
                         deferred_warning=inventory_warning,
+                        deferred_output=deferred_output,
                     )
                 )
             except Exception as exc:
@@ -2918,6 +2983,8 @@ class InvoiceProcessingService:
                     flags = self._next_flags(flags, last_warning=task.deferred_warning)
                 elif flags.last_error:
                     flags = self._next_flags(flags)
+                if task.deferred_output:
+                    flags = self._with_error(flags, RuntimeError(task.deferred_output))
                 persist(summary, flags)
                 if str(summary.id) in paid_cases and prepayment is not None:
                     if not (flags.mail_sent and flags.payment_booked and flags.wix_fulfilled
@@ -2964,6 +3031,7 @@ class InvoiceProcessingService:
             "failures": failures,
             "successful": len(successful_ids),
             "successful_invoice_ids": successful_ids,
+            "deferred_output_ids": deferred_output_ids,
             "changed_review_invoice_ids": changed_review_ids,
             "blocked_mail_claim_ids": blocked_mail_claim_ids,
             "aborted": aborted,
@@ -3081,6 +3149,7 @@ class InvoiceProcessingService:
             product_applicable=flags.product_applicable,
             wix_applicable=flags.wix_applicable,
             mail_applicable=flags.mail_applicable,
+            pending_delivery_note=flags.pending_delivery_note,
         )
 
     def _next_flags(self, flags: FulfillmentFlags, **overrides: object) -> FulfillmentFlags:
@@ -3100,6 +3169,7 @@ class InvoiceProcessingService:
             "product_applicable": stamped.product_applicable,
             "wix_applicable": stamped.wix_applicable,
             "mail_applicable": stamped.mail_applicable,
+            "pending_delivery_note": stamped.pending_delivery_note,
         }
         data.update(overrides)
         if overrides.get("payment_applicable") is False:
@@ -3128,6 +3198,7 @@ class InvoiceProcessingService:
             product_applicable=stamped.product_applicable,
             wix_applicable=stamped.wix_applicable,
             mail_applicable=stamped.mail_applicable,
+            pending_delivery_note=stamped.pending_delivery_note,
         )
 
     def _with_warning(self, flags: FulfillmentFlags, message: str) -> FulfillmentFlags:
@@ -3147,6 +3218,7 @@ class InvoiceProcessingService:
             product_applicable=stamped.product_applicable,
             wix_applicable=stamped.wix_applicable,
             mail_applicable=stamped.mail_applicable,
+            pending_delivery_note=stamped.pending_delivery_note,
         )
 
     def _inventory_booking_retry_pending(self, message: str) -> bool:
@@ -3689,6 +3761,20 @@ class InvoiceProcessingService:
                 self._customer_aftercare.release_invoice_claim_for_invoice(str(summary.id or ""))
             raise
 
+    def _print_deferred_delivery_note(self, payload: dict[str, Any]) -> None:
+        context = DeliveryNoteContext(
+            invoice_number=str(payload.get("invoice_number") or ""),
+            order_reference=str(payload.get("order_reference") or ""),
+            customer_name=str(payload.get("customer_name") or ""),
+            address_lines=normalized_lines(payload.get("address_lines")),
+            products=tuple(BuyerNoteProduct(**row) for row in payload.get("products", []) if isinstance(row, dict)),
+            buyer_note=str(payload.get("buyer_note") or ""), manual_note=str(payload.get("manual_note") or ""),
+        )
+        if not context.address_lines:
+            raise RuntimeError("Lieferschein kann ohne Lieferadresse nicht gedruckt werden")
+        note = self._delivery_notes.generate_pdf(context)
+        self._invoice_printer.print_pdf_bytes(note.read_bytes(), wait=True)
+
     def _run_optional_aftercare_delivery_note_step(
         self, summary: InvoiceSummary, flags: FulfillmentFlags
     ) -> FulfillmentFlags:
@@ -4067,9 +4153,10 @@ class InvoiceProcessingService:
         flags: FulfillmentFlags,
         *,
         shipping_lines_override: tuple[str, ...] = (),
+        allow_without_invoice_print: bool = False,
     ) -> FulfillmentFlags:
         self._assert_prepayment_allowed(summary)
-        if not flags.invoice_printed:
+        if not flags.invoice_printed and not allow_without_invoice_print:
             raise RuntimeError("Labeldruck erst nach Rechnungsdruck möglich")
         full = self._invoices.fetch_invoice_by_id(summary.id)
         lines = list(shipping_lines_override) or self._shipping_lines_from_invoice(full, summary)
@@ -4354,6 +4441,7 @@ class InvoiceProcessingService:
             product_applicable=flags.product_applicable,
             wix_applicable=flags.wix_applicable,
             mail_applicable=True,
+            pending_delivery_note=flags.pending_delivery_note,
         )
 
     def _shipping_lines_from_invoice(

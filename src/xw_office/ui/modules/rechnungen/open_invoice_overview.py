@@ -293,6 +293,7 @@ def resolve_open_invoice_overview(
         rows = [resolve(summary) for summary in summaries]
 
     cache_updates: dict[str, bool] = {}
+    products_complete = True
     for row in rows:
         if check_cancelled is not None:
             check_cancelled()
@@ -308,6 +309,8 @@ def resolve_open_invoice_overview(
                 digital += 1
             else:
                 physical += 1
+                if not row["items"]:
+                    products_complete = False
                 products.add_items(row["items"])
                 unreleased.add_items(
                     row["items"],
@@ -335,7 +338,7 @@ def resolve_open_invoice_overview(
         unknown=unknown,
         with_note=with_note,
         plc=plc,
-        complete=unknown == 0,
+        complete=unknown == 0 and products_complete,
         cache_updates=cache_updates,
         print_products=products.to_list(),
         buyer_notes=buyer_notes.to_list(),
@@ -368,8 +371,6 @@ def _resolve_one_summary(
             "shipping_name": "",
             "customer_name": str(summary.contact_name or "").strip(),
         }
-    digital_known_in_ui_cache = ref in known_digital
-    resolved_remotely = False
     is_digital: bool | None = known_digital.get(ref)
     if is_digital is None:
         is_digital = _cached_reference_digital_only(wix_client, ref)
@@ -392,22 +393,15 @@ def _resolve_one_summary(
         )
         try:
             is_digital = bool(wix_client.is_reference_digital_only(ref))
-            resolved_remotely = True
         except Exception as exc:  # noqa: BLE001 - overview must stay partial.
             logger.debug("Open overview digital lookup failed ref=%s: %s", ref, exc)
     if is_digital is False:
         cached_items = _cached_order_line_items(wix_client, ref)
         if cached_items is not None:
             items = cached_items
-        elif (
-            resolved_remotely
-            or digital_known_in_ui_cache
-            or not callable(getattr(wix_client, "get_cached_order_line_items", None))
-        ):
-            # Compatibility path for test doubles/older adapters.  The
-            # production client normally provides the cache-only accessor. A
-            # UI-only digital cache, however, does not prove that raw line
-            # items are locally available yet.
+        elif has_wix_credentials:
+            # A cached delivery classification does not prove that the
+            # line items are available. Resolve them for a complete run.
             items = _order_line_items(wix_client, ref, has_wix_credentials=has_wix_credentials)
     shipping_name = ""
     if any(bool(getattr(item, "is_unreleased", False)) for item in items):

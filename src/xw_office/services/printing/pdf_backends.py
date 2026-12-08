@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from xw_office.core.printer_detect import windows_printer_is_ready
 from xw_office.services.printing.pdf_renderer import print_pdf_with_qprinter
 from xw_office.services.printing.print_jobs import PdfPrintJob
 
@@ -415,7 +416,7 @@ class _WindowsSpoolerWatcher:
         status = int(info.get("Status", 0))
         attributes = int(info.get("Attributes", 0))
         # PRINTER_STATUS_PAUSED / ERROR / OFFLINE; PRINTER_ATTRIBUTE_WORK_OFFLINE.
-        if status & 0x00000083 or attributes & 0x00000400:
+        if not windows_printer_is_ready(info):
             raise RuntimeError(
                 f"Drucker '{self._printer_name}' ist angehalten, offline oder meldet einen Fehler "
                 f"(Status=0x{status:08x}, Attribute=0x{attributes:08x}). "

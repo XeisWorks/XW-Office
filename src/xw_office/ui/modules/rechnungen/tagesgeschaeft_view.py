@@ -49,6 +49,7 @@ from xw_office.services.inventory.service import (
     StartPreflight,
 )
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
+from xw_office.services.printer_status.service import PrinterStatusService
 from xw_office.services.invoice_processing.shipping_plan import ShippingCandidate
 from xw_office.repositories.plc_shipment import PlcShipmentRepository
 from xw_office.services.invoice_processing.buyer_notes import BUYER_NOTE_SKIP, BuyerNoteCase, BuyerNoteReviewSelection
@@ -78,6 +79,7 @@ from xw_office.ui.modules.rechnungen.product_preflight_dialog import ProductPref
 from xw_office.ui.modules.rechnungen.reprint_dialog import ReprintPreviewDialog
 from xw_office.ui.modules.rechnungen.buyer_note_review_dialog import BuyerNoteReviewDialog
 from xw_office.ui.modules.rechnungen.shipping_date_dialog import ShippingDateDialog
+from xw_office.ui.modules.rechnungen.start_printer_dialog import StartPrinterDialog
 from xw_office.ui.modules.rechnungen.prepayment_action_dialog import PrepaymentActionDialog
 from xw_office.ui.modules.rechnungen.view import RechnungenView
 from xw_office.ui.modules.rechnungen.design import BORDER, SURFACE, action_icon, configure_button
@@ -354,6 +356,9 @@ class TagesgeschaeftView(QWidget):
         self._rechnungen_view: RechnungenView | None = None
         self._badge_worker: BackgroundWorker | None = None
         self._start_worker: BackgroundWorker | None = None
+        self._start_printer_worker: BackgroundWorker | None = None
+        self._start_printer_dialog: StartPrinterDialog | None = None
+        self._start_unavailable_print_roles: frozenset[str] = frozenset()
         self._start_product_worker: BackgroundWorker | None = None
         self._start_exec_worker: BackgroundWorker | None = None
         self._digital_license_offer_worker: BackgroundWorker | None = None
@@ -432,10 +437,11 @@ class TagesgeschaeftView(QWidget):
         super().closeEvent(event)
 
     def has_active_flow(self) -> bool:
-        return any(
+        return self._start_printer_dialog is not None or any(
             worker is not None and worker.isRunning()
             for worker in (
                 self._start_worker,
+                self._start_printer_worker,
                 self._start_product_worker,
                 self._start_exec_worker,
                 self._shipping_save_worker,
@@ -455,6 +461,8 @@ class TagesgeschaeftView(QWidget):
         self._badge_timer.stop()
         self._shutdown_requested = True
         self._start_abort_requested = True
+        if self._start_printer_dialog is not None:
+            self._start_printer_dialog.reject()
         self._close_start_shipping_dialog()
         if self._rechnungen_view is not None:
             request_shutdown = getattr(self._rechnungen_view, "request_shutdown", None)
@@ -477,6 +485,7 @@ class TagesgeschaeftView(QWidget):
             for worker in (
                 self._badge_worker,
                 self._start_worker,
+                self._start_printer_worker,
                 self._start_product_worker,
                 self._start_exec_worker,
                 self._shipping_save_worker,
@@ -1388,6 +1397,7 @@ class TagesgeschaeftView(QWidget):
         self._start_shipping_candidates = []
         self._start_shipping_pending = []
         self._start_shipping_dates = None
+        self._start_unavailable_print_roles = frozenset()
         if selected_only:
             if self._rechnungen_view is None:
                 return
@@ -1404,14 +1414,8 @@ class TagesgeschaeftView(QWidget):
                 )
                 return
 
-        signals: AppSignals = self._container.resolve(AppSignals)
         self._start_abort_requested = False
         self._set_start_running(True, allow_stop=True)
-        shipping_dialog = ShippingDateDialog(self)
-        self._start_shipping_dialog = shipping_dialog
-        shipping_dialog.dates_chosen.connect(self._on_shipping_dates_chosen)
-        shipping_dialog.rejected.connect(self._on_shipping_dialog_rejected)
-        shipping_dialog.open()
         scope = (
             f"{len(self._start_selected_invoice_ids)} markierte Rechnung(en)"
             if self._start_selected_only
@@ -1424,6 +1428,60 @@ class TagesgeschaeftView(QWidget):
                     f"Umfang: {scope}",
                 ]
             )
+        printer_service: PrinterStatusService = self._container.resolve(PrinterStatusService)
+        if any(printer_service.start_printer_targets().values()):
+            self._check_start_printers()
+        else:
+            self._begin_start_preflight()
+
+    def _check_start_printers(self) -> None:
+        signals: AppSignals = self._container.resolve(AppSignals)
+        signals.status_message.emit("Drucker werden geprüft…", 2500)
+        service: PrinterStatusService = self._container.resolve(PrinterStatusService)
+        worker = BackgroundWorker(service.unavailable_start_printers)
+        self._start_printer_worker = worker
+        worker.signals.result.connect(self._on_start_printers_checked)
+        worker.signals.error.connect(self._on_initial_start_preflight_error)
+        worker.start()
+
+    @Slot(object)
+    def _on_start_printers_checked(self, unavailable: object) -> None:
+        if self._shutdown_requested or self._start_abort_requested:
+            self._set_start_running(False)
+            return
+        if not isinstance(unavailable, dict):
+            self._set_start_running(False)
+            return
+        self._set_start_running(True, allow_stop=True)
+        if not unavailable:
+            self._start_unavailable_print_roles = frozenset()
+            self._begin_start_preflight()
+            return
+        dialog = StartPrinterDialog(unavailable, self)
+        self._start_printer_dialog = dialog
+
+        def finished(_result: int) -> None:
+            self._start_printer_dialog = None
+            action = dialog.action
+            dialog.deleteLater()
+            if self._shutdown_requested or self._start_abort_requested or not action:
+                self._set_start_running(False)
+            elif action == "retry":
+                self._check_start_printers()
+            else:
+                self._start_unavailable_print_roles = frozenset(unavailable)
+                self._begin_start_preflight()
+
+        dialog.finished.connect(finished)
+        dialog.open()
+
+    def _begin_start_preflight(self) -> None:
+        signals: AppSignals = self._container.resolve(AppSignals)
+        shipping_dialog = ShippingDateDialog(self)
+        self._start_shipping_dialog = shipping_dialog
+        shipping_dialog.dates_chosen.connect(self._on_shipping_dates_chosen)
+        shipping_dialog.rejected.connect(self._on_shipping_dialog_rejected)
+        shipping_dialog.open()
         signals.status_message.emit("Pre-Flight wird erstellt…", 2500)
 
         def job() -> StartPreflight | None:
@@ -2144,6 +2202,7 @@ class TagesgeschaeftView(QWidget):
                 buyer_note_actions=dict(self._start_buyer_note_actions),
                 reviewed_drafts=preflight.order_mail_scope,
                 reviewed_resumes=preflight.order_mail_resume_scope,
+                unavailable_print_roles=self._start_unavailable_print_roles,
             )
             inventory_report: StartExecutionReport | None = None
             inventory_warning = ""
@@ -2197,10 +2256,17 @@ class TagesgeschaeftView(QWidget):
                     logger.warning("START customer mail review status could not be saved")
                     signals.status_message.emit("Mail-Prüfstatus konnte nicht gespeichert werden.", 6000)
             raw_run_summaries = batch_result.get("run_summaries", [])
+            completed = batch_result.get("finalized_run_summaries", [])
             run_summaries = [
                 summary for summary in (raw_run_summaries if isinstance(raw_run_summaries, list) else [])
                 if isinstance(summary, InvoiceSummary) and str(summary.id) in successful_ids
             ]
+            # A finalized invoice belongs to the original run even when a
+            # subsequent printer or other fulfillment step failed. Recovery
+            # invoices from earlier runs remain deliberately excluded.
+            if isinstance(completed, list):
+                run_summaries = list({str(row.id): row for row in [*run_summaries, *completed]
+                                      if isinstance(row, InvoiceSummary)}.values())
             finalized_summaries: list[InvoiceSummary] = []
             for summary in run_summaries:
                 try:
@@ -2275,6 +2341,8 @@ class TagesgeschaeftView(QWidget):
         print_products = bool(batch.get("print_products"))
         aborted = bool(batch.get("aborted"))
         pending_license_ids = _string_items(batch.get("pending_digital_license_case_ids", []))
+        deferred_ids = set(_string_items(batch.get("deferred_output_ids", [])))
+        deferred_total = len(deferred_ids.union(_string_items(batch.get("resumed_deferred_output_ids", []))))
         mode_label = StartMode.INVOICES_AND_PRINT.value if full_mode else StartMode.INVOICES_ONLY.value
 
         signals: AppSignals = self._container.resolve(AppSignals)
@@ -2315,6 +2383,8 @@ class TagesgeschaeftView(QWidget):
             )
         if pending_license_ids:
             lines.append(f"Digitale Lieferungen offen: {len(pending_license_ids)}")
+        if deferred_total:
+            lines.append(f"Drucke nachholen: {deferred_total} Rechnung(en)")
         if aborted:
             lines.append("Laufstatus: manuell gestoppt")
         if isinstance(inventory_report, StartExecutionReport):
@@ -2353,8 +2423,9 @@ class TagesgeschaeftView(QWidget):
                 run_ids = {str(row.id) for row in run_summaries}
                 self._rechnungen_view.mark_print_products_last_run(
                     processed=len(run_summaries),
-                    failures=failures,
-                    blocked_mail_claims=len(blocked_mail_claim_ids),
+                    failures=len(run_ids.difference(_string_items(batch.get("successful_invoice_ids", [])))),
+                    blocked_mail_claims=len(run_ids.intersection(blocked_mail_claim_ids)),
+                    deferred_outputs=len(run_ids.intersection(deferred_ids)),
                     selected_only=self._start_selected_only,
                     mode_label=mode_label,
                     invoice_print_ids=[

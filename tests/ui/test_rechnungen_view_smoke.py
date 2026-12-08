@@ -1124,6 +1124,80 @@ def test_start_click_disables_start_immediately(qtbot: object, monkeypatch) -> N
     assert "START wird vorbereitet." in view._rechnungen_view._start_summary_label.text()  # noqa: SLF001
 
 
+@mark.parametrize("action", ["continue", "retry", "cancel"])
+def test_start_printer_warning_rechecks_or_continues_without_second_question(qtbot, monkeypatch, qapp, action):
+    from xw_office.services.printer_status.service import PrinterStatusService
+    from xw_office.ui.theme import apply_app_theme
+
+    container = _build_container()
+    view = TagesgeschaeftView(container)
+    qtbot.addWidget(view)
+    _wait_embedded_rechnungen(qtbot, view)
+    service = container.resolve(PrinterStatusService)
+    calls = []
+    unavailable = {"invoice": "Rechnungsdrucker mit besonders langer Windows-Warteschlangenbezeichnung",
+                   "label": "Brother QL-800"}
+    monkeypatch.setattr(service, "start_printer_targets", lambda: unavailable)
+
+    def check():
+        calls.append("check")
+        return unavailable if len(calls) == 1 else {}
+
+    monkeypatch.setattr(service, "unavailable_start_printers", check)
+    started = []
+    monkeypatch.setattr(view, "_begin_start_preflight", lambda: started.append(view._start_unavailable_print_roles))
+    original_style, original_palette = qapp.styleSheet(), qapp.palette()
+    apply_app_theme(qapp, "dark_gold")
+    try:
+        view._on_start_clicked()
+        qtbot.waitUntil(lambda: view._start_printer_dialog is not None, timeout=3000)
+        dialog = view._start_printer_dialog
+        assert dialog.isVisible() and not view._btn_start.isEnabled()
+        assert "Brother QL-800" in dialog.details.toPlainText()
+        assert "Rechnungsdrucker" in dialog.details.toPlainText()
+        for button in (dialog.continue_button, dialog.retry_button):
+            assert not button.icon().isNull()
+            assert button.width() >= button.minimumSizeHint().width()
+        if action == "continue" and sys.platform == "win32":
+            Path(".tmp").mkdir(exist_ok=True)
+            assert dialog.grab().save(".tmp/start-printer-dialog.png")
+        if action == "continue":
+            dialog.continue_button.click()
+            assert started == [frozenset({"invoice", "label"})]
+        elif action == "retry":
+            dialog.retry_button.click()
+            qtbot.waitUntil(lambda: bool(started), timeout=3000)
+            assert calls == ["check", "check"] and started == [frozenset()]
+            assert view._start_printer_dialog is None
+        else:
+            dialog.reject()
+            assert not started and view._btn_start.isEnabled()
+    finally:
+        view.request_shutdown()
+        qtbot.waitUntil(view.shutdown_complete, timeout=3000)
+        qapp.setStyleSheet(original_style)
+        qapp.setPalette(original_palette)
+
+
+def test_aktuell_customers_follow_complete_draft_scope_not_visible_page(qtbot, monkeypatch):
+    container, service = _build_rechnungen_test_container()
+    view = RechnungenView(container)
+    qtbot.addWidget(view)
+    visible = InvoiceSummary(id="draft1", status=100, contact_name="Sichtbarer Kunde")
+    offpage = InvoiceSummary(id="draft2", status=100, contact_name="Weiterer Kunde")
+    monkeypatch.setattr(service, "load_all_open_invoice_summaries", lambda **_kw: [visible, offpage], raising=False)
+    view._summaries = [visible]
+    view._refresh_open_invoice_overview()
+    qtbot.waitUntil(lambda: "Weiterer Kunde" in view._run_customers_text.toPlainText(), timeout=3000)
+    assert "Sichtbarer Kunde" in view._run_customers_text.toPlainText()
+    assert view._open_total.text() == "2"
+    view._summaries = []
+    view._refresh_open_invoice_overview()
+    assert "Weiterer Kunde" not in view._run_customers_text.toPlainText()
+    view.request_shutdown()
+    qtbot.waitUntil(view.shutdown_complete, timeout=3000)
+
+
 def test_tagesgeschaeft_alert_buttons_follow_counts(qtbot: object) -> None:
     container = _build_container()
     view = TagesgeschaeftView(container)

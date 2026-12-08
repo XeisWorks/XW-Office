@@ -38,6 +38,30 @@ def test_cancelled_overview_skips_queued_wix_lookups(monkeypatch) -> None:
     assert 1 <= len(calls) <= 4
 
 
+def test_cached_physical_classification_does_not_hide_missing_run_items() -> None:
+    summary = InvoiceSummary(id="physical", order_reference="20500")
+    calls = []
+    items = []
+
+    def fetch(reference):
+        calls.append(reference)
+        return items
+
+    wix = types.SimpleNamespace(
+        has_credentials=lambda: True,
+        get_cached_reference_digital_only=lambda _ref: False,
+        get_cached_order_line_items=lambda _ref: None,
+        fetch_order_line_items=fetch,
+    )
+    service = types.SimpleNamespace()
+    first = resolve_open_invoice_overview([summary], seq=1, invoice_service=service, wix_client=wix)
+    assert first.physical == 1 and not first.complete
+    items.append(types.SimpleNamespace(sku="XW-001", name="Noten", qty=2, note=""))
+    second = resolve_open_invoice_overview([summary], seq=2, invoice_service=service, wix_client=wix)
+    assert second.complete and second.print_products[0].quantity == 2
+    assert calls == ["20500", "20500"]
+
+
 def test_open_invoice_overview_uses_cache_for_immediate_counts() -> None:
     summaries = [
         InvoiceSummary.model_validate(

@@ -1255,6 +1255,80 @@ def test_start_never_books_unconfirmed_or_cancelled_invoice_after_failure(
     assert not service.read_fulfillment_flags(summary.id).payment_booked
 
 
+@pytest.mark.parametrize("offline", [frozenset({"invoice"}), frozenset({"label"}), frozenset({"invoice", "label"})])
+def test_start_explicitly_skips_offline_printers_and_recovers_only_missing_output(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, offline: frozenset[str],
+) -> None:
+    from xw_office.services.invoice_processing.buyer_notes import BuyerNoteCase, BuyerNoteReviewSelection
+
+    summary = InvoiceSummary(id="212", invoiceNumber="RE-TEST-212", order_reference="20519", status=100, sumGross="29.90")
+    client = _InvoiceClientStub([summary])
+    client.invoice_payloads[summary.id] = {
+        "id": summary.id, "invoiceNumber": summary.invoice_number, "status": 100,
+        "sumGross": "29.90", "customerInternalNote": summary.order_reference,
+    }
+    wix = _WixOrdersStub()
+    wix.orders[summary.order_reference] = {"id": "wix-212", "buyerInfo": {"firstName": "Test", "lastName": "Kunde"}}
+    wix.payment_details["wix-212"] = {"paymentStatus": "PAID", "provider": "stripe", "providerTransactionId": "pi_test212", "amount": "29.90"}
+    service = InvoiceProcessingService(AppConfig(), client, _RepoStub({}), wix, _MailServiceStub())  # type: ignore[arg-type]
+    events: list[str] = []
+    note_contexts: list[object] = []
+    note_pdf = tmp_path / "delivery-note.pdf"
+    note_pdf.write_bytes(b"%PDF-1.4 synthetic note")
+    with_note = offline == {"invoice", "label"}
+    actions = {summary.id: (BuyerNoteCase(
+        invoice_id=summary.id, invoice_number=summary.invoice_number, order_reference=summary.order_reference,
+        customer_name="Testkunde", address_lines=("Testkunde", "Teststraße 2", "1010 Wien"),
+    ), BuyerNoteReviewSelection(action="delivery_note", manual_note="Testhinweis"))} if with_note else {}
+
+    def finalize(invoice_id: str, **_kwargs: object) -> None:
+        client.invoice_payloads[invoice_id]["status"] = 200
+        events.append("finalize")
+
+    def product(_summary: InvoiceSummary, flags: FulfillmentFlags, **_kwargs: object) -> FulfillmentFlags:
+        events.append("wix")
+        return service._next_flags(flags, wix_fulfilled=True)
+
+    def mail(_summary: InvoiceSummary, flags: FulfillmentFlags, **_kwargs: object) -> FulfillmentFlags:
+        events.append("mail")
+        return service._next_flags(flags, mail_sent=True)
+
+    monkeypatch.setattr(client, "send_invoice_document", finalize)
+    monkeypatch.setattr(service._invoice_printer, "print_pdf_bytes", lambda pdf, **_kw: events.append("note" if pdf == note_pdf.read_bytes() else "invoice"))
+    monkeypatch.setattr(service._delivery_notes, "generate_pdf", lambda context: note_contexts.append(context) or note_pdf)
+    monkeypatch.setattr(service._label_printer, "print_address", lambda *_a, **_kw: events.append("label"))
+    monkeypatch.setattr(service, "_shipping_lines_from_invoice", lambda *_a: ["Testkunde", "Teststraße 1", "1010 Wien"])
+    monkeypatch.setattr(service, "_run_product_step", product)
+    monkeypatch.setattr(service, "_run_mail_step", mail)
+    result = service.run_start_fullflow(full_mode=True, invoice_ids=[summary.id], unavailable_print_roles=offline, buyer_note_actions=actions)
+    assert result["successful"] == 1 and result["failures"] == 0
+    assert result["deferred_output_ids"] == [summary.id]
+    assert [row.id for row in result["finalized_run_summaries"]] == [summary.id]
+    flags = service.read_fulfillment_flags(summary.id)
+    assert flags.payment_booked and flags.wix_fulfilled and flags.mail_sent
+    assert flags.invoice_printed == ("invoice" not in offline)
+    assert flags.label_printed == ("label" not in offline)
+    assert flags.last_error.startswith("Druck nachholen:")
+    assert bool(flags.pending_delivery_note) == with_note
+    assert len(client.booked_transactions) == 1
+    assert events == ["finalize", *[role for role in ("invoice", "label") if role not in offline], "wix", "mail"]
+
+    # Retry with the same unavailable queues, then reconnect them. No repeated
+    # payment, stock/finalization, fulfillment, or mail operations.
+    second = service._resume_incomplete_fulfillment(
+        should_abort=None, progress_callback=None, mail_recipient_override=None, unavailable_print_roles=offline,
+    )
+    assert second["deferred_output_ids"] == [summary.id]
+    third = service._resume_incomplete_fulfillment(should_abort=None, progress_callback=None, mail_recipient_override=None)
+    assert third["successful"] == 1
+    flags = service.read_fulfillment_flags(summary.id)
+    assert flags.invoice_printed and flags.label_printed and not flags.last_error
+    assert flags.pending_delivery_note is None
+    assert len(note_contexts) == events.count("note") == int(with_note)
+    assert len(client.booked_transactions) == 1
+    assert events.count("invoice") == events.count("label") == events.count("wix") == events.count("mail") == events.count("finalize") == 1
+
+
 def test_start_fullflow_uses_same_payee_format_for_stripe() -> None:
     summary = InvoiceSummary(id="25", invoiceNumber="RE-TEST-25", order_reference="20519", sum_gross="29.90")
     client = _InvoiceClientStub([summary])

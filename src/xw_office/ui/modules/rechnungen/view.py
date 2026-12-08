@@ -96,8 +96,9 @@ from xw_office.services.draft_invoice.service import (
 )
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
 from xw_office.services.invoice_processing.run_history import (
-    START_HISTORY_LIMIT, merge_start_history, start_run_identity,
+    START_HISTORY_LIMIT, merge_start_history, recover_run_membership_from_logs, start_run_identity,
 )
+from xw_office.core.app_paths import find_repo_root
 from xw_office.services.invoice_processing.shipping_plan import (
     compact_customer_name,
     missing_customer_name,
@@ -215,6 +216,8 @@ class _PrintRunSnapshot:
     processed: int = 0
     failures: int = 0
     blocked_mail_claims: int = 0
+    deferred_outputs: int = 0
+    membership_verified: bool = False
     selected_only: bool = False
 
 
@@ -2595,6 +2598,7 @@ class RechnungenView(QWidget):
 
     def _reload_first_page(self, *, preserve_print_tab: bool = False) -> None:
         selected = self._selected_summary()
+        self._open_overview_visible_key = ""
         self._pending_batch_cache_invalidation = True
         self._pending_detail_cache_invalidation_id = (
             str(selected.id or "").strip() if selected is not None else ""
@@ -3376,8 +3380,10 @@ class RechnungenView(QWidget):
 
     def _refresh_open_invoice_overview(self) -> None:
         open_rows = [s for s in self._summaries if s.status_code == 100]
-        if self._active_print_history_index is None:
-            self._render_run_customers()
+        # A search filters the invoice table, not AKTUELL's whole-workload
+        # inventory. Keep a complete overview independent of that search.
+        if self._search_active and self._open_overview_complete and self._open_overview_all_rows:
+            return
         overview = overview_from_visible_summaries(
             open_rows,
             digital_cache=self._wix_digital_cache,
@@ -3387,7 +3393,10 @@ class RechnungenView(QWidget):
             include_print_products=False,
         )
 
-        if overview.total == 0:
+        if overview.total == 0 and not self._search_active:
+            self._open_overview_seq += 1
+            self._pending_open_overview_rows = []
+            self._open_overview_all_rows = []
             self._apply_open_invoice_overview(overview)
             self._open_physical.setText("0")
             self._open_digital.setText("0")
@@ -3411,8 +3420,8 @@ class RechnungenView(QWidget):
         ):
             for key, value in overview.cache_updates.items():
                 self._wix_digital_cache[str(key)] = bool(value)
-            self._open_total.setText(str(max(0, overview.total)))
-            self._open_with_ref.setText(str(max(0, overview.with_ref)))
+            self._open_total.setText(str(len(self._open_overview_all_rows)))
+            self._open_with_ref.setText(str(sum(bool(row.order_reference.strip()) for row in self._open_overview_all_rows)))
             self._open_physical.setText(str(self._open_overview_cached_physical))
             self._open_digital.setText(str(self._open_overview_cached_digital))
             self._open_plc.setText(str(self._open_overview_cached_plc))
@@ -3441,6 +3450,7 @@ class RechnungenView(QWidget):
         # full cross-page result produced by the background worker.  This lets a
         # later table reload start a new full scan when the visible page changes.
         self._open_overview_visible_key = overview.key
+        self._open_overview_all_rows = list(open_rows)
         self._apply_open_invoice_overview(overview)
         self._open_overview_products_text = "Print-Produkte werden ermittelt..."
         self._start_open_invoice_overview(open_rows)
@@ -3498,7 +3508,7 @@ class RechnungenView(QWidget):
             len(self._pending_open_overview_rows),
         )
 
-        def job() -> dict[str, OpenInvoiceOverview]:
+        def job() -> dict[str, object]:
             worker.raise_if_cancelled()
             service: InvoiceProcessingService = self._container.resolve(InvoiceProcessingService)
             wix_client: WixOrdersClient = self._container.resolve(WixOrdersClient)
@@ -3511,10 +3521,11 @@ class RechnungenView(QWidget):
                 sku_filter=service.is_flagged_sku,
                 check_cancelled=worker.raise_if_cancelled,
             )
-            payload = {"batch": batch}
+            payload: dict[str, object] = {"batch": batch}
             if is_final_batch:
                 worker.raise_if_cancelled()
                 all_rows = loaded_rows
+                pagination_complete = True
                 try:
                     fetched_rows = service.load_all_open_invoice_summaries(
                         limit_per_page=100,
@@ -3523,18 +3534,19 @@ class RechnungenView(QWidget):
                     )
                     by_id = {
                         str(summary.id or "").strip(): summary
-                        for summary in [*loaded_rows, *fetched_rows]
+                        for summary in fetched_rows
                         if str(summary.id or "").strip()
                     }
                     all_rows = list(by_id.values())
                 except Exception:  # noqa: BLE001 - retain the visible-page fallback.
+                    pagination_complete = False
                     worker.raise_if_cancelled()
                     logger.exception(
                         "Rechnungen open-overview full sevDesk pagination failed; "
                         "using currently loaded rows"
                     )
                 worker.raise_if_cancelled()
-                payload["final"] = resolve_open_invoice_overview(
+                final = resolve_open_invoice_overview(
                     all_rows,
                     seq=seq,
                     invoice_service=service,
@@ -3543,6 +3555,8 @@ class RechnungenView(QWidget):
                     sku_filter=service.is_flagged_sku,
                     check_cancelled=worker.raise_if_cancelled,
                 )
+                payload["final"] = replace(final, complete=final.complete and pagination_complete)
+                payload["all_rows"] = all_rows
             return payload
 
         worker = BackgroundWorker(job)
@@ -3563,6 +3577,9 @@ class RechnungenView(QWidget):
             return
         self._open_overview_batch_results.append(batch)
         final = overview_payload_from_object(data.get("final"))
+        all_rows = data.get("all_rows")
+        if final is not None and isinstance(all_rows, list):
+            self._open_overview_all_rows = [row for row in all_rows if isinstance(row, InvoiceSummary)]
         overview = final or self._merge_open_overview_batches()
         if overview is None:
             return
@@ -3816,6 +3833,7 @@ class RechnungenView(QWidget):
         processed: int = 0,
         failures: int = 0,
         blocked_mail_claims: int = 0,
+        deferred_outputs: int = 0,
         selected_only: bool = False,
         mode_label: str = "START",
         invoice_print_ids: list[str] | None = None,
@@ -3869,6 +3887,8 @@ class RechnungenView(QWidget):
             processed=max(0, int(processed or 0)),
             failures=max(0, int(failures or 0)),
             blocked_mail_claims=max(0, int(blocked_mail_claims or 0)),
+            deferred_outputs=max(0, int(deferred_outputs or 0)),
+            membership_verified=exact_run,
             selected_only=bool(selected_only),
         )
         self._print_run_history.insert(0, snapshot)
@@ -3891,7 +3911,7 @@ class RechnungenView(QWidget):
 
     def _print_tab_tooltip(self, index: int) -> str:
         if index == 0:
-            return "Aktuell geladene Rechnungsentwürfe mit Status 100"
+            return "Aktuelle Rechnungsentwürfe (alle Seiten)"
         if index > len(self._print_run_history):
             return "Für diesen Platz ist noch kein START-Lauf gespeichert."
         snapshot = self._print_run_history[index - 1]
@@ -3903,6 +3923,8 @@ class RechnungenView(QWidget):
         )
         if snapshot.blocked_mail_claims:
             tooltip += f", {snapshot.blocked_mail_claims} ungeklärte Mails"
+        if snapshot.deferred_outputs:
+            tooltip += f", {snapshot.deferred_outputs} beim Lauf ohne vollständigen Druck"
         return tooltip
 
     def _rebuild_print_product_tabs(self, *, select_history: bool = False) -> None:
@@ -3951,7 +3973,7 @@ class RechnungenView(QWidget):
     def _render_active_print_tab(self) -> None:
         if self._active_print_history_index is None:
             self._gb_open_products.setTitle("Druckprodukte")
-            self._gb_run_customers.setTitle("Kunden · aktuelle Seite")
+            self._gb_run_customers.setTitle("Kunden · aktuell")
             self._gb_buyer_notes.setTitle("Käufernotizen")
             self._gb_unreleased.setTitle("Unreleased")
             overview = OpenInvoiceOverview(
@@ -3984,7 +4006,7 @@ class RechnungenView(QWidget):
                 unknown=0,
                 with_note=0,
                 plc=0,
-                complete=True,
+                complete=snapshot.products_complete,
                 print_products=list(snapshot.print_products),
                 buyer_notes=list(snapshot.buyer_notes),
                 unreleased_assignments=list(snapshot.unreleased_assignments),
@@ -4006,9 +4028,9 @@ class RechnungenView(QWidget):
                     "planned_date": "",
                     "shipped_date": "",
                 }
-                for row in self._summaries if row.status_code == 100
+                for row in self._open_overview_all_rows if row.status_code == 100
             ]
-            empty = "Keine offenen Rechnungen auf dieser Seite."
+            empty = "Keine offenen Rechnungen."
         else:
             customers = self._print_run_history[self._active_print_history_index].customers
             empty = "Für diesen Lauf wurden keine Kundendaten gespeichert."
@@ -4300,6 +4322,8 @@ class RechnungenView(QWidget):
             "processed": snapshot.processed,
             "failures": snapshot.failures,
             "blocked_mail_claims": snapshot.blocked_mail_claims,
+            "deferred_outputs": snapshot.deferred_outputs,
+            "membership_verified": snapshot.membership_verified,
             "selected_only": snapshot.selected_only,
             "invoice_print_ids": list(snapshot.invoice_print_ids),
             "label_print_ids": list(snapshot.label_print_ids),
@@ -4356,16 +4380,19 @@ class RechnungenView(QWidget):
                 repaired.append(raw)
                 continue
             run = dict(raw)
-            if schema_version >= 3 and run.get("products_complete", True) and _list_payload(run.get("print_products")):
-                repaired.append(run)
-                continue
-            raw_ids = _list_payload(run.get("invoice_print_ids")) or _list_payload(
-                run.get("label_print_ids")
-            )
+            raw_ids = [
+                *[row.get("invoice_id") for row in _list_payload(run.get("customers")) if isinstance(row, dict)],
+                *_list_payload(run.get("invoice_print_ids")),
+                *_list_payload(run.get("label_print_ids")),
+            ]
             ids = list(dict.fromkeys(
                 str(item).strip() for item in raw_ids
-                if str(item).strip()
+                if item is not None and str(item).strip()
             ))
+            customer_ids = {str(row.get("invoice_id") or "") for row in _list_payload(run.get("customers")) if isinstance(row, dict)}
+            if schema_version >= 3 and run.get("products_complete", True) and set(ids) <= customer_ids:
+                repaired.append(run)
+                continue
             if not ids:
                 repaired.append(run)
                 continue
@@ -4375,6 +4402,28 @@ class RechnungenView(QWidget):
                     summaries.append(service.load_invoice_summary_by_id(invoice_id))
                 except Exception as exc:  # noqa: BLE001 - preserve every other recoverable invoice.
                     logger.warning("Historical START invoice %s could not be loaded: %s", invoice_id, exc)
+            old_customers = _list_payload(run.get("customers"))
+            old_by_id = {str(row.get("invoice_id")): row for row in old_customers if isinstance(row, dict) and row.get("invoice_id")}
+            unmapped = [row for row in old_customers if isinstance(row, dict) and not row.get("invoice_id")]
+            if len(unmapped) == len(ids) and not old_by_id:
+                # Legacy rows had no ID; the ordered print IDs were their only
+                # identity and the equal cardinality is required for mapping.
+                old_by_id = {invoice_id: {**row, "invoice_id": invoice_id} for invoice_id, row in zip(ids, unmapped)}
+                unmapped = []
+            # Customer reconstruction is independent of the Wix item lookup;
+            # retain exact rows even when the product list cannot be rebuilt.
+            rebuilt_by_id = dict(old_by_id)
+            for summary in summaries:
+                row = {
+                    "invoice_id": str(summary.id), "date": summary.formatted_date_short,
+                    "name": _cached_order_customer_name(wix_client, summary.order_reference) or summary.contact_name or "—",
+                    "gross": summary.formatted_brutto,
+                }
+                rebuilt_by_id[str(summary.id)] = {**row, **old_by_id.get(str(summary.id), {})}
+            rebuilt_customers = [*rebuilt_by_id.values(), *unmapped]
+            if rebuilt_by_id and rebuilt_customers != old_customers:
+                run["customers"] = rebuilt_customers
+                changed = True
             overview: OpenInvoiceOverview | None = None
             if summaries:
                 try:
@@ -4387,7 +4436,7 @@ class RechnungenView(QWidget):
                     )
                 except Exception:
                     logger.exception("Historical START products could not be reconstructed")
-            if overview is None or not overview.complete:
+            if overview is None or not overview.complete or len(summaries) != len(ids):
                 retry_needed = True
                 repaired.append(run)
                 continue
@@ -4399,14 +4448,14 @@ class RechnungenView(QWidget):
                 }
                 for item in overview.print_products
             ]
-            if not rebuilt_products and overview.physical:
+            if not rebuilt_products and overview.physical and _list_payload(run.get("print_products")):
                 retry_needed = True
                 repaired.append(run)
                 continue
             # An overview can classify every order while Wix still lacks its
             # line items. Never replace a saved run's nonempty work list with
             # that partial reconstruction.
-            if rebuilt_products and (schema_version < 3 or not _list_payload(run.get("print_products"))):
+            if rebuilt_products or not _list_payload(run.get("print_products")):
                 run["print_products"] = rebuilt_products
             rebuilt_notes = [
                 {
@@ -4427,24 +4476,7 @@ class RechnungenView(QWidget):
             ]
             if rebuilt_assignments and not _list_payload(run.get("unreleased_assignments")):
                 run["unreleased_assignments"] = rebuilt_assignments
-            rebuilt_customers = [
-                {
-                    "invoice_id": str(summary.id),
-                    "date": summary.formatted_date_short,
-                    "name": (
-                        _cached_order_customer_name(wix_client, summary.order_reference)
-                        or summary.contact_name or "—"
-                    ),
-                    "gross": summary.formatted_brutto,
-                }
-                for summary in summaries
-            ]
-            old_customers = _list_payload(run.get("customers"))
-            # Older snapshots can include digital invoices, while print IDs
-            # only name physical invoices. Preserve those extra buyer rows.
-            if not old_customers or len(old_customers) == len(ids) == len(summaries):
-                run["customers"] = rebuilt_customers
-            run["products_complete"] = bool(run.get("products_complete")) or len(summaries) == len(ids)
+            run["products_complete"] = True
             if not run["products_complete"]:
                 retry_needed = True
             repaired.append(run)
@@ -4452,7 +4484,7 @@ class RechnungenView(QWidget):
         if not changed and schema_version >= 4:
             return payload
         if retry_needed:
-            return {**payload, "runs": repaired, "_legacy_repaired": changed}
+            return {**payload, "runs": repaired, "_legacy_repaired": changed or bool(payload.get("_legacy_repaired"))}
         return {**payload, "runs": repaired, "schema_version": 4, "_legacy_repaired": True}
 
     @staticmethod
@@ -4583,6 +4615,8 @@ class RechnungenView(QWidget):
                 shipping_reader = getattr(service, "read_shipping_dates", None)
                 ledger = shipping_reader() if callable(shipping_reader) else {}
                 result = {**result, "_shipping_dates": ledger}
+                logs = find_repo_root() / "logs"
+                result = recover_run_membership_from_logs(result, [logs / "xw_office.log.1", logs / "xw_office.log"])
                 wix_client: WixOrdersClient = container.resolve(WixOrdersClient)
                 repaired = self._repair_legacy_run_history(result, service, wix_client)
                 repaired = self._enrich_run_history_customer_names(
@@ -4726,6 +4760,8 @@ class RechnungenView(QWidget):
                 processed=processed,
                 failures=failures,
                 blocked_mail_claims=max(0, _int_or_default(raw.get("blocked_mail_claims"), 0)),
+                deferred_outputs=max(0, _int_or_default(raw.get("deferred_outputs"), 0)),
+                membership_verified=bool(raw.get("membership_verified")),
                 selected_only=bool(raw.get("selected_only")),
             ))
             if selected_id == start_run_identity(raw):
@@ -4938,7 +4974,7 @@ class RechnungenView(QWidget):
             overview = replace(
                 overview,
                 unknown=0,
-                complete=True,
+                complete=snapshot.products_complete,
                 print_products=list(snapshot.print_products),
                 unreleased_assignments=list(snapshot.unreleased_assignments),
             )
