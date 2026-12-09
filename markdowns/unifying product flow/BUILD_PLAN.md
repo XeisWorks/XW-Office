@@ -1,6 +1,8 @@
 # XW Product Workflow – verbindlicher Bauplan
 Stand: 26.09.2026. Auftrag: Planungsdateien für Codex 5.6 Luna; noch keine Implementierung oder Veröffentlichung.
 
+> Ergänzung vom 9. Dezember 2026 für den Wix-geführten Katalog. Für die Produktstammdaten und die Richtung der Synchronisation gelten die [aktuelle Entscheidung mit Analyseprompt](../../docs/product_workflow/WIX_KATALOG_PLAN.md) und die [zugehörigen Abnahmen](../../docs/product_workflow/WIX_KATALOG_ABNAHME.yaml). Die Aufgaben werden in der bestehenden `TASK_QUEUE.yaml` geführt.
+
 ## 1. Ziel und bestätigte Entscheidungen
 Ein Product Hub mit einer zentralen API ist der einzige schreibende Produktstamm. React-WebUI und PySide6 greifen darauf zu. Der Anlage-Wizard wird einmal in React gebaut und aus PySide6 eingebettet oder im Systembrowser geöffnet. Lokales Drucken und lokale Dateiauflösung bleiben native Funktionen. Die alte parallele Produktpflege wird nach überprüfter Migration stillgelegt.
 

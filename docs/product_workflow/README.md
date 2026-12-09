@@ -10,3 +10,5 @@ durch eine zweite, leicht abweichende Kopie auseinanderläuft.
 - Cover-Spezifikation: `markdowns/unifying product flow/COVER_SPEC.yaml`
 - Fortschritt: `PROGRESS.md`
 - Bestandsaufnahme T01: `CURRENT_STATE.md`
+
+Für den Wix-geführten Katalog ergänzen die [Empfehlung und der Codex-Analyseprompt](WIX_KATALOG_PLAN.md) sowie die [Abnahmefälle](WIX_KATALOG_ABNAHME.yaml) den Bauplan.

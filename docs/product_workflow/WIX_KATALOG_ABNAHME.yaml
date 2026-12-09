@@ -1,0 +1,137 @@
+schema_version: 1
+sprache: de-AT
+titel: Wix-geführter Product Hub für XW-Office
+stand: "2026-12-09"
+gepruefter_commit: 3ee70fe7ad4016ef97f32de5122512c855a4ae71
+fachplan: docs/product_workflow/WIX_KATALOG_PLAN.md
+aufgabenstatus: markdowns/unifying product flow/TASK_QUEUE.yaml
+fortschrittsnachweis: markdowns/unifying product flow/PROGRESS.md
+zweck: Fachvertrag und überprüfbare Abnahmen zum bestehenden Bauplan. Einzige Aufgabenliste ist die oben genannte Queue.
+
+zustaendigkeit:
+  katalog:
+    quelle: Wix Stores des konfigurierten Shops
+    schluessel: [wix_site_id, wix_product_id]
+    varianten: [wix_site_id, wix_product_id, wix_variant_id]
+    alte_ids: Bestehende interne UUIDs, belegte Zuordnungen und Alias-Historie weiterhin auflösen.
+    umfasst: [sichtbar, verborgen, physisch, digital, ohne_sku]
+    letzte_bestaetigte_kopie: Bei Netzausfall mit Abgleichzeit und Zustand anzeigen.
+    lokaler_entwurf: Eigener Arbeitsbereich bis zur von Wix bestätigten Anlage.
+    historisch: Nach bestätigtem Entfall aus aktiven Katalogansichten entfernen und referenzierbar halten.
+  shopfelder:
+    richtung: Wix -> bestätigte Hub-Lesekopie -> freigegebene Ziele
+    felder: [titel, formatierte_beschreibung, infoabschnitte, sichtbarkeit, produkttyp, kategorien, varianten, preis, waehrung, galerie]
+    schreiben: Ein expliziter Hub-Auftrag schreibt die ausgewählten Felder nach Wix. Erfolg erfordert Rücklesen.
+    drei_wege_vergleich: [zuletzt_bestaetigte_basis, aktueller_wix_wert, ungepublizierter_entwurf]
+    datenqualitaet: Unbekannt, nicht geliefert, explizit geleert und numerisch null unterscheiden.
+  zusatzdaten:
+    hub: [entwurfsfassungen, freigaben, druckvorlagen, one_drive_quellen, exportprofile, channel_mappings, audit]
+    feldweise_zu_klaeren: [besetzung, komponist, arrangierung, edition, isbn, ismn, schwierigkeitsgrad]
+    lager: Bestehenden Ledger, Rechnungs- und Gutschriftenfluss und separate Cutover-Schalter beibehalten.
+  sevdesk:
+    richtung: Einweg für Artikelstammdaten. Ziel lesen für Zuordnung, Vergleich, Verwendung und Kontrolle.
+    identitaet: Mandant plus gespeicherte Part-ID pro eindeutig identifizierter verkaufbarer Variante.
+    zielfelder: [name, partNumber, text, definierter_verkaufspreis, taxRate, unity, category]
+    preisvertrag: Gültiger Preis, Währung und definierte Steuerbasis je Variante. Bei fehlendem Mapping gezielter Fehler.
+    geschuetzt: [pricePurchase, internalComment, kundenkonditionen, stock, stockEnabled_im_stammdatenabgleich, belegpositionen]
+    ordinaere_korrektur: Nach initialer Freigabe der Feldzuordnung bestätigte Abweichungen automatisch korrigieren.
+    bereinigung: Behalten oder für konkret angezeigte IDs nach erneuter Prüfung und Freigabe deaktivieren bzw. bei belegter API dauerhaft löschen.
+    fehlender_beleg_fuer_delete: Keine Hard-Delete-Aktion anzeigen. Prüfliste für manuelle Entscheidung exportierbar halten.
+  medien:
+    rollen: [shop_cover, galeriebild, produktvideo, freigegebene_beispielseite, verkaufsdownload, privater_druckmaster]
+    import: Reihenfolge, Media-ID oder belegte Herkunft, URL, Vorschau, Alternativtext und Optionsbezug soweit verfügbar.
+    download: Wix-Metadaten und darstellbare Vorschauen im Katalog. Freigegebene Binärdateien bei Bedarf für Layout oder Export auflösen.
+    rechte: Interne Quellen und verkaufte Noten dürfen weder über Marketingexport noch öffentliche Freigabe erreichbar werden.
+
+zuordnung_zur_bestehenden_queue:
+  T01_bis_T10: Vorleistungen wiederverwenden. Zielgerichtete Regressionen für geänderte Eigentümerschaft und Katalogleser ergänzen.
+  T11: Offene Cover-Betriebsabnahme separat ausweisen. Unabhängige Arbeiten dürfen weiterlaufen.
+  T12: Schreibwege konsolidieren, alten Outbox-Bestand klassifizieren und neue Wix-Anlage wiederaufnehmbar machen.
+  T13: Versionsabhängiger vollständiger Wix-Katalog inklusive Varianten, Texten, Bildern und Videos.
+  T14: Bestätigtes Wix-Produkt mit sevdesk verknüpfen, korrigieren und Bereinigung als getrennten Ablauf behandeln.
+  T15: Gemeinsamer Textentwurf mit OpenAI oder Gemini, Freigabe und Rücklesen.
+  T16: Feldzuständigkeit und Konflikt-Wizard an allen Einstiegspunkten durchsetzen.
+  T17: End-to-End-Abnahme einschließlich Bestands-/Druckregressionen, Exportschutz und Wiederanlauf.
+  ergaenzung: Desktop-Navigation, profilbasierte Exporte und noch unzugeordnete UX-Arbeit in derselben Queue unterbringen.
+  ausserhalb: Bestehende Amazon-Aufgaben T18 und T19 während dieses Goals ruhen lassen.
+
+exportprofile:
+  - name: Händlerpreisliste
+    format: XLSX
+    zeile_pro: verkaufbare_variante
+    felder: [sku, isbn_oder_ismn, titel, besetzung, haendlerpreis, preisbasis, waehrung, cover_url]
+    bei_fehlendem_preis: Als Lücke mit Warnung in Vorschau und Bericht ausgeben.
+  - name: Marketingpaket
+    format: ZIP
+    inhalt: [kurztext, freigegebenes_cover, videolink, freigegebene_beispielseiten, manifest]
+    medienfilter: Explizit für Empfänger und Zweck freigegeben.
+  - name: Datenprüfung
+    format: CSV
+    felder: [wix_product_id, wix_variant_id, sku, part_id, sync_status, letzter_abgleich, fehlende_angaben]
+    zugriff: intern
+  # CSV, XLSX und JSON stehen bei tabellarischem Export zur Auswahl.
+  # ZIP verpackt freigegebene Dateien mitsamt Manifest.
+
+abnahmen:
+  - id: K01
+    fall: Vollständiger Wix-Katalog
+    gegeben: Sichtbare und verborgene Produkte über mehrere Seiten, ein Produkt ohne SKU, Nullpreis, zwei Varianten mit verschiedenen Preisen, Rich Text, Bild und Video.
+    erwartet: Alle bestätigten Wix-IDs genau einmal. SKU-loser Eintrag im Katalog mit Warnung. Korrekte Medienrollen und Reihenfolge, erhaltene Formatierung und getrennte Variantenpreise. Kein externer Schreibaufruf.
+  - id: K02
+    fall: Unvollständige Sicht
+    gegeben: Fehlende Hidden-Rechte, Fehler auf Seite 2, wiederholter Cursor oder fehlende Detailfelder. Vergleich mit dem vorherigen vollständigen Scan.
+    erwartet: Sichtbarer Teilstatus mit Ursache. Kein Schluss auf Löschung, keine verwaisten Medien, keine freigegebenen Bereinigungskandidaten, kein Überschreiben des letzten vollständigen Standes mit Leerwerten.
+  - id: K03
+    fall: Altbestand und Identität
+    gegeben: Lokales Seed-/Excel-/sevdesk-Produkt, SKU-Alias, SKU-Kollision, intern gruppiertes Werk mit mehreren Wix-IDs und eigener SKU-loser Druckartikel. Ein historischer Beleg verweist auf eine interne UUID.
+    erwartet: Mengen und Zuordnungen in Vorschau erklärbar. Eigenständige Altbestände tauchen nicht im Wix-Katalog auf. Interne Druck- und Belegreferenzen funktionieren weiterhin. Ambiguität sperrt betroffene Writes.
+  - id: K04
+    fall: Gedruckte Ausgabe aus Entwurf
+    gegeben: Nutzer speichert Entwurf, legt das physische Produkt über den Hub verborgen in Wix an. sevdesk ist zeitweise nicht erreichbar.
+    erwartet: Vor Wix-Bestätigung keine aktive lokale Katalogzeile und kein Part. Nach Rücklesen genau eine Wix-ID und ein fortsetzbarer sevdesk-Auftrag. Sichtbarkeit bleibt bis zur Publikationsaktion verborgen.
+  - id: K05
+    fall: Digitale Zusatzstimme
+    gegeben: Getrennte Fixtures für V1 und V3, geschützter Verkaufsdownload und separate öffentliche Beispielseite.
+    erwartet: V1 erklärt den Dashboard-Schritt und nimmt den Fall nach Import wieder auf. V3 validiert die Datei der gewählten Variante. Kein als physisch angelegter Download. Verkaufsdatei erscheint nie in Galerie oder Marketingpaket.
+  - id: K06
+    fall: Gleichzeitiges Editieren und externe Änderung
+    gegeben: Büro speichert einen Textentwurf. Vor der Übernahme ändert sich derselbe Text in Wix. Weitere vorhandene Varianten bleiben unberührt.
+    erwartet: Wizard zeigt Basis, Wix und Entwurf. Keine veraltete Überschreibung. Geprüfte V3-Revision und stabile Varianten-IDs im Test nachweisen. Reiner Import erzeugt null Wix-Writes.
+  - id: K07
+    fall: Wiederholung und verspätete Ereignisse
+    gegeben: Timeout nach erfolgreichem Remote-Create, Worker-Absturz vor lokalem Commit, konkurrierende Consumer, verspätetes oder doppeltes Event.
+    erwartet: Höchstens eine Wix-Anlage und ein sevdesk-Part. Unklarer Ausgang verlangt Rücklesen oder Review. Abgelaufener Claim wird fortsetzbar. Späte Ereignisse setzen keinen neueren Stand zurück. Erschöpfte Retries bleiben sichtbar.
+  - id: K08
+    fall: sevdesk korrigieren
+    gegeben: Eindeutige Part-ID, falscher Belegtext und Variantenpreis, eigener Einkaufspreis und interner Kommentar. Weitere Fixtures für Dublette und nicht unterstütztes Steuermapping.
+    erwartet: Vorschau, typkorrekte erlaubte Feldänderungen und Readback im richtigen Mandanten. Keine Änderung an Wix, Bestand oder Belegen. Zweiter Lauf null Writes. Unklare Variante, Steuer und Mehrfachtreffer bleiben im Wizard.
+  - id: K09
+    fall: Aufräumen
+    gegeben: Ein fehlendes Wix-Mapping, ein Part in einem älteren Auftrag, ein Part mit unvollständiger Nutzungshistorie, ein nachweislich entbehrlicher Testartikel und eine seit Vorschau neu verwendete Position.
+    erwartet: Abdeckung und Grund je Part. Nur nachgewiesen entbehrliche IDs sind für die konkrete Aktion freigebbar. Neue Nutzung entzieht der Freigabe die Grundlage. Fehlende DELETE-Fähigkeit führt zu Prüfliste bzw. ausdrücklich genehmigter Deaktivierung. Probelauf schreibt nichts.
+  - id: K10
+    fall: KI ohne erfundene Verlagsangaben
+    gegeben: Je ein simulierter OpenAI- und Gemini-Entwurf mit fehlendem Schwierigkeitsgrad sowie ein fehlerhafter oder nicht erreichbarer Anbieter.
+    erwartet: Anbieter wählbar, Schema und Fakten geprüft, offene Angabe intern sichtbar. Vorschau editierbar, Übernahme explizit. Katalog und Wizard bleiben bei Ausfall eines Anbieters benutzbar.
+  - id: K11
+    fall: Desktop und LAYOUT
+    gegeben: Ein im Desktop ausgewähltes Produkt, lange Titel, privates Quell-PDF, Deckblatt-Vorlage und fehlender Font in einem zweiten Fall.
+    erwartet: Richtiger Deep-Link ohne Token. Druck, Retoure, Inventur und Unreleased erreichbar. PDF-Deckblatt, grafisches Cover und Beispielseiten werden im Produktkontext vorbefüllt. Private Vorschau und bewusste Freigabe, fehlende Fonts klar benannt.
+  - id: K12
+    fall: Auswählen und exportieren
+    gegeben: Mehrseitiger Filter, wenige markierte Varianten, führende Nullen in Artikelnummern, fehlender Händlerpreis, freigegebenes Bild und private PDF.
+    erwartet: Aktuelle Auswahl oder gesamte Treffermenge erkennbar. Zeilenzahl und erste fünf Zeilen entsprechen der Datei. CSV/XLSX/JSON maschinell lesbar. Das Medien-ZIP enthält ausschließlich freigegebene Dateien und das Manifest. Öffentliche Shares enthalten keine internen Daten.
+  - id: K13
+    fall: Migration, Altaufträge und Rückfall
+    gegeben: Vorhandene product.updated- und price.changed-Ereignisse, alter Bulk-Editor, noch offener Wizard-Fall, abgebrochener Rollout.
+    erwartet: Sämtliche Katalog-Schreibpfade folgen dem gewählten Modus. Altaufträge nachvollziehbar eingeordnet. Rückfall sperrt neue Writer, behält bestätigte Mappings, Wiederanlaufstand und Historie. Kein alter Writer startet ungeprüft.
+  - id: K14
+    fall: Normalbetrieb und Nachweis
+    gegeben: WebUI mit Tastatur und schmalem Viewport, Windows-Desktop mit DPI-Skalierung und produktionsnahen Testdaten ohne reale Kunden.
+    erwartet: Vitest/Build und Playwright prüfen normale Webabläufe. pytest-qt plus Screenshot prüfen native Änderungen. Lager-/Beleg-/Druck-Regressionen bestehen. Bericht nennt echte Testresultate, offene Mandantenprüfungen und Rollbackweg.
+
+abschluss:
+  - Jede Abnahme mit Testpfad oder präzisem manuellen Nachweis und tatsächlichem Ergebnis belegen.
+  - In der Analysephase nur Planungsdateien ändern. In der Umsetzungsphase eigenständig mit Fixtures oder isoliertem Testmandanten entwickeln.
+  - Reale Bereinigungen ausschließlich per gesonderter Nutzerfreigabe. Produktionsumschaltung als ausgewiesenen Betriebsentscheid behandeln.
+  - Fertige, geprüfte Schritte nach AGENTS.md mit origin/main integrieren. Offene Betriebsprüfung und fertiges Feature getrennt ausweisen.
