@@ -209,8 +209,8 @@ nachweisstand_2026_12_10:
   funktionaler_commit: 845d975a
   desktop: 433/433 bei 125 Prozent DPI
   web: 56/56 Playwright, 19 Vitest
-  live: Migration 040, Worker und API SUCCESS, gepr?fte Einzelwrites, 10 neue Eltern, 33 Wix-Bestandszuordnungen, 105 sevDesk-Zuordnungen, 105 Readbacks ohne Fehler
+  live: Migration 040, Worker und API SUCCESS, geprüfte Einzelwrites, 10 neue Eltern, 33 Wix-Bestandszuordnungen, 105 sevDesk-Zuordnungen, 105 Readbacks ohne Fehler
   wix: Isolierter physischer und digitaler Produkt-/Variantentest, private PDF und realer TUS-Upload 12584152 Bytes mit exaktem READY-Descriptor bestanden
   sevdesk: Inaktiver synthetischer Artikel erstellt und aktualisiert, gesch?tzte Felder unver?ndert
-  backup: Erstsicherung isoliert restored und Migration geprobt; zweite DPAPI-Sicherung nach Abnahme round-trip gepr?ft
-  offen: [221 Eltern mit offenen Zuordnungen, 8 SKU-Duplikatgruppen, 3 fehlende SKU, 121 sevDesk-Feldabweichungen, unvollst?ndige Belegpositionshistorie, Graph-App-Secret, Gemini-Key, autorisierter K?uferdownload, weitere Windows-Profile und reales Android-Dateisystem, separater Lager-Cutover]
+  backup: Erstsicherung isoliert restored und Migration geprobt; zweite DPAPI-Sicherung nach Abnahme round-trip geprüft
+  offen: [221 Eltern mit offenen Zuordnungen, 8 SKU-Duplikatgruppen, 3 fehlende SKU, 121 sevDesk-Feldabweichungen, unvollständige Belegpositionshistorie, Graph-App-Secret, Gemini-Key, autorisierter Käuferdownload, weitere Windows-Profile und reales Android-Dateisystem, separater Lager-Cutover]
