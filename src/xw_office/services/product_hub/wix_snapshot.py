@@ -16,6 +16,7 @@ import logging
 import uuid
 from dataclasses import dataclass, field
 from collections import Counter
+from decimal import Decimal
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, Protocol
 
@@ -23,13 +24,16 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.exc import IntegrityError
 import httpx
 
+from xw_office.core.database import session_scope
+from sqlalchemy import select
 from xw_office.repositories.product_hub import ProductHubRepository
 from xw_office.repositories.product_hub import ProductFilter
 from xw_office.repositories.product_hub_sync import SyncRepository
-from xw_office.models.product_hub import ChannelMapping, Product
+from xw_office.repositories.settings_kv import SettingKvRepository
+from xw_office.models.product_hub import ChannelMapping, Product, ProductVariant
 from xw_office.services.product_hub.conflicts.normalizer import equivalent
 from xw_office.services.product_hub.wix_import import _inline_variants, gallery_assets, variant_sku
-from xw_office.services.product_hub.wix_catalog_import import import_wix_parent
+from xw_office.services.product_hub.wix_catalog_import import import_wix_parent, _price, _decimal
 from xw_office.services.product_hub.wix_catalog_edit import catalog_values
 from xw_office.services.wix.identifiers import canonical_wix_id
 from xw_office.services.wix.metadata_edit import cached_metadata, digital_variant_evidence
@@ -224,53 +228,58 @@ class WixSnapshotService:
         catalog_index = self._load_catalog_index(mappings, report, force=force)
         self._scan_unmapped_hub_products(mappings, catalog_index, report)
         self._scan_catalog_reconciliation(mappings, catalog_index, report)
-        details: dict[str, tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]] = {}
+        groups: dict[uuid.UUID, list[ChannelMapping]] = {}
         for mapping in mappings:
-            try:
-                product_id = _mapping_product_id(mapping, self._products)
-                if product_id is None:
-                    report.errors.append(f"{mapping.external_id}: mapped Product Hub variant is missing")
-                    continue
-                external_product_id = _mapping_external_product_id(mapping)
-                if not external_product_id:
-                    raise RuntimeError("Wix-Varianten-Mapping enthält keine übergeordnete Produkt-ID")
-                index_entry = (
-                    catalog_index.get(_canonical_wix_id(external_product_id))
-                    if catalog_index is not None
-                    else None
-                )
-                if catalog_index is not None and index_entry is None:
-                    report.products_missing_from_index += 1
-                    # A partial index response must never turn a healthy mapping into
-                    # a critical case. Confirm absence with the established detail
-                    # endpoint, which is also how legacy/malformed IDs are diagnosed.
-                    self._snapshot_one(
-                        mapping, product_id, external_product_id, report, details
-                    )
-                    continue
-                if (
-                    index_entry is not None
-                    and not force
-                    and mapping.entity_type == "product"
-                    and _mapping_is_current(mapping, index_entry)
-                ):
-                    report.products_cached += 1
-                    self._record_mapping_healthy(
-                        mapping=mapping,
-                        report=report,
-                    )
-                    continue
-                self._snapshot_one(
-                    mapping, product_id, external_product_id, report, details
-                )
-            except Exception as exc:  # noqa: BLE001 - one remote object must not abort a scan
-                logger.exception("Wix snapshot failed for %s", mapping.external_id)
-                report.errors.append(f"{mapping.external_id}: {exc}")
-                self._record_mapping_failure(
-                    mapping=mapping,
-                    error=str(exc),
-                    report=report,
-                )
+            product_id = _mapping_product_id(mapping, self._products)
+            if product_id is None:
+                report.errors.append(f"{mapping.external_id}: mapped Product Hub variant is missing")
+                continue
+            groups.setdefault(product_id, []).append(mapping)
+        for product_id, group in groups.items():
+            with SettingKvRepository(self._factory).advisory_lock(f"product-onboarding:{product_id}"):
+                details: dict[str, tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]] = {}
+                for mapping in group:
+                    try:
+                        external_product_id = _mapping_external_product_id(mapping)
+                        if not external_product_id:
+                            raise RuntimeError("Wix-Varianten-Mapping enthält keine übergeordnete Produkt-ID")
+                        index_entry = (
+                            catalog_index.get(_canonical_wix_id(external_product_id))
+                            if catalog_index is not None
+                            else None
+                        )
+                        if catalog_index is not None and index_entry is None:
+                            report.products_missing_from_index += 1
+                            # A partial index response must never turn a healthy mapping into
+                            # a critical case. Confirm absence with the established detail
+                            # endpoint, which is also how legacy/malformed IDs are diagnosed.
+                            self._snapshot_one(
+                                mapping, product_id, external_product_id, report, details
+                            )
+                            continue
+                        if (
+                            index_entry is not None
+                            and not force
+                            and mapping.entity_type == "product"
+                            and _mapping_is_current(mapping, index_entry)
+                        ):
+                            report.products_cached += 1
+                            self._record_mapping_healthy(
+                                mapping=mapping,
+                                report=report,
+                            )
+                            continue
+                        self._snapshot_one(
+                            mapping, product_id, external_product_id, report, details
+                        )
+                    except Exception as exc:  # noqa: BLE001 - one remote object must not abort a scan
+                        logger.exception("Wix snapshot failed for %s", mapping.external_id)
+                        report.errors.append(f"{mapping.external_id}: {exc}")
+                        self._record_mapping_failure(
+                            mapping=mapping,
+                            error=str(exc),
+                            report=report,
+                        )
         return report
 
     def _scan_unmapped_hub_products(
@@ -489,31 +498,24 @@ class WixSnapshotService:
                     entity_type="variant", internal_entity_id=variant.id
                 ) if item.channel == "wix"
             )
-        created, updated, stale = self._products.sync_wix_image_assets(
-            product_id, images=gallery,
-            mark_stale=media_complete and len(all_parent_ids) <= 1,
-        )
-        report.images_created += created
-        report.images_updated += updated
-        report.images_marked_stale += stale
         product = self._products.get_product(product_id)
         if product is None:
             raise RuntimeError(f"mapped Product Hub product {product_id} is missing")
+        pending = product.attributes.get("wix_edit")
+        if not (isinstance(pending, dict) and pending.get("gallery_edit")
+                and pending.get("state") in {"queued", "dispatching", "needs_review"}):
+            created, updated, stale = self._products.sync_wix_image_assets(
+                product_id, images=gallery,
+                mark_stale=media_complete and len(all_parent_ids) <= 1,
+            )
+            report.images_created += created
+            report.images_updated += updated
+            report.images_marked_stale += stale
         if mapping.entity_type != "product":
-            if str(raw.get("productType") or "").upper() == "DIGITAL":
-                mapped_variant = self._products.get_variant(mapping.internal_entity_id)
-                if mapped_variant is not None:
-                    rows = [r for r in variants if canonical_wix_id(r.get("variantId") or r.get("id")) == canonical_wix_id(mapping.external_id)
-                            and variant_sku(r).casefold() == mapped_variant.sku.casefold()]
-                    evidence = digital_variant_evidence(rows[0] if len(rows) == 1 else {})
-                    if any(mapped_variant.attributes.get(k) != v for k, v in evidence.items()):
-                        self._products.update_variant(mapped_variant.id, expected_row_version=mapped_variant.row_version,
-                            attributes={**mapped_variant.attributes, **evidence})
-                        report.fields_adopted += 1
+            self._adopt_variant_readback(mapping, product_id, raw, variants, report)
             archive_confirmed_read()
             report.products_fetched += 1
             return
-        pending = product.attributes.get("wix_edit")
         if len(all_parent_ids) <= 1:
             metadata = cached_metadata(raw, "v1" if _is_catalog_v1(self._wix) else "v3")
             if metadata is not None and not (isinstance(pending, dict) and (pending.get("metadata_edit") or pending.get("category_edit"))
@@ -578,6 +580,69 @@ class WixSnapshotService:
                 report.conflicts_resolved += 1
         archive_confirmed_read()
         report.products_fetched += 1
+
+    def _adopt_variant_readback(self, mapping: ChannelMapping, product_id: uuid.UUID,
+                                raw: dict[str, Any], variants: list[dict[str, Any]], report: WixSnapshotReport) -> None:
+        """Wix owns confirmed sales fields, not tax policy, stock or print data."""
+        with session_scope(self._factory) as session:
+            product = session.scalar(select(Product).where(Product.id == product_id).with_for_update())
+            variant = session.scalar(select(ProductVariant).where(ProductVariant.id == mapping.internal_entity_id).with_for_update())
+            if product is None or variant is None or variant.product_id != product_id:
+                raise ValueError("Mapped variant unavailable")
+            repo = ProductHubRepository(session)
+            current_mappings = [m for m in repo.list_channel_mappings(entity_type="variant", internal_entity_id=variant.id)
+                                if m.channel == "wix"]
+            if (len(current_mappings) != 1 or current_mappings[0].id != mapping.id
+                    or not mapping.external_parent_id
+                    or current_mappings[0].external_id != mapping.external_id
+                    or current_mappings[0].external_parent_id != mapping.external_parent_id
+                    or canonical_wix_id(raw.get("id")) != canonical_wix_id(mapping.external_parent_id)):
+                return
+            pending = product.attributes.get("wix_edit")
+            if (isinstance(pending, dict) and pending.get("state") in {"queued", "dispatching", "needs_review", "conflict"}
+                    or variant.attributes.get("wix_variant_add")):
+                return
+            matched = [r for r in variants if canonical_wix_id(r.get("variantId") or r.get("id")) == canonical_wix_id(mapping.external_id)]
+            if (len(matched) != 1 or not variant_sku(matched[0]) or variant_sku(matched[0]).casefold() != variant.sku.casefold()
+                    or sum(variant_sku(r).casefold() == variant.sku.casefold() for r in variants) != 1):
+                return
+            row = matched[0]
+            changes: dict[str, Any] = {}
+            attrs = dict(variant.attributes)
+            if str(raw.get("productType") or "").upper() == "DIGITAL":
+                attrs.update(digital_variant_evidence(row))
+            if isinstance(row.get("visible"), bool) and row["visible"] != variant.active:
+                changes["active"] = row["visible"]
+            physical = row.get("physicalProperties")
+            unit_info = raw.get("physicalProperties")
+            unit = unit_info.get("weightMeasurementUnitInfo") if isinstance(unit_info, dict) else None
+            measure = unit.get("weightMeasurementUnit") if isinstance(unit, dict) else None
+            weight = _decimal(physical.get("weight")) if isinstance(physical, dict) else None
+            if raw.get("productType") == "PHYSICAL" and weight is not None and weight < Decimal("1000000") and measure in {"KG", "LB"}:
+                grams = (weight * (Decimal(1000) if measure == "KG" else Decimal("453.59237"))).quantize(Decimal("0.001"))
+                if grams < Decimal("1000000000") and variant.weight_grams != grams:
+                    changes["weight_grams"] = grams
+            price_list = repo.get_price_list_by_code("RETAIL_EUR")
+            gross, currency = _price(row, raw)
+            price_changed = False
+            if price_list and gross is not None and currency == "EUR" and gross < Decimal("100000000") and gross == gross.quantize(Decimal("0.0001")):
+                current = next((price for price in repo.list_prices(variant.id) if price.price_list_id == price_list.id
+                                and price.valid_until is None), None)
+                if current is None or current.currency != "EUR" or current.gross_amount != gross:
+                    tax = current.tax_rate if current else None
+                    net = (gross / (1 + tax / 100)).quantize(Decimal("0.0001")) if tax is not None and tax >= 0 else None
+                    repo.set_price(variant.id, price_list_id=price_list.id, currency="EUR", gross_amount=gross,
+                                   net_amount=net, tax_rate=tax, source="wix_snapshot")
+                    price_changed = True
+            if attrs != variant.attributes:
+                changes["attributes"] = attrs
+            if changes or price_changed:
+                # Increment variant revision for price-only changes as well.
+                repo.update_variant(variant.id, expected_row_version=variant.row_version, **changes)
+                fields = list(changes) + (["price_gross"] if price_changed else [])
+                repo.record_audit(actor_type="system", actor_id="wix-snapshot", entity_type="product_variant",
+                                  entity_id=variant.id, action="wix_sales_readback_adopted", changed_fields=fields)
+                report.fields_adopted += len(fields)
 
     def _record_mapping_failure(
         self,

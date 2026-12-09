@@ -568,3 +568,76 @@ def test_snapshot_adopts_confirmed_wix_metadata_and_digital_evidence(factory):
     service.run(force=True)
     assert products.get_product(product.id).brand_name == "Renamed"
     assert products.get_variant(variant.id).attributes["wix_digital_stock_confirmed"] is False
+
+
+def test_snapshot_adopts_authoritative_variant_sales_preserving_price_history_and_stock(factory):
+    from decimal import Decimal
+    from xw_office.models.product_hub import PriceList
+    products = ProductHubRepository(factory)
+    product, variant = products.create_product(sku="XW-SALES", name="Score", stock_enabled=True)
+    products.create_channel_mapping(channel="wix", entity_type="product", internal_entity_id=product.id, external_id="wix-1")
+    products.create_channel_mapping(channel="wix", entity_type="variant", internal_entity_id=variant.id,
+                                    external_id="v1", external_parent_id="wix-1")
+    with factory.begin() as session:
+        retail = PriceList(code="RETAIL_EUR", name="Retail EUR")
+        session.add(retail)
+    products.set_price(variant.id, price_list_id=retail.id, gross_amount=Decimal("11"), tax_rate=Decimal("10"))
+    raw = {"id":"wix-1", "name":"Score", "revision":"1", "visible":True, "currency":"EUR", "productType":"PHYSICAL",
+           "physicalProperties":{"weightMeasurementUnitInfo":{"weightMeasurementUnit":"KG"}},
+           "variantsInfo":{"variants":[{"id":"v1","sku":"XW-SALES","visible":False,
+              "price":{"actualPrice":{"amount":"22"}}, "physicalProperties":{"weight":0.125}}]}}
+    wix = _FakeWix(raw)
+    service = WixSnapshotService(factory, wix_client=wix)
+    report = service.run(force=True)
+    assert not report.errors
+    stored = products.get_variant(variant.id)
+    assert stored.active is False and stored.stock_enabled is True and stored.weight_grams == Decimal("125")
+    prices = products.list_prices(variant.id)
+    assert len(prices) == 2
+    current = next(p for p in prices if p.valid_until is None)
+    assert current.gross_amount == Decimal("22") and current.net_amount == Decimal("20") and current.tax_rate == Decimal("10")
+    service.run(force=True)
+    assert len(products.list_prices(variant.id)) == 2
+    assert products.get_variant(variant.id).row_version == stored.row_version
+    raw["variantsInfo"]["variants"][0].update({"visible":True,"price":{"actualPrice":{"amount":"0"}}})
+    service.run(force=True)
+    assert products.get_variant(variant.id).active is True
+    assert next(p for p in products.list_prices(variant.id) if p.valid_until is None).gross_amount == 0
+    locked = products.get_product(product.id)
+    products.update_product(product.id, expected_row_version=locked.row_version,
+        attributes={**locked.attributes,"wix_edit":{"state":"queued","event_id":"pending"}})
+    raw["variantsInfo"]["variants"][0]["price"]["actualPrice"]["amount"] = "99"
+    service.run(force=True)
+    assert next(p for p in products.list_prices(variant.id) if p.valid_until is None).gross_amount == 0
+
+
+def test_variant_snapshot_skips_ambiguous_and_partial_sales_fields(factory):
+    from decimal import Decimal
+    from xw_office.models.product_hub import PriceList
+    repo = ProductHubRepository(factory)
+    product, variant = repo.create_product(sku="XW-EXACT", name="Score")
+    repo.create_channel_mapping(channel="wix", entity_type="variant", internal_entity_id=variant.id,
+                                external_id="v1", external_parent_id="wix-1")
+    with factory.begin() as session:
+        retail = PriceList(code="RETAIL_EUR", name="Retail EUR")
+        session.add(retail)
+    repo.set_price(variant.id, price_list_id=retail.id, gross_amount=Decimal("10"))
+    repo.update_variant(variant.id, expected_row_version=variant.row_version, weight_grams=Decimal("50"))
+    row = {"id":"v1","sku":"XW-EXACT","visible":False,"price":{"actualPrice":{"amount":"20"}},
+           "physicalProperties":{"weight":0.3}}
+    raw = {"id":"wix-1","name":"Score","productType":"PHYSICAL","currency":"USD",
+           "variantsInfo":{"variants":[row,{"id":"v2","sku":"XW-EXACT"}]}}
+    service = WixSnapshotService(factory,wix_client=_FakeWix(raw))
+    service.run(force=True)
+    assert repo.get_variant(variant.id).active is True
+    raw["variantsInfo"]["variants"] = [row]
+    service.run(force=True)
+    assert repo.get_variant(variant.id).active is False
+    assert repo.get_variant(variant.id).weight_grams == Decimal("50")
+    assert len(repo.list_prices(variant.id)) == 1
+    row.pop("visible")
+    row.pop("price")
+    raw["currency"] = "EUR"
+    service.run(force=True)
+    assert repo.get_variant(variant.id).active is False
+    assert len(repo.list_prices(variant.id)) == 1
