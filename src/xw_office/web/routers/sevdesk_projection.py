@@ -19,7 +19,8 @@ class ProjectionRequest(BaseModel):
 
 
 def build_sevdesk_projection_router(get_service: Callable[[], SevdeskMasterProjection],
-                                    get_worker: Callable[[], OutboxWorker]) -> APIRouter:
+                                    get_worker: Callable[[], OutboxWorker],
+                                    refresh_conflicts: Callable[[], object] | None = None) -> APIRouter:
     router = APIRouter(prefix="/api/v1/sevdesk-projection", tags=["sevdesk-projection"])
 
     @router.get("/unmapped")
@@ -28,6 +29,13 @@ def build_sevdesk_projection_router(get_service: Callable[[], SevdeskMasterProje
             return get_service().review_unmapped_articles()
         except Exception as exc:
             raise HTTPException(502, "Complete sevDesk inventory unavailable") from exc
+
+    @router.post("/scan")
+    def scan() -> dict[str, Any]:
+        result = get_service().scan_differences()
+        if refresh_conflicts is not None:
+            refresh_conflicts()
+        return result
 
     @router.get("/{variant_id}")
     def preview(variant_id: uuid.UUID) -> dict[str, Any]:
@@ -52,7 +60,10 @@ def build_sevdesk_projection_router(get_service: Callable[[], SevdeskMasterProje
         except Exception as exc:
             raise HTTPException(503, "Article correction unavailable") from exc
         get_worker().process_once(event_id=event_id, limit=1)
-        return service.operation(variant_id) or {"event_id": str(event_id), "state": "queued"}
+        result = service.operation(variant_id) or {"event_id": str(event_id), "state": "queued"}
+        if result.get("state") == "confirmed" and refresh_conflicts is not None:
+            refresh_conflicts()
+        return result
 
     @router.post("/{variant_id}/recheck")
     def recheck(variant_id: uuid.UUID) -> dict[str, Any] | None:
@@ -60,7 +71,11 @@ def build_sevdesk_projection_router(get_service: Callable[[], SevdeskMasterProje
         pending = service.operation(variant_id)
         if pending and pending.get("state") == "queued":
             get_worker().process_once(event_id=uuid.UUID(str(pending["event_id"])), limit=1)
-            return service.operation(variant_id)
-        return service.recheck(variant_id)
+            result = service.operation(variant_id)
+        else:
+            result = service.recheck(variant_id)
+        if result and result.get("state") == "confirmed" and refresh_conflicts is not None:
+            refresh_conflicts()
+        return result
 
     return router

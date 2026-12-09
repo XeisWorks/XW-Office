@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import StatusBadge from "../components/StatusBadge";
+import { SevdeskCandidateReview } from "../components/SevdeskProjectionPanel";
 import { useApi } from "../hooks/useApi";
 import { conflictSummary, conflictTypeLabel } from "../utils/conflictPresentation";
 
@@ -45,6 +46,18 @@ export default function ConflictListPage({ onUnauthorized }: { onUnauthorized: (
     }
   }
 
+  async function scanSevdesk() {
+    setMessage("sevDesk-Abgleich läuft lesend …");
+    try {
+      const result = await api.scanSevdeskProjection();
+      setMessage(`${result.variants_checked} Varianten geprüft, ${result.differences_found} Abweichungen, ${result.errors.length} nicht prüfbar.`);
+      setReload(value => value + 1);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) onUnauthorized();
+      setMessage(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   return (
     <section>
       <div className="list-toolbar">
@@ -54,9 +67,11 @@ export default function ConflictListPage({ onUnauthorized }: { onUnauthorized: (
           <button className="primary-button" type="button" onClick={() => scanWix()}>Wix aktualisieren & vergleichen</button>
           <button type="button" onClick={() => scanWix(true)}>Vollständigen Wix-Abgleich erzwingen</button>
           <button type="button" onClick={scan}>Nur Queue aktualisieren</button>
+          <button type="button" onClick={scanSevdesk}>sevDesk vergleichen</button>
         </div>
       </div>
       {message && <p className="hint">{message}</p>}
+      <SevdeskCandidateReview onUnauthorized={onUnauthorized}/>
       {summary.data && (
         <div className="tile-grid conflict-summary">
           <div className="tile"><span className="tile-value">{summary.data.open}</span><span className="tile-label">Offen</span></div>

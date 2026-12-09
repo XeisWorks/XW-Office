@@ -569,6 +569,30 @@ export interface WixEditOperation {
   changes?: Record<string, string | boolean>;
   message?: string;
 }
+
+export interface SevdeskProjectionOperation {
+  event_id: string;
+  state: string;
+  changes: Record<string, string>;
+}
+export interface SevdeskProjectionPreview {
+  variant_id: string;
+  part_id: string;
+  sku: string;
+  source_token: string;
+  actual: Record<string, string>;
+  desired: Record<string, string>;
+  changes: Record<string, string>;
+  can_write: boolean;
+  operation: SevdeskProjectionOperation | null;
+}
+export interface SevdeskReviewCandidate {
+  part_id: string;
+  sku: string;
+  name: string;
+  status: string | number | null;
+  reason: string;
+}
 export interface WixEditPreview {
   external_id: string;
   row_version: number;

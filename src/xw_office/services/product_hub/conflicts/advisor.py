@@ -53,7 +53,10 @@ maximal kompakt: title hoechstens 8 Woerter, explanation und recommendation jewe
 hoechstens zwei kurze Saetze, next_steps hoechstens zwei kurze Punkte. Wiederhole keine
 IDs oder Vergleichsdaten, die bereits in der Oberflaeche dargestellt werden.
 Nutze ausschliesslich die gelieferten Fakten. Behaupte insbesondere nicht, ein externes
-Produkt sei geloescht, wenn nur ein fehlgeschlagener Abruf belegt ist. Bei mapping_lookup
+Produkt sei geloescht, wenn nur ein fehlgeschlagener Abruf belegt ist.
+sevDesk ist niemals eine Katalogquelle: Bei sevDesk-Beobachtungen empfehle ausschliesslich
+die gepruefte einseitige Artikelkorrektur aus dem aktuellen Wix-Stand, nicht die Uebernahme
+von sevDesk-Werten oder eine Aenderung von Lager, Belegen oder Steuern. Bei mapping_lookup
 musst du die Kandidaten nach exakter SKU, exaktem Namen und dann Namensnaehe bewerten.
 Eine SKU-Variante mit Format-Suffix wie -D ist ein moeglicher, aber nicht identischer
 Kandidat: weise darauf hin, dass Produkttyp und Ausgabe vor dem Mapping zu pruefen sind.

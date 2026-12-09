@@ -206,3 +206,26 @@ def test_projection_api_round_trip(setup):
     assert corrected.json()["state"] == "confirmed"
     assert client.get(path).json()["changes"] == {}
     assert client.get("/api/v1/sevdesk-projection/unmapped").json()[0]["reason"] == "unmapped_usage_unknown"
+
+
+def test_scan_creates_conflict_from_wix_and_closes_after_readback(setup):
+    from xw_office.repositories.product_hub_sync import SyncRepository
+    from xw_office.services.product_hub.conflicts.service import ConflictWizardService
+
+    variant, parts, service = setup
+    assert service.scan_differences() == {"variants_checked": 1, "differences_found": 1, "errors": []}
+    wizard = ConflictWizardService(service._factory)
+    assert wizard.scan_low_level_conflicts()["cases_created"] == 1
+    case = wizard.repository.list_cases()[0][0]
+    field = wizard.repository.fields(case.id)[0]
+    assert {o.source for o in wizard.repository.observations(field.id)} == {"wix", "sevdesk"}
+    preview = service.preview(variant.id)
+    event = service.submit(variant.id, source_token=preview.source_token, changes=preview.changes)
+    worker = OutboxWorker(service._factory)
+    worker.register_handler(EVENT_TYPE, service.dispatch)
+    assert worker.process_once(event_id=event).processed == 1
+    assert not SyncRepository(service._factory).list_open_sync_conflicts(channel="sevdesk")
+    wizard.scan_low_level_conflicts()
+    assert wizard.repository.get_case(case.id).status == "OBSOLETE"
+    assert service.scan_differences()["differences_found"] == 0
+    assert len(parts.calls) == 1

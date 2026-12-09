@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import uuid
+from dataclasses import replace
 
 import httpx
 from collections.abc import Callable, Mapping, Sequence
@@ -75,7 +76,10 @@ def _fallback_advice(snapshot: dict[str, object]) -> ConflictAdvice:
     candidates = lookup.get("candidates")
     has_candidates = isinstance(candidates, list) and bool(candidates)
     is_mapping = conflict.get("type") == "WRONG_PRODUCT_MAPPING"
-    if is_mapping and has_candidates:
+    if snapshot.get("sevdesk_projection"):
+        recommendation = "Aktuellen Wix-Stand und sevDesk-Artikel vergleichen; nur die geprüfte Artikelkorrektur ausführen."
+        explanation = "sevDesk ist ausschließlich Ziel der Artikelstammdaten, nicht Katalogquelle."
+    elif is_mapping and has_candidates:
         recommendation = "Prüfe den Wix-Vorschlag und bestätige nur die passende SKU bzw. Variante."
         explanation = "Die Wix-Suche hat passende Kandidaten anhand von SKU und Produktdaten gefunden."
     elif is_mapping:
@@ -546,6 +550,7 @@ def build_conflicts_router(
         case = bundle["case"]
         product = bundle["product"]
         snapshot = {
+            "sevdesk_projection": any(row.source == "sevdesk" for item in bundle["fields"] for row in item["observations"]),
             "product": {"sku": product.sku, "name": product.name},
             "conflict": {
                 "type": case.conflict_type,
@@ -568,7 +573,7 @@ def build_conflicts_router(
         mapping_candidate_payloads: list[dict[str, object]] = []
         mapping_candidates: list[ConflictMappingCandidateOut] = []
         mapping_comparison: ConflictMappingComparisonOut | None = None
-        if case.conflict_type == "WRONG_PRODUCT_MAPPING":
+        if case.conflict_type == "WRONG_PRODUCT_MAPPING" and not snapshot["sevdesk_projection"]:
             mapping_search_terms = [
                 term for term in (product.sku, product.name) if str(term or "").strip()
             ]
@@ -650,6 +655,8 @@ def build_conflicts_router(
             result = get_advice_service().advise(snapshot)
         except ConflictAdviceError:
             result = _fallback_advice(snapshot)
+        if snapshot["sevdesk_projection"]:
+            result = replace(result, recommendation=_fallback_advice(snapshot).recommendation)
         return ConflictAdviceOut(
             **result.__dict__,
             mapping_search_status=mapping_search_status,

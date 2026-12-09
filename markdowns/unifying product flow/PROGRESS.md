@@ -280,3 +280,26 @@
   writes or live tenant claim. UI, automatic approved field-contract execution,
   durable recovery of exhausted/ambiguous operations and cleanup reference
   checks remain pending. T14/T16 not complete.
+
+### sevDesk review UX and conflict queue (T14/T16)
+
+- Figma design first, based on Graphite & Brass variables and button instances:
+  https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=30-506
+  https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=30-544
+- Product detail Sync/Channels lets a user select a linked variant and compare
+  Wix desired values with sevDesk actual values. Shows exact differing fields,
+  gated correction, status and readback. Conflict list adds read-only mapped
+  variant scan and unmapped candidate review; candidate usage is unknown.
+- Scanner feeds durable Wizard cases using Wix and sevDesk observations, not
+  stale Hub values. Failed reads do not resolve prior cases. Successful exact
+  readback closes the low-level difference and retires the Wizard case.
+- Wizard does not offer reverse sync or generic mutation for sevDesk cases;
+  backend also refuses old generic decisions/plans. AI recommendation is
+  constrained to the reviewed one-way workflow. No production provider writes.
+- 54 targeted Python regressions passed, Ruff/mypy passed. 8 Vitest, Vite build,
+  ESLint and 14 Playwright tests passed (local Windows Chromium and Android
+  emulation). Compared Figma and rendered desktop/mobile panel screenshots;
+  fixed mobile horizontal overflow and repeated tests.
+- Remaining: periodic approved-contract correction, explicit recovery of failed
+  operations, reference-aware cleanup, real BrowserStack and live read-only
+  mandate/contract checks. No destructive cleanup implemented or authorized.

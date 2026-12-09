@@ -897,3 +897,21 @@ a {
 .wix-operation-confirmed { color: #79d6aa; border-color: #79d6aa; }
 .wix-operation button { justify-self: start; }
 @media (max-width: 640px) { .wix-shop-editor .edit-form-actions button { width: 100%; } }
+
+.sevdesk-projection { margin: 12px 0; max-width: 60rem; }
+.sevdesk-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; }
+.sevdesk-compare > div, .projection-candidates li { display: grid; gap: 6px; background: #272b32; padding: 12px; border-radius: 6px; overflow-wrap: anywhere; }
+.sevdesk-compare small { color: #aeb7c4; }
+.sevdesk-compare .projection-difference, .projection-candidates small { color: #efc478; }
+.sevdesk-projection .projection-success { color: #79d6aa; }
+.content-draft-panel button.projection-secondary, .sevdesk-projection .wix-operation button { color: #eef0f3; background: #272b32; border: 1px solid #727b88; }
+.projection-candidates { display: grid; gap: 8px; width: 100%; margin: 0; padding: 0; list-style: none; }
+@media (max-width: 640px) {
+  .sevdesk-compare { grid-template-columns: minmax(0, 1fr); }
+  .sevdesk-projection button { width: 100%; }
+}
+@media (max-width: 640px) {
+  .tag-add-form { flex-wrap: wrap; }
+  .tag-add-form select { max-width: 100%; }
+  .sevdesk-projection .edit-form-actions { width: 100%; }
+}

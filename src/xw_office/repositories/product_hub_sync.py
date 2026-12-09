@@ -241,7 +241,7 @@ class SyncRepository:
             if hub_value == external_value:
                 if row is not None:
                     row.resolution = "scanner_equal"
-                    row.resolved_by = "wix-snapshot"
+                    row.resolved_by = f"{channel}-snapshot"
                     row.resolved_at = now
                     session.flush()
                     return row, "resolved"

@@ -217,6 +217,7 @@ class SevdeskMasterProjection:
             self._state(event, "conflict")
             return
         if all(preview.actual.get(k) == v for k, v in changes.items()):
+            self._record_differences(preview)
             self._state(event, "confirmed")
             return
         if preview.source_token != event.payload.get("source_token"):
@@ -254,6 +255,7 @@ class SevdeskMasterProjection:
         else:
             changes = event.payload.get("changes")
             if isinstance(changes, dict) and changes and preview.part_id == event.payload["part_id"] and all(preview.actual.get(k) == v for k, v in changes.items()):
+                self._record_differences(preview)
                 self._state(event, "confirmed")
             else:
                 self._state(event, "needs_review")
@@ -267,3 +269,26 @@ class SevdeskMasterProjection:
                  "name": str(row.get("name") or ""), "status": row.get("status"),
                  "reason": "unmapped_usage_unknown"}
                 for row in self._parts.fetch_parts_complete() if str(row["id"]) not in mapped]
+
+    def scan_differences(self) -> dict[str, Any]:
+        """Read current mapped variants; incomplete reads never clear a case."""
+        checked = differences = 0
+        errors: list[dict[str, str]] = []
+        for mapping in self._repo.list_channel_mappings_by_channel(channel="sevdesk", entity_type="variant"):
+            try:
+                preview = self.preview(mapping.internal_entity_id)
+                self._record_differences(preview)
+                checked += 1
+                differences += len(preview.changes)
+            except (ValueError, KeyError, RuntimeError):
+                errors.append({"variant_id": str(mapping.internal_entity_id), "reason": "source_or_mapping_unavailable"})
+            except Exception:
+                errors.append({"variant_id": str(mapping.internal_entity_id), "reason": "provider_read_failed"})
+        return {"variants_checked": checked, "differences_found": differences, "errors": errors}
+
+    def _record_differences(self, preview: ArticlePreview) -> None:
+        for field, desired in preview.desired.items():
+            self._sync.upsert_scanned_conflict(
+                channel="sevdesk", entity_type="variant", internal_entity_id=preview.variant_id,
+                field_name=field, hub_value=desired, external_value=preview.actual[field],
+            )

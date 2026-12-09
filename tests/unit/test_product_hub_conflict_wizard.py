@@ -457,3 +457,18 @@ def test_conflict_api_is_independently_feature_flagged(factory: sessionmaker[Ses
     detail = client.get(f"/api/v1/conflicts/{queue['items'][0]['id']}", headers=headers)
     assert detail.status_code == 200
     assert detail.json()["fields"][0]["observations"][1]["source"] == "wix"
+
+
+def test_sevdesk_observation_cannot_reverse_sync(factory: sessionmaker[Session]) -> None:
+    product, variant = ProductHubRepository(factory).create_product(sku="XW-CW-SEV", name="Wix title")
+    SyncRepository(factory).create_sync_conflict(channel="sevdesk", entity_type="variant", internal_entity_id=variant.id,
+        field_name="name", hub_value="Wix title", external_value="Old article")
+    service = ConflictWizardService(factory)
+    service.scan_low_level_conflicts()
+    case = service.repository.list_cases()[0][0]
+    for resolution in ("USE_SEVDESK", "USE_HUB", "CUSTOM_VALUE", "USE_WIX"):
+        with pytest.raises(ValueError, match="reviewed projection"):
+            service.decide(case.id, expected_row_version=case.row_version, resolution_type=resolution)
+    with pytest.raises(ValueError, match="reviewed projection"):
+        service.apply(case.id, expected_row_version=case.row_version, channel_apply_enabled=True)
+    assert ProductHubRepository(factory).get_product(product.id).name == "Wix title"

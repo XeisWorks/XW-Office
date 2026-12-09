@@ -590,7 +590,8 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
         return _sevdesk_projection
 
     app.include_router(
-        build_sevdesk_projection_router(get_sevdesk_projection_service, get_outbox_worker),
+        build_sevdesk_projection_router(get_sevdesk_projection_service, get_outbox_worker,
+                                        _conflict_service.scan_low_level_conflicts if _conflict_service else None),
         dependencies=[Depends(require_bootstrap_token), Depends(require_product_hub_enabled),
                       Depends(require_product_hub_edit_enabled)],
     )

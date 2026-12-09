@@ -93,7 +93,7 @@ class ConflictWizardService:
                 if _not_relevant(product, low, self._products):
                     continue
                 hub_field = _WIX_TO_HUB.get(low.field_name, low.field_name)
-                if equivalent(hub_field, low.hub_value, low.external_value):
+                if (low.hub_value == low.external_value if low.channel == "sevdesk" else equivalent(hub_field, low.hub_value, low.external_value)):
                     continue
                 differences += 1
                 seen.add(low.id)
@@ -142,7 +142,7 @@ class ConflictWizardService:
                 field = self._repo.get_or_create_field(case.id, hub_field)
                 self._repo.add_observation(
                     field.id,
-                    source="hub",
+                    source="wix" if low.channel == "sevdesk" else "hub",
                     raw_value=low.hub_value,
                     normalized_value=normalize_value(hub_field, low.hub_value),
                 )
@@ -228,6 +228,8 @@ class ConflictWizardService:
             raise ValueError(f"Unsupported resolution_type {resolution_type}")
         field = self._repo.fields(case_id)[0]
         observations = self._repo.observations(field.id)
+        if any(o.source == "sevdesk" for o in observations) and resolution_type not in _TERMINAL_INTENTIONAL:
+            raise ValueError("sevDesk master data must be corrected through the reviewed projection")
         source = selected_source or (
             {
                 "USE_HUB": "hub",
@@ -894,6 +896,8 @@ class ConflictWizardService:
         field_bundle = detail["fields"][0]
         field = field_bundle["field"]
         observations = field_bundle["observations"]
+        if any(isinstance(o, ConflictObservation) and o.source == "sevdesk" for o in observations):
+            raise ValueError("sevDesk master data must be corrected through the reviewed projection")
         hub = next(
             (
                 o.raw_value
@@ -962,6 +966,8 @@ class ConflictWizardService:
         channel_apply_enabled: bool,
         actor: str = "conflict-wizard",
     ) -> ConflictCase:
+        if any(o.source == "sevdesk" for field in self._repo.fields(case_id) for o in self._repo.observations(field.id)):
+            raise ValueError("sevDesk master data must be corrected through the reviewed projection")
         with session_scope(self._factory) as session:
             case = session.get(ConflictCase, case_id)
             if case is None:

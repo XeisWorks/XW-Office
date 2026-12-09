@@ -14,6 +14,7 @@ import type {
   Edition,
   GeneratedContent,
   WixEditOperation, WixEditPreview,
+  SevdeskProjectionOperation, SevdeskProjectionPreview, SevdeskReviewCandidate,
   ContentProvider,
   ImprovementCreateRequest,
   ImprovementUpdateRequest,
@@ -192,6 +193,12 @@ export const api = {
   recheckWixEdit: (id: string) =>
     request<WixEditOperation | null>(`/api/v1/products/${id}/wix-edit/recheck`, { method: "POST" }),
   getChannels: (id: string) => request<ChannelMapping[]>(`/api/v1/products/${id}/channels`),
+  getSevdeskProjection: (id: string) => request<SevdeskProjectionPreview>(`/api/v1/sevdesk-projection/${id}`),
+  submitSevdeskProjection: (id: string, body: {source_token: string; changes: Record<string, string>}) =>
+    request<SevdeskProjectionOperation>(`/api/v1/sevdesk-projection/${id}`, {method: "POST", body}),
+  recheckSevdeskProjection: (id: string) => request<SevdeskProjectionOperation | null>(`/api/v1/sevdesk-projection/${id}/recheck`, {method: "POST"}),
+  getSevdeskReviewCandidates: () => request<SevdeskReviewCandidate[]>("/api/v1/sevdesk-projection/unmapped"),
+  scanSevdeskProjection: () => request<{variants_checked: number; differences_found: number; errors: {variant_id: string; reason: string}[]}>("/api/v1/sevdesk-projection/scan", {method: "POST"}),
   assignVariantSevdeskPart: (productId: string, variantId: string, body: SevdeskPartMappingRequest) =>
     request<ChannelMapping>(`/api/v1/products/${productId}/variants/${variantId}/channels/sevdesk`, {
       method: "PUT",

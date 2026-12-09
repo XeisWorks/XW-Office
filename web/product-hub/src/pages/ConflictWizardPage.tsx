@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import type { ConflictAction, ConflictAdvice, ConflictCaseDetail, ConflictMappingCandidate, ConflictMappingOwner } from "../api/types";
 import StatusBadge from "../components/StatusBadge";
+import { SevdeskProjectionPanel } from "../components/SevdeskProjectionPanel";
 import {
   conflictFieldLabel,
   conflictTypeLabel,
@@ -326,6 +327,7 @@ export default function ConflictWizardPage({ onUnauthorized }: { onUnauthorized:
     </div>
   ));
 
+  const isSevdeskConflict = item.fields.some(field => field.observations.some(obs => obs.source === "sevdesk"));
   return (
     <section>
       <Link to="/conflicts">← Zur Konfliktliste</Link>
@@ -334,7 +336,11 @@ export default function ConflictWizardPage({ onUnauthorized }: { onUnauthorized:
         <StatusBadge label={item.severity} tone={item.severity === "CRITICAL" || item.severity === "HIGH" ? "bad" : item.severity === "MEDIUM" ? "warn" : "neutral"} />
       </div>
 
-      {isMappingConflict ? (
+      {isSevdeskConflict ? <>
+        <p>sevDesk ist ausschließlich Ziel für Artikelstammdaten. Der Wix-Stand wird nicht durch sevDesk überschrieben.</p>
+        {item.variant_id ? <SevdeskProjectionPanel key={item.variant_id} variantId={item.variant_id} onUnauthorized={onUnauthorized}/> : <Link to={`/products/${item.product_id}`}>Artikelzuordnung im Produkt prüfen</Link>}
+        <button type="button" onClick={later}>Eine Woche später</button>
+      </> : isMappingConflict ? (
         <>
           <article className="mapping-comparison" aria-label="Vergleich der Wix-Verknüpfung">
             <h2>Vergleich</h2>
@@ -473,7 +479,7 @@ export default function ConflictWizardPage({ onUnauthorized }: { onUnauthorized:
         {advice && <p>{advice.recommendation || advice.explanation}</p>}
       </div>
 
-      {actions.length > 0 && <div className="impact-panel"><h2>Vorschau der Änderungen</h2>{actionRows}
+      {!isSevdeskConflict && actions.length > 0 && <div className="impact-panel"><h2>Vorschau der Änderungen</h2>{actionRows}
         {executionComplete && <div className="execution-confirmation" role="status"><span className="execution-check" aria-hidden="true">✓</span>Ausgewählte Änderungen erfolgreich ausgeführt</div>}
         {!executionComplete && <button className={`primary-button ${executionPending ? "execution-pending" : ""}`} type="button" onClick={apply} disabled={!hasPlannedActions || executionPending}>{executionButtonLabel}</button>}
       </div>}

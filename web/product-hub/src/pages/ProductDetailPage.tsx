@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { api, ConflictApiError } from "../api/client";
 import AsyncState from "../components/AsyncState";
 import WixShopEditor from "../components/WixShopEditor";
+import { SevdeskProjectionPanel } from "../components/SevdeskProjectionPanel";
 import StatusBadge from "../components/StatusBadge";
 import { healthTone, readinessTone, syncTone } from "../components/tone";
 import { useApi } from "../hooks/useApi";
@@ -68,6 +69,7 @@ function ProductDetailWorkspace({ id, onUnauthorized }: ProductDetailPageProps &
 
   const wixMapped = Boolean(channels.data?.some((mapping) => mapping.channel === "wix"));
   const [showWixEditor, setShowWixEditor] = useState(false);
+  const [projectionVariant, setProjectionVariant] = useState("");
   const [wixProposal, setWixProposal] = useState<{ description: string; bulletPoints: string[] } | null>(null);
 
   // -- product Stammdaten edit form -----------------------------------------------
@@ -593,6 +595,15 @@ function ProductDetailWorkspace({ id, onUnauthorized }: ProductDetailPageProps &
 
           {tab === "channels" && (
             <>
+              {wixMapped && <section className="content-draft-panel sevdesk-projection" aria-label="sevDesk Variante auswählen">
+                <h3>Artikelstammdaten abgleichen</h3>
+                <label>Verknüpfte Variante<select value={projectionVariant} onChange={event => setProjectionVariant(event.target.value)}>
+                  <option value="">Variante auswählen</option>
+                  {(variants.data ?? []).filter(variant => channels.data?.some(mapping => mapping.channel === "sevdesk" && mapping.entity_type === "variant" && mapping.internal_entity_id === variant.id)).map(variant => <option key={variant.id} value={variant.id}>{variant.sku} · {variant.name ?? ""}</option>)}
+                </select></label>
+                {!projectionVariant && <p>Wähle einen bereits zugeordneten sevDesk-Artikel aus.</p>}
+              </section>}
+              {wixMapped && projectionVariant && channels.data?.some(mapping => mapping.channel === "sevdesk" && mapping.entity_type === "variant" && mapping.internal_entity_id === projectionVariant) && <SevdeskProjectionPanel key={projectionVariant} variantId={projectionVariant} onUnauthorized={onUnauthorized}/>}
               <form className="tag-add-form" onSubmit={handleSevdeskMapping}>
                 <select
                   aria-label="Hub-Variante fuer sevDesk-Part"
@@ -627,7 +638,7 @@ function ProductDetailWorkspace({ id, onUnauthorized }: ProductDetailPageProps &
                 empty={!channels.loading && !channels.error && (channels.data?.length ?? 0) === 0}
               />
               {channels.data && channels.data.length > 0 && (
-                <table className="data-table">
+                <div className="asset-table-scroll"><table className="data-table">
                   <thead>
                     <tr>
                       <th>Kanal</th>
@@ -669,7 +680,7 @@ function ProductDetailWorkspace({ id, onUnauthorized }: ProductDetailPageProps &
                       );
                     })}
                   </tbody>
-                </table>
+                </table></div>
               )}
             </>
           )}

@@ -163,6 +163,8 @@ class WixPushService:
         conflict = self._sync_repo.get_sync_conflict(conflict_id)
         if conflict is None:
             raise KeyError(f"Sync conflict {conflict_id} not found")
+        if conflict.channel == "sevdesk" and resolution != "ignore_once":
+            raise ValueError("sevDesk master data must be corrected through the reviewed projection")
 
         product_id = conflict.internal_entity_id
         field_name = conflict.field_name
