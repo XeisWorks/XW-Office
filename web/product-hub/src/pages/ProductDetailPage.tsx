@@ -540,7 +540,7 @@ function ProductDetailWorkspace({ id, onUnauthorized }: ProductDetailPageProps &
                   </tbody>
                 </table></div>
               )}
-              {wixMapped && variants.data && <WixVariantEditor productId={id} variants={variants.data.filter(variant =>
+              {wixMapped && variants.data && <WixVariantEditor productId={id} productType={product.data.product_type} variants={variants.data.filter(variant =>
                 channels.data?.some(mapping => mapping.channel === "wix" && mapping.entity_type === "variant" &&
                   mapping.internal_entity_id === variant.id && mapping.external_parent_id))}
                 onConfirmed={refresh} onUnauthorized={onUnauthorized}/>}

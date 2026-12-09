@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api, ApiError } from "../api/client";
 import type { ProductVariant, WixEditOperation, WixVariantEditPreview } from "../api/types";
+import WixDigitalFileEditor from "./WixDigitalFileEditor";
 import { variantChanges } from "../utils/variantReview";
 
 type Values = Record<string, string | boolean>;
@@ -13,6 +14,7 @@ const stateLabels: Record<string, string> = {
 
 interface Props {
   productId: string;
+  productType?: string;
   variants: ProductVariant[];
   onConfirmed: () => void;
   onUnauthorized: () => void;
@@ -26,8 +28,9 @@ function display(value: unknown, unit: string) {
   return value === undefined ? "Nicht bestätigt" : `${String(value).replace(".", ",")} ${unit}`;
 }
 
-export default function WixVariantEditor({ productId, variants, onConfirmed, onUnauthorized }: Props) {
+export default function WixVariantEditor({ productId, productType, variants, onConfirmed, onUnauthorized }: Props) {
   const [selected, setSelected] = useState("");
+  const [digitalMode,setDigitalMode]=useState(false);
   const variant = variants.find(item => item.id === selected);
   return <section className="wix-variant-editor" aria-label="Wix Variantenbearbeitung">
     <p className="wix-variant-eyebrow">WIX · VARIANTENBEARBEITUNG</p>
@@ -35,12 +38,14 @@ export default function WixVariantEditor({ productId, variants, onConfirmed, onU
     <p>Wix führt Preis, Versandgewicht und Sichtbarkeit. Andere Varianten bleiben unverändert.</p>
     {variants.length === 0 ? <p>Eine eindeutige Wix-Variantenverknüpfung ist erforderlich. Prüfe die Kanalzuordnungen.</p> :
       <label className="wix-variant-selector">Variante
-        <select aria-label="Variante" value={variant ? selected : ""} onChange={e => setSelected(e.target.value)}>
+        <select aria-label="Variante" value={variant ? selected : ""} onChange={e => {setSelected(e.target.value);setDigitalMode(false);}}>
           <option value="">Variante auswählen</option>
           {variants.map(item => <option key={item.id} value={item.id}>{item.sku}{item.name ? ` · ${item.name}` : ""}</option>)}
         </select>
       </label>}
-    {variant && <VariantReview key={variant.id} productId={productId} variantId={variant.id}
+    {variant && productType === "digital" && <button type="button" className="wix-refresh-button" onClick={()=>setDigitalMode(!digitalMode)}>{digitalMode?"Verkaufsdaten bearbeiten":"Digitale Verkaufsdatei verwalten"}</button>}
+    {variant && digitalMode && <WixDigitalFileEditor key={variant.id} productId={productId} variantId={variant.id} sku={variant.sku} onConfirmed={onConfirmed} onUnauthorized={onUnauthorized}/>}
+    {variant && !digitalMode && <VariantReview key={variant.id} productId={productId} variantId={variant.id}
       onConfirmed={onConfirmed} onUnauthorized={onUnauthorized}/>}
   </section>;
 }
@@ -55,7 +60,7 @@ function VariantReview({ productId, variantId, onConfirmed, onUnauthorized }: Om
   const [stale, setStale] = useState(false);
 
   function initialValues(source: WixVariantEditPreview): Values {
-    const stored = source.pending?.variant_id === variantId && !source.pending.metadata_edit && source.pending.state !== "confirmed" ? source.pending.changes : undefined;
+    const stored = source.pending?.variant_id === variantId && !source.pending.metadata_edit && !source.pending.digital_upload && !source.pending.digital_assign && source.pending.state !== "confirmed" ? source.pending.changes : undefined;
     return { ...source.values, ...stored };
   }
 
@@ -64,7 +69,7 @@ function VariantReview({ productId, variantId, onConfirmed, onUnauthorized }: Om
     api.getWixVariantEditPreview(productId, variantId).then(source => {
       if (!active) return;
       setPreview(source); setOperation(source.pending);
-      const stored = source.pending?.variant_id === variantId && !source.pending.metadata_edit && source.pending.state !== "confirmed" ? source.pending.changes : undefined;
+      const stored = source.pending?.variant_id === variantId && !source.pending.metadata_edit && !source.pending.digital_upload && !source.pending.digital_assign && source.pending.state !== "confirmed" ? source.pending.changes : undefined;
       setValues({ ...source.values, ...stored });
     }).catch((reason: unknown) => {
       if (!active) return;
@@ -128,7 +133,7 @@ function VariantReview({ productId, variantId, onConfirmed, onUnauthorized }: Om
   return <form className="wix-variant-review-form" onSubmit={e => { e.preventDefault(); void submit(); }}>
     {error && <p role="alert" className="hint-error">{error}</p>}
     {operation && <div className={`wix-operation wix-operation-${operation.state}`} role="status">
-      <strong>{operation.variant_id === variantId ? stateLabels[operation.state] : "Anderer Wix-Auftrag · " + stateLabels[operation.state]}</strong>
+      <strong>{operation.digital_upload || operation.digital_assign ? "Digitale Verkaufsdatei · " + stateLabels[operation.state] : operation.variant_id === variantId ? stateLabels[operation.state] : "Anderer Wix-Auftrag · " + stateLabels[operation.state]}</strong>
       <p>{operation.state === "confirmed" ? "Lokale Lesekopie aktualisiert." :
         operation.state === "conflict" ? "Wix-Stand neu laden und Änderungen erneut prüfen." :
         operation.state === "needs_review" ? "Kein automatischer neuer Schreibversuch. Rückbestätigung prüfen." :

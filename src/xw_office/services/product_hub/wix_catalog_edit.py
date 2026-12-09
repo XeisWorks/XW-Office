@@ -30,9 +30,9 @@ from xw_office.services.product_hub.outbox_worker import DEFAULT_MAX_ATTEMPTS
 from xw_office.services.wix.identifiers import canonical_wix_id
 from xw_office.services.wix.media_edit import gallery, plan_gallery, verify_gallery
 from xw_office.services.product_hub.wix_import import gallery_assets
-from xw_office.services.product_hub.wix_media_upload import approved_image_witness, load_approved_image, verify_uploaded_file
+from xw_office.services.product_hub.wix_media_upload import approved_image_witness, load_approved_image, verify_uploaded_file, sales_pdf_witness, load_sales_pdf
 from xw_office.services.wix.metadata_edit import metadata_token, metadata_values, plan_metadata, verify_metadata
-from xw_office.services.wix.variant_matrix import matrix, plan_edit_variant, verify_add_plan
+from xw_office.services.wix.variant_matrix import matrix, plan_edit_variant, verify_add_plan, plan_digital_file
 from xw_office.services.wix.product_details_client import CatalogVersion, WixProductDetailsClient
 
 EVENT_TYPE = "wix.catalog_edit_requested"
@@ -575,6 +575,8 @@ class WixCatalogEditService:
             raise ValueError("Invalid matrix plan")
         try:
             verify_add_plan(raw, plan)
+            if event.payload.get("digital_assign") and matrix(raw) != (plan["options"], plan["variants"]):
+                raise ValueError("Exact digital matrix not confirmed")
         except ValueError:
             pass
         else:
@@ -590,7 +592,20 @@ class WixCatalogEditService:
         if not isinstance(changes, dict):
             raise ValueError("Invalid reviewed variant changes")
         try:
-            plan_edit_variant(raw, variant_id=remote_id, sku=_variant.sku, changes=changes)
+            if event.payload.get("digital_assign"):
+                witness = event.payload.get("witness")
+                if not isinstance(witness, dict):
+                    raise ValueError("Invalid sales witness")
+                asset = self._repo.get_asset(uuid.UUID(witness["asset_id"]))
+                if asset is None or sales_pdf_witness(asset, variant_id=variant_id) != witness:
+                    raise ValueError("Sales file source changed")
+                identity = str(event.payload["file_id"])
+                if not verify_uploaded_file(self._wix.get_media_descriptor(identity), identity=identity,
+                       size=witness["size"], private=True, media_type="DOCUMENT"):
+                    raise ValueError("Private sales file not confirmed")
+                plan_digital_file(raw, variant_id=remote_id, sku=_variant.sku, file_id=identity)
+            else:
+                plan_edit_variant(raw, variant_id=remote_id, sku=_variant.sku, changes=changes)
         except ValueError as exc:
             self._state(event, "conflict", str(exc))
             return
@@ -614,6 +629,8 @@ class WixCatalogEditService:
             if not confirmed:
                 raise ValueError("Missing readback")
             verify_add_plan(confirmed, plan)
+            if event.payload.get("digital_assign") and matrix(confirmed) != (plan["options"], plan["variants"]):
+                raise ValueError("Exact digital matrix not confirmed")
         except Exception:
             self._state(event, "needs_review", "Wix matrix readback did not confirm every row")
             return
@@ -639,6 +656,12 @@ class WixCatalogEditService:
                 raise ValueError("Invalid variant edit plan")
             verify_add_plan(raw, plan)
             local: dict[str, Any] = {}
+            if event.payload.get("digital_assign"):
+                witness = event.payload.get("witness")
+                if not isinstance(witness, dict):
+                    raise ValueError("Invalid sales witness")
+                local["attributes"] = {**variant.attributes, "wix_digital_file_confirmed": True,
+                                        "wix_sales_asset_id": witness["asset_id"]}
             if "variant_visible" in changes:
                 local["active"] = changes["variant_visible"]
             if "weight_grams" in changes:
@@ -1174,7 +1197,14 @@ class WixCatalogEditService:
             if any(v.attributes.get("wix_variant_add") for v in self._repo.list_variants(event.aggregate_id)):
                 raise ValueError("Earlier variant operation requires reconciliation")
             asset = self._repo.get_asset(uuid.UUID(witness["asset_id"]))
-            if asset is None or asset.product_id != event.aggregate_id or approved_image_witness(asset) != witness:
+            digital = bool(payload.get("digital_upload"))
+            if digital:
+                _, _, _, _, _, _, token = self._variant_source(event.aggregate_id, uuid.UUID(witness["variant_id"]))
+                if token != payload["variant_token"] and not previous:
+                    raise ValueError("Reviewed variant changed")
+            if asset is None or asset.product_id != event.aggregate_id or (
+                sales_pdf_witness(asset, variant_id=uuid.UUID(witness["variant_id"])) if digital else approved_image_witness(asset)
+            ) != witness:
                 raise ValueError("Asset changed")
         except (ValueError, KeyError):
             self._state(event, "needs_review" if previous else "conflict", "Reviewed media source changed")
@@ -1186,7 +1216,7 @@ class WixCatalogEditService:
             if str(raw["revision"]) != payload["revision"] or gallery(raw) != payload["before"]:
                 self._state(event, "conflict", "Wix gallery changed before upload")
                 return
-            content = load_approved_image(asset, witness)
+            content = load_sales_pdf(asset, witness) if digital else load_approved_image(asset, witness)
             with session_scope(self._factory) as session:
                 persisted = session.scalar(select(OutboxEvent).where(OutboxEvent.id == event.id).with_for_update())
                 if persisted is None or persisted.payload.get("dispatch_started"):
@@ -1194,8 +1224,8 @@ class WixCatalogEditService:
                 persisted.payload = {**persisted.payload, "dispatch_started": True}
             self._state(event, "dispatching")
             try:
-                identity = self._wix.upload_reviewed_media(content=content, filename=f"xw-{asset.id}.jpg",
-                    mime_type="image/jpeg", private=False, correlation_id=str(event.id))
+                identity = self._wix.upload_reviewed_media(content=content, filename=f"xw-{asset.id}.pdf" if digital else f"xw-{asset.id}.jpg",
+                    mime_type="application/pdf" if digital else "image/jpeg", private=digital, correlation_id=str(event.id))
             except Exception:
                 self._state(event, "needs_review", "Upload outcome unknown; no automatic duplicate")
                 return
@@ -1206,7 +1236,7 @@ class WixCatalogEditService:
                 persisted.payload = {**persisted.payload, "file_id": identity}
         try:
             descriptor = self._wix.get_media_descriptor(identity)
-            if not verify_uploaded_file(descriptor, identity=identity, size=witness["size"], private=False, media_type="IMAGE"):
+            if not verify_uploaded_file(descriptor, identity=identity, size=witness["size"], private=digital, media_type="DOCUMENT" if digital else "IMAGE"):
                 self._state(event, "needs_review", "Wix media processing or descriptor not confirmed")
                 return
         except Exception:
@@ -1221,13 +1251,109 @@ class WixCatalogEditService:
             pending = product.attributes.get("wix_edit")
             if not isinstance(pending, dict) or pending.get("event_id") != str(event.id):
                 return
-            receipts = product.attributes.get("wix_uploaded_media", {})
+            receipt_key = "wix_uploaded_sales_files" if digital else "wix_uploaded_media"
+            receipts = product.attributes.get(receipt_key, {})
             if not isinstance(receipts, dict):
                 receipts = {}
             repo = ProductHubRepository(session)
             repo.update_product(product.id, expected_row_version=product.row_version,
-                attributes={**product.attributes, "wix_uploaded_media": {**receipts, identity: witness},
-                    "wix_edit": {**pending, "state": "confirmed", "message": "Wix media upload confirmed; assign in gallery"}})
+                attributes={**product.attributes, receipt_key: {**receipts, identity: witness},
+                    "wix_edit": {**pending, "state": "confirmed", "message": "Wix private sales file confirmed" if digital else "Wix media upload confirmed; assign in gallery"}})
             repo.record_audit(actor_type="system", actor_id="wix-edit", entity_type="product", entity_id=product.id,
-                action="wix_media_upload.confirmed", changed_fields=["wix_uploaded_media"],
+                action="wix_media_upload.confirmed", changed_fields=[receipt_key],
                 after_data={"event_id": str(event.id), "file_id": identity})
+
+
+    def digital_preview(self, product_id: uuid.UUID, variant_id: uuid.UUID) -> dict[str, Any]:
+        product, variant, parent, remote_id, raw, row, token = self._variant_source(product_id, variant_id)
+        if raw.get("productType") != "DIGITAL":
+            raise ValueError("Digital product required")
+        receipts = product.attributes.get("wix_uploaded_sales_files", {})
+        receipts = receipts if isinstance(receipts, dict) else {}
+        candidates, uploaded = [], []
+        for asset in self._repo.list_assets(product_id):
+            try:
+                witness = sales_pdf_witness(asset, variant_id=variant.id)
+            except ValueError:
+                continue
+            matching = [identity for identity, receipt in receipts.items() if receipt == witness]
+            if matching:
+                for identity in matching:
+                    if verify_uploaded_file(self._wix.get_media_descriptor(identity), identity=identity,
+                            size=witness["size"], private=True, media_type="DOCUMENT"):
+                        uploaded.append({"id": identity, "name": asset.original_filename})
+            else:
+                candidates.append({**witness, "name": asset.original_filename})
+        assigned = row.get("digitalProperties", {}).get("digitalFile", {}).get("id")
+        uploaded = [item for item in uploaded if item["id"] != assigned]
+        state = {"variant_token": token, "candidates": candidates, "uploaded": uploaded,
+                 "has_file": bool(row.get("digitalProperties", {}).get("digitalFile", {}).get("id"))}
+        return {**state, "base_token": _digest(state), "row_version": product.row_version,
+                "variant_row_version": variant.row_version, "can_write": self._write_enabled() and
+                not raw["visible"] and not row["visible"], "pending": self.operation(product_id)}
+
+    def submit_digital_upload(self, product_id: uuid.UUID, variant_id: uuid.UUID, *,
+                              expected_row_version: int, base_token: str, asset_id: uuid.UUID) -> uuid.UUID:
+        preview = self.digital_preview(product_id, variant_id)
+        if not preview["can_write"]:
+            raise ValueError("Hide product and variant before uploading sales file")
+        if preview["row_version"] != expected_row_version or preview["base_token"] != base_token:
+            raise WixEditConflict("Reviewed digital source changed")
+        asset = self._repo.get_asset(asset_id)
+        if asset is None or asset.product_id != product_id:
+            raise KeyError("Sales asset missing")
+        witness = sales_pdf_witness(asset, variant_id=variant_id)
+        if not any(row["asset_id"] == str(asset_id) and row["row_version"] == witness["row_version"]
+                   and row["source_version"] == witness["source_version"] for row in preview["candidates"]):
+            raise WixEditConflict("Sales file already uploaded or changed")
+        _, _, parent, _, raw, _, token = self._variant_source(product_id, variant_id)
+        if token != preview["variant_token"]:
+            raise WixEditConflict("Reviewed Wix matrix changed")
+        return self._queue_digital(product_id, expected_row_version,
+            {"media_upload": True, "digital_upload": True, "external_id": parent,
+             "revision": str(raw["revision"]), "before": gallery(raw), "witness": witness,
+             "variant_token": token, "dispatch_started": False},
+            {"media_upload": True, "digital_upload": True, "variant_id": str(variant_id), "asset_id": str(asset_id)})
+
+    def _queue_digital(self, product_id: uuid.UUID, expected_row_version: int,
+                       payload: dict[str, Any], marker: dict[str, Any]) -> uuid.UUID:
+        with session_scope(self._factory) as session:
+            product = session.get(Product, product_id)
+            if product is None or product.row_version != expected_row_version:
+                raise OptimisticLockError("Product changed")
+            pending = product.attributes.get("wix_edit")
+            if isinstance(pending, dict) and pending.get("state") in {"queued", "dispatching", "needs_review"}:
+                raise WixEditConflict("A Wix edit is already pending")
+            event = append_outbox_event(session, aggregate_type="product", aggregate_id=product_id,
+                event_type=EVENT_TYPE, payload=payload)
+            claimed = session.scalar(update(Product).where(Product.id == product_id, Product.row_version == expected_row_version)
+                .values(attributes={**product.attributes, "wix_edit": {"event_id": str(event.id), "state": "queued", **marker}},
+                        row_version=expected_row_version + 1).returning(Product.id))
+            if claimed is None:
+                raise OptimisticLockError("Product changed")
+            return event.id
+
+
+    def submit_digital_assignment(self, product_id: uuid.UUID, variant_id: uuid.UUID, *,
+                                  expected_row_version: int, base_token: str, file_id: str) -> uuid.UUID:
+        preview = self.digital_preview(product_id, variant_id)
+        if not preview["can_write"]:
+            raise ValueError("Hide product and variant before assigning sales file")
+        if preview["row_version"] != expected_row_version or preview["base_token"] != base_token:
+            raise WixEditConflict("Reviewed digital source changed")
+        if not any(row["id"] == file_id for row in preview["uploaded"]):
+            raise ValueError("Verified variant sales file required")
+        product, variant, parent, remote_id, raw, _, token = self._variant_source(product_id, variant_id)
+        if token != preview["variant_token"]:
+            raise WixEditConflict("Reviewed Wix matrix changed")
+        receipts = product.attributes.get("wix_uploaded_sales_files")
+        if not isinstance(receipts, dict) or not isinstance(receipts.get(file_id), dict):
+            raise WixEditConflict("Sales file receipt changed")
+        witness = receipts[file_id]
+        plan = plan_digital_file(raw, variant_id=remote_id, sku=variant.sku, file_id=file_id)
+        changes = {"digital_file": True}
+        return self._queue_digital(product_id, expected_row_version,
+            {"digital_assign": True, "variant_id": str(variant_id), "external_variant_id": remote_id,
+             "external_id": parent, "base_token": token, "changes": changes, "plan": plan,
+             "file_id": file_id, "witness": witness, "dispatch_started": False},
+            {"digital_assign": True, "variant_id": str(variant_id)})

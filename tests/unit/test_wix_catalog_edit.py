@@ -527,3 +527,57 @@ def test_upload_uncertain_result_never_repeats(setup, monkeypatch):
     assert service.recheck(product_id)["state"] == "needs_review"
     assert len(attempts) == 1
     assert not service.gallery_preview(product_id)["uploaded"]
+
+
+def test_private_sales_pdf_upload_and_exact_assignment(variant_setup, monkeypatch):
+    from xw_office.models.product_hub import ProductAsset
+
+    (product_id, repo, factory, wix, service, worker), variant_id = variant_setup
+    wix.raw.update(productType="DIGITAL", media={"itemsInfo": {"items": []}})
+    rows = wix.raw["variantsInfo"]["variants"]
+    rows[0].pop("physicalProperties")
+    rows[0]["visible"] = False
+    rows[1]["digitalProperties"] = {"digitalFile": {"id": "sibling-file"}}
+    sibling = deepcopy(rows[1])
+    aid = uuid.uuid4()
+    with factory.begin() as session:
+        for role in ("SALES_PDF", "PRINT_PDF"):
+            session.add(ProductAsset(id=aid if role == "SALES_PDF" else uuid.uuid4(), product_id=product_id,
+                variant_id=variant_id, role=role, storage_kind="ONEDRIVE", uri="onedrive://drive/item",
+                source_channel="onedrive", source_external_id="drive:item", source_version="etag",
+                original_filename="score.pdf", size_bytes=8, public_share_allowed=False))
+    monkeypatch.setattr("xw_office.services.product_hub.wix_catalog_edit.load_sales_pdf", lambda asset, witness: b"fake-pdf")
+    uploads = []
+    def upload(**kwargs):
+        uploads.append(kwargs)
+        return "private-file"
+    wix.upload_reviewed_media = upload
+    descriptor = {"id": "private-file", "operationStatus": "READY", "private": False, "mediaType": "DOCUMENT", "sizeInBytes": "8"}
+    wix.get_media_descriptor = lambda identity: descriptor
+    preview = service.digital_preview(product_id, variant_id)
+    assert [row["asset_id"] for row in preview["candidates"]] == [str(aid)]
+    event = service.submit_digital_upload(product_id, variant_id, expected_row_version=preview["row_version"],
+        base_token=preview["base_token"], asset_id=aid)
+    worker.process_once(event_id=event)
+    assert service.operation(product_id)["state"] == "needs_review"
+    descriptor["private"] = True
+    assert service.recheck(product_id)["state"] == "confirmed"
+    assert uploads[0]["private"] is True and uploads[0]["mime_type"] == "application/pdf"
+    assert not wix.calls
+    assert service.gallery_preview(product_id)["uploaded"] == []
+    preview = service.digital_preview(product_id, variant_id)
+    assert preview["candidates"] == [] and not preview["has_file"]
+    assert preview["uploaded"] == [{"id": "private-file", "name": "score.pdf"}]
+    wix.raw["visible"] = True
+    with pytest.raises(ValueError, match="Hide product"):
+        service.submit_digital_assignment(product_id, variant_id, expected_row_version=preview["row_version"],
+            base_token=preview["base_token"], file_id="private-file")
+    wix.raw["visible"] = False
+    event = service.submit_digital_assignment(product_id, variant_id, expected_row_version=preview["row_version"],
+        base_token=preview["base_token"], file_id="private-file")
+    worker.process_once(event_id=event)
+    assert service.operation(product_id)["state"] == "confirmed"
+    assert wix.raw["variantsInfo"]["variants"][0]["digitalProperties"] == {"digitalFile": {"id": "private-file"}}
+    assert wix.raw["variantsInfo"]["variants"][1] == sibling
+    assert repo.get_variant(variant_id).attributes["wix_digital_file_confirmed"] is True
+    assert len(uploads) == 1 and len(wix.calls) == 1

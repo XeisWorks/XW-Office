@@ -594,6 +594,8 @@ interface WixEditOperationBase {
   variant_id?: string;
   gallery_edit?: boolean;
   media_upload?: boolean;
+  digital_upload?: boolean;
+  digital_assign?: boolean;
   asset_id?: string;
   media_ids?: string[];
   category_edit?: boolean;
@@ -728,3 +730,5 @@ export interface WixUploadPreview {
   candidates: {asset_id: string; row_version: number; sha256: string; size: number; mime_type: string; name: string}[];
   row_version: number; base_token: string; can_write: boolean; pending: WixEditOperation | null;
 }
+
+export interface WixDigitalPreview { candidates: {asset_id: string; name: string; size: number}[]; uploaded: {id: string; name: string}[]; has_file: boolean; row_version: number; base_token: string; can_write: boolean; pending: WixEditOperation | null; }

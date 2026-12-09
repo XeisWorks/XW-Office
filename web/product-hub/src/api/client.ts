@@ -14,7 +14,7 @@ import type {
   ChannelMapping,
   Edition,
   GeneratedContent,
-  WixEditOperation, WixEditPreview, WixVariantEditPreview, WixMetadataPreview, WixMetadataChanges, WixCategoryPreview, WixGalleryPreview, WixChoiceMedia, WixUploadPreview,
+  WixEditOperation, WixEditPreview, WixVariantEditPreview, WixMetadataPreview, WixMetadataChanges, WixCategoryPreview, WixGalleryPreview, WixChoiceMedia, WixUploadPreview, WixDigitalPreview,
   SevdeskProjectionOperation, SevdeskProjectionPreview, SevdeskReviewCandidate, SevdeskUsageReport,
   CatalogExportSpec, CatalogExportOptions, CatalogExportPreview, CatalogExportProfile,
   ContentProvider,
@@ -187,7 +187,7 @@ export const api = {
     requestBlob("/api/v1/covers/preview", { method: "POST", body }),
   renderDeckSheet: (id: string, body: DeckSheetInput, preview = false) => requestBlob(`/api/v1/product-layout/${id}/deck-sheet?preview=${preview}`, {method:"POST",body}),
   saveProductCover: (id: string, body: CoverRenderInput & {expected_digest: string; variant_id?: string}) => request<ProductAsset>(`/api/v1/product-layout/${id}/cover`, {method:"POST", body}),
-  attachOneDriveAsset: (id: string, body: {role: string; drive_id: string; item_id: string}) => request<ProductAsset>(`/api/v1/products/${id}/assets/onedrive`, {method:"POST",body}),
+  attachOneDriveAsset: (id: string, body: {role: string; drive_id: string; item_id: string; variant_id?: string; expected_etag?: string}) => request<ProductAsset>(`/api/v1/products/${id}/assets/onedrive`, {method:"POST",body}),
   getSourceInfo: (id: string, asset: string) => request<{page_count: number}>(`/api/v1/product-layout/${id}/source/${asset}`),
   getSourcePage: (id: string, asset: string, page: number) => requestBlob(`/api/v1/product-layout/${id}/source/${asset}/page/${page}`),
   enqueueSamplePages: (id: string, body: {source_asset_id: string; pages: number[]; watermarked_pages: number[]; watermark_asset_id?: string; variant_id?: string}) => request<ProductAssetJob>(`/api/v1/products/${id}/asset-jobs/sample-pages`, {method:"POST",body}),
@@ -205,6 +205,9 @@ export const api = {
   getWixEditPreview: (id: string) => request<WixEditPreview>(`/api/v1/products/${id}/wix-edit`),
   submitWixEdit: (id: string, body: { expected_row_version: number; base_token: string; changes: Record<string, string | boolean>; bullet_points?: string[] }) =>
     request<WixEditOperation>(`/api/v1/products/${id}/wix-edit`, { method: "POST", body }),
+  getWixDigital: (id: string, variant: string) => request<WixDigitalPreview>(`/api/v1/products/${id}/variants/${variant}/wix-digital`),
+  uploadWixDigital: (id: string, variant: string, body: {expected_row_version: number; base_token: string; asset_id: string}) => request<WixEditOperation>(`/api/v1/products/${id}/variants/${variant}/wix-digital/upload`, {method:"POST",body}),
+  assignWixDigital: (id: string, variant: string, body: {expected_row_version: number; base_token: string; file_id: string}) => request<WixEditOperation>(`/api/v1/products/${id}/variants/${variant}/wix-digital/assign`, {method:"POST",body}),
   getWixUpload: (id: string) => request<WixUploadPreview>(`/api/v1/products/${id}/wix-upload`),
   submitWixUpload: (id: string, body: {expected_row_version: number; base_token: string; asset_id: string}) =>
     request<WixEditOperation>(`/api/v1/products/${id}/wix-upload`, {method: "POST", body}),

@@ -312,3 +312,17 @@ def plan_edit_variant(raw: dict[str, Any], *, variant_id: str, sku: str,
     return {"parent_id": canonical_wix_id(raw["id"]), "revision": str(raw["revision"]), "options": options,
             "variants": variants, "currency": "EUR", "product_type": raw["productType"], "visible": raw["visible"],
             **({"weight_unit": raw["physicalProperties"]["weightMeasurementUnitInfo"]["weightMeasurementUnit"]} if "weight_grams" in changes else {})}
+
+
+def plan_digital_file(raw: dict[str, Any], *, variant_id: str, sku: str, file_id: str) -> dict[str, Any]:
+    if raw.get("productType") != "DIGITAL" or not file_id:
+        raise ValueError("Digital product and verified private file required")
+    plan = plan_edit_variant(raw, variant_id=variant_id, sku=sku, changes={"variant_visible": False})
+    before = next(row for row in matrix(raw)[1] if canonical_wix_id(row["id"]) == variant_id)
+    if raw["visible"] or before["visible"]:
+        raise ValueError("Hide product and target variant before changing its sales file")
+    target = next(row for row in plan["variants"] if canonical_wix_id(row["id"]) == variant_id)
+    if before.get("digitalProperties", {}).get("digitalFile", {}).get("id") == file_id:
+        raise ValueError("Sales file already assigned")
+    target["digitalProperties"] = {"digitalFile": {"id": file_id}}
+    return plan

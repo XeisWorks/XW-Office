@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import uuid
 from typing import Any
 
 from xw_office.models.product_hub import ProductAsset
@@ -34,3 +35,33 @@ def verify_uploaded_file(descriptor: dict[str, Any], *, identity: str, size: int
     return bool(descriptor.get("id") == identity and descriptor.get("operationStatus") == "READY"
                 and descriptor.get("private") is private and descriptor.get("mediaType") == media_type
                 and str(descriptor.get("sizeInBytes")) == str(size))
+
+
+def sales_pdf_witness(asset: ProductAsset, *, variant_id: uuid.UUID | None) -> dict[str, Any]:
+    if (variant_id is None or asset.role != "SALES_PDF" or asset.storage_kind != "ONEDRIVE"
+            or asset.source_channel != "onedrive" or asset.variant_id != variant_id
+            or asset.public_share_allowed or not asset.source_version
+            or not asset.original_filename or not asset.original_filename.lower().endswith(".pdf")
+            or not asset.size_bytes or asset.size_bytes > MAX_UPLOAD_BYTES):
+        raise ValueError("Explicit private versioned variant sales PDF required")
+    return {"asset_id": str(asset.id), "row_version": asset.row_version,
+            "size": asset.size_bytes, "source_version": asset.source_version,
+            "variant_id": str(variant_id)}
+
+
+def load_sales_pdf(asset: ProductAsset, witness: dict[str, Any]) -> bytes:
+    from xw_office.services.product_hub.asset_jobs import ProductAssetJobService, _private_source_ids
+    from xw_office.services.product_hub.onedrive import OneDriveAssetClient
+    import fitz  # type: ignore[import-untyped]
+
+    if sales_pdf_witness(asset, variant_id=asset.variant_id) != witness:
+        raise ValueError("Reviewed sales PDF changed")
+    drive_id, item_id = _private_source_ids(asset)
+    content = ProductAssetJobService._read_pinned_source(OneDriveAssetClient.from_environment(),
+        drive_id, item_id, witness["source_version"], max_bytes=MAX_UPLOAD_BYTES)
+    if len(content) != witness["size"]:
+        raise ValueError("Reviewed sales PDF size changed")
+    with fitz.open(stream=content, filetype="pdf") as document:
+        if not document.is_pdf or document.needs_pass or not document.page_count:
+            raise ValueError("Sales PDF must be a readable unencrypted PDF")
+    return content

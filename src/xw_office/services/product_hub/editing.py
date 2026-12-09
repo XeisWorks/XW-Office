@@ -367,6 +367,11 @@ class EditingService:
         _check_allowed(changes, ASSET_EDITABLE_FIELDS, entity="asset")
         with session_scope(self._session_factory) as session:
             repo = ProductHubRepository(session)
+            current = repo.get_asset(asset_id)
+            if current is None:
+                raise KeyError("Asset not found")
+            if "role" in changes and (current.role == "SALES_PDF" or changes["role"] == "SALES_PDF"):
+                raise UnknownFieldError("Sales PDF role requires explicit versioned variant attachment")
             updated = repo.update_asset(
                 asset_id, expected_row_version=expected_row_version, **changes
             )

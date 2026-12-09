@@ -17,13 +17,17 @@ class OneDriveAssetService:
         self._session_factory, self._client = session_factory, client
 
     def attach(self, *, product_id: uuid.UUID, role: str, drive_id: str, item_id: str,
-               variant_id: uuid.UUID | None = None) -> ProductAsset:
+               variant_id: uuid.UUID | None = None, expected_etag: str | None = None) -> ProductAsset:
         self._client.assert_within_root(drive_id, item_id)
         item = self._client.get_item(drive_id, item_id)
+        if expected_etag is not None and item.etag != expected_etag:
+            raise ValueError("Selected OneDrive version changed")
         if item.is_folder:
             raise ValueError("A OneDrive folder cannot be attached as a product asset")
-        if role == "PRINT_PDF" and (PurePath(item.name).suffix.casefold() != ".pdf" or not item.etag):
-            raise ValueError("Print source requires a versioned PDF")
+        if role in {"PRINT_PDF", "SALES_PDF"} and (PurePath(item.name).suffix.casefold() != ".pdf" or not item.etag):
+            raise ValueError("PDF source requires a versioned PDF")
+        if role == "SALES_PDF" and (variant_id is None or not expected_etag):
+            raise ValueError("Sales PDF requires an explicit variant and reviewed version")
         with session_scope(self._session_factory) as session:
             repo = ProductHubRepository(session)
             if session.scalar(select(Product).where(Product.id == product_id).with_for_update()) is None:

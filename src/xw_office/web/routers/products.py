@@ -827,6 +827,9 @@ def build_products_router(
         editing: EditingService = Depends(get_editing),
     ) -> ProductAssetOut:
         _get_product_or_404(repo, product_id)
+        asset = repo.get_asset(asset_id)
+        if asset is None or asset.product_id != product_id:
+            raise HTTPException(status_code=404, detail="Asset not found")
         changes = body.model_dump(exclude={"expected_row_version"}, exclude_unset=True)
         try:
             updated = editing.update_asset(
