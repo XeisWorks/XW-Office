@@ -109,3 +109,15 @@
   `02 XeisWorks/29 Web-Grafiken/Cover-Hintergründe` und
   `02 XeisWorks/14 Schriftarten/Cover Renderer`; bei einem Root `02 XeisWorks`
   entfällt dieses erste Pfadsegment.
+
+## 2026-12-09 - T20 catalog completeness and media staging
+
+- Strict catalog scans reject missing credentials, malformed pages, missing IDs,
+  duplicate IDs, repeated cursors, empty continuation pages and exhausted page
+  budget. Import marks failed scans failed; snapshot falls back to detail reads.
+- Staging preserves VIDEO and OTHER rather than inventing SAMPLE_SCORE; missing
+  visibility is unknown. Raw provider payload remains available.
+- 56 isolated pytest cases passed (Wix client, import, snapshot, import commit,
+  onboarding); Ruff and targeted mypy passed. No external writes.
+- K01/K02 not fully accepted: version-specific detail completeness, live
+  permissions, variant/media readback and full catalog reconciliation remain open.

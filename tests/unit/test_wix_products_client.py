@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import httpx
+import pytest
 
 from xw_office.services.wix.client import WixProductsClient
 
@@ -214,3 +215,30 @@ def test_reader_variant_keeps_its_id_sku_and_option_name() -> None:
     assert product.variants[0].id == "wix-variant-small"
     assert product.variants[0].sku == "XW-6012"
     assert product.variants[0].name == "Besetzung: Kleine Besetzung"
+
+
+@pytest.mark.parametrize("page", [
+    {},
+    {"products": [{"name": "No identity"}]},
+    {"products": [], "pagingMetadata": {"hasNext": True}},
+    {"products": [{"id": "p1"}, {"id": "p1"}]},
+    {"products": [{"id": "p1"}], "metadata": {"cursors": {"next": "same"}}},
+])
+def test_strict_catalog_rejects_incomplete_pages(monkeypatch, page):
+    original = httpx.Client
+
+    def handler(request):
+        return httpx.Response(200, json=page)
+
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: original(
+        transport=httpx.MockTransport(handler), **kwargs
+    ))
+    client = WixProductsClient(secret_service=_SecretService(key="k", site="s"))
+    with pytest.raises(RuntimeError):
+        client.list_products(strict=True)
+
+
+def test_strict_catalog_requires_credentials():
+    client = WixProductsClient(secret_service=_SecretService(key="", site=""))
+    with pytest.raises(RuntimeError):
+        client.list_products(strict=True)

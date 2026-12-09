@@ -451,6 +451,8 @@ class WixProductsClient:
         Returns an empty list when credentials are not configured — no exception.
         """
         if not self.has_credentials():
+            if strict:
+                raise RuntimeError("Wix credentials missing; catalog completeness unknown")
             logger.info("WixProductsClient: no credentials — returning empty list")
             return []
 
@@ -526,12 +528,22 @@ class WixProductsClient:
 
                 data = resp.json() if resp.content else {}
                 products = self._extract_product_list(data)
+                if strict:
+                    raw_rows = next(
+                        (data[key] for key in ("products", "items", "results")
+                         if isinstance(data, dict) and isinstance(data.get(key), list)),
+                        None,
+                    )
+                    if raw_rows is None or len(raw_rows) != len(products):
+                        raise RuntimeError("Invalid Wix catalog page")
                 count_before = len(results)
                 for raw in products:
                     if cancel_token is not None:
                         cancel_token.raise_if_cancelled()
                     parsed = _parse_product(raw)
                     pid = str(parsed.id or "").strip()
+                    if strict and not pid:
+                        raise RuntimeError("Wix catalog product has no ID")
                     if pid:
                         if pid in seen_product_ids:
                             continue
@@ -539,14 +551,19 @@ class WixProductsClient:
                     results.append(parsed)
                 new_items_added = len(results) - count_before
 
-                if not products:
-                    break
-
                 next_cursor = self._extract_next_cursor(data)
                 has_next = self._extract_has_next(data)
+                if not products:
+                    if strict and (next_cursor or has_next):
+                        raise RuntimeError("Empty Wix catalog page with continuation")
+                    break
+                if strict and new_items_added != len(products):
+                    raise RuntimeError("Duplicate Wix IDs in catalog pagination")
 
                 if next_cursor:
                     if next_cursor in seen_cursors:
+                        if strict:
+                            raise RuntimeError("Repeated Wix catalog cursor")
                         break
                     seen_cursors.add(next_cursor)
                     cursor = next_cursor
@@ -569,6 +586,9 @@ class WixProductsClient:
 
                 page += 1
                 break
+            else:
+                if strict:
+                    raise RuntimeError("Wix catalog page limit reached before completion")
 
         logger.info("WixProductsClient: fetched %s products", len(results))
         return results

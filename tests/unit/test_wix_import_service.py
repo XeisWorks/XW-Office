@@ -22,7 +22,7 @@ class _FakeProductsClient:
     def __init__(self, products: list[WixProduct]) -> None:
         self._products = products
 
-    def list_products(self, *, include_hidden: bool = True) -> list[WixProduct]:
+    def list_products(self, *, include_hidden: bool = True, strict: bool = False) -> list[WixProduct]:
         return list(self._products)
 
 
@@ -237,3 +237,44 @@ def test_import_is_idempotent_across_two_runs_into_same_batch(
     # Here we assert two runs produce two independent, individually consistent batches.
     assert first_report.batch_id != second_report.batch_id
     assert len(import_repo.list_staging_products()) == 2
+
+
+def test_import_video_and_unknown_media_are_not_sample_scores(import_repo):
+    raw = {
+        "id": "P-8",
+        "name": "Demo",
+        "media": {"items": [
+            {"id": "v", "mediaType": "video", "video": {"url": "https://example.invalid/video.mp4"}},
+            {"id": "u", "mediaType": "unknown", "url": "https://example.invalid/file"},
+            {"id": "i", "image": {"url": "https://example.invalid/image.jpg"}},
+        ]},
+    }
+    importer = WixProductImporter(
+        products_client=_FakeProductsClient([WixProduct(id="P-8", name="Demo")]),
+        details_client=_FakeDetailsClient(raw_products={"P-8": raw}),
+        import_repo=import_repo,
+    )
+    report = importer.run()
+    assert not report.errors
+    staged = import_repo.list_staging_products()[0]
+    assert staged.normalized_fields["visible"] is None
+    rows = import_repo.list_assets(staged.id)
+    assert [row.role for row in rows] == ["VIDEO", "OTHER", "COVER"]
+    assert rows[0].source_url == "https://example.invalid/video.mp4"
+
+
+def test_import_marks_failed_catalog_batch(import_repo):
+    class IncompleteCatalog(_FakeProductsClient):
+        def list_products(self, *, include_hidden=True, strict=False):
+            assert strict and include_hidden
+            raise RuntimeError("page failed")
+
+    importer = WixProductImporter(
+        products_client=IncompleteCatalog([]),
+        details_client=_FakeDetailsClient(raw_products={}),
+        import_repo=import_repo,
+    )
+    report = importer.run()
+    assert report.errors
+    assert report.products_staged == 0
+    assert import_repo.get_batch(report.batch_id).status == "failed"

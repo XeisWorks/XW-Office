@@ -100,7 +100,7 @@ def test_incremental_snapshot_uses_catalog_revision_to_skip_unchanged_details(
             self.rows: list[dict[str, str]] = [{"id": "wix-1", "revision": "rev-1"}]
             self.calls = 0
 
-        def list_products(self, *, include_hidden: bool = True) -> list[object]:
+        def list_products(self, *, include_hidden: bool = True, strict: bool = False) -> list[object]:
             self.calls += 1
             assert include_hidden is True
             return self.rows
@@ -290,7 +290,7 @@ def test_catalog_scan_surfaces_hub_product_without_wix_mapping_and_can_link_it(
     factory: sessionmaker[Session],
 ) -> None:
     class _Catalog:
-        def list_products(self, *, include_hidden: bool = True) -> list[object]:
+        def list_products(self, *, include_hidden: bool = True, strict: bool = False) -> list[object]:
             assert include_hidden is True
             return [{"id": "wix-existing", "name": "Already in Wix", "sku": "XW-UNMAPPED"}]
 
@@ -340,7 +340,7 @@ def test_catalog_reconciliation_surfaces_duplicate_wix_sku_and_resolves_after_fi
                 {"id": "wix-only", "name": "Nur Wix", "sku": "XW-ONLY"},
             ]
 
-        def list_products(self, *, include_hidden: bool = True) -> list[object]:
+        def list_products(self, *, include_hidden: bool = True, strict: bool = False) -> list[object]:
             assert include_hidden is True
             return self.rows
 

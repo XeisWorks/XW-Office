@@ -6,7 +6,7 @@ review/matching. **Never writes to Wix** and never touches a canonical product-h
 table directly — committing staged rows is a separate, explicit step (PR06).
 
 Media rule: product images are preserved as product images (first = cover, subsequent
-= gallery). Non-image media can still be reviewed as sample-score candidates in staging.
+= gallery). Videos and unknown media retain separate roles; neither is a sample score.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 class WixProductsSource(Protocol):
     """Structural interface satisfied by :class:`~xw_office.services.wix.client.WixProductsClient`."""
 
-    def list_products(self, *, include_hidden: bool = True) -> list[WixProduct]: ...
+    def list_products(self, *, include_hidden: bool = True, strict: bool = False) -> list[WixProduct]: ...
 
 
 class WixDetailsSource(Protocol):
@@ -71,12 +71,18 @@ class WixProductImporter:
         batch = self._import_repo.create_batch(source="wix")
         report = WixImportReport(batch_id=batch.id)
 
-        products = self._products_client.list_products()
+        try:
+            products = self._products_client.list_products(include_hidden=True, strict=True)
+        except Exception as exc:
+            report.errors.append(f"Catalog scan failed: {exc}")
+            self._import_repo.finish_batch(batch.id, status="failed", error_summary=report.errors[0])
+            return report
         report.products_seen = len(products)
 
         for product in products:
             product_id = str(product.id or "").strip()
             if not product_id:
+                report.errors.append("Catalog product missing ID")
                 continue
             try:
                 counts = self._import_one_product(batch.id, product_id)
@@ -121,7 +127,7 @@ class WixProductImporter:
                 "variants": raw_variants,
                 "inventory": raw_inventory,
             },
-            normalized_fields={"revision": revision, "visible": bool(raw_product.get("visible", True))},
+            normalized_fields={"revision": revision, "visible": raw_product.get("visible")},
         )
 
         assets_count = self._stage_media(staging_product.id, raw_product)
@@ -142,7 +148,7 @@ class WixProductImporter:
         for index, item in enumerate(media_items):
             is_image = _is_image_item(item)
             role = "COVER" if is_image and image_index == 0 else (
-                "GALLERY_IMAGE" if is_image else "SAMPLE_SCORE"
+                "GALLERY_IMAGE" if is_image else ("VIDEO" if _is_video_item(item) else "OTHER")
             )
             self._import_repo.add_asset(
                 staging_product_id,
@@ -229,10 +235,23 @@ def _media_url(item: dict[str, Any]) -> str:
         url = str(image.get("url") or "").strip()
         if url:
             return url
+    video = item.get("video")
+    if isinstance(video, dict):
+        video_url = video.get("url")
+        if isinstance(video_url, str) and video_url.strip():
+            return video_url.strip()
     return str(item.get("url") or "").strip()
 
 
+def _is_video_item(item: dict[str, Any]) -> bool:
+    return isinstance(item.get("video"), dict) or str(
+        item.get("mediaType") or item.get("type") or ""
+    ).strip().lower() == "video"
+
+
 def _is_image_item(item: dict[str, Any]) -> bool:
+    if _is_video_item(item):
+        return False
     if isinstance(item.get("image"), dict):
         return True
     return str(item.get("mediaType") or item.get("type") or "").strip().lower() in {

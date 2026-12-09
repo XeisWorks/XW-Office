@@ -42,7 +42,7 @@ class WixSnapshotSource(Protocol):
 class WixCatalogIndexSource(Protocol):
     """Cheap paginated catalog index used to avoid per-product detail reads."""
 
-    def list_products(self, *, include_hidden: bool = True) -> Sequence[object]: ...
+    def list_products(self, *, include_hidden: bool = True, strict: bool = False) -> Sequence[object]: ...
 
 
 @dataclass
@@ -238,7 +238,7 @@ class WixSnapshotService:
         if self._catalog is None:
             return None
         try:
-            rows = self._catalog.list_products(include_hidden=True)
+            rows = self._catalog.list_products(include_hidden=True, strict=True)
         except Exception as exc:  # noqa: BLE001 - source scan stays best-effort
             logger.warning("Wix catalog index unavailable; falling back to detail reads: %s", exc)
             report.errors.append("Wix catalog index unavailable; used full detail fallback")
