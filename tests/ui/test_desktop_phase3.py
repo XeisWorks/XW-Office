@@ -53,8 +53,6 @@ def test_phase3_finance_workspaces(qtbot, qapp, monkeypatch, tmp_path):
     monkeypatch.setattr(MollieView, "reload", lambda *args, **kwargs: None)
     monkeypatch.setattr(ExpenseReviewView, "_load_cached_then_sync", lambda *args, **kwargs: None)
     monkeypatch.setattr(ExpenseReviewView, "_poll_cache", lambda *args, **kwargs: None)
-    monkeypatch.setattr("xw_office.ui.modules.expense_review.view.QSettings", lambda *_: QSettings(
-        str(tmp_path / "expense.ini"), QSettings.Format.IniFormat))
     monkeypatch.setattr(CalculationView, "_load_articles", lambda *_: None)
     monkeypatch.setattr(CalculationView, "_run_musikheroes", lambda *args, **kwargs: None)
     monkeypatch.setattr(WebAnalyticsView, "_load", lambda *_: None)

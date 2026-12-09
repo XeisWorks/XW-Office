@@ -19,3 +19,13 @@ def isolate_main_window_shutdown_from_shared_qapplication(request, monkeypatch):
     monkeypatch.setattr(
         "xw_office.ui.main_window.QCoreApplication", SimpleNamespace(exit=lambda _code: None)
     )
+
+
+def pytest_collection_modifyitems(items):
+    """Run actual QApplication termination last.
+
+    Qt sets process-wide event-loop exit state. A real shutdown test is
+    intentionally not mocked, but must not precede tests using nested loops.
+    Stable ordering preserves collection order within each group.
+    """
+    items.sort(key=lambda item: item.get_closest_marker("qt_application_exit") is not None)

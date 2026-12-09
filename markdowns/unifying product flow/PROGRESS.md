@@ -596,3 +596,6 @@
 ## Final implementation acceptance (2026-12-09)
 - Tested functional SHA 1577f5e0; Railway API and inventory worker both SUCCESS, public health exact SHA, app 200 and unauthenticated products 401. No catalog-worker or productive enablement. Figma inventory 27 variables / 67 components and sets / 572 instances.
 - 1196 targeted broad Python, 194 relevant native Qt at 125% with screenshots, 19 Vitest, 54 Playwright, build/lint. Final typing corrections: 56 Python, mypy/Ruff. All-UI 433-test exploratory run stopped after failures; first reproduced baseline-stale finance QSettings fixture; other failures unclassified. Not reported as green. See consolidated WIX_KATALOG_ABSCHLUSS.md and manual WIX_KATALOG_BETRIEBSABNAHME.md.
+
+## Authorized operational acceptance follow-up
+- Full UI suite 433/433 at 125% DPI; fixed stale mock and isolated actual Qt process shutdown by running marked lifecycle tests last. PostgreSQL DPAPI backup, local restore and migration rehearsal passed, production Alembic 040 confirmed. Read-only snapshot indexed 409, zero errors; 10 eligible Wix parents imported locally. Tenant and Stk unit verified read-only. Separate catalog worker provisioned in read-only mode, deployment pending. No destructive cleanup or provider writes.
