@@ -3,13 +3,30 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 
 
 class ProductHubDesktopClientError(RuntimeError):
     """Hub is unreachable, rejected the desktop credential, or broke its contract."""
+
+
+def safe_hub_origin(value: str) -> str:
+    """Only an HTTP(S) origin; credentials are never part of navigation URLs."""
+    raw = value.strip()
+    if not raw or any(char.isspace() or ord(char) < 32 for char in raw):
+        return ""
+    try:
+        parsed = urlsplit(raw)
+        if (not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment
+                or parsed.path not in {"", "/"} or parsed.port == 0):
+            return ""
+        if parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in {"127.0.0.1", "localhost", "::1"}):
+            return ""
+        return f"{parsed.scheme}://{parsed.netloc}"
+    except ValueError:
+        return ""
 
 
 @dataclass(frozen=True)
@@ -31,7 +48,7 @@ class ProductHubDesktopClient:
         transport: httpx.BaseTransport | None = None,
         timeout_seconds: float = 15.0,
     ) -> None:
-        self._base_url = base_url.rstrip("/")
+        self._base_url = safe_hub_origin(base_url)
         self._token = token.strip()
         self._transport = transport
         self._timeout_seconds = timeout_seconds
@@ -87,7 +104,10 @@ class ProductHubDesktopClient:
                 response.raise_for_status()
                 return response.json()
         except (httpx.HTTPError, ValueError) as exc:
-            raise ProductHubDesktopClientError(f"Product-Hub-Desktop-Lesezugriff fehlgeschlagen: {exc}") from exc
+            # Do not surface provider response bodies or configured URLs in UI/logs.
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 404:
+                raise ProductHubDesktopClientError("Keine passende SKU im Product Hub gefunden.") from None
+            raise ProductHubDesktopClientError("Product-Hub-Desktop-Lesezugriff fehlgeschlagen.") from None
 
     @staticmethod
     def _parse_snapshot(payload: object) -> DesktopHubSnapshot:

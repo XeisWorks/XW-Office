@@ -1,4 +1,4 @@
-﻿import { expect, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
 
 test("product LAYOUT creates deck sheet, reviewed cover and durable sample job", async ({page},info)=>{
@@ -27,7 +27,7 @@ test("product LAYOUT creates deck sheet, reviewed cover and durable sample job",
     else if(path.endsWith("/readiness"))await route.fulfill({json:{}});
     else await route.fulfill({json:[]});
   });
-  await page.goto("./products/product");await page.getByRole("button",{name:"LAYOUT",exact:true}).click();
+  await page.goto("./products/product?tab=layout");
   const deck=page.getByRole("region",{name:"Deckblatt erstellen"});await expect(deck.getByLabel("Titel",{exact:true})).toHaveValue("Cabernet");
   await deck.getByRole("button",{name:"Deckblatt-Vorschau"}).click();await expect(deck.getByRole("img",{name:"Deckblatt Vorschau"})).toBeVisible();
   const download=page.waitForEvent("download");await deck.getByRole("button",{name:"PDF herunterladen"}).click();expect((await download).suggestedFilename()).toBe("deckblatt.pdf");

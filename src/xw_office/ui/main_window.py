@@ -411,8 +411,10 @@ class MainWindow(QMainWindow):
         hub = self._container.config.product_hub
         if hub.catalog_read_enabled and hub.desktop_api_url.strip():
             from xw_office.ui.modules.products.hub_launcher import ProductHubLauncherView
+            from xw_office.services.product_hub.desktop_client import ProductHubDesktopClient
 
-            return ProductHubLauncherView(hub_base_url=hub.desktop_api_url)
+            client = ProductHubDesktopClient(base_url=hub.desktop_api_url, token=hub.desktop_api_token) if hub.desktop_api_token.strip() else None
+            return ProductHubLauncherView(hub_base_url=hub.desktop_api_url, hub_client=client)
         from xw_office.ui.modules.products.view import ProductsView
 
         return ProductsView(self._container)

@@ -29,7 +29,8 @@ const warnings: Record<string, string> = { missing_or_ambiguous_price: "Keine ei
 
 export default function CatalogExportPage({onUnauthorized}: {onUnauthorized: () => void}) {
   const location = useLocation();
-  const selection = (location.state ?? {}) as {search?: string; status?: string; selectedIds?: string[]; total?: number};
+  const desktopProduct = new URLSearchParams(location.search).get("product_id");
+  const selection = (location.state ?? (desktopProduct && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(desktopProduct) ? {selectedIds:[desktopProduct]} : {})) as {search?: string; status?: string; selectedIds?: string[]; total?: number};
   const [source, setSource] = useState(selection.selectedIds?.length ? "selected" : "filter");
   const [spec, setSpec] = useState<CatalogExportSpec>(presets["Händlerpreisliste"]);
   const [localProfiles] = useState(loadProfiles);

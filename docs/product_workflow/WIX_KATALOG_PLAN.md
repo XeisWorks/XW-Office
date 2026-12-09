@@ -134,3 +134,10 @@ correction. Unchanged second runs generate zero writes. The process logs counts,
 not product contents or provider response bodies. Keep the worker and all new
 write gates disabled until the live read-only acceptance and isolated write
 contract tests pass; no production deployment or cutover has been performed.
+
+## Native Desktop-Einstieg (2026-12-09)
+
+- Figma zuerst: [Desktop](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=35-638), [kompakt](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=35-684), Graphite Brass.
+- Native asynchrone SKU-/Alias-Suche über den v1-Desktop-Lesevertrag; interne UUID validiert, keine Zugangsdaten im Browser-Link, keine lokale Schreibkopie. Direktlinks zu Produkt, LAYOUT und ausgewähltem Export; separate Navigation zu Anlage und Konflikten. Druck/Lager bleiben im bisherigen Modul.
+- Windows pytest-qt: 11 Tests bestanden (Desktop-Client, Launcher, Phase 5); echte Fenster 650×430 und 1060×680 logische Pixel, 125 % DPI, langer Titel, vertikales Scrollen und erreichbare Aktionen. Gerenderte Screenshots lokal kontrolliert (`.tmp/product-hub-native/`). Ruff bestanden. Web Build, ESLint, 11 Vitest und 4 Playwright-Fälle (Windows Chromium und Android-Chrome-Emulation) bestanden; direkte LAYOUT-/Export-URLs geprüft. Keine echten Provider-Schreibvorgänge.
+- BrowserStack-Cloud-Prüfung und produktiver Betriebsnachweis bleiben offen; lokale Emulation ist kein Cloud-Nachweis. K11/K14 weiter in Teilabnahme.

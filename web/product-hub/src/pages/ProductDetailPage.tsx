@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, ConflictApiError } from "../api/client";
 import AsyncState from "../components/AsyncState";
 import WixShopEditor from "../components/WixShopEditor";
@@ -52,7 +52,9 @@ export default function ProductDetailPage(props: ProductDetailPageProps) {
 }
 
 function ProductDetailWorkspace({ id, onUnauthorized }: ProductDetailPageProps & { id: string }) {
-  const [tab, setTab] = useState<TabKey>("variants");
+  const [params] = useSearchParams();
+  const initialTab = TABS.find(item => item.key === params.get("tab"))?.key ?? "variants";
+  const [tab, setTab] = useState<TabKey>(initialTab);
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = () => setRefreshKey((key) => key + 1);
 
