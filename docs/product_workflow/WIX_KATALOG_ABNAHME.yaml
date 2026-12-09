@@ -144,6 +144,7 @@ nachweisstand_2026_12_09:
   basis_commit: bede7430
   betriebsprotokoll: docs/product_workflow/WIX_KATALOG_BETRIEBSABNAHME.md
   abschlussbericht: docs/product_workflow/WIX_KATALOG_ABSCHLUSS.md
+  autorisierte_betriebsabnahme_2026_12_10: Produktive DB-Sicherung/Restore, Alembic 040, Worker online mit geprüften Einzelaufträgen, 10 neue Eltern, 33 bestehende Playalong-Zuordnungen, 105 sevDesk-Mappings, 105 Readbacks mit 121 Abweichungen; vollständige Desktop-Suite 433/433, WebUI 56/56. Graph und Gemini sowie mehrdeutige Daten und physische Geräteabnahme offen. Siehe Abschlussbericht.
   K01:
     status: teilabnahme
     belege: [tests/unit/test_wix_catalog_import.py, tests/unit/test_wix_products_client.py, tests/unit/test_product_hub_wix_snapshot.py, web/product-hub/e2e/wix-catalog.e2e.ts]

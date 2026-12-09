@@ -189,3 +189,33 @@ def test_cover_routes_expose_only_private_thumbnails_and_safe_configuration() ->
     preview = client.post("/api/v1/covers/preview", json={"template_id": "cover", "title": "Cabernet"})
     assert preview.status_code == 422
     assert "missing font" in preview.json()["detail"]
+
+
+def test_underline_is_below_actual_font_ink_bbox(tmp_path, monkeypatch):
+    from PIL import ImageDraw
+
+    font_path = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / "arial.ttf"
+    if not font_path.exists():
+        pytest.skip("No local test font is available")
+    service = CoverTemplateService(_Client(font=font_path.read_bytes()), template_folder_id="templates",
+                                   font_folder_id="fonts", spec_path=_test_spec(tmp_path))
+    image = Image.new("RGB", (746, 1000), "white")
+    draw = ImageDraw.Draw(image)
+    text_bounds = []
+    underlines = []
+    original_text = draw.multiline_text
+    original_line = draw.line
+    def text(xy, value, **kwargs):
+        text_bounds.append(draw.multiline_textbbox(xy,value,font=kwargs["font"],spacing=kwargs["spacing"],align=kwargs["align"]))
+        return original_text(xy,value,**kwargs)
+    def line(xy, **kwargs):
+        underlines.append(xy)
+        return original_line(xy,**kwargs)
+    monkeypatch.setattr(draw,"multiline_text",text)
+    monkeypatch.setattr(draw,"line",line)
+    service._draw_fitted(draw,image,"arrangement_label","",{"arial":font_path})
+    assert len(text_bounds)==len(underlines)==1
+    bbox=text_bounds[0]
+    x0,y0,x1,y1=underlines[0]
+    assert y0==y1 and y0 >= bbox[3]+1
+    assert abs(x0-bbox[0])<1 and abs(x1-bbox[2])<1

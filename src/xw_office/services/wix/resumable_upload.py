@@ -9,6 +9,8 @@ import httpx
 SINGLE_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_SALES_UPLOAD_BYTES = 80 * 1024 * 1024
 _CHUNK = 4 * 1024 * 1024
+# The real V3 provider issues signed TUS tokens longer than 2 KiB.
+_MAX_UPLOAD_TOKEN = 8192
 
 
 def _upload_url(value: str) -> str:
@@ -23,7 +25,7 @@ def upload_tus(client: httpx.Client, *, endpoint: str, token: str, content: byte
                filename: str, mime_type: str) -> str:
     """Resume interrupted chunks in-memory; never recreate or blindly finalize."""
     endpoint = _upload_url(endpoint)
-    if urlsplit(endpoint).query or not token or len(token) > 2000:
+    if urlsplit(endpoint).query or not token or len(token) > _MAX_UPLOAD_TOKEN:
         raise ValueError("Invalid Wix TUS session")
     metadata = ",".join(f"{key} {base64.b64encode(value.encode()).decode()}" for key, value in
                         (("filename", filename), ("contentType", mime_type), ("token", token)))

@@ -293,8 +293,11 @@ class CoverTemplateService:
         target_y = y + (height - text_height) / 2 - bbox[1]
         draw.multiline_text((target_x, target_y), rendered, font=font, fill=str(style["color"]), spacing=spacing, align="center")
         if style.get("underline"):
-            line_y = target_y + text_height + 1
-            draw.line((target_x, line_y, target_x + text_width, line_y), fill=str(style["color"]), width=1)
+            # Pillow text coordinates use the font's ascender anchor, not
+            # the ink top. Position the underline below the actual ink bbox.
+            line_y = target_y + bbox[3] + 1
+            line_x = target_x + bbox[0]
+            draw.line((line_x, line_y, line_x + text_width, line_y), fill=str(style["color"]), width=1)
 
 
 def _load_spec(path: Path) -> CoverRenderSpec:

@@ -1278,6 +1278,7 @@ def test_reviewed_large_private_pdf_resumes_same_tus_session(monkeypatch):
     import json
     content = b"pdf" * (4 * 1024 * 1024)
     calls = []
+    token = "t" * 3520
     received = bytearray()
     failed = False
 
@@ -1288,12 +1289,12 @@ def test_reviewed_large_private_pdf_resumes_same_tus_session(monkeypatch):
             body = json.loads(request.content)
             assert body == {"mimeType": "application/pdf", "fileName": "score.pdf",
                 "sizeInBytes": str(len(content)), "private": True, "uploadProtocol": "TUS"}
-            return httpx.Response(200, json={"uploadProtocol": "TUS", "uploadUrl": "https://upload.wixmp.com/upload/tus", "uploadToken": "test-token"})
+            return httpx.Response(200, json={"uploadProtocol": "TUS", "uploadUrl": "https://upload.wixmp.com/upload/tus", "uploadToken": token})
         assert request.url.host == "upload.wixmp.com"
         assert "Authorization" not in request.headers and "wix-site-id" not in request.headers
         if request.method == "POST":
             metadata = dict(pair.split(" ", 1) for pair in request.headers["Upload-Metadata"].split(","))
-            assert base64.b64decode(metadata["token"]) == b"test-token"
+            assert base64.b64decode(metadata["token"]) == token.encode()
             assert request.headers["Upload-Length"] == str(len(content))
             return httpx.Response(201, headers={"Location": "/upload/tus/session"})
         if request.method == "PATCH":
@@ -1306,7 +1307,7 @@ def test_reviewed_large_private_pdf_resumes_same_tus_session(monkeypatch):
             return httpx.Response(204, headers={"Upload-Offset": str(len(received))})
         if request.method == "HEAD":
             return httpx.Response(200, headers={"Upload-Offset": str(len(received)), "Upload-Length": str(len(content))})
-        assert request.method == "PUT" and request.url.path == "/upload/tus/test-token"
+        assert request.method == "PUT" and request.url.path == "/upload/tus/" + token
         assert bytes(received) == content
         return httpx.Response(200, json={"file": {"id": "private-large"}})
 
