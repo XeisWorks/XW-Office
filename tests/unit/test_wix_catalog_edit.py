@@ -429,3 +429,30 @@ def test_category_unknown_outcome_read_only_reconciliation(metadata_setup):
     service.recheck(product_id)
     assert service.operation(product_id)["state"] == "confirmed"
     assert len(calls) == 1
+
+
+def test_gallery_job_reorders_media_once_and_updates_confirmed_copy(setup):
+    product_id, repo, _factory, wix, service, worker = setup
+    images = [{"id": "cover.jpg", "image": {"url": "https://static.wixstatic.com/media/cover.jpg"}},
+              {"id": "back.jpg", "image": {"url": "https://static.wixstatic.com/media/back.jpg"}}]
+    wix.raw.update(media={"itemsInfo": {"items": images}}, options=[], variantsInfo={"variants": [
+        {"id": "v", "sku": repo.get_default_variant(product_id).sku, "visible": False,
+         "choices": [], "price": {"actualPrice": {"amount": "12"}}}]})
+    calls = []
+
+    def patch(pid, *, revision, items):
+        calls.append(items)
+        assert revision == "1"
+        images.reverse()
+        wix.raw["revision"] = "2"
+        raise TimeoutError("response lost")
+
+    wix.patch_reviewed_gallery = patch
+    preview = service.gallery_preview(product_id)
+    event = service.submit_gallery(product_id, expected_row_version=preview["row_version"],
+        base_token=preview["base_token"], media_ids=["back.jpg", "cover.jpg"])
+    assert not calls
+    worker.process_once(event_id=event)
+    assert service.operation(product_id)["state"] == "confirmed"
+    assert len(calls) == 1
+    assert len(repo.list_assets(product_id)) == 2

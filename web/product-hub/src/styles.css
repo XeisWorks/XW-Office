@@ -1127,3 +1127,12 @@ a {
   .wix-category-row { flex-wrap: wrap; }
   .wix-category-row button { width: 100%; }
 }
+.wix-gallery-row > .wix-metadata-actions { display: flex; flex-wrap: wrap; }
+.wix-gallery-choices { border: 1px solid #363c45; border-radius: 5px; margin: 0; padding: 12px; display: grid; gap: 10px; min-width: 0; background: #272b32; }
+.wix-gallery-choices legend { font-size: 14px; overflow-wrap: anywhere; }
+.wix-gallery-choices label { overflow-wrap: anywhere; }
+@media (max-width: 640px) { .wix-gallery-row > .wix-metadata-actions { width: 100%; } }
+
+.wix-gallery-thumbnail { width: 72px; height: 72px; object-fit: contain; border-radius: 5px; background: #17191d; }
+.wix-gallery-row > .wix-metadata-actions button { flex: 0 1 auto; width: auto; }
+@media (max-width: 640px) { .wix-gallery-row > .wix-metadata-actions { flex-direction: row; } .wix-gallery-row > .wix-metadata-actions button { flex: 1 1 0; min-width: 0; padding: 8px 4px; font-size: 12px; } }

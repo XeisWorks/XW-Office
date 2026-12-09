@@ -20,6 +20,19 @@ class WixEditRequest(BaseModel):
     bullet_points: list[str] | None = None
 
 
+class WixChoiceMediaRequest(BaseModel):
+    option_id: str = Field(min_length=1, max_length=100)
+    choice_id: str = Field(min_length=1, max_length=100)
+    media_ids: list[str] = Field(max_length=15)
+
+
+class WixGalleryEditRequest(BaseModel):
+    expected_row_version: int = Field(ge=1)
+    base_token: str = Field(min_length=64, max_length=64)
+    media_ids: list[str] = Field(max_length=50)
+    choice_media: list[WixChoiceMediaRequest] = Field(default_factory=list, max_length=1000)
+
+
 class WixCategoryEditRequest(BaseModel):
     expected_row_version: int = Field(ge=1)
     base_token: str = Field(min_length=64, max_length=64)
@@ -130,6 +143,32 @@ def build_wix_catalog_edit_router(
         service = get_service()
         try:
             event_id = service.submit_metadata(product_id, **body.model_dump())
+        except (OptimisticLockError, WixEditConflict) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return service.operation(product_id) or {"event_id": str(event_id), "state": "queued"}
+
+    @router.get("/{product_id}/wix-gallery")
+    def gallery_preview(product_id: uuid.UUID) -> dict[str, object]:
+        try:
+            return get_service().gallery_preview(product_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, WixEditConflict) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @router.post("/{product_id}/wix-gallery", status_code=202)
+    def gallery_submit(product_id: uuid.UUID, body: WixGalleryEditRequest) -> dict[str, object]:
+        service = get_service()
+        try:
+            event_id = service.submit_gallery(product_id, **body.model_dump())
         except (OptimisticLockError, WixEditConflict) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except KeyError as exc:

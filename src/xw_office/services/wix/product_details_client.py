@@ -922,6 +922,20 @@ class WixProductDetailsClient:
             logger.debug("WixProductDetailsClient v1 variant SKU PATCH failed: %s", exc)
             return False, str(exc), version
 
+    def patch_reviewed_gallery(self, product_id: str, *, revision: str,
+                               items: list[dict[str, Any]], options: list[dict[str, Any]] | None = None,
+                               variants: list[dict[str, Any]] | None = None) -> None:
+        """Replace only the reviewed gallery, with the exact Wix revision."""
+        pid = _api_product_id(product_id)
+        if not pid or not revision or not self.has_credentials() or len(items) > 50:
+            raise ValueError("Wix gallery identity or revision missing")
+        if any(not item.get("id") or set(item) - {"id", "altText"} for item in items):
+            raise ValueError("Invalid reviewed gallery item")
+        self._do_request("PATCH", f"{self._V3_BASE}/products/{pid}", headers=self._headers(),
+            json_body={"product": {"id": pid, "revision": revision,
+                "media": {"itemsInfo": {"items": items}},
+                **({"options": options, "variantsInfo": {"variants": variants}} if options is not None and variants else {})}}, retry=False)
+
     def patch_reviewed_variant_matrix(self, product_id: str, *, revision: str,
                                       options: list[dict[str, Any]], variants: list[dict[str, Any]]) -> None:
         """One exact revision-bound V3 PATCH; inventory is never included."""

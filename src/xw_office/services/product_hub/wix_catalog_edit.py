@@ -28,6 +28,8 @@ from xw_office.repositories.settings_kv import SettingKvRepository
 from xw_office.repositories.product_hub_sync import SyncRepository, append_outbox_event
 from xw_office.services.product_hub.outbox_worker import DEFAULT_MAX_ATTEMPTS
 from xw_office.services.wix.identifiers import canonical_wix_id
+from xw_office.services.wix.media_edit import gallery, plan_gallery, verify_gallery
+from xw_office.services.product_hub.wix_import import gallery_assets
 from xw_office.services.wix.metadata_edit import metadata_token, metadata_values, plan_metadata, verify_metadata
 from xw_office.services.wix.variant_matrix import matrix, plan_edit_variant, verify_add_plan
 from xw_office.services.wix.product_details_client import CatalogVersion, WixProductDetailsClient
@@ -273,6 +275,10 @@ class WixCatalogEditService:
             return self.operation(product_id)
         if not event.payload.get("dispatch_started"):
             return pending
+        if event.payload.get("gallery_edit"):
+            with SettingKvRepository(self._factory).advisory_lock(f"product-onboarding:{product_id}"):
+                self._dispatch_gallery(event, read_only=True)
+            return self.operation(product_id)
         if event.payload.get("category_edit"):
             with SettingKvRepository(self._factory).advisory_lock(f"product-onboarding:{product_id}"):
                 self._dispatch_category(event, read_only=True)
@@ -332,6 +338,9 @@ class WixCatalogEditService:
             raise RuntimeError("Wix catalog writes disabled")
         pending = self.operation(event.aggregate_id)
         if not pending or pending.get("event_id") != str(event.id) or pending.get("state") == "confirmed":
+            return
+        if event.payload.get("gallery_edit"):
+            self._dispatch_gallery(event)
             return
         if event.payload.get("category_edit"):
             self._dispatch_category(event)
@@ -938,3 +947,128 @@ class WixCatalogEditService:
             repo.record_audit(actor_type="system", actor_id="wix-edit", entity_type="product", entity_id=product.id,
                 action="wix_category_edit.confirmed", changed_fields=["direct_category_ids"],
                 after_data={"event_id": str(event.id), "direct_category_ids": members})
+
+    def gallery_preview(self, product_id: uuid.UUID) -> dict[str, Any]:
+        product, external, version, raw = self._source(product_id)
+        if version != CatalogVersion.V3:
+            raise ValueError("Gallery editing requires Wix V3")
+        items = gallery(raw)
+        options, _variants = matrix(raw)
+        # Expose only stable media identities and choice labels, not the complete
+        # provider variant payload or private file information.
+        choices = [{"option_id": option["id"], "option_name": option["name"],
+                    "choice_id": choice["choiceId"], "choice_name": choice["name"],
+                    "media_ids": [ref["mediaId"] for ref in choice.get("media", {}).get("items", [])]}
+                   for option in options for choice in option["choicesSettings"]["choices"]]
+        state = {"external_id": external, "revision": str(raw["revision"]), "items": items}
+        display, _complete = gallery_assets(raw)
+        return {**state, "choices": choices, "display": display, "row_version": product.row_version, "base_token": _digest(state),
+                "can_write": self._write_enabled(), "pending": self.operation(product_id)}
+
+    def submit_gallery(self, product_id: uuid.UUID, *, expected_row_version: int,
+                       base_token: str, media_ids: list[str], choice_media: list[dict[str, Any]] | None = None) -> uuid.UUID:
+        if not self._write_enabled():
+            raise RuntimeError("Wix catalog writes disabled")
+        product, external, version, raw = self._source(product_id)
+        if version != CatalogVersion.V3:
+            raise ValueError("Gallery editing requires Wix V3")
+        state = {"external_id": external, "revision": str(raw["revision"]), "items": gallery(raw)}
+        if product.row_version != expected_row_version:
+            raise OptimisticLockError("Product changed")
+        if base_token != _digest(state):
+            raise WixEditConflict("Wix gallery changed; review again")
+        plan = plan_gallery(raw, media_ids, choice_media)
+        with session_scope(self._factory) as session:
+            current = session.get(Product, product_id)
+            if current is None or current.row_version != expected_row_version:
+                raise OptimisticLockError("Product changed")
+            pending = current.attributes.get("wix_edit")
+            if isinstance(pending, dict) and pending.get("state") in {"queued", "dispatching", "needs_review"}:
+                raise WixEditConflict("A Wix edit is already pending")
+            event = append_outbox_event(session, aggregate_type="product", aggregate_id=product_id,
+                event_type=EVENT_TYPE, payload={"gallery_edit": True, "external_id": external,
+                    "revision": state["revision"], "plan": plan, "dispatch_started": False})
+            claimed = session.scalar(update(Product).where(Product.id == product_id, Product.row_version == expected_row_version)
+                .values(attributes={**current.attributes, "wix_edit": {"event_id": str(event.id), "state": "queued",
+                    "gallery_edit": True, "media_ids": media_ids}}, row_version=expected_row_version + 1).returning(Product.id))
+            if claimed is None:
+                raise OptimisticLockError("Product changed")
+            return event.id
+
+    def _dispatch_gallery(self, event: OutboxEvent, *, read_only: bool = False) -> None:
+        plan = event.payload["plan"]
+        if not isinstance(plan, dict):
+            raise ValueError("Invalid gallery plan")
+        previous = bool(event.payload.get("dispatch_started"))
+        try:
+            _, external, version, raw = self._source(event.aggregate_id)
+            if version != CatalogVersion.V3 or external != event.payload["external_id"]:
+                raise ValueError("Wix gallery identity changed")
+            if any(v.attributes.get("wix_variant_add") for v in self._repo.list_variants(event.aggregate_id)):
+                raise ValueError("Earlier variant operation requires reconciliation")
+        except (ValueError, KeyError):
+            self._state(event, "needs_review" if previous else "conflict", "Wix gallery source changed")
+            return
+        if verify_gallery(raw, plan):
+            self._confirm_gallery(event, raw)
+            return
+        if read_only or previous:
+            self._state(event, "needs_review", "Previous Wix gallery outcome unconfirmed")
+            return
+        try:
+            if str(raw["revision"]) != event.payload["revision"] or plan_gallery(raw, [i["id"] for i in plan["after"]], plan["choice_media"]) != plan:
+                raise ValueError("Wix gallery changed")
+        except ValueError:
+            self._state(event, "conflict", "Wix gallery changed; review again")
+            return
+        with session_scope(self._factory) as session:
+            persisted = session.scalar(select(OutboxEvent).where(OutboxEvent.id == event.id).with_for_update())
+            if persisted is None:
+                raise RuntimeError("Gallery request missing")
+            started = bool(persisted.payload.get("dispatch_started"))
+            if not started:
+                persisted.payload = {**persisted.payload, "dispatch_started": True}
+        if started:
+            self._state(event, "needs_review", "Previous Wix gallery outcome unconfirmed")
+            return
+        self._state(event, "dispatching")
+        try:
+            if plan["options"] != plan["old_options"]:
+                self._wix.patch_reviewed_gallery(external, revision=str(event.payload["revision"]), items=plan["after"],
+                    options=plan["options"], variants=plan["variants"])
+            else:
+                self._wix.patch_reviewed_gallery(external, revision=str(event.payload["revision"]), items=plan["after"])
+        except Exception:
+            pass
+        try:
+            _, parent, version, confirmed = self._source(event.aggregate_id)
+            if parent != external or version != CatalogVersion.V3 or not verify_gallery(confirmed, plan):
+                raise ValueError("Wix gallery differs")
+        except Exception:
+            self._state(event, "needs_review", "Wix gallery readback did not confirm review")
+            return
+        self._confirm_gallery(event, confirmed)
+
+    def _confirm_gallery(self, event: OutboxEvent, raw: dict[str, Any]) -> None:
+        images, complete = gallery_assets(raw)
+        if not complete:
+            self._state(event, "needs_review", "Wix gallery cache evidence incomplete")
+            return
+        with session_scope(self._factory) as session:
+            product = session.scalar(select(Product).where(Product.id == event.aggregate_id).with_for_update())
+            if product is None:
+                raise KeyError("Product missing")
+            pending = product.attributes.get("wix_edit")
+            if not isinstance(pending, dict) or pending.get("event_id") != str(event.id) or pending.get("state") == "confirmed":
+                return
+            repo = ProductHubRepository(session)
+            mappings = [m for m in repo.list_channel_mappings(entity_type="product", internal_entity_id=product.id) if m.channel == "wix"]
+            if len(mappings) != 1 or canonical_wix_id(mappings[0].external_id) != event.payload["external_id"]:
+                raise WixEditConflict("Mapping changed during readback")
+            repo.sync_wix_image_assets(product.id, images=images, mark_stale=True)
+            repo.update_product(product.id, expected_row_version=product.row_version,
+                attributes={**product.attributes, "wix_edit": {**pending, "state": "confirmed",
+                    "message": "Wix gallery readback confirmed"}})
+            repo.record_audit(actor_type="system", actor_id="wix-edit", entity_type="product", entity_id=product.id,
+                action="wix_gallery_edit.confirmed", changed_fields=["media"],
+                after_data={"event_id": str(event.id)})

@@ -592,6 +592,8 @@ export interface ConflictError<T> {
 interface WixEditOperationBase {
   event_id: string;
   variant_id?: string;
+  gallery_edit?: boolean;
+  media_ids?: string[];
   category_edit?: boolean;
   category_id?: string;
   add?: boolean;
@@ -708,5 +710,13 @@ export interface WixMetadataPreview {
 export interface WixCategoryPreview {
   external_id: string; system_category_id: string; direct_category_ids: string[];
   main_category_id: string | null; categories: WixMetadataCategory[];
+  row_version: number; base_token: string; can_write: boolean; pending: WixEditOperation | null;
+}
+
+export interface WixChoiceMedia { option_id: string; choice_id: string; media_ids: string[] }
+export interface WixGalleryPreview {
+  external_id: string; revision: string; items: {id: string; altText?: string}[];
+  choices: (WixChoiceMedia & {option_name: string; choice_name: string})[];
+  display: {external_id: string; url: string; role: string; original_filename?: string}[];
   row_version: number; base_token: string; can_write: boolean; pending: WixEditOperation | null;
 }

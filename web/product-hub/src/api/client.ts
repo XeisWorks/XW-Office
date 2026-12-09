@@ -14,7 +14,7 @@ import type {
   ChannelMapping,
   Edition,
   GeneratedContent,
-  WixEditOperation, WixEditPreview, WixVariantEditPreview, WixMetadataPreview, WixMetadataChanges, WixCategoryPreview,
+  WixEditOperation, WixEditPreview, WixVariantEditPreview, WixMetadataPreview, WixMetadataChanges, WixCategoryPreview, WixGalleryPreview, WixChoiceMedia,
   SevdeskProjectionOperation, SevdeskProjectionPreview, SevdeskReviewCandidate, SevdeskUsageReport,
   CatalogExportSpec, CatalogExportOptions, CatalogExportPreview, CatalogExportProfile,
   ContentProvider,
@@ -205,6 +205,9 @@ export const api = {
   getWixEditPreview: (id: string) => request<WixEditPreview>(`/api/v1/products/${id}/wix-edit`),
   submitWixEdit: (id: string, body: { expected_row_version: number; base_token: string; changes: Record<string, string | boolean>; bullet_points?: string[] }) =>
     request<WixEditOperation>(`/api/v1/products/${id}/wix-edit`, { method: "POST", body }),
+  getWixGallery: (id: string) => request<WixGalleryPreview>(`/api/v1/products/${id}/wix-gallery`),
+  submitWixGallery: (id: string, body: {expected_row_version: number; base_token: string; media_ids: string[]; choice_media: WixChoiceMedia[]}) =>
+    request<WixEditOperation>(`/api/v1/products/${id}/wix-gallery`, {method: "POST", body}),
   getWixCategories: (id: string) => request<WixCategoryPreview>(`/api/v1/products/${id}/wix-categories`),
   submitWixCategory: (id: string, body: {expected_row_version: number; base_token: string; category_id: string; add: boolean}) =>
     request<WixEditOperation>(`/api/v1/products/${id}/wix-categories`, {method: "POST", body}),

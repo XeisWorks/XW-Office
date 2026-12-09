@@ -194,7 +194,7 @@ phases:
     implementation:
     - Katalogversion/Caps prüfen; Optionen/Varianten/Preise/Marke/Kategorien/Infobereiche und Medien schreiben
     - V3 Variantenerweiterung und geprüfte Preis-/Gewichts-/Sichtbarkeitsbearbeitung mit vollständiger Matrix; V1 strukturelle Änderung bleibt manuelle Prüfung
-    - V3 Marken-ID, bestehende Hauptkategorie und Infoabschnitte sowie V1 Marke/Infoabschnitte mit geprüftem Desktop-/Android-Editor implementiert; direkte Kategorienmitgliedschaft ebenfalls geprüft; Medien und Digitaldatei offen
+    - V3 Marken-ID, bestehende Hauptkategorie und Infoabschnitte sowie V1 Marke/Infoabschnitte mit geprüftem Desktop-/Android-Editor implementiert; direkte Kategorienmitgliedschaft und Galerie/Optionsmedien geprüft; neue Medienübernahme und Digitaldatei offen
     - Digital-Datei und Inventar getrennt prüfen; Readback jedes bestätigten Felds
     acceptance:
     - Cabernet-Option Besetzung mit zwei SKU/Preisen/Covern; Wix standardmäßig verborgen; V1 digital erklärt blockiert
