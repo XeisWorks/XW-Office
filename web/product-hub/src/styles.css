@@ -820,3 +820,33 @@ a {
   .detail-header-actions { flex-wrap: wrap; }
   .content-draft-panel { padding: 16px; }
 }
+
+/* Wix-led onboarding, matching Graphite & Brass design states. */
+.wix-onboarding .wizard-card {
+  background: #1e2126; color: #eef0f3; border-color: #363c45;
+  --color-muted: #aeb7c4; --color-border: #363c45;
+  --color-surface: #272b32; --color-text: #eef0f3;
+  --color-brand: #e1bf76; --color-neutral-bg: #272b32;
+}
+.wix-onboarding .wizard-card fieldset { min-width: 0; }
+.wix-onboarding .wizard-card input, .wix-onboarding .wizard-card select { min-height: 44px; }
+.wix-onboarding .wizard-card .primary-button {
+  color: #17191d; background: #e1bf76; border-color: #e1bf76;
+}
+.wix-onboarding .wizard-card button { min-height: 44px; }
+.wix-onboarding .wizard-card button:not(.primary-button) { color: #eef0f3; }
+.wix-onboarding .wizard-card button:disabled { opacity: .5; }
+.wix-onboarding .wizard-card :focus-visible { outline: 2px solid #e1bf76; outline-offset: 3px; }
+.wix-onboarding .channel-result.success { color: #79d6aa; border-color: #79d6aa; background: #272b32; }
+.wix-onboarding .channel-result.failure { color: #efc478; border-color: #efc478; background: #272b32; }
+.wix-onboarding .error-message { color: #f39a9a; }
+.wix-onboarding .projection-category { display: grid; gap: 6px; color: #aeb7c4; }
+.wix-onboarding .projection-category select {
+  font: inherit; background: #272b32; color: #eef0f3; border: 1px solid #363c45; border-radius: 6px; padding: 10px;
+}
+.wix-onboarding .wizard-actions { flex-wrap: wrap; }
+.wix-onboarding .review-grid dd, .wix-onboarding .channel-result span { overflow-wrap: anywhere; }
+@media (max-width: 640px) { .wix-onboarding .wizard-card { padding: 16px; } }
+@media (max-width: 640px) {
+  .wix-onboarding .wizard-actions > button { width: 100%; }
+}

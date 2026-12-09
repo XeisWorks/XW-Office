@@ -174,7 +174,7 @@ phases:
     rollback: Keine produktiven Schreiboperationen im Import.
   - id: T12
     title: Outbox-Neuanlage absichern
-    status: pending
+    status: in_progress
     depends_on_tasks:
     - T11
     - T20

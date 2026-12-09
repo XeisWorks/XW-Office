@@ -1,17 +1,17 @@
 """Safe, resumable product onboarding from the Product Hub into sales channels.
 
-The Hub is the write authority.  A product is committed there first as a draft and
-then created as a hidden Wix product and as a sevDesk Part.  Provider calls cannot
-share the database transaction, so every channel step is idempotent by SKU and a
-partially completed onboarding can be resumed with the returned product id.
+The Hub reserves a local inactive draft. Wix identity and matching readback
+are required before a sevDesk Part may be created. A persistent claim prevents
+blind retries of ambiguous Wix creates; read-only reconciliation can resume them.
 """
 from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Protocol
+from typing import Any, Protocol
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
@@ -19,7 +19,9 @@ from xw_office.models.product_hub import ChannelMapping, Product, ProductVariant
 from xw_office.repositories.product_hub import ProductHubRepository, normalize_sku
 from xw_office.services.sevdesk.part_client import PartClient
 from xw_office.services.wix.client import WixProductsClient
-from xw_office.services.wix.product_details_client import WixProductDetailsClient
+from xw_office.services.wix.product_details_client import (
+    CatalogVersion, WixProductCreateError, WixProductDetailsClient,
+)
 
 
 class _WixProduct(Protocol):
@@ -118,8 +120,6 @@ class ProductOnboardingService:
             raise ValueError("Der Verkaufspreis darf nicht negativ sein.")
         if tax_rate < 0 or tax_rate > 100:
             raise ValueError("Der Steuersatz muss zwischen 0 und 100 liegen.")
-        if not str(sevdesk_category_id or "").strip():
-            raise ValueError("Eine sevDesk-Produktkategorie ist erforderlich.")
 
         product, variant, hub_state = self._ensure_hub_product(
             sku=clean_sku,
@@ -133,26 +133,20 @@ class ProductOnboardingService:
             resume_product_id=resume_product_id,
         )
 
-        channel_results = (
-            self._ensure_sevdesk(
-                product_id=product.id,
-                variant_id=variant.id,
-                sku=clean_sku,
-                name=clean_name,
-                product_type=clean_type,
-                price_gross=price_gross,
-                tax_rate=tax_rate,
-                category_id=sevdesk_category_id,
-                category_name=sevdesk_category_name,
-            ),
-            self._ensure_wix(
-                product_id=product.id,
-                sku=clean_sku,
-                name=clean_name,
-                product_type=clean_type,
-                price_gross=price_gross,
-            ),
+        wix = self._ensure_wix(
+            product_id=product.id, sku=clean_sku, name=clean_name,
+            product_type=clean_type, price_gross=price_gross,
         )
+        if wix.state in {"created", "reused", "synced"}:
+            sevdesk = self._ensure_sevdesk(
+                product_id=product.id, variant_id=variant.id, sku=clean_sku,
+                name=clean_name, product_type=clean_type, price_gross=price_gross,
+                tax_rate=tax_rate, category_id=sevdesk_category_id,
+                category_name=sevdesk_category_name,
+            )
+        else:
+            sevdesk = ChannelOnboardingResult("sevdesk", "blocked", message="Zuerst Wix-Stand bestätigen.")
+        channel_results = (wix, sevdesk)
         return ProductOnboardingResult(
             product_id=product.id,
             variant_id=variant.id,
@@ -190,8 +184,6 @@ class ProductOnboardingService:
             raise ValueError("Die Bezeichnung der bestehenden Variante ist erforderlich.")
         if price_gross < 0 or tax_rate < 0 or tax_rate > 100:
             raise ValueError("Preis oder Steuersatz ist ungültig.")
-        if not str(sevdesk_category_id or "").strip():
-            raise ValueError("Eine sevDesk-Produktkategorie ist erforderlich.")
         product, variant, hub_state = self._ensure_hub_variant(
             product_id=product_id, sku=clean_sku, name=name,
             option_name=option_name, option_value=option_value,
@@ -199,21 +191,24 @@ class ProductOnboardingService:
             price_gross=price_gross, tax_rate=tax_rate,
             weight_grams=weight_grams, resume_variant_id=resume_variant_id,
         )
-        sevdesk = self._ensure_sevdesk(
-            product_id=product.id, variant_id=variant.id, sku=clean_sku,
-            name=f"{product.name} – {name}", product_type=product.product_type,
-            price_gross=price_gross, tax_rate=tax_rate,
-            category_id=sevdesk_category_id, category_name=sevdesk_category_name,
-        )
         wix = self._ensure_wix_variant(
             product_id=product.id, variant_id=variant.id, sku=clean_sku,
             option_name=option_name, option_value=option_value,
             existing_default_option_value=existing_default_option_value,
             price_gross=price_gross, weight_grams=weight_grams,
         )
+        if wix.state in {"created", "reused", "synced"}:
+            sevdesk = self._ensure_sevdesk(
+                product_id=product.id, variant_id=variant.id, sku=clean_sku,
+                name=f"{product.name} - {name}", product_type=product.product_type,
+                price_gross=price_gross, tax_rate=tax_rate,
+                category_id=sevdesk_category_id, category_name=sevdesk_category_name,
+            )
+        else:
+            sevdesk = ChannelOnboardingResult("sevdesk", "blocked", message="Zuerst Wix-Stand bestätigen.")
         return VariantOnboardingResult(
             product_id=product.id, variant_id=variant.id, sku=clean_sku,
-            hub_state=hub_state, channels=(sevdesk, wix),
+            hub_state=hub_state, channels=(wix, sevdesk),
         )
 
     def _ensure_hub_variant(
@@ -245,19 +240,17 @@ class ProductOnboardingService:
                 if not resume_matches:
                     raise ValueError("Variante und Wiederaufnahme-ID passen nicht zusammen.")
                 assert variant is not None
+                if variant.name != name or variant.option_values != {option_name: option_value}:
+                    raise ValueError("Variantenentwurf wurde geaendert.")
+                self._verify_resume_price(repo, variant, price_gross, tax_rate)
                 return product, variant, "reused"
-            default_variant = repo.get_default_variant(product.id)
-            if default_variant is not None and not default_variant.option_values:
-                default_variant.option_values = {
-                    option_name: existing_default_option_value
-                }
-                default_variant.row_version += 1
             variant = repo.create_variant(
                 product_id=product.id, sku=sku, name=name,
                 option_values={option_name: option_value},
                 stock_enabled=product.product_type != "digital",
                 weight_grams=weight_grams,
             )
+            variant.active = False
             price_list = repo.get_price_list_by_code("RETAIL_EUR")
             if price_list is None:
                 raise RuntimeError("Preisliste RETAIL_EUR fehlt im Product Hub.")
@@ -280,31 +273,47 @@ class ProductOnboardingService:
         mapping = self._existing_mapping(
             channel="wix", entity_type="variant", internal_id=variant_id
         )
-        if mapping is not None:
-            return ChannelOnboardingResult("wix", "synced", mapping.external_id)
         parent_mapping = self._existing_mapping(
             channel="wix", entity_type="product", internal_id=product_id
         )
         if parent_mapping is None:
-            return ChannelOnboardingResult(
-                "wix", "error", message="Das Hauptprodukt ist nicht mit Wix verknüpft."
-            )
+            return ChannelOnboardingResult("wix", "error", message="Das Hauptprodukt ist nicht mit Wix verknüpft.")
         try:
-            external_id, _version, operation = self._wix_details.ensure_product_variant(
-                parent_mapping.external_id, option_name=option_name, option_value=option_value,
-                existing_default_option_value=existing_default_option_value, sku=sku,
-                price=str(price_gross),
-                weight_grams=float(weight_grams) if weight_grams is not None else None,
-            )
+            parent_id = parent_mapping.external_id
+            if mapping is not None:
+                external_id, operation = mapping.external_id, "synced"
+            else:
+                external_id, _version, operation = self._wix_details.ensure_product_variant(
+                    parent_id, option_name=option_name, option_value=option_value,
+                    existing_default_option_value=existing_default_option_value, sku=sku,
+                    price=str(price_gross),
+                    weight_grams=float(weight_grams) if weight_grams is not None else None,
+                )
             if not external_id:
-                raise RuntimeError("Wix hat die Variante ohne Varianten-ID zurückgegeben.")
-            ProductHubRepository(self._session_factory).create_channel_mapping(
-                channel="wix", entity_type="variant", internal_entity_id=variant_id,
-                external_id=external_id, external_parent_id=parent_mapping.external_id,
-                sync_status="synced",
-            )
+                raise RuntimeError("Wix-Varianten-ID fehlt.")
+            raw = self._wix_details.get_product_raw(parent_id)
+            if raw is None:
+                raise RuntimeError("Wix-Variante konnte nicht zurückgelesen werden.")
+            rows = _raw_variants(raw) or self._wix_details.query_variants(parent_id)
+            confirmed = _verify_variant_price(raw, rows, sku=sku, price=price_gross)
+            if str(confirmed.get("id") or confirmed.get("variantId") or "") != external_id:
+                raise RuntimeError("Wix-Varianten-ID stimmt nicht mit Rücklesen überein.")
+            with session_scope(self._session_factory) as session:
+                repo = ProductHubRepository(session)
+                if mapping is None:
+                    repo.create_channel_mapping(
+                        channel="wix", entity_type="variant", internal_entity_id=variant_id,
+                        external_id=external_id, external_parent_id=parent_id, sync_status="synced",
+                    )
+                variant = repo.get_variant(variant_id)
+                if variant is not None:
+                    variant.active = True
+                default = repo.get_default_variant(product_id)
+                if default is not None and not default.option_values:
+                    default.option_values = {option_name: existing_default_option_value}
+                    default.row_version += 1
             return ChannelOnboardingResult("wix", operation, external_id)
-        except Exception as exc:  # noqa: BLE001 - provider boundary; resumable Hub variant
+        except Exception as exc:  # noqa: BLE001 - provider boundary
             return ChannelOnboardingResult("wix", "error", message=str(exc))
 
     def _ensure_hub_product(
@@ -332,6 +341,9 @@ class ProductOnboardingService:
                 variant = repo.get_default_variant(product.id)
                 if variant is None:
                     raise ValueError("Das Hub-Produkt hat keine Standardvariante.")
+                if product.name != name or product.product_type != product_type:
+                    raise ValueError("Produktentwurf wurde geaendert.")
+                self._verify_resume_price(repo, variant, price_gross, tax_rate)
                 return product, variant, "reused"
             if existing is not None:
                 raise ValueError(
@@ -348,6 +360,8 @@ class ProductOnboardingService:
                 category=category,
                 stock_enabled=product_type != "digital",
             )
+            product.active = False
+            variant.active = False
             if weight_grams is not None:
                 variant.weight_grams = weight_grams
             price_list = repo.get_price_list_by_code("RETAIL_EUR")
@@ -375,6 +389,19 @@ class ProductOnboardingService:
                 after_data={"sku": sku, "name": name, "product_type": product_type},
             )
             return product, variant, "created"
+
+    @staticmethod
+    def _verify_resume_price(
+        repo: ProductHubRepository, variant: ProductVariant,
+        price_gross: Decimal, tax_rate: Decimal,
+    ) -> None:
+        price_list = repo.get_price_list_by_code("RETAIL_EUR")
+        current = next(
+            (p for p in repo.list_prices(variant.id) if price_list and p.price_list_id == price_list.id),
+            None,
+        )
+        if current is None or current.gross_amount != price_gross or current.tax_rate != tax_rate:
+            raise ValueError("Preis oder Steuersatz weicht vom gespeicherten Entwurf ab.")
 
     def _existing_mapping(
         self, *, channel: str, entity_type: str, internal_id: uuid.UUID
@@ -407,16 +434,27 @@ class ProductOnboardingService:
         mapping = self._existing_mapping(
             channel="sevdesk", entity_type="variant", internal_id=variant_id
         )
-        if mapping is not None:
-            return ChannelOnboardingResult("sevdesk", "synced", mapping.external_id)
         if not self._sevdesk_configured:
             return ChannelOnboardingResult(
                 "sevdesk", "error", message="sevDesk-Zugangsdaten fehlen."
             )
+        if not category_id.strip():
+            return ChannelOnboardingResult(
+                "sevdesk", "blocked", message="sevDesk-Kategorie für Artikelprojektion erforderlich."
+            )
         try:
-            part = self._sevdesk.find_part_by_sku(sku, strict=True)
+            part = self._sevdesk.find_unique_part_by_sku(sku)
             state = "reused"
+            if mapping is not None:
+                if part is None or part.id != mapping.external_id:
+                    raise RuntimeError("sevDesk-Zuordnung stimmt nicht mit eindeutiger SKU ueberein.")
+                state = "synced"
             if part is None:
+                if not self._claim_sevdesk_create(variant_id):
+                    return ChannelOnboardingResult(
+                        "sevdesk", "blocked",
+                        message="Ausgang der letzten Anlage ungeklärt. Artikel in sevDesk prüfen.",
+                    )
                 payload: dict[str, object] = {
                     "name": name,
                     "partNumber": sku,
@@ -432,12 +470,79 @@ class ProductOnboardingService:
                 }
                 part = self._sevdesk.create_part(payload)
                 state = "created"
-            ProductHubRepository(self._session_factory).assign_sevdesk_part_to_variant(
-                product_id=product_id, variant_id=variant_id, part_id=part.id
-            )
+            confirmed = self._sevdesk.find_unique_part_by_sku(sku)
+            if confirmed is None or confirmed.id != part.id:
+                raise RuntimeError("sevDesk-Artikelidentitaet nicht bestaetigt.")
+            with session_scope(self._session_factory) as session:
+                repo = ProductHubRepository(session)
+                repo.assign_sevdesk_part_to_variant(
+                    product_id=product_id, variant_id=variant_id, part_id=confirmed.id
+                )
+                variant = repo.get_variant(variant_id)
+                if variant is not None:
+                    attributes = dict(variant.attributes)
+                    attributes.pop("sevdesk_create_pending", None)
+                    variant.attributes = attributes
+                    variant.row_version += 1
             return ChannelOnboardingResult("sevdesk", state, part.id)
         except Exception as exc:  # noqa: BLE001 - provider boundary; Hub draft remains resumable
             return ChannelOnboardingResult("sevdesk", "error", message=str(exc))
+
+    def _claim_sevdesk_create(self, variant_id: uuid.UUID) -> bool:
+        with session_scope(self._session_factory) as session:
+            variant = session.get(ProductVariant, variant_id)
+            if variant is None or variant.attributes.get("sevdesk_create_pending"):
+                return False
+            statement = update(ProductVariant).where(
+                ProductVariant.id == variant_id, ProductVariant.row_version == variant.row_version,
+            ).values(
+                attributes={**variant.attributes, "sevdesk_create_pending": True},
+                row_version=variant.row_version + 1,
+            ).returning(ProductVariant.id)
+            return session.scalar(statement) is not None
+
+    def _claim_wix_create(self, product_id: uuid.UUID) -> bool:
+        """Atomic database claim before the irreversible external request."""
+        with session_scope(self._session_factory) as session:
+            product = session.get(Product, product_id)
+            if product is None or product.attributes.get("wix_create_pending"):
+                return False
+            statement = update(Product).where(
+                Product.id == product_id, Product.row_version == product.row_version,
+            ).values(
+                attributes={**product.attributes, "wix_create_pending": True},
+                row_version=product.row_version + 1,
+            ).returning(Product.id)
+            return session.scalar(statement) is not None
+
+    def _clear_wix_claim(self, product_id: uuid.UUID) -> None:
+        with session_scope(self._session_factory) as session:
+            repo = ProductHubRepository(session)
+            product = repo.get_product(product_id)
+            if product is not None and product.attributes.get("wix_create_pending"):
+                attributes = dict(product.attributes)
+                attributes.pop("wix_create_pending")
+                repo.update_product(product_id, expected_row_version=product.row_version,
+                                    attributes=attributes)
+
+    def _readback_wix_product(
+        self, external_id: str, *, sku: str, name: str, product_type: str,
+        price_gross: Decimal,
+    ) -> dict[str, Any]:
+        raw = self._wix_details.get_product_raw(external_id)
+        if raw is None:
+            raise RuntimeError("Wix-Produkt konnte nicht zurückgelesen werden.")
+        if str(raw.get("name") or "").strip() != name:
+            raise RuntimeError("Wix-Name weicht vom freigegebenen Entwurf ab.")
+        if str(raw.get("productType") or "").casefold() != product_type.casefold():
+            raise RuntimeError("Wix-Produkttyp weicht vom Entwurf ab.")
+        if not isinstance(raw.get("visible"), bool):
+            raise RuntimeError("Wix-Sichtbarkeit nicht bestätigt.")
+        variants = _raw_variants(raw)
+        if not variants and not raw.get("sku"):
+            variants = self._wix_details.query_variants(external_id)
+        _verify_variant_price(raw, variants, sku=sku, price=price_gross)
+        return raw
 
     def _ensure_wix(
         self,
@@ -451,40 +556,110 @@ class ProductOnboardingService:
         mapping = self._existing_mapping(
             channel="wix", entity_type="product", internal_id=product_id
         )
-        if mapping is not None:
-            return ChannelOnboardingResult("wix", "synced", mapping.external_id)
         if not self._wix_details.has_credentials():
             return ChannelOnboardingResult("wix", "error", message="Wix-Zugangsdaten fehlen.")
         try:
-            matches: list[_WixProduct] = [
-                row
-                for row in self._wix_catalog.list_products(include_hidden=True, strict=True)
-                if sku.casefold() in {value.strip().casefold() for value in row.all_skus}
-                and row.id.strip()
-            ]
-            if len(matches) > 1:
-                raise ValueError(f"Wix enthält mehrere Produkte mit der SKU {sku}.")
-            state = "reused"
-            if matches:
-                external_id = matches[0].id.strip()
+            state = "synced" if mapping is not None else "reused"
+            if mapping is not None:
+                external_id = mapping.external_id
             else:
-                external_id, _version = self._wix_details.create_product(
-                    name=name,
-                    sku=sku,
-                    product_type=product_type,
-                    price=str(price_gross),
-                )
-                state = "created"
-            ProductHubRepository(self._session_factory).create_channel_mapping(
-                channel="wix",
-                entity_type="product",
-                internal_entity_id=product_id,
-                external_id=external_id,
-                sync_status="synced",
+                matches: list[_WixProduct] = [
+                    row for row in self._wix_catalog.list_products(include_hidden=True, strict=True)
+                    if sku.casefold() in {value.strip().casefold() for value in row.all_skus}
+                    and row.id.strip()
+                ]
+                if len(matches) > 1:
+                    raise ValueError(f"Mehrere Wix-Produkte haben die SKU {sku}.")
+                if matches:
+                    external_id = matches[0].id.strip()
+                else:
+                    version = self._wix_details.detect_catalog_version()
+                    if version == CatalogVersion.UNKNOWN:
+                        raise RuntimeError("Wix-Katalogversion nicht ermittelbar.")
+                    if version == CatalogVersion.V1 and product_type == "digital":
+                        raise RuntimeError("Wix V1: Digitalprodukt in Wix anlegen und hier fortsetzen.")
+                    if not self._claim_wix_create(product_id):
+                        return ChannelOnboardingResult(
+                            "wix", "blocked",
+                            message="Ausgang der letzten Anlage ungeklärt. In Wix prüfen und danach fortsetzen.",
+                        )
+                    try:
+                        external_id, _version = self._wix_details.create_product(
+                            name=name, sku=sku, product_type=product_type, price=str(price_gross),
+                        )
+                    except WixProductCreateError as exc:
+                        if exc.status_code in {400, 401, 403, 404, 422}:
+                            self._clear_wix_claim(product_id)
+                        raise
+                    state = "created"
+            raw = self._readback_wix_product(
+                external_id, sku=sku, name=name, product_type=product_type, price_gross=price_gross,
             )
+            if state == "created" and raw["visible"] is not False:
+                raise RuntimeError("Neues Wix-Produkt wurde nicht als verborgen bestätigt.")
+            with session_scope(self._session_factory) as session:
+                repo = ProductHubRepository(session)
+                product = repo.get_product(product_id)
+                if product is None:
+                    raise RuntimeError("Lokaler Entwurf fehlt.")
+                if mapping is None:
+                    repo.create_channel_mapping(
+                        channel="wix", entity_type="product", internal_entity_id=product_id,
+                        external_id=external_id, sync_status="synced",
+                    )
+                attributes = dict(product.attributes)
+                attributes.pop("wix_create_pending", None)
+                repo.update_product(
+                    product_id, expected_row_version=product.row_version,
+                    active=raw["visible"], attributes=attributes,
+                )
+                default_variant = repo.get_default_variant(product_id)
+                if default_variant is not None:
+                    default_variant.active = True
             return ChannelOnboardingResult("wix", state, external_id)
-        except Exception as exc:  # noqa: BLE001 - provider boundary; Hub draft remains resumable
+        except Exception as exc:  # noqa: BLE001 - provider boundary
             return ChannelOnboardingResult("wix", "error", message=str(exc))
+
+
+def _raw_variants(raw: dict[str, Any]) -> list[dict[str, Any]]:
+    rows = raw.get("variants")
+    if not isinstance(rows, list):
+        info = raw.get("variantsInfo")
+        rows = info.get("variants") if isinstance(info, dict) else None
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
+def _variant_price(row: dict[str, Any]) -> Decimal | None:
+    nested = row.get("variant")
+    if isinstance(nested, dict):
+        row = nested
+    value = row.get("price")
+    if isinstance(value, dict):
+        actual = value.get("actualPrice")
+        value = actual.get("amount") if isinstance(actual, dict) else None
+    if value is None:
+        price_data = row.get("priceData")
+        value = price_data.get("price") if isinstance(price_data, dict) else None
+    try:
+        return Decimal(str(value)) if value is not None else None
+    except ArithmeticError:
+        return None
+
+
+def _verify_variant_price(
+    raw: dict[str, Any], variants: list[dict[str, Any]], *, sku: str, price: Decimal,
+) -> dict[str, Any]:
+    def sku_of(row: dict[str, Any]) -> str:
+        nested = row.get("variant")
+        return normalize_sku(str(row.get("sku") or (nested.get("sku") if isinstance(nested, dict) else "") or ""))
+    rows = variants or [raw]
+    matches = [row for row in rows if sku_of(row) == normalize_sku(sku)]
+    if len(matches) != 1:
+        raise RuntimeError("Wix hat keine eindeutige SKU bestätigt.")
+    actual = _variant_price(matches[0])
+    if actual is None or not actual.is_finite() or actual != price:
+        raise RuntimeError("Wix-Verkaufspreis weicht vom freigegebenen Entwurf ab.")
+    return matches[0]
 
 
 __all__ = [

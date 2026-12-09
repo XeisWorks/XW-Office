@@ -152,3 +152,33 @@
   https://ai.google.dev/api/generate-content
 - T15 remains in_progress: provider live acceptance, missing-fact review,
   Wix-confirmed readback and editor links not yet complete.
+
+## 2026-12-09 - T12 Wix-first onboarding safety
+
+- Direct product and variant onboarding now reserves inactive local records;
+  only confirmed Wix SKU, price and identity permit the sevDesk step. Missing
+  sevDesk category blocks only the projection. Default option changes wait for
+  the Wix variant readback.
+- Wix create POST sends once, not through the generic retry loop. Atomic
+  row-version claim is persisted before dispatch. On unknown outcome, a fresh
+  strict index can reconcile the exact SKU; absent evidence blocks another
+  create. Confirmed mapping and local activation are committed together.
+  Definitive 400/401/403/404/422 responses release the create claim.
+- Fresh exact paginated sevDesk SKU lookup rejects duplicate IDs, duplicate
+  SKUs, malformed responses and exhausted pagination. A durable variant claim
+  precedes new Part creation, exact identity must be read back. Mapping alone
+  no longer suffices on resume. Full gross-price/tax/unit readback and updates
+  remain T14.
+- Figma existing design extended before UI edits:
+  https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=27-499
+  https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=27-520
+  Real desktop and Android-emulated screenshots checked. Blocked state is
+  amber, not success; category can be entered on result screen; mobile actions
+  full-width. No real provider or customer data.
+- 120 targeted Python/API regressions passed (Wix, sevDesk, onboarding, edit,
+  snapshot and push); targeted Ruff/mypy passed. 8 Vitest, 6 Playwright,
+  Vite build and ESLint passed.
+- Remaining: persistent workflow outbox/worker, variant mutation coordination,
+  restart-resumption UI, catalog membership filter, and full readback of all
+  supported fields. T12 remains in_progress; do not treat partial result as
+  complete K04/K07 acceptance.

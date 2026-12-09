@@ -249,6 +249,37 @@ class PartClient:
                 raise
         return None
 
+    def find_unique_part_by_sku(self, sku: str) -> SevdeskPart | None:
+        """Fresh, exhaustive exact lookup; never infer uniqueness from a cache."""
+        needle = sku.strip().casefold()
+        if not needle:
+            raise ValueError("SKU fehlt.")
+        matches: list[SevdeskPart] = []
+        seen: set[str] = set()
+        for page in range(50):
+            response = self._conn.get("/Part", params={
+                "partNumber": sku, "embed": "category,unity",
+                "limit": _PAGE_SIZE, "offset": page * _PAGE_SIZE,
+            })
+            payload = response.json()
+            rows = payload.get("objects") if isinstance(payload, dict) else None
+            if not isinstance(rows, list):
+                raise RuntimeError("sevDesk-Artikelsuche unvollstaendig.")
+            for raw in rows:
+                if not isinstance(raw, dict):
+                    raise RuntimeError("sevDesk-Artikeldaten ungueltig.")
+                part = _parse_part(raw)
+                if not part.id or part.id in seen:
+                    raise RuntimeError("sevDesk-Artikelsuche nicht eindeutig.")
+                seen.add(part.id)
+                if part.sku.strip().casefold() == needle:
+                    matches.append(part)
+            if len(matches) > 1:
+                raise RuntimeError("Mehrere sevDesk-Artikel mit derselben SKU.")
+            if len(rows) < _PAGE_SIZE:
+                return matches[0] if matches else None
+        raise RuntimeError("sevDesk-Artikelsuche unvollstaendig.")
+
     def get_part_by_id(self, part_id: str) -> SevdeskPart | None:
         """Fetch one sevDesk part by id."""
         try:

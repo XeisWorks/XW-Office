@@ -191,3 +191,20 @@ def test_get_part_stock_strict_rejects_unreadable_stock_instead_of_returning_zer
     assert client.get_part_stock("10") == 0
     with pytest.raises(RuntimeError, match="could not be read"):
         client.get_part_stock("10", strict=True)
+
+
+def test_unique_part_lookup_does_not_use_first_duplicate():
+    conn = _ConnStub([{"objects": [
+        {"id": "1", "partNumber": "XW-TEST"},
+        {"id": "2", "partNumber": "xw-test"},
+    ]}])
+    client = PartClient(conn)
+    with pytest.raises(RuntimeError, match="Mehrere"):
+        client.find_unique_part_by_sku("XW-TEST")
+
+
+def test_unique_part_lookup_requires_valid_complete_response():
+    conn = _ConnStub([{}])
+    client = PartClient(conn)
+    with pytest.raises(RuntimeError, match="unvollstaendig"):
+        client.find_unique_part_by_sku("XW-TEST")

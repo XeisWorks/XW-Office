@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api/client";
+import { isChannelConfirmed } from "../utils/onboardingStatus";
 import type {
   ProductOnboardingOptions,
   ProductOnboardingRequest,
@@ -49,8 +50,7 @@ export default function ProductOnboardingPage({ onUnauthorized }: Props) {
   const basisValid = form.sku.trim().length > 0 && form.name.trim().length > 0;
   const commerceValid =
     form.price_gross !== "" && Number(form.price_gross) >= 0 &&
-    form.tax_rate !== "" && Number(form.tax_rate) >= 0 && Number(form.tax_rate) <= 100 &&
-    Boolean(form.sevdesk_category_id);
+    form.tax_rate !== "" && Number(form.tax_rate) >= 0 && Number(form.tax_rate) <= 100;
 
   function update<K extends keyof ProductOnboardingRequest>(key: K, value: ProductOnboardingRequest[K]) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -81,12 +81,12 @@ export default function ProductOnboardingPage({ onUnauthorized }: Props) {
   }
 
   return (
-    <section className="onboarding-page">
+    <section className="onboarding-page wix-onboarding">
       <div className="onboarding-heading">
         <div>
           <p className="eyebrow">Geführte Anlage</p>
           <h1>Neues Produkt</h1>
-          <p className="hint">Der Product Hub ist der Produktstamm. Wix wird unsichtbar angelegt; Bilder, Langtext und Shopgestaltung ergänzt du anschließend direkt in Wix.</p>
+          <p className="hint">Wix führt den Produktkatalog. Der Hub reserviert zuerst einen Entwurf. sevDesk folgt erst nach bestätigtem Wix-Stand.</p>
         </div>
         <button type="button" className="link-button" onClick={() => navigate("/products")}>Abbrechen</button>
       </div>
@@ -121,8 +121,8 @@ export default function ProductOnboardingPage({ onUnauthorized }: Props) {
             <div className="form-grid">
               <label>Bruttopreis EUR *<input autoFocus required type="number" min="0" step="0.01" value={form.price_gross} onChange={(e) => update("price_gross", e.target.value)} /></label>
               <label>Umsatzsteuer *<select value={form.tax_rate} onChange={(e) => update("tax_rate", e.target.value)}><option value="10">10 %</option><option value="20">20 %</option><option value="0">0 %</option></select></label>
-              <label>sevDesk-Kategorie *
-                <select required value={form.sevdesk_category_id} disabled={!options} onChange={(e) => update("sevdesk_category_id", e.target.value)}>
+              <label className="projection-category">sevDesk-Kategorie (optional)
+                <select value={form.sevdesk_category_id} disabled={!options} onChange={(e) => update("sevdesk_category_id", e.target.value)}>
                   <option value="">Bitte wählen</option>
                   {options?.sevdesk_categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                 </select>
@@ -140,24 +140,33 @@ export default function ProductOnboardingPage({ onUnauthorized }: Props) {
               <div><dt>SKU</dt><dd>{form.sku}</dd></div><div><dt>Name</dt><dd>{form.name}</dd></div>
               <div><dt>Typ</dt><dd>{form.product_type === "digital" ? "Digital" : "Physisch"}</dd></div>
               <div><dt>Preis</dt><dd>{Number(form.price_gross).toLocaleString("de-AT", { style: "currency", currency: "EUR" })}</dd></div>
-              <div><dt>USt.</dt><dd>{form.tax_rate} %</dd></div><div><dt>sevDesk</dt><dd>{selectedCategory?.name}</dd></div>
+              <div><dt>USt.</dt><dd>{form.tax_rate} %</dd></div><div><dt>sevDesk</dt><dd>{selectedCategory?.name ?? "Später festlegen"}</dd></div>
             </dl>
             <div className="publish-note"><strong>Danach in Wix ergänzen:</strong> Produktbilder, ausführliche Beschreibung, SEO, Kategorien/Collections und Sichtbarkeit. Das neue Wix-Produkt bleibt bis dahin verborgen.</div>
             {submitError && <p className="error-message">{submitError}</p>}
-            <div className="wizard-actions"><button type="button" onClick={() => setStep(2)}>Zurück</button><button className="primary-button" type="submit" disabled={submitting}>{submitting ? "Wird angelegt …" : "In Hub, sevDesk und Wix anlegen"}</button></div>
+            <div className="wizard-actions"><button type="button" onClick={() => setStep(2)}>Zurück</button><button className="primary-button" type="submit" disabled={submitting}>{submitting ? "Wird angelegt …" : "Verborgen in Wix anlegen"}</button></div>
           </fieldset>
         )}
 
         {step === 4 && result && (
           <fieldset>
-            <legend>{result.complete ? "Produkt wurde angelegt" : "Product Hub angelegt – Channel-Sync unvollständig"}</legend>
+            <legend>{result.complete ? "Produkt wurde angelegt" : "Anlage noch nicht vollständig"}</legend>
             <div className="channel-result-list">
-              <div className="channel-result success"><strong>Product Hub</strong><span>{result.hub_state === "created" ? "Angelegt" : "Bereits angelegt"}</span></div>
-              {result.channels.map((item) => <div key={item.channel} className={`channel-result ${item.state === "error" ? "failure" : "success"}`}><strong>{item.channel === "wix" ? "Wix (verborgen)" : "sevDesk"}</strong><span>{item.state === "error" ? item.message : item.state === "created" ? "Angelegt und verknüpft" : "Gefunden und verknüpft"}</span></div>)}
+              <div className="channel-result success"><strong>Product Hub</strong><span>{result.hub_state === "created" ? "Entwurf reserviert" : "Entwurf vorhanden"}</span></div>
+              {result.channels.map((item) => <div key={item.channel} className={`channel-result ${isChannelConfirmed(item.state) ? "success" : "failure"}`}><strong>{item.channel === "wix" ? "Wix" : "sevDesk"}</strong><span>{!isChannelConfirmed(item.state) ? item.message : item.state === "created" ? "Angelegt und bestätigt" : "Gefunden und bestätigt"}</span></div>)}
             </div>
-            {!result.complete && <p className="hint">Du kannst den fehlgeschlagenen Sync sicher erneut ausführen. Bereits angelegte Datensätze werden über SKU bzw. Mapping wiederverwendet.</p>}
+            {!result.complete && <>
+              <p className="hint">Der Status wird zuerst zurückgelesen. Bei unklarem Ausgang wird keine neue Anlage gesendet.</p>
+              <label className="projection-category">sevDesk-Kategorie (optional)
+                <select value={form.sevdesk_category_id} disabled={!options || submitting} onChange={(e) => update("sevdesk_category_id", e.target.value)}>
+                  <option value="">Später festlegen</option>
+                  {options?.sevdesk_categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              </label>
+              {submitError && <p role="alert" className="error-message">{submitError}</p>}
+            </>}
             <div className="wizard-actions">
-              {!result.complete && <button className="primary-button" type="submit" disabled={submitting}>{submitting ? "Erneuter Versuch …" : "Fehlenden Sync erneut versuchen"}</button>}
+              {!result.complete && <button className="primary-button" type="submit" disabled={submitting}>{submitting ? "Erneuter Versuch …" : "Status prüfen und fortsetzen"}</button>}
               <button type="button" onClick={() => navigate(`/products/${result.product_id}`)}>Produkt im Hub öffnen</button>
             </div>
           </fieldset>

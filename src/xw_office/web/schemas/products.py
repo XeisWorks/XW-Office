@@ -251,7 +251,7 @@ class ProductOnboardingRequest(BaseModel):
     product_type: str = Field(pattern="^(physical|digital)$")
     price_gross: Decimal = Field(ge=0)
     tax_rate: Decimal = Field(ge=0, le=100)
-    sevdesk_category_id: str = Field(min_length=1)
+    sevdesk_category_id: str = ""
     sevdesk_category_name: str = ""
     brand_name: str = ""
     category: str = ""
@@ -283,7 +283,7 @@ class VariantOnboardingRequest(BaseModel):
     existing_default_option_value: str = Field(min_length=1, max_length=120)
     price_gross: Decimal = Field(ge=0)
     tax_rate: Decimal = Field(ge=0, le=100)
-    sevdesk_category_id: str = Field(min_length=1)
+    sevdesk_category_id: str = ""
     sevdesk_category_name: str = ""
     weight_grams: Decimal | None = Field(default=None, ge=0)
     resume_variant_id: uuid.UUID | None = None

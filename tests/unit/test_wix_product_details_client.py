@@ -1131,3 +1131,23 @@ def test_bulk_update_property_v3_partial_failure() -> None:
     assert result.succeeded == 1
     assert result.failed == 1
     assert len(result.errors) == 1
+
+
+def test_create_product_does_not_retry_ambiguous_response():
+    attempts = 0
+
+    def handler(request):
+        nonlocal attempts
+        if "products/query" in str(request.url):
+            return httpx.Response(200, json={"products": []})
+        attempts += 1
+        raise httpx.ReadTimeout("synthetic timeout", request=request)
+
+    original = httpx.Client
+    httpx.Client = _with_transport(httpx.MockTransport(handler))
+    try:
+        with pytest.raises(WixProductCreateError):
+            _client().create_product(name="Demo", sku="XW-TEST", product_type="physical", price="0")
+    finally:
+        httpx.Client = original
+    assert attempts == 1

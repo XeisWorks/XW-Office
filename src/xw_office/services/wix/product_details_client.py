@@ -493,7 +493,7 @@ class WixProductDetailsClient:
             url = f"{self._V1_BASE}/products"
 
         try:
-            data = self._do_request("POST", url, headers=self._headers(), json_body=payload)
+            data = self._do_request("POST", url, headers=self._headers(), json_body=payload, retry=False)
         except httpx.HTTPStatusError as exc:
             response = exc.response
             detail = ""
@@ -1439,14 +1439,16 @@ class WixProductDetailsClient:
         *,
         headers: dict[str, str],
         json_body: dict[str, Any] | None = None,
+        retry: bool = True,
     ) -> dict[str, Any]:
         """Execute an HTTP request with retry logic; raises on non-2xx."""
         last_error: Exception | None = None
-        for attempt in range(1, _RETRY_ATTEMPTS + 1):
+        attempts = _RETRY_ATTEMPTS if retry else 1
+        for attempt in range(1, attempts + 1):
             try:
                 resp = self._client().request(method, url, headers=headers, json=json_body)
                 if resp.status_code >= 400:
-                    if resp.status_code in (408, 429, 500, 502, 503, 504) and attempt < _RETRY_ATTEMPTS:
+                    if resp.status_code in (408, 429, 500, 502, 503, 504) and attempt < attempts:
                         time.sleep(_RETRY_BACKOFF_SEC * attempt)
                         continue
                     resp.raise_for_status()
@@ -1455,7 +1457,7 @@ class WixProductDetailsClient:
                 raise
             except Exception as exc:  # noqa: BLE001
                 last_error = exc
-                if attempt < _RETRY_ATTEMPTS:
+                if attempt < attempts:
                     time.sleep(_RETRY_BACKOFF_SEC * attempt)
                     continue
                 break

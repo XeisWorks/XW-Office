@@ -27,6 +27,9 @@ class FakeParts:
     def find_part_by_sku(self, sku: str, *, strict: bool = False) -> SevdeskPart | None:
         return self.parts.get(sku)
 
+    def find_unique_part_by_sku(self, sku):
+        return self.parts.get(sku)
+
     def create_part(self, payload: dict[str, object]) -> SevdeskPart:
         if self.fail_create:
             raise RuntimeError("sevDesk test failure")
@@ -49,15 +52,35 @@ class FakeWixDetails:
     def __init__(self, catalog: FakeWixCatalog) -> None:
         self.catalog = catalog
         self.fail_create = False
+        self.fail_after_create = False
+        self.create_calls = 0
+        self.fail_readback = False
 
     def has_credentials(self) -> bool:
         return True
 
+    def detect_catalog_version(self):
+        return CatalogVersion.V3
+
+    def get_product_raw(self, product_id):
+        if self.fail_readback:
+            return None
+        return next((p.raw for p in self.catalog.products if p.id == product_id), None)
+
     def create_product(self, *, name: str, sku: str, product_type: str, price: str):
+        self.create_calls += 1
         if self.fail_create:
             raise RuntimeError("Wix test failure")
         product_id = f"wix-{len(self.catalog.products) + 1}"
-        self.catalog.products.append(SimpleNamespace(id=product_id, all_skus=(sku,)))
+        raw = {
+            "id": product_id, "name": name, "productType": product_type.upper(), "visible": False,
+            "variantsInfo": {"variants": [
+                {"id": "variant-1", "sku": sku, "price": {"actualPrice": {"amount": price}}}
+            ]},
+        }
+        self.catalog.products.append(SimpleNamespace(id=product_id, all_skus=(sku,), raw=raw))
+        if self.fail_after_create:
+            raise RuntimeError("Timeout after remote success")
         return product_id, CatalogVersion.V3
 
     def ensure_product_variant(self, product_id: str, **values):
@@ -65,7 +88,11 @@ class FakeWixDetails:
         for product in self.catalog.products:
             if product.id == product_id:
                 product.all_skus = (*product.all_skus, sku)
-                return f"variant-{len(product.all_skus)}", CatalogVersion.V3, "created"
+                variant_id = f"variant-{len(product.all_skus)}"
+                product.raw["variantsInfo"]["variants"].append(
+                    {"id": variant_id, "sku": sku, "price": {"actualPrice": {"amount": values["price"]}}}
+                )
+                return variant_id, CatalogVersion.V3, "created"
         raise RuntimeError("parent missing")
 
 
@@ -131,22 +158,61 @@ def test_onboarding_creates_hub_price_and_both_channel_mappings(tmp_path: Path) 
 
 def test_partial_failure_can_resume_without_duplicate_hub_or_sevdesk(tmp_path: Path) -> None:
     service, factory, parts, wix_catalog, wix_details = _service(tmp_path)
-    wix_details.fail_create = True
+    wix_details.fail_after_create = True
 
     first = _onboard(service)
     assert first.complete is False
-    assert first.channels[0].state == "created"
-    assert first.channels[1].state == "error"
+    assert first.channels[0].state == "error"
+    assert first.channels[1].state == "blocked"
+    assert not parts.parts
+    assert len(wix_catalog.products) == 1
 
-    wix_details.fail_create = False
+    wix_details.fail_after_create = False
     resumed = _onboard(service, resume_product_id=first.product_id)
-
-    assert resumed.complete is True
+    assert resumed.complete
     assert resumed.product_id == first.product_id
-    assert resumed.channels[0].state == "synced"
+    assert resumed.channels[0].state == "reused"
+    assert wix_details.create_calls == 1
     assert len(parts.parts) == 1
     assert len(wix_catalog.products) == 1
     assert len(ProductHubRepository(factory).list_products()) == 1
+
+
+def test_unknown_create_outcome_without_remote_match_does_not_retry(tmp_path: Path) -> None:
+    service, factory, parts, wix_catalog, wix_details = _service(tmp_path)
+    wix_details.fail_create = True
+    first = _onboard(service)
+    wix_details.fail_create = False
+    resumed = _onboard(service, resume_product_id=first.product_id)
+    assert resumed.channels[0].state == "blocked"
+    assert resumed.channels[1].state == "blocked"
+    assert wix_details.create_calls == 1
+    assert not parts.parts and not wix_catalog.products
+    product = ProductHubRepository(factory).get_product(first.product_id)
+    assert product is not None and not product.active
+    assert product.attributes["wix_create_pending"] is True
+
+
+def test_missing_category_only_blocks_sevdesk(tmp_path: Path) -> None:
+    service, _factory, parts, wix_catalog, _details = _service(tmp_path)
+    first = _onboard(service, sevdesk_category_id="")
+    assert [item.state for item in first.channels] == ["created", "blocked"]
+    assert len(wix_catalog.products) == 1 and not parts.parts
+    resumed = _onboard(service, resume_product_id=first.product_id)
+    assert resumed.complete
+    assert len(wix_catalog.products) == 1 and len(parts.parts) == 1
+
+
+def test_failed_wix_readback_prevents_sevdesk(tmp_path: Path) -> None:
+    service, factory, parts, _catalog, wix_details = _service(tmp_path)
+    wix_details.fail_readback = True
+    first = _onboard(service)
+    assert not first.complete and not parts.parts
+    repo = ProductHubRepository(factory)
+    assert not repo.list_channel_mappings(entity_type="product", internal_entity_id=first.product_id)
+    wix_details.fail_readback = False
+    assert _onboard(service, resume_product_id=first.product_id).complete
+    assert wix_details.create_calls == 1
 
 
 def test_existing_sku_requires_explicit_resume_product_id(tmp_path: Path) -> None:
@@ -186,3 +252,12 @@ def test_variant_onboarding_keeps_parent_and_creates_both_channel_rows(tmp_path:
     assert variants[1].option_values == {"Besetzung": "Kleine Besetzung"}
     assert "XW-NEW-1-KB" in parts.parts
     assert wix_catalog.products[0].all_skus == ("XW-NEW-1", "XW-NEW-1-KB")
+
+
+def test_resume_cannot_change_approved_price(tmp_path):
+    import pytest
+    service, _factory, parts, _catalog, _details = _service(tmp_path)
+    first = _onboard(service, sevdesk_category_id="")
+    with pytest.raises(ValueError, match="Preis"):
+        _onboard(service, resume_product_id=first.product_id, price_gross=Decimal("99.99"))
+    assert not parts.parts
