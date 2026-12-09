@@ -1191,3 +1191,38 @@ def test_reviewed_metadata_patch_never_retries():
         client.patch_reviewed_metadata("parent", version=CatalogVersion.V3, revision="7",
             fields={"brand": {"id": "b"}, "infoSections": [{"id": "keep"}]})
     assert calls == [{"product": {"id": "parent", "revision": "7", "brand": {"id": "b"}, "infoSections": [{"id": "keep"}]}}]
+
+def test_reviewed_category_membership_protects_system_category_and_checks_identity():
+    calls = []
+    app = "215238eb-22a5-4c36-9e7b-e7c08025e04e"
+    def handler(request):
+        calls.append((request.method, request.url.path))
+        if request.method == "GET":
+            return httpx.Response(200, json={"categoryId": "all"})
+        payload = json.loads(request.content)
+        assert payload == {"items": [{"catalogItemId": "parent", "appId": app}],
+                           "treeReference": {"appNamespace": "@wix/stores"}}
+        if request.url.path.endswith("list-categories-for-items"):
+            return httpx.Response(200, json={"categoriesForItems": [{"item": payload["items"][0],
+                "directCategoryIds": ["all", "old"], "indirectCategoryIds": ["ancestor"]}]})
+        return httpx.Response(200, json={"results": [{"itemMetadata": {"item": payload["items"][0], "success": True}}],
+            "bulkActionMetadata": {"totalSuccesses": 1, "totalFailures": 0}})
+    client = WixProductDetailsClient(secret_service=_Secrets(), http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert client.get_direct_category_ids("parent") == ["all", "old"]
+    with pytest.raises(ValueError, match="protected"):
+        client.patch_reviewed_category_membership("parent", "all", add=False, system_category_id="all")
+    client.patch_reviewed_category_membership("parent", "new", add=True, system_category_id="all")
+    assert calls[-1] == ("POST", "/categories/v1/bulk/categories/new/add-items")
+
+
+def test_category_membership_timeout_is_never_retried():
+    calls = []
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"categoryId": "all"})
+        calls.append(request.url.path)
+        raise httpx.ReadTimeout("unknown outcome", request=request)
+    client = WixProductDetailsClient(secret_service=_Secrets(), http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    with pytest.raises(httpx.ReadTimeout):
+        client.patch_reviewed_category_membership("parent", "old", add=False, system_category_id="all")
+    assert calls == ["/categories/v1/bulk/categories/old/remove-items"]

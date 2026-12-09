@@ -957,6 +957,64 @@ class WixProductDetailsClient:
                           if isinstance(item, dict) and isinstance(item.get("categoryName"), str)] + [row["name"]]}
                 for row in rows]
 
+    def get_all_products_category_id(self) -> str:
+        """Identify the system category by Wix ID, never by localized name."""
+        if not self.has_credentials():
+            raise RuntimeError("Wix credentials missing")
+        data = self._do_request("GET", f"{self._V3_BASE}/all-products-category", headers=self._headers())
+        identity = canonical_wix_id(data.get("categoryId"))
+        if not identity:
+            raise RuntimeError("Wix system category identity unavailable")
+        return identity
+
+    def get_direct_category_ids(self, product_id: str) -> list[str]:
+        """Read the category service's authoritative direct memberships."""
+        pid = _api_product_id(product_id)
+        if not pid or not self.has_credentials():
+            raise RuntimeError("Wix product identity or credentials missing")
+        app = "215238eb-22a5-4c36-9e7b-e7c08025e04e"
+        data = self._do_request("POST",
+            "https://www.wixapis.com/categories/v1/categories/list-categories-for-items",
+            headers=self._headers(), json_body={"items": [{"catalogItemId": pid, "appId": app}],
+                "treeReference": {"appNamespace": "@wix/stores"}})
+        rows = data.get("categoriesForItems")
+        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+            raise RuntimeError("Wix category membership coverage unavailable")
+        row = rows[0]
+        item = row.get("item")
+        ids = row.get("directCategoryIds")
+        if not isinstance(item, dict) or canonical_wix_id(item.get("catalogItemId")) != pid or item.get("appId") != app or not isinstance(ids, list):
+            raise RuntimeError("Wix category membership identity mismatch")
+        result = [canonical_wix_id(value) for value in ids]
+        if not all(result) or len(set(result)) != len(result):
+            raise RuntimeError("Wix category membership IDs invalid")
+        return sorted(result)
+
+    def patch_reviewed_category_membership(self, product_id: str, category_id: str, *,
+                                           add: bool, system_category_id: str) -> None:
+        """One reviewed category membership mutation, without automatic retry."""
+        pid, cid = _api_product_id(product_id), canonical_wix_id(category_id)
+        system = canonical_wix_id(system_category_id)
+        if not pid or not cid or not system or cid == system or not self.has_credentials():
+            raise ValueError("Invalid or protected Wix category membership")
+        if self.get_all_products_category_id() != system:
+            raise ValueError("Wix protected category identity changed")
+        app = "215238eb-22a5-4c36-9e7b-e7c08025e04e"
+        action = "add-items" if add else "remove-items"
+        data = self._do_request("POST", f"https://www.wixapis.com/categories/v1/bulk/categories/{cid}/{action}",
+            headers=self._headers(), json_body={"items": [{"catalogItemId": pid, "appId": app}],
+                "treeReference": {"appNamespace": "@wix/stores"}}, retry=False)
+        results, summary = data.get("results"), data.get("bulkActionMetadata")
+        if not isinstance(results, list) or len(results) != 1 or not isinstance(summary, dict):
+            raise RuntimeError("Wix category change result unavailable")
+        metadata = _dict_or_empty(results[0].get("itemMetadata")) if isinstance(results[0], dict) else {}
+        item = _dict_or_empty(metadata.get("item"))
+        if canonical_wix_id(item.get("catalogItemId")) != pid or item.get("appId") != app:
+            raise RuntimeError("Wix category change result identity mismatch")
+        if metadata.get("success") is True and summary.get("totalSuccesses") == 1 and summary.get("totalFailures") == 0:
+            return
+        raise RuntimeError("Wix category change not confirmed; read back membership")
+
     def patch_reviewed_metadata(self, product_id: str, *, version: CatalogVersion,
                                 revision: str, fields: dict[str, Any]) -> None:
         """Send the immutable reviewed metadata patch, never re-fetch revision."""
