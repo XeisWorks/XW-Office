@@ -30,15 +30,26 @@ class R2Storage:
         self._client.put_object(Bucket=self.bucket, Key=key, Body=content, ContentType=content_type, Metadata={"sha256": digest})
         return f"r2://{self.bucket}/{key}"
 
-    def get_private(self, key: str) -> bytes:
+    def get_private(self, key: str, *, max_bytes: int | None = None) -> bytes:
         response = self._client.get_object(Bucket=self.bucket, Key=key)
-        return bytes(response["Body"].read())
+        body = response["Body"]
+        try:
+            if max_bytes is None:
+                return bytes(body.read())
+            if int(response.get("ContentLength", 0)) > max_bytes:
+                raise ValueError("Asset exceeds size limit")
+            content = bytes(body.read(max_bytes + 1))
+            if len(content) > max_bytes:
+                raise ValueError("Asset exceeds size limit")
+            return content
+        finally:
+            body.close()
 
-    def get_private_uri(self, uri: str) -> bytes:
+    def get_private_uri(self, uri: str, *, max_bytes: int | None = None) -> bytes:
         prefix = f"r2://{self.bucket}/"
         if not uri.startswith(prefix):
             raise ValueError("Asset is not in the configured private R2 bucket")
         key = uri.removeprefix(prefix)
         if not key or key.startswith("/") or ".." in key.split("/"):
             raise ValueError("Invalid private R2 object key")
-        return self.get_private(key)
+        return self.get_private(key, max_bytes=max_bytes) if max_bytes is not None else self.get_private(key)

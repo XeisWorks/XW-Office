@@ -12,19 +12,26 @@ import io
 import json
 import re
 import uuid
+import zipfile
 from collections import defaultdict
+from collections.abc import Callable
 from decimal import Decimal
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
+import httpx
 from openpyxl import Workbook
+from PIL import Image
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
 from xw_office.models.product_hub import PriceList, ProductAsset, ProductIdentifier, ProductPrice, ProductVariant
+from xw_office.models.settings_kv import SettingKV
 from xw_office.repositories.product_hub import ProductFilter, ProductHubRepository
+from xw_office.services.product_hub.r2_storage import R2Storage
 from xw_office.services.wix.identifiers import canonical_wix_id
 
 FIELDS = {
@@ -49,7 +56,7 @@ class ExportColumn(BaseModel):
 class CatalogExportRequest(BaseModel):
     grain: Literal["product", "variant"] = "variant"
     scope: Literal["wix_linked", "internal_audit"] = "wix_linked"
-    format: Literal["csv", "xlsx", "json"] = "csv"
+    format: Literal["csv", "xlsx", "json", "zip"] = "csv"
     delimiter: Literal[";", ",", "\t"] = ";"
     price_list: str = Field(default="RETAIL_EUR", min_length=1, max_length=80)
     price_basis: Literal["gross", "net"] = "gross"
@@ -67,6 +74,10 @@ class CatalogExportRequest(BaseModel):
             raise ValueError("Export labels must be distinct and nonempty")
         if len({c.field for c in self.columns}) != len(self.columns):
             raise ValueError("Duplicate export field")
+        if self.format == "zip" and self.scope != "wix_linked":
+            raise ValueError("Marketing ZIP requires Wix-linked scope")
+        if self.format == "zip" and any(c.field in {"product_id", "variant_id", "wix_id", "wix_parent_id", "wix_variant_id", "sevdesk_id", "wix_state", "sevdesk_state"} for c in self.columns):
+            raise ValueError("Marketing ZIP cannot contain internal channel identifiers")
         return self
 
 
@@ -88,10 +99,10 @@ def _safe_csv(value: str) -> str:
     return "'" + value if re.match(r"^[\s\ufeff]*[=+\-@\t\r\n]", value) else value
 
 
-def _approved_media(asset: ProductAsset) -> str:
-    if not asset.public_share_allowed or asset.health_status not in {"ok", "unknown"}:
+def _public_media_url(asset: ProductAsset) -> str:
+    if asset.health_status not in {"ok", "unknown"}:
         return ""
-    if asset.role not in {"COVER", "VIDEO", "SAMPLE_SCORE", "PREVIEW_PDF"}:
+    if asset.role not in {"COVER", "GALLERY_IMAGE", "VIDEO", "SAMPLE_SCORE", "PREVIEW_PDF"}:
         return ""
     # Only public Wix CDN links; no object-store keys, signed URLs, OneDrive
     # references or arbitrary external URLs in this export.
@@ -106,14 +117,126 @@ def _approved_media(asset: ProductAsset) -> str:
     return ""
 
 
+def _approved_media(asset: ProductAsset) -> str:
+    return _public_media_url(asset) if asset.public_share_allowed else ""
+
+
+MAX_ASSET_BYTES = 12 * 1024 * 1024
+MAX_PACKAGE_BYTES = 80 * 1024 * 1024
+MAX_PACKAGE_ASSETS = 200
+
+
+def marketing_asset_eligible(asset: ProductAsset) -> bool:
+    """Only approved images; full source PDFs and arbitrary object keys excluded."""
+    if asset.role not in {"COVER", "GALLERY_IMAGE", "SAMPLE_SCORE"}:
+        return False
+    if asset.storage_kind == "OBJECT_STORAGE":
+        return bool(asset.role == "SAMPLE_SCORE" and asset.source_channel == "sample-page-render"
+                    and asset.public_share_allowed and asset.health_status == "ok" and asset.checksum_sha256
+                    and asset.mime_type == "image/jpeg" and asset.size_bytes and asset.size_bytes <= MAX_ASSET_BYTES)
+    return bool(_approved_media(asset))
+
+
+def _can_approve_marketing(asset: ProductAsset) -> bool:
+    if asset.role not in {"COVER", "GALLERY_IMAGE", "VIDEO", "SAMPLE_SCORE"}:
+        return False
+    if asset.storage_kind == "OBJECT_STORAGE":
+        return bool(asset.role == "SAMPLE_SCORE" and asset.source_channel == "sample-page-render"
+                    and asset.health_status == "ok" and asset.checksum_sha256 and asset.mime_type == "image/jpeg"
+                    and asset.size_bytes and asset.size_bytes <= MAX_ASSET_BYTES)
+    return bool(_public_media_url(asset))
+
+
+def _read_marketing_asset(asset: ProductAsset) -> bytes:
+    if not marketing_asset_eligible(asset):
+        raise ValueError("Asset no longer approved for export")
+    if asset.storage_kind == "OBJECT_STORAGE":
+        return R2Storage.from_environment().get_private_uri(asset.uri, max_bytes=MAX_ASSET_BYTES)
+    url = _approved_media(asset)
+    with httpx.Client(timeout=15, follow_redirects=False, trust_env=False) as client:
+        with client.stream("GET", url) as response:
+            response.raise_for_status()
+            if response.headers.get("Content-Length", "").isdigit() and int(response.headers["Content-Length"]) > MAX_ASSET_BYTES:
+                raise ValueError("Asset exceeds size limit")
+            data = bytearray()
+            for chunk in response.iter_bytes():
+                data.extend(chunk)
+                if len(data) > MAX_ASSET_BYTES:
+                    raise ValueError("Asset exceeds size limit")
+            return bytes(data)
+
+
+def _image_suffix(content: bytes) -> str:
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            suffix = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}.get(image.format or "")
+            if suffix is None or image.width * image.height > 40_000_000:
+                raise ValueError("Unsupported image format or dimensions")
+            image.verify()
+            return suffix
+    except Exception as exc:
+        raise ValueError("Only valid JPEG, PNG and WebP marketing images supported") from exc
+
+
 class CatalogExportService:
-    def __init__(self, factory: sessionmaker[Session]) -> None:
+    def __init__(self, factory: sessionmaker[Session], *, read_asset: Callable[[ProductAsset], bytes] = _read_marketing_asset) -> None:
         self._factory = factory
+        self._read_asset = read_asset
 
     def options(self) -> dict[str, Any]:
         with session_scope(self._factory) as session:
             lists = session.scalars(select(PriceList).where(PriceList.active.is_(True)).order_by(PriceList.code))
             return {"fields": FIELDS, "price_lists": [{"code": row.code, "name": row.name, "currency": row.currency} for row in lists]}
+
+    def profiles(self) -> list[dict[str, Any]]:
+        with session_scope(self._factory) as session:
+            rows = session.scalars(select(SettingKV).where(SettingKV.key.startswith("product_hub.export_profile.")))
+            result = []
+            for row in rows:
+                record = json.loads(row.value_json)
+                spec = CatalogExportRequest.model_validate(record["spec"])
+                result.append({"name": record["name"], "version": record["version"], "spec": spec.model_dump(mode="json", exclude_none=True)})
+            return sorted(result, key=lambda row: row["name"].casefold())
+
+    def save_profile(self, *, name: str, spec: CatalogExportRequest, expected_version: str | None = None) -> dict[str, Any]:
+        name = name.strip()
+        if not name or len(name) > 80 or any(ord(c) < 32 for c in name):
+            raise ValueError("Invalid profile name")
+        key = "product_hub.export_profile." + hashlib.sha256(name.casefold().encode()).hexdigest()
+        # A profile never stores actual selected IDs, search queries or data.
+        clean = spec.model_dump(mode="json", exclude={"selected_ids", "search", "status"})
+        record = {"name": name, "version": str(uuid.uuid4()), "spec": clean}
+        try:
+            with session_scope(self._factory) as session:
+                row = session.scalar(select(SettingKV).where(SettingKV.key == key).with_for_update())
+                if row is None:
+                    if expected_version is not None:
+                        raise ValueError("Export profile no longer exists")
+                    session.add(SettingKV(key=key, value_json=json.dumps(record, ensure_ascii=False)))
+                else:
+                    if expected_version is None or json.loads(row.value_json)["version"] != expected_version:
+                        raise ValueError("Export profile changed; reload before replacing")
+                    row.value_json = json.dumps(record, ensure_ascii=False)
+            return record
+        except IntegrityError as exc:
+            raise ValueError("Export profile changed; reload before replacing") from exc
+
+    def approve_asset(self, *, product_id: uuid.UUID, asset_id: uuid.UUID, expected_row_version: int, approved: bool) -> dict[str, Any]:
+        """Explicit human approval of a safe derived asset or public Wix link."""
+        with session_scope(self._factory) as session:
+            asset = session.scalar(select(ProductAsset).where(ProductAsset.id == asset_id, ProductAsset.product_id == product_id).with_for_update())
+            if asset is None:
+                raise KeyError("Asset not found")
+            if asset.row_version != expected_row_version:
+                raise ValueError("Asset changed; reload before approving")
+            if approved and not _can_approve_marketing(asset):
+                raise ValueError("Only eligible public media or generated sample images can be approved")
+            repo = ProductHubRepository(session)
+            if asset.public_share_allowed != approved:
+                repo.update_asset(asset_id, expected_row_version=expected_row_version, public_share_allowed=approved)
+                repo.record_audit(actor_type="user", actor_id="marketing-approval", entity_type="product_asset", entity_id=asset_id,
+                                  action="marketing_approval", changed_fields=["public_share_allowed"], after_data={"approved": approved})
+            return {"asset_id": str(asset.id), "approved": asset.public_share_allowed, "row_version": asset.row_version}
 
     def build(self, request: CatalogExportRequest) -> dict[str, Any]:
         now = datetime.datetime.now(datetime.timezone.utc)
@@ -150,6 +273,8 @@ class CatalogExportService:
             for asset in repo.list_assets_for_products(ids):
                 assets[asset.product_id].append(asset)
             rows: list[list[str]] = []
+            package_assets: dict[uuid.UUID, ProductAsset] = {}
+            package_asset_rows: dict[uuid.UUID, list[int]] = defaultdict(list)
             warnings: dict[str, int] = defaultdict(int)
             if selected_missing:
                 warnings["selected_products_unavailable"] = selected_missing
@@ -191,6 +316,15 @@ class CatalogExportService:
                             ms = [channel.get(("product", product.id, name))]
                         return " | ".join(sorted({str(getattr(m, key)) for m in ms if m is not None and getattr(m, key)}))
                     media = sorted((a for a in assets[product.id] if a.variant_id is None or a.variant_id in {v.id for v in group}), key=lambda a: (a.sort_order, str(a.id)))
+                    if request.format == "zip":
+                        eligible_assets = [a for a in media if marketing_asset_eligible(a)]
+                        package_assets.update({a.id: a for a in eligible_assets})
+                        for asset in eligible_assets:
+                            package_asset_rows[asset.id].append(len(rows) + 1)
+                        if not any(a.role == "COVER" for a in eligible_assets):
+                            warnings["missing_approved_cover"] += 1
+                        if not any(a.role == "SAMPLE_SCORE" for a in eligible_assets):
+                            warnings["missing_approved_sample"] += 1
                     def media_url(roles: set[str]) -> str:
                         return next((url for a in media if a.role in roles and (url := _approved_media(a))), "")
                     data = {
@@ -226,11 +360,40 @@ class CatalogExportService:
                             warnings[f"missing_{field}"] += 1
                     rows.append([_text(data[field]) for field in fields])
             headers = [c.label.strip() for c in request.columns]
-            token = hashlib.sha256(json.dumps({"request": request.model_dump(mode="json"), "headers": headers, "rows": rows, "warnings": warnings}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-            return {"headers": headers, "rows": rows, "row_count": len(rows), "warnings": dict(warnings), "token": token}
+            asset_fingerprints = [{"id": str(a.id), "version": a.row_version, "hash": a.checksum_sha256, "uri": a.uri, "url": a.source_url,
+                                   "role": a.role, "owner": str(a.product_id), "variant": str(a.variant_id), "rows": package_asset_rows[a.id]} for a in sorted(package_assets.values(), key=lambda a: str(a.id))]
+            token = hashlib.sha256(json.dumps({"request": request.model_dump(mode="json"), "headers": headers, "rows": rows, "warnings": warnings, "assets": asset_fingerprints}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+            return {"headers": headers, "rows": rows, "row_count": len(rows), "warnings": dict(warnings), "token": token,
+                    "asset_count": len(package_assets), "_assets": list(package_assets.values()), "_asset_rows": package_asset_rows}
 
     def serialize(self, request: CatalogExportRequest, report: dict[str, Any]) -> tuple[bytes, str, str]:
         headers, rows = report["headers"], report["rows"]
+        if request.format == "zip":
+            assets = report["_assets"]
+            if len(assets) > MAX_PACKAGE_ASSETS:
+                raise ValueError("Too many marketing assets; narrow the selection")
+            stream = io.BytesIO()
+            files = []
+            total_bytes = 0
+            with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                for number, asset in enumerate(assets, 1):
+                    if not marketing_asset_eligible(asset):
+                        raise ValueError("Asset approval changed")
+                    try:
+                        content = self._read_asset(asset)
+                    except Exception as exc:
+                        raise ValueError("Approved marketing asset unavailable; reload and verify") from exc
+                    total_bytes += len(content)
+                    if len(content) > MAX_ASSET_BYTES or total_bytes > MAX_PACKAGE_BYTES:
+                        raise ValueError("Marketing package exceeds size limit; narrow the selection")
+                    digest = hashlib.sha256(content).hexdigest()
+                    if asset.checksum_sha256 and asset.checksum_sha256 != digest:
+                        raise ValueError("Approved marketing asset changed; reload and verify")
+                    path = f"media/{number:04d}-{asset.role.lower()}.{_image_suffix(content)}"
+                    archive.writestr(path, content)
+                    files.append({"file": path, "role": asset.role, "catalog_rows": report["_asset_rows"][asset.id], "sha256": digest, "bytes": len(content)})
+                archive.writestr("manifest.json", json.dumps({"columns": headers, "rows": [dict(zip(headers, row, strict=True)) for row in rows], "files": files, "warnings": report["warnings"]}, ensure_ascii=False, indent=2))
+            return stream.getvalue(), "application/zip", "zip"
         if request.format == "json":
             payload = {"schema": headers, "rows": [dict(zip(headers, row, strict=True)) for row in rows], "warnings": report["warnings"]}
             return json.dumps(payload, ensure_ascii=False, indent=2).encode(), "application/json", "json"

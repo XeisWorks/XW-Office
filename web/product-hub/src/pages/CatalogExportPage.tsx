@@ -8,6 +8,7 @@ const columns = (...pairs: [string, string][]) => pairs.map(([field, label]) => 
 const presets: Record<string, CatalogExportSpec> = {
   "Händlerpreisliste": {grain: "variant", scope: "wix_linked", format: "xlsx", delimiter: ";", price_list: "B2B_EUR", price_basis: "net", columns: columns(["sku", "Artikelnummer"], ["title", "Titel"], ["isbn", "ISBN"], ["options", "Ausgabe"], ["price", "Händlerpreis"], ["currency", "Währung"], ["price_basis", "Preisbasis"])},
   "Marketing-Links": {grain: "product", scope: "wix_linked", format: "csv", delimiter: ";", price_list: "RETAIL_EUR", price_basis: "gross", columns: columns(["sku", "Artikelnummer"], ["title", "Titel"], ["short_description", "Kurztext"], ["cover_url", "Cover"], ["video_url", "Video"], ["sample_url", "Beispielseiten"])},
+  "Marketingpaket": {grain: "product", scope: "wix_linked", format: "zip", delimiter: ";", price_list: "RETAIL_EUR", price_basis: "gross", columns: columns(["sku", "Artikelnummer"], ["title", "Titel"], ["short_description", "Kurztext"], ["video_url", "Video"])},
   "Datenprüfung": {grain: "variant", scope: "internal_audit", format: "json", delimiter: ";", price_list: "RETAIL_EUR", price_basis: "gross", columns: columns(["sku", "SKU"], ["title", "Titel"], ["product_id", "Produkt-ID"], ["variant_id", "Varianten-ID"], ["wix_parent_id", "Wix-Produkt-ID"], ["wix_variant_id", "Wix-Varianten-ID"], ["sevdesk_id", "sevDesk-ID"], ["wix_state", "Wix-Sync"], ["sevdesk_state", "sevDesk-Sync"])},
 };
 const PROFILE_KEY = "xw_catalog_export_profiles_v1";
@@ -19,19 +20,20 @@ function loadProfiles(): Record<string, CatalogExportSpec> {
       if (!name || Object.hasOwn(presets, name) || !value || typeof value !== "object") return false;
       const candidate = value as CatalogExportSpec;
       return ["product", "variant"].includes(candidate.grain) && ["wix_linked", "internal_audit"].includes(candidate.scope) &&
-        ["csv", "xlsx", "json"].includes(candidate.format) && Array.isArray(candidate.columns) && candidate.columns.length > 0 &&
+        ["csv", "xlsx", "json", "zip"].includes(candidate.format) && Array.isArray(candidate.columns) && candidate.columns.length > 0 &&
         candidate.columns.every(c => c && typeof c.field === "string" && typeof c.label === "string");
     })) as Record<string, CatalogExportSpec>;
   } catch {return {};}
 }
-const warnings: Record<string, string> = { missing_or_ambiguous_price: "Keine eindeutigen Preise in gewählter Liste/Basis", price_range_required: "Unterschiedliche Variantenpreise – Preis-min/max-Spalten verwenden", unlinked_products_excluded: "Nicht verknüpfte Produkte ausgeschlossen", unlinked_variants_excluded: "Nicht verknüpfte Varianten ausgeschlossen", selected_products_unavailable: "Ausgewählte Produkte nicht verfügbar", missing_cover_url: "Freigegebene Cover-Links fehlen", missing_video_url: "Freigegebene Video-Links fehlen", missing_sample_url: "Freigegebene Beispielseiten-Links fehlen" };
+const warnings: Record<string, string> = { missing_or_ambiguous_price: "Keine eindeutigen Preise in gewählter Liste/Basis", price_range_required: "Unterschiedliche Variantenpreise – Preis-min/max-Spalten verwenden", unlinked_products_excluded: "Nicht verknüpfte Produkte ausgeschlossen", unlinked_variants_excluded: "Nicht verknüpfte Varianten ausgeschlossen", selected_products_unavailable: "Ausgewählte Produkte nicht verfügbar", missing_cover_url: "Freigegebene Cover-Links fehlen", missing_video_url: "Freigegebene Video-Links fehlen", missing_sample_url: "Freigegebene Beispielseiten-Links fehlen", missing_approved_cover: "Freigegebene Cover-Datei fehlt", missing_approved_sample: "Freigegebene Beispielseiten-Datei fehlt" };
 
 export default function CatalogExportPage({onUnauthorized}: {onUnauthorized: () => void}) {
   const location = useLocation();
   const selection = (location.state ?? {}) as {search?: string; status?: string; selectedIds?: string[]; total?: number};
   const [source, setSource] = useState(selection.selectedIds?.length ? "selected" : "filter");
   const [spec, setSpec] = useState<CatalogExportSpec>(presets["Händlerpreisliste"]);
-  const [saved, setSaved] = useState(loadProfiles);
+  const [localProfiles] = useState(loadProfiles);
+  const [profileReload, setProfileReload] = useState(0);
   const [profile, setProfile] = useState("Händlerpreisliste");
   const [profileName, setProfileName] = useState("");
   const [newField, setNewField] = useState("");
@@ -40,14 +42,18 @@ export default function CatalogExportPage({onUnauthorized}: {onUnauthorized: () 
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const options = useApi(api.getCatalogExportOptions, [], onUnauthorized);
+  const shared = useApi(api.getCatalogExportProfiles, [profileReload], onUnauthorized);
+  const saved = {...localProfiles, ...Object.fromEntries((shared.data ?? []).map(item => [item.name, item.spec]))};
   const fields = options.data?.fields ?? {};
   function change(patch: Partial<CatalogExportSpec>) {setSpec(current => ({...current, ...patch})); setPreview(null); setMessage("");}
   function selectProfile(name: string) {setProfile(name); setSpec(presets[name] ?? saved[name]); setPreview(null); setMessage("");}
-  function saveProfile() {
+  async function saveProfile() {
     const name = profileName.trim(); if (!name || Object.hasOwn(presets, name)) return;
-    const next = {...saved, [name]: spec};
-    try {localStorage.setItem(PROFILE_KEY, JSON.stringify(next)); setSaved(next); setProfile(name); setMessage("Profil auf diesem Gerät gespeichert."); setProfileName("");}
-    catch {setError("Profil konnte nicht gespeichert werden.");}
+    const existing = shared.data?.find(item => item.name.toLocaleLowerCase("de-AT") === name.toLocaleLowerCase("de-AT"));
+    setBusy(true); setError("");
+    try {const result = await api.saveCatalogExportProfile(name, spec, existing?.version); setProfile(result.name); setMessage("Profil geräteübergreifend gespeichert."); setProfileName(""); setProfileReload(n => n + 1);}
+    catch (reason) {handleError(reason); setProfileReload(n => n + 1);}
+    finally {setBusy(false);}
   }
   function move(index: number, delta: number) {const next = [...spec.columns]; [next[index], next[index + delta]] = [next[index + delta], next[index]]; change({columns: next});}
   function currentRequest(): CatalogExportSpec {
@@ -75,7 +81,7 @@ export default function CatalogExportPage({onUnauthorized}: {onUnauthorized: () 
         <label>Auswahl<select disabled={busy} value={source} onChange={e => {setSource(e.target.value); setPreview(null);}}><option value="filter">Aktueller Filter{selection.total !== undefined ? ` · ${selection.total} Produkte` : ""}</option><option value="selected" disabled={!selection.selectedIds?.length}>Ausgewählte Produkte · {selection.selectedIds?.length ?? 0}</option><option value="all">Alle Produkte der Datenbasis</option></select></label>
         {source === "filter" && <p>Suche: {selection.search || "Alle"} · Status: {selection.status || "Alle"}</p>}
         <label>Zeilen<select disabled={busy} value={spec.grain} onChange={e => change({grain: e.target.value as CatalogExportSpec["grain"]})}><option value="variant">Eine Zeile je Variante</option><option value="product">Eine Zeile je Produkt</option></select></label>
-        <label>Dateiformat<select disabled={busy} value={spec.format} onChange={e => change({format: e.target.value as CatalogExportSpec["format"]})}><option value="xlsx">XLSX · Kennungen als Text</option><option value="csv">CSV · UTF-8</option><option value="json">JSON</option></select></label>
+        <label>Dateiformat<select disabled={busy} value={spec.format} onChange={e => change({format: e.target.value as CatalogExportSpec["format"]})}><option value="xlsx">XLSX · Kennungen als Text</option><option value="csv">CSV · UTF-8</option><option value="json">JSON</option><option value="zip">ZIP · freigegebene Marketingbilder</option></select></label>
         {spec.format === "csv" && <label>Trennzeichen<select disabled={busy} value={spec.delimiter} onChange={e => change({delimiter: e.target.value as CatalogExportSpec["delimiter"]})}><option value=";">Semikolon</option><option value=",">Komma</option><option value={"\t"}>Tabulator</option></select></label>}
         <label>Preisliste<select disabled={busy} value={spec.price_list} onChange={e => change({price_list: e.target.value})}>{!options.data?.price_lists.some(p => p.code === spec.price_list) && <option value={spec.price_list}>{spec.price_list} (nicht verfügbar)</option>}{options.data?.price_lists.map(p => <option value={p.code} key={p.code}>{p.name} · {p.currency}</option>)}</select></label>
         <label>Preisbasis<select disabled={busy} value={spec.price_basis} onChange={e => change({price_basis: e.target.value as CatalogExportSpec["price_basis"]})}><option value="net">Netto</option><option value="gross">Brutto</option></select></label>
@@ -94,12 +100,12 @@ export default function CatalogExportPage({onUnauthorized}: {onUnauthorized: () 
     </div>
     <section className="content-draft-panel export-panel" aria-label="Exportvorschau"><h3>3 · Vorschau</h3>
       {!preview && <p>Erstelle eine Vorschau, um die Dateiinhalte und fehlende Angaben zu prüfen.</p>}
-      {preview && <><p className="draft-source">{preview.row_count} Exportzeilen · {preview.rows.length} Vorschauzeilen</p>
+      {preview && <><p className="draft-source">{preview.row_count} Exportzeilen · {preview.rows.length} Vorschauzeilen{spec.format === "zip" ? ` · ${preview.asset_count ?? 0} freigegebene Bilder` : ""}</p>
         {Object.keys(preview.warnings).length > 0 && <ul className="export-warnings">{Object.entries(preview.warnings).map(([key, count]) => <li key={key}>{count} · {warnings[key] ?? key}</li>)}</ul>}
         <div className="asset-table-scroll export-preview-table"><table className="data-table"><thead><tr>{preview.headers.map(header => <th key={header}>{header}</th>)}</tr></thead><tbody>{preview.rows.map((row, i) => <tr key={i}>{row.map((value, j) => <td key={j}>{value || "—"}</td>)}</tr>)}</tbody></table></div>
         <button type="button" disabled={busy || !preview.row_count} className="primary-button" onClick={download}>Datei herunterladen</button>
       </>}
-      {(error || options.error) && <p role="alert" className="hint-error">{error || options.error}</p>}
+      {(error || options.error || shared.error) && <p role="alert" className="hint-error">{error || options.error || shared.error}</p>}
       {message && <p role="status" className="projection-success">{message}</p>}
     </section>
   </section>;

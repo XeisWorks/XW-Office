@@ -612,7 +612,7 @@ export interface SevdeskUsageReport {
 export interface CatalogExportSpec {
   grain: "product" | "variant";
   scope: "wix_linked" | "internal_audit";
-  format: "csv" | "xlsx" | "json";
+  format: "csv" | "xlsx" | "json" | "zip";
   delimiter: ";" | "," | "\t";
   price_list: string;
   price_basis: "gross" | "net";
@@ -622,7 +622,8 @@ export interface CatalogExportSpec {
   columns: {field: string; label: string}[];
 }
 export interface CatalogExportOptions { fields: Record<string, string>; price_lists: {code: string; name: string; currency: string}[] }
-export interface CatalogExportPreview { headers: string[]; rows: string[][]; row_count: number; warnings: Record<string, number>; token: string }
+export interface CatalogExportPreview { headers: string[]; rows: string[][]; row_count: number; warnings: Record<string, number>; token: string; asset_count?: number }
+export interface CatalogExportProfile { name: string; version: string; spec: CatalogExportSpec }
 export interface WixEditPreview {
   external_id: string;
   row_version: number;

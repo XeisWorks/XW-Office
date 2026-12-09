@@ -32,6 +32,8 @@ from xw_office.models.product_hub import PriceList, ProductVariant
 from xw_office.models.product_hub_sharing import ALLOWED_SHARE_FIELDS, ExportLog, SharedCatalogView
 from xw_office.repositories.product_hub import ProductFilter, ProductHubRepository
 from xw_office.repositories.product_hub_sharing import SharingRepository
+from xw_office.services.product_hub.catalog_export import _approved_media
+from xw_office.services.wix.identifiers import canonical_wix_id
 
 #: Standardfilter per the build plan: B2B tag + live + active. Stored verbatim as a
 #: share's default ``filter_definition`` — the query builder below only understands
@@ -238,12 +240,19 @@ class SharingService:
                     continue
 
             variant = self._products.get_default_variant(product.id)
+            if variant is None:
+                continue
+            variant_mappings = self._products.list_channel_mappings(entity_type="variant", internal_entity_id=variant.id)
+            parent_mappings = self._products.list_channel_mappings(entity_type="product", internal_entity_id=product.id)
+            linked = any(m.channel == "wix" and canonical_wix_id(m.external_id) and canonical_wix_id(m.external_parent_id) for m in variant_mappings)
+            if not linked and not (len(self._products.list_variants(product.id)) == 1 and any(m.channel == "wix" and canonical_wix_id(m.external_id) for m in parent_mappings)):
+                continue
             available = bool(variant is not None and variant.active)
 
             cover_url: str | None = None
             for asset in self._products.list_assets(product.id):
-                if asset.role == "COVER" and asset.storage_kind != "NETWORK_PATH":
-                    cover_url = asset.uri
+                if asset.role == "COVER" and (url := _approved_media(asset)):
+                    cover_url = url
                     break
 
             isbn: str | None = None

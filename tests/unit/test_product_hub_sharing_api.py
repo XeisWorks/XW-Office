@@ -48,6 +48,7 @@ def _seed_b2b_live_product(db_path: str) -> None:
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, future=True)
     repo = ProductHubRepository(factory)
     product, variant = repo.create_product(sku="XW-4000", name="Share Produkt", status="live")
+    repo.create_channel_mapping(channel="wix", entity_type="product", internal_entity_id=product.id, external_id="wix-4000")
     tag = repo.get_or_create_tag(code="B2B", label="B2B")
     repo.add_product_tag(product_id=product.id, tag_id=tag.id)
     retail = repo.get_price_list_by_code("RETAIL_EUR")

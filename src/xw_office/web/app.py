@@ -417,7 +417,7 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
         assert _session_factory is not None
         return CatalogExportService(_session_factory)
 
-    app.include_router(build_catalog_export_router(get_catalog_export_service),
+    app.include_router(build_catalog_export_router(get_catalog_export_service, require_product_hub_edit_enabled),
         dependencies=[Depends(require_bootstrap_token), Depends(require_product_hub_enabled)])
     app.include_router(
         build_covers_router(get_cover_templates),

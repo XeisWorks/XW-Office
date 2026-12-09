@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { api, ConflictApiError } from "../api/client";
 import AsyncState from "../components/AsyncState";
 import WixShopEditor from "../components/WixShopEditor";
+import MarketingApprovalPanel from "../components/MarketingApprovalPanel";
 import { SevdeskProjectionPanel } from "../components/SevdeskProjectionPanel";
 import StatusBadge from "../components/StatusBadge";
 import { healthTone, readinessTone, syncTone } from "../components/tone";
@@ -587,6 +588,7 @@ function ProductDetailWorkspace({ id, onUnauthorized }: ProductDetailPageProps &
                   </table>
                     </div>
                   </section>}
+                  <MarketingApprovalPanel assets={assets.data} onChange={refresh} onUnauthorized={onUnauthorized}/>
 
                 </>
               )}

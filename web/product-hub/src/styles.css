@@ -941,3 +941,12 @@ a {
 .export-preview-table .data-table td { white-space: pre-wrap; min-width: 125px; max-width: 300px; overflow-wrap: anywhere; }
 @media (max-width: 800px) { .export-grid { grid-template-columns: minmax(0,1fr); } }
 @media (max-width: 640px) { .export-fields li { flex-wrap: wrap; } .export-panel > button { width: 100%; } }
+
+.marketing-approval { max-width: 60rem; }
+.marketing-asset-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 260px),1fr)); gap: 12px; width: 100%; }
+.marketing-asset-card { display: grid; gap: 8px; align-content: start; background: #272b32; border-radius: 6px; padding: 12px; min-width: 0; }
+.marketing-asset-card img,.marketing-asset-card video { width: 100%; max-height: 300px; object-fit: contain; background: #17191d; }
+.marketing-asset-card .coverage-ok { color: #79d6aa; }
+.marketing-asset-card .coverage-warning { color: #efc478; }
+.marketing-asset-card .marketing-check { display: flex; align-items: center; gap: 8px; }
+.marketing-check input { flex-shrink: 0; width: 20px; height: 20px; accent-color: #e1bf76; }

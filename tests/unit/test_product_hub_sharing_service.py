@@ -48,13 +48,14 @@ def _seed_b2b_live_product(product_repo: ProductHubRepository, *, sku: str = "XW
     product, variant = product_repo.create_product(
         sku=sku, name="Katalog Produkt", status="live", short_description="Kurzbeschreibung"
     )
+    product_repo.create_channel_mapping(channel="wix", entity_type="product", internal_entity_id=product.id, external_id=f"wix-{sku}")
     tag = product_repo.get_or_create_tag(code="B2B", label="B2B")
     product_repo.add_product_tag(product_id=product.id, tag_id=tag.id)
     product_repo.add_identifier(
         scheme="ISBN13", value="978-3-000000-0", normalized_value="9783000000", product_id=product.id
     )
     product_repo.add_asset(
-        product_id=product.id, role="COVER", storage_kind="EXTERNAL_URL", uri="https://x/cover.jpg"
+        product_id=product.id, role="COVER", storage_kind="EXTERNAL_URL", uri="private-key", source_url="https://static.wixstatic.com/media/cover.jpg", public_share_allowed=True
     )
     retail = product_repo.get_price_list_by_code("RETAIL_EUR")
     b2b = product_repo.get_price_list_by_code("B2B_EUR")
@@ -159,7 +160,7 @@ def test_query_catalog_default_filter_and_fields(
     assert row["sku"] == "XW-3000"
     assert row["name"] == "Katalog Produkt"
     assert row["isbn"] == "978-3-000000-0"
-    assert row["cover_url"] == "https://x/cover.jpg"
+    assert row["cover_url"] == "https://static.wixstatic.com/media/cover.jpg"
     assert row["price_uvp"] == "29.99"
     assert row["price_b2b"] == "19.99"
     assert row["available"] is True
@@ -193,7 +194,7 @@ def test_query_catalog_never_exposes_network_path_cover(
     rows = service.query_catalog(share)
     row = next(r for r in rows if r["sku"] == "XW-3003")
     # the EXTERNAL_URL cover from _seed_b2b_live_product should win, never the network path
-    assert row["cover_url"] == "https://x/cover.jpg"
+    assert row["cover_url"] == "https://static.wixstatic.com/media/cover.jpg"
 
 
 def test_query_catalog_unavailable_when_default_variant_inactive(
@@ -230,3 +231,17 @@ def test_record_export(service: SharingService, product_repo: ProductHubReposito
     assert entry.shared_view_id == share.id
     assert entry.format == "csv"
     assert entry.row_count == 1
+
+
+def test_public_share_excludes_unlinked_and_unapproved_private_media(service, product_repo):
+    product, _ = _seed_b2b_live_product(product_repo, sku="XW-3008")
+    tag = product_repo.get_or_create_tag(code="B2B", label="B2B")
+    unlinked, _ = product_repo.create_product(sku="UNLINKED", name="Local only", status="live")
+    product_repo.add_product_tag(product_id=unlinked.id, tag_id=tag.id)
+    for asset in product_repo.list_assets(product.id):
+        product_repo.update_asset(asset.id, expected_row_version=asset.row_version, public_share_allowed=False)
+    product_repo.add_asset(product_id=product.id, role="COVER", storage_kind="OBJECT_STORAGE", uri="r2://private/secret", public_share_allowed=True)
+    share, _ = service.create_share(title="x")
+    rows = service.query_catalog(share)
+    assert [row["sku"] for row in rows] == ["XW-3008"]
+    assert rows[0]["cover_url"] is None

@@ -369,3 +369,29 @@
   export Playwright tests passed. Still needed: shared server-side profile
   persistence, actual approved marketing asset ZIP, complete Wix membership
   migration and real BrowserStack/native desktop acceptance. T21 in progress.
+
+### Shared export profiles and marketing packages (T21)
+
+- Named profiles are stored centrally in existing SettingKV namespace with
+  optimistic version checks; only configuration is persisted, never selection
+  IDs or search text. Device-local prior profiles can be selected and saved
+  centrally. No schema migration required.
+- Marketing ZIP contains selected catalog manifest plus approved JPEG/PNG/WebP
+  cover/gallery and generated sample-page images. Row references and checked
+  digests in manifest, bounded files/total size, approved metadata bound by
+  preview token and rechecked after fetch. Private R2 sample read requires
+  verified generated provenance and checksum; no source PDF or private URI.
+  Public Wix video remains an approved reference, not a large binary download.
+- Explicit asset approval/revocation API and product media panel, preview and
+  user confirmation. Approval resets when source, role or stale media changes.
+  Also corrected existing public share path to require Wix linkage and approved
+  cover URL, not any stored URI; formula-safe CSV/XLSX cells. Legacy unlinked
+  or unapproved dealer entries now excluded, to be confirmed at cutover.
+- Figma design first: https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=33-560
+  and https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=33-593.
+  Synthetic preview screenshots reviewed on desktop and mobile.
+- 60 Python/API tests passed, Ruff/mypy passed; 9 Vitest, Vite build, ESLint,
+  18 local Playwright tests, then 2 additional ZIP-flow regressions passed.
+  No live media retrieval, public release or provider write; test ZIP actual
+  archive parsed and private/print sources excluded. Live permissions and
+  BrowserStack/native acceptance remain pending.

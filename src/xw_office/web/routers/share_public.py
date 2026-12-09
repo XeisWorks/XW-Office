@@ -21,6 +21,7 @@ from fastapi import APIRouter, HTTPException, Response, status
 from openpyxl import Workbook
 
 from xw_office.models.product_hub_sharing import SharedCatalogView
+from xw_office.services.product_hub.catalog_export import _safe_csv
 from xw_office.services.product_hub.sharing import (
     RateLimitExceededError,
     ShareInactiveError,
@@ -124,7 +125,7 @@ def build_share_public_router(get_sharing: SharingDependency) -> APIRouter:
         writer = csv.writer(buffer)
         writer.writerow([_COLUMN_LABELS.get(c, c) for c in columns])
         for row in rows:
-            writer.writerow([row.get(c, "") for c in columns])
+            writer.writerow([_safe_csv(str(row.get(c) if row.get(c) is not None else "")) for c in columns])
         sharing.record_export(share, export_format="csv", row_count=len(rows))
         return Response(
             content=buffer.getvalue(),
@@ -147,6 +148,9 @@ def build_share_public_router(get_sharing: SharingDependency) -> APIRouter:
         sheet.append([_COLUMN_LABELS.get(c, c) for c in columns])
         for row in rows:
             sheet.append([row.get(c, "") for c in columns])
+            for cell in sheet[sheet.max_row]:
+                if isinstance(cell.value, str):
+                    cell.data_type = "s"
         buffer = io.BytesIO()
         workbook.save(buffer)
         sharing.record_export(share, export_format="xlsx", row_count=len(rows))

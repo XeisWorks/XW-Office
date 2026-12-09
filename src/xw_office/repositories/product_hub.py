@@ -679,6 +679,8 @@ class ProductHubRepository:
                     f"Asset {asset_id} row_version is {asset.row_version}, "
                     f"expected {expected_row_version}"
                 )
+            if "role" in fields and fields["role"] != asset.role:
+                asset.public_share_allowed = False
             for field_name, value in fields.items():
                 if not hasattr(asset, field_name):
                     raise ValueError(f"Unknown asset field: {field_name}")
@@ -1064,6 +1066,8 @@ class ProductHubRepository:
                     }.items()
                 )
                 if changed:
+                    if asset.role != role or asset.uri != url or asset.source_url != url or asset.health_status == "stale":
+                        asset.public_share_allowed = False
                     asset.role = role
                     asset.sort_order = sort_order
                     asset.storage_kind = "WIX_MEDIA"
@@ -1075,6 +1079,7 @@ class ProductHubRepository:
             for external_id, asset in existing.items():
                 if mark_stale and external_id not in seen and asset.health_status != "stale":
                     asset.health_status = "stale"
+                    asset.public_share_allowed = False
                     asset.row_version += 1
                     stale += 1
             session.flush()

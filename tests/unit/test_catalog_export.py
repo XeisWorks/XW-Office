@@ -103,3 +103,62 @@ def test_product_grain_does_not_invent_price_or_include_unlinked_variant(setup):
     assert result["rows"][0] == ["", "9.9", "19.9", "wix-1", "variant-1 | variant-2"]
     assert result["warnings"]["price_range_required"] == 1
     assert result["warnings"]["unlinked_variants_excluded"] == 2
+
+
+def test_shared_profiles_save_only_configuration_and_optimistic_revision(setup):
+    spec = request(selected_ids=[setup.product.id], search="private search")
+    saved = setup.service.save_profile(name="Verlag", spec=spec)
+    assert "selected_ids" not in saved["spec"] and "search" not in saved["spec"]
+    assert setup.service.profiles()[0]["version"] == saved["version"]
+    with pytest.raises(ValueError, match="changed"):
+        setup.service.save_profile(name="verlag", spec=spec)
+    updated = setup.service.save_profile(name="Verlag", spec=request(format="json"), expected_version=saved["version"])
+    assert updated["version"] != saved["version"]
+    with pytest.raises(ValueError, match="changed"):
+        setup.service.save_profile(name="Verlag", spec=spec, expected_version=saved["version"])
+
+
+def test_marketing_zip_contains_only_approved_images_and_manifest(setup):
+    import hashlib
+    import json
+    import zipfile
+    from PIL import Image
+
+    from xw_office.models.product_hub import ProductAsset
+
+    image_bytes = io.BytesIO()
+    Image.new("RGB", (8, 8), "white").save(image_bytes, format="JPEG")
+    content = image_bytes.getvalue()
+    with setup.service._factory() as session:
+        sample = ProductAsset(product_id=setup.product.id, role="SAMPLE_SCORE", storage_kind="OBJECT_STORAGE", uri="r2://private/secret-key", source_channel="sample-page-render", mime_type="image/jpeg", size_bytes=len(content), checksum_sha256=hashlib.sha256(content).hexdigest(), health_status="ok", public_share_allowed=False)
+        source = ProductAsset(product_id=setup.product.id, role="PRINT_PDF", storage_kind="OBJECT_STORAGE", uri="r2://private/full-score", public_share_allowed=True, health_status="ok")
+        session.add_all([sample, source])
+        session.commit()
+    setup.service.approve_asset(product_id=setup.product.id, asset_id=sample.id, expected_row_version=sample.row_version, approved=True)
+    with pytest.raises(ValueError, match="eligible"):
+        setup.service.approve_asset(product_id=setup.product.id, asset_id=source.id, expected_row_version=source.row_version, approved=True)
+    seen = []
+    def read(asset):
+        seen.append(asset.role)
+        return content
+    setup.service._read_asset = read
+    spec = request(format="zip")
+    app = FastAPI()
+    app.include_router(build_catalog_export_router(lambda: setup.service))
+    client = TestClient(app)
+    body = spec.model_dump(mode="json")
+    preview = client.post("/api/v1/catalog-export/preview", json=body).json()
+    assert preview["asset_count"] == 2
+    assert "_assets" not in preview and "secret-key" not in str(preview)
+    download = client.post("/api/v1/catalog-export/download", json={"request": body, "preview_token": preview["token"]})
+    assert download.status_code == 200
+    assert sorted(seen) == ["COVER", "SAMPLE_SCORE"]
+    with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
+        assert len(archive.namelist()) == 3
+        manifest = json.loads(archive.read("manifest.json"))
+        assert all(file["catalog_rows"] == [1] for file in manifest["files"])
+        assert "secret-key" not in str(manifest) and "full-score" not in str(manifest)
+        assert all(file["sha256"] == hashlib.sha256(content).hexdigest() for file in manifest["files"])
+    latest = setup.repo.get_asset(sample.id)
+    setup.service.approve_asset(product_id=setup.product.id, asset_id=sample.id, expected_row_version=latest.row_version, approved=False)
+    assert client.post("/api/v1/catalog-export/download", json={"request": body, "preview_token": preview["token"]}).status_code == 409

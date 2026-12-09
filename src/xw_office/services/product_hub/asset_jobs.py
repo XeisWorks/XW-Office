@@ -133,10 +133,15 @@ class ProductAssetJobService:
             asset = session.get(ProductAsset, asset_id)
             if asset is None or asset.product_id != product_id:
                 raise KeyError("Sample-page asset not found")
-            if asset.role != "SAMPLE_SCORE" or asset.storage_kind != "OBJECT_STORAGE":
+            if (asset.role != "SAMPLE_SCORE" or asset.storage_kind != "OBJECT_STORAGE"
+                    or asset.source_channel != "sample-page-render" or asset.mime_type != "image/jpeg"
+                    or asset.health_status != "ok" or not asset.checksum_sha256):
                 raise AssetJobError("Only generated sample-page images can be previewed")
-            uri, mime_type = asset.uri, asset.mime_type or "image/jpeg"
-        return R2Storage.from_environment().get_private_uri(uri), mime_type
+            uri, checksum = asset.uri, asset.checksum_sha256
+        content = R2Storage.from_environment().get_private_uri(uri, max_bytes=12 * 1024 * 1024)
+        if hashlib.sha256(content).hexdigest() != checksum:
+            raise AssetJobError("Sample-page image checksum changed")
+        return content, "image/jpeg"
 
     def run(self, event: OutboxEvent) -> None:
         job_id = uuid.UUID(str(event.payload["asset_job_id"]))
