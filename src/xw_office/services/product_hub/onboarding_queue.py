@@ -47,10 +47,10 @@ class OnboardingQueue:
         values = dict(values)
         values["sku"] = normalize_sku(values["sku"])
         values["name"] = str(values["name"]).strip()
-        if not values["sku"] or len(values["sku"]) > 64 or not values["name"]:
+        if not values["sku"] or len(values["sku"]) > 40 or not values["name"]:
             raise ValueError("SKU and title are required")
         price, tax = values["price_gross"], values["tax_rate"]
-        if not price.is_finite() or price < 0 or not tax.is_finite() or not 0 <= tax <= 100:
+        if not price.is_finite() or price < 0 or price != price.quantize(Decimal("0.01")) or not tax.is_finite() or not 0 <= tax <= 100:
             raise ValueError("Invalid price or tax rate")
         if not str(values.get("sevdesk_category_id") or "").strip():
             raise ValueError("sevDesk category required")
@@ -61,6 +61,11 @@ class OnboardingQueue:
         resume_id = values.pop(resume_key, None)
         if not product_id:
             values["product_type"] = str(values["product_type"]).casefold()
+            values["brand_name"] = str(values.get("brand_name") or "").strip()
+            if len(values["name"]) > 80 or len(values["brand_name"]) > 50:
+                raise ValueError("Wix title or brand exceeds supported length")
+            if values["product_type"] == "digital" and weight is not None:
+                raise ValueError("Digital products do not carry shipping weight")
         payload_values = {k: str(v.normalize()) if isinstance(v, Decimal) else v for k, v in values.items()}
         with (nullcontext(_session) if _session is not None else session_scope(self._factory)) as session:
             repo = ProductHubRepository(session)

@@ -51,6 +51,8 @@ class Wix:
         if self.fail_before:
             raise TimeoutError("unknown")
         self.raw.update(fields)
+        if "visible" in fields and not self.raw.get("options") and self.raw.get("variantsInfo"):
+            self.raw["variantsInfo"]["variants"][0]["visible"] = fields["visible"]
         self.raw["revision"] = str(int(revision) + 1)
         if "description" in fields:
             self.raw["plainDescription"] = "\n".join(
@@ -226,3 +228,41 @@ def test_variant_revision_drift_blocks_dispatch(variant_setup):
     wix.raw["revision"] = "2"
     worker.process_once(event_id=event)
     assert not wix.calls and service.operation(product_id)["state"] == "conflict"
+
+def test_single_variant_visibility_moves_only_with_reviewed_product_edit(setup):
+    product_id, repo, _factory, wix, service, worker = setup
+    variant = repo.get_default_variant(product_id)
+    repo.create_channel_mapping(channel="wix", entity_type="variant", internal_entity_id=variant.id,
+                                external_id="v", external_parent_id="wix-1")
+    wix.raw.update(currency="EUR", productType="PHYSICAL", options=[], variantsInfo={"variants": [
+        {"id": "v", "sku": variant.sku, "visible": False, "price": {"actualPrice": {"amount": "12"}}}]})
+    preview = service.variant_preview(product_id, variant.id)
+    assert preview["can_edit_visibility"] is False
+    with pytest.raises(ValueError, match="coupled"):
+        service.submit_variant(product_id, variant.id, expected_row_version=preview["row_version"],
+            expected_variant_row_version=preview["variant_row_version"], base_token=preview["base_token"], changes={"variant_visible": True})
+    assert not wix.calls
+    event = queue(setup, {"visible": True})
+    worker.process_once(event_id=event)
+    assert repo.get_product(product_id).active and repo.get_variant(variant.id).active
+    assert service.operation(product_id)["state"] == "confirmed"
+
+
+def test_digital_publication_requires_file_and_stock_at_review_and_dispatch(setup):
+    product_id, repo, _factory, wix, service, worker = setup
+    variant = repo.get_default_variant(product_id)
+    wix.raw.update(productType="DIGITAL", options=[], variantsInfo={"variants": [
+        {"id": "v", "sku": variant.sku, "visible": False, "price": {"actualPrice": {"amount": "12"}}}]})
+    with pytest.raises(ValueError, match="sales file and stock"):
+        queue(setup, {"visible": True})
+    row = wix.raw["variantsInfo"]["variants"][0]
+    row["digitalProperties"] = {"digitalFile": {"id": "protected-file"}}
+    row["inventoryStatus"] = {"inStock": True}
+    event = queue(setup, {"visible": True})
+    row["inventoryStatus"]["inStock"] = False
+    worker.process_once(event_id=event)
+    assert not wix.calls and service.operation(product_id)["state"] == "conflict"
+    row["inventoryStatus"]["inStock"] = True
+    event = queue(setup, {"visible": True})
+    worker.process_once(event_id=event)
+    assert service.operation(product_id)["state"] == "confirmed" and len(wix.calls) == 1

@@ -40,7 +40,7 @@ def _amount(value: object) -> dict[str, str]:
 
 
 def choices_by_name(row: dict[str, Any], options: list[dict[str, Any]]) -> dict[str, str]:
-    choices = row.get("choices")
+    choices = row.get("choices", [] if not options else None)
     if isinstance(choices, dict):  # V1 read only
         return {str(key): str(value) for key, value in choices.items()}
     resolved: dict[str, str] = {}
@@ -299,6 +299,15 @@ def plan_edit_variant(raw: dict[str, Any], *, variant_id: str, sku: str,
     if "variant_visible" in changes:
         if not isinstance(changes["variant_visible"], bool):
             raise ValueError("Visibility must be boolean")
+        if not options and changes["variant_visible"] != raw["visible"]:
+            raise ValueError("Single-variant visibility is coupled to the parent; use the Wix Shop editor")
+        if raw["productType"] == "DIGITAL" and changes["variant_visible"] and raw["visible"]:
+            original = next((item for item in _rows(_mapping(raw.get("variantsInfo")).get("variants"))
+                             if canonical_wix_id(item.get("id")) == variant_id), {})
+            file = original.get("digitalProperties", {}).get("digitalFile")
+            inventory = original.get("inventoryStatus")
+            if not isinstance(file, dict) or not file.get("id") or not isinstance(inventory, dict) or inventory.get("inStock") is not True:
+                raise ValueError("Digital visibility requires confirmed sales file and stock")
         row["visible"] = changes["variant_visible"]
     return {"parent_id": canonical_wix_id(raw["id"]), "revision": str(raw["revision"]), "options": options,
             "variants": variants, "currency": "EUR", "product_type": raw["productType"], "visible": raw["visible"],

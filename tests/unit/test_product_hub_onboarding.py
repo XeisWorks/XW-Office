@@ -6,6 +6,8 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -78,6 +80,9 @@ class FakeWixDetails:
         self.variant_patch_calls = 0
         self.fail_variant_patch = False
         self.fail_after_variant_patch = False
+        self.currency = "EUR"
+        self.weight_unit = "KG"
+        self.corrupt_create = ""
 
     def has_credentials(self) -> bool:
         return True
@@ -90,19 +95,33 @@ class FakeWixDetails:
             return None
         return next((deepcopy(p.raw) for p in self.catalog.products if p.id == product_id), None)
 
-    def create_product(self, *, name: str, sku: str, product_type: str, price: str):
+    def get_store_locale(self):
+        return self.currency, self.weight_unit
+
+    def create_product(self, *, name: str, sku: str, product_type: str, price: str, brand_name: str = "", weight: float | None = None):
         self.create_calls += 1
         if self.fail_create:
             raise RuntimeError("Wix test failure")
         product_id = f"wix-{len(self.catalog.products) + 1}"
         raw = {
             "id": product_id, "name": name, "productType": product_type.upper(), "visible": False,
-            "revision": "1", "currency": "EUR", "options": [],
-            "physicalProperties": {"weightMeasurementUnitInfo": {"weightMeasurementUnit": "KG"}},
+            "revision": "1", "currency": self.currency, "options": [], "brand": {"name": brand_name},
+            "physicalProperties": {"weightMeasurementUnitInfo": {"weightMeasurementUnit": self.weight_unit}},
             "variantsInfo": {"variants": [
-                {"id": "variant-1", "sku": sku, "visible": True, "choices": [], "price": {"actualPrice": {"amount": price}}}
+                {"id": "variant-1", "sku": sku, "visible": False, "choices": [], "price": {"actualPrice": {"amount": price}}, "physicalProperties": {"weight": weight} if weight is not None else {}}
             ]},
         }
+        if self.corrupt_create == "variant_id":
+            raw["variantsInfo"]["variants"][0].pop("id")
+        elif self.corrupt_create == "brand":
+            raw["brand"]["name"] = "Wrong brand"
+        elif self.corrupt_create == "weight":
+            raw["variantsInfo"]["variants"][0]["physicalProperties"]["weight"] = 0
+        elif self.corrupt_create == "currency":
+            raw["currency"] = "USD"
+        elif self.corrupt_create == "visibility":
+            raw["visible"] = True
+            raw["variantsInfo"]["variants"][0]["visible"] = True
         self.catalog.products.append(SimpleNamespace(id=product_id, all_skus=(sku,), raw=raw))
         if self.fail_after_create:
             raise RuntimeError("Timeout after remote success")
@@ -185,7 +204,10 @@ def test_onboarding_creates_hub_price_and_both_channel_mappings(tmp_path: Path) 
         entity_type="variant", internal_entity_id=variant.id
     )
     assert {item.channel for item in product_channels} == {"wix"}
-    assert {item.channel for item in variant_channels} == {"sevdesk"}
+    assert {item.channel for item in variant_channels} == {"wix", "sevdesk"}
+    mapping = next(m for m in variant_channels if m.channel == "wix")
+    assert mapping.external_id == "variant-1" and mapping.external_parent_id == "wix-1"
+    assert not variant.active
 
 
 def test_partial_failure_can_resume_without_duplicate_hub_or_sevdesk(tmp_path: Path) -> None:
@@ -492,7 +514,7 @@ def test_sevdesk_field_readback_mismatch_is_not_success_and_retry_does_not_creat
     assert not first.complete and first.channels[1].state == "blocked"
     assert first.channels[1].review_fields == ("priceGross",)
     repo = ProductHubRepository(factory)
-    mapping = repo.list_channel_mappings(entity_type="variant", internal_entity_id=first.variant_id)
+    mapping = [m for m in repo.list_channel_mappings(entity_type="variant", internal_entity_id=first.variant_id) if m.channel == "sevdesk"]
     assert len(mapping)==1 and mapping[0].sync_status=="conflict"
     contract = repo.get_variant(first.variant_id).attributes["sevdesk_onboarding_contract"]
     assert contract["desired_fields"]["priceGross"]=="19.9"
@@ -554,3 +576,63 @@ def test_variant_patch_unknown_outcome_never_repeats_or_changes_sibling(tmp_path
     assert not service.onboard_variant(**values, resume_variant_id=first.variant_id).complete
     assert not service.onboard_variant(**{**values, "sku": "XW-OTHER", "option_value": "Other"}).complete
     assert details.variant_patch_calls == 1 and set(parts.parts) == {"XW-NEW-1"}
+
+def test_physical_onboarding_reads_eur_and_site_weight_and_brand(tmp_path):
+    service, factory, parts, catalog, details = _service(tmp_path)
+    details.weight_unit = "LB"
+    result = _onboard(service, brand_name="XeisWorks", weight_grams=Decimal(100))
+    assert result.complete
+    raw = catalog.products[0].raw
+    assert raw["brand"]["name"] == "XeisWorks"
+    assert raw["variantsInfo"]["variants"][0]["physicalProperties"]["weight"] == 0.2205
+    variant = ProductHubRepository(factory).get_variant(result.variant_id)
+    assert variant.weight_grams == Decimal(100) and variant.attributes["wix_variant_identity_confirmed"]
+    assert len(parts.parts) == 1
+
+
+def test_non_eur_or_unknown_weight_unit_blocks_before_create(tmp_path):
+    service, _factory, parts, _catalog, details = _service(tmp_path)
+    details.currency = "USD"
+    first = _onboard(service)
+    assert not first.complete and details.create_calls == 0 and not parts.parts
+    details.currency = "EUR"
+    details.weight_unit = ""
+    second = _onboard(service, sku="OTHER", weight_grams=Decimal(10))
+    assert not second.complete and details.create_calls == 0
+
+
+@pytest.mark.parametrize("field", ["variant_id", "brand", "weight", "currency", "visibility"])
+def test_parent_readback_rejects_mismatch_and_never_recreates(tmp_path, field):
+    service, factory, parts, catalog, details = _service(tmp_path)
+    details.corrupt_create = field
+    first = _onboard(service, brand_name="XeisWorks", weight_grams=Decimal(100))
+    assert not first.complete and not parts.parts
+    repo = ProductHubRepository(factory)
+    assert not repo.list_channel_mappings(entity_type="product", internal_entity_id=first.product_id)
+    assert not repo.list_channel_mappings(entity_type="variant", internal_entity_id=first.variant_id)
+    details.corrupt_create = ""
+    second = _onboard(service, brand_name="XeisWorks", weight_grams=Decimal(100), resume_product_id=first.product_id)
+    assert not second.complete and details.create_calls == 1 and len(catalog.products) == 1
+
+def test_digital_product_created_hidden_not_assumed_sellable(tmp_path):
+    service, factory, parts, catalog, details = _service(tmp_path)
+    result = _onboard(service, product_type="digital")
+    assert result.complete and len(parts.parts) == 1
+    variant = ProductHubRepository(factory).get_variant(result.variant_id)
+    assert not variant.active
+    assert variant.attributes["wix_digital_file_confirmed"] is False
+    assert variant.attributes["wix_digital_stock_confirmed"] is False
+
+
+def test_legacy_single_product_readback_uses_parent_price_and_explicit_id(tmp_path):
+    service, factory, parts, catalog, details = _service(tmp_path)
+    details.detect_catalog_version = lambda: CatalogVersion.V1
+    raw = {"id": "legacy-parent", "name": "Neues Produkt", "sku": "XW-NEW-1", "productType": "physical",
+           "visible": False, "manageVariants": False, "priceData": {"currency": "EUR", "price": 19.9},
+           "variants": [{"id": "legacy-variant", "choices": {}, "variant": {"sku": "XW-NEW-1"}}]}
+    catalog.products.append(SimpleNamespace(id="legacy-parent", all_skus=("XW-NEW-1",), raw=raw))
+    result = _onboard(service)
+    assert result.complete and details.create_calls == 0
+    mapping = next(m for m in ProductHubRepository(factory).list_channel_mappings(entity_type="variant",
+        internal_entity_id=result.variant_id) if m.channel == "wix")
+    assert (mapping.external_parent_id, mapping.external_id) == ("legacy-parent", "legacy-variant")

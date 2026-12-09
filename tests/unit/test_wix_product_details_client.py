@@ -242,7 +242,7 @@ def test_create_product_uses_v3_after_version_probe() -> None:
     httpx.Client = _with_transport(httpx.MockTransport(handler))  # type: ignore[assignment]
     try:
         product_id, version = _client().create_product(
-            name="V3 Produkt", sku="XW-V3", product_type="physical", price="12.90"
+            name="V3 Produkt", sku="XW-V3", product_type="physical", price="12.90", brand_name="XeisWorks", weight=.22
         )
     finally:
         httpx.Client = original  # type: ignore[assignment]
@@ -253,6 +253,10 @@ def test_create_product_uses_v3_after_version_probe() -> None:
     assert str(create_call["url"]).endswith("/stores/v3/products")
     variant = create_call["payload"]["product"]["variantsInfo"]["variants"][0]  # type: ignore[index]
     assert variant["price"]["actualPrice"]["amount"] == "12.90"
+    assert variant["physicalProperties"] == {"weight": .22} and variant["visible"] is False
+    assert create_call["payload"]["product"]["brand"] == {"name": "XeisWorks"}
+    assert create_call["payload"]["product"]["physicalProperties"] == {}
+    assert "inventoryItem" not in variant
 
 
 def test_create_product_uses_v1_for_legacy_catalog() -> None:
@@ -269,7 +273,7 @@ def test_create_product_uses_v1_for_legacy_catalog() -> None:
     httpx.Client = _with_transport(httpx.MockTransport(handler))  # type: ignore[assignment]
     try:
         product_id, version = _client().create_product(
-            name="V1 Produkt", sku="XW-V1", product_type="physical", price="8.50"
+            name="V1 Produkt", sku="XW-V1", product_type="physical", price="8.50", brand_name="XeisWorks", weight=.1
         )
     finally:
         httpx.Client = original  # type: ignore[assignment]
@@ -279,6 +283,8 @@ def test_create_product_uses_v1_for_legacy_catalog() -> None:
     create_call = calls[-1]
     assert str(create_call["url"]).endswith("/stores/v1/products")
     assert create_call["payload"]["product"]["priceData"]["price"] == 8.5  # type: ignore[index]
+    assert create_call["payload"]["product"]["brand"] == "XeisWorks"
+    assert create_call["payload"]["product"]["weight"] == .1
 
 
 def test_create_product_surfaces_wix_http_error() -> None:
@@ -1114,3 +1120,41 @@ def test_get_product_raw_requests_complete_v3_fields():
 
     client = WixProductDetailsClient(secret_service=_Secrets(), http_client=httpx.Client(transport=httpx.MockTransport(handler)))
     assert client.get_product_raw("P-1") == {"id": "P-1"}
+
+def test_store_locale_is_site_scoped_and_not_guessed():
+    def handler(request):
+        assert request.method == "GET"
+        assert request.url.path == "/ecom/v1/ecommerce-settings"
+        assert request.url.params["fields"] == "BUSINESS_LOCALE"
+        assert request.headers.get("wix-site-id")
+        return httpx.Response(200, json={"ecommerceSettings": {"businessLocale": {"currency": "EUR", "weightUnit": "LB"}}})
+    client = WixProductDetailsClient(secret_service=_Secrets(), http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert client.get_store_locale() == ("EUR", "LB")
+
+
+def test_store_locale_rejects_partial_response():
+    client = WixProductDetailsClient(secret_service=_Secrets(), http_client=httpx.Client(transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json={"errors": [{"requestedField": "BUSINESS_LOCALE"}],
+            "ecommerceSettings": {"businessLocale": {"currency": "EUR"}}}))))
+    with pytest.raises(RuntimeError, match="locale"):
+        client.get_store_locale()
+
+def test_v1_strict_variant_query_rejects_inconsistent_offset_metadata():
+    calls = []
+    def handler(request):
+        payload = json.loads(request.content)
+        calls.append(payload)
+        assert request.url.path == "/stores-reader/v1/products/parent/variants/query"
+        return httpx.Response(200, json={"variants": [{"id": "v1"}], "metadata": {"items": 1, "offset": 0}, "totalResults": 2})
+    client = WixProductDetailsClient(secret_service=_Secrets(), http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    with pytest.raises(RuntimeError, match="paging"):
+        client.query_variants_v1_strict("parent")
+    assert [c["paging"]["offset"] for c in calls] == [0, 1]
+
+
+def test_v1_strict_variant_query_confirms_empty_and_single_default():
+    def handler(request):
+        assert json.loads(request.content)["includeMerchantSpecificData"] is True
+        return httpx.Response(200, json={"variants": [{"id": "v1", "choices": {}}], "metadata": {"items": 1, "offset": 0}, "totalResults": 1})
+    client = WixProductDetailsClient(secret_service=_Secrets(), http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert client.query_variants_v1_strict("parent") == [{"id": "v1", "choices": {}}]

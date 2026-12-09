@@ -563,7 +563,7 @@ def test_wix_variant_editor_api_queues_without_provider_write(db_path, seeded_pr
                                 external_id="v1", external_parent_id="wix-1")
     raw = {"id": "wix-1", "revision": "1", "name": "Editable Book", "visible": False,
            "currency": "EUR", "productType": "PHYSICAL", "options": [],
-           "variantsInfo": {"variants": [{"id": "v1", "sku": variant.sku, "visible": True,
+           "variantsInfo": {"variants": [{"id": "v1", "sku": variant.sku, "visible": False,
                 "choices": [], "price": {"actualPrice": {"amount": "10"}}}]}}
     calls = []
 
@@ -584,13 +584,15 @@ def test_wix_variant_editor_api_queues_without_provider_write(db_path, seeded_pr
     url = root + f"/variants/{variant.id}/wix-edit"
     assert client.get(url).status_code == 401
     preview = client.get(url, headers=_auth_headers()).json()
-    assert preview["values"] == {"price_gross": "10", "variant_visible": True}
+    assert preview["values"] == {"price_gross": "10", "variant_visible": False}
+    assert preview["can_edit_visibility"] is False
     body = {"expected_row_version": preview["row_version"], "expected_variant_row_version": preview["variant_row_version"],
-            "base_token": preview["base_token"], "changes": {"variant_visible": False}}
+            "base_token": preview["base_token"], "changes": {"price_gross": "12.50"}}
+    assert client.post(url, headers=_auth_headers(), json={**body, "changes": {"variant_visible": True}}).status_code == 400
     response = client.post(url, headers=_auth_headers(), json=body)
     assert response.status_code == 202 and response.json()["state"] == "queued"
     assert calls == []
     assert client.post(url, headers=_auth_headers(), json=body).status_code == 409
     recheck = client.post(root + "/wix-edit/recheck", headers=_auth_headers())
     assert recheck.status_code == 200 and recheck.json()["state"] == "confirmed"
-    assert len(calls) == 1 and not repo.get_variant(variant.id).active
+    assert len(calls) == 1 and str(repo.list_prices(variant.id)[0].gross_amount) == "12.5000"

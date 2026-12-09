@@ -114,6 +114,12 @@ def evaluate_product_readiness(product_repo: ProductHubRepository, product: Prod
         ]
     )
     variants = product_repo.list_variants(product.id)
+    if product.product_type == "digital":
+        digital_variants = [variant for variant in variants if variant.active or variant.is_default or isinstance(variant.attributes.get("onboarding"), dict)]
+        if not digital_variants or not all(v.attributes.get("wix_digital_file_confirmed") is True for v in digital_variants):
+            wix_missing.append("Wix-Verkaufsdatei bestaetigt")
+        if not digital_variants or not all(v.attributes.get("wix_digital_stock_confirmed") is True for v in digital_variants):
+            wix_missing.append("Wix-Digitalverfuegbarkeit bestaetigt")
     variant_mappings = product_repo.list_channel_mappings_for_entities([v.id for v in variants], entity_type="variant")
     part_by_variant = {m.internal_entity_id: m for m in variant_mappings if m.channel == "sevdesk"}
     onboarding_variants = [v for v in variants if isinstance(v.attributes.get("onboarding"), dict)]

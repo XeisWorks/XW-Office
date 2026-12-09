@@ -90,6 +90,28 @@ def _token(external_id: str, raw: dict[str, Any], version: CatalogVersion) -> st
     })
 
 
+def _digital_publish_guard(raw: dict[str, Any], *, expected_type: str) -> None:
+    actual_type = str(raw.get("productType") or "").upper()
+    if expected_type.casefold() == "digital" and actual_type != "DIGITAL":
+        raise ValueError("Wix digital product type not confirmed")
+    if actual_type != "DIGITAL":
+        return
+    info = raw.get("variantsInfo")
+    rows = info.get("variants") if isinstance(info, dict) else None
+    visible_rows = [row for row in rows if isinstance(row, dict) and row.get("visible") is True] if isinstance(rows, list) else []
+    # For an optionless product, parent visibility also enables the default.
+    if isinstance(rows, list) and len(rows) == 1 and not raw.get("options"):
+        visible_rows = rows
+    if not visible_rows:
+        raise ValueError("Digital product has no confirmed sellable variant")
+    for row in visible_rows:
+        digital = row.get("digitalProperties")
+        file = digital.get("digitalFile") if isinstance(digital, dict) else None
+        inventory = row.get("inventoryStatus")
+        if not isinstance(file, dict) or not file.get("id") or not isinstance(inventory, dict) or inventory.get("inStock") is not True:
+            raise ValueError("Digital publication requires a confirmed private sales file and stock for every visible variant")
+
+
 def _rich_text(text: str) -> dict[str, object]:
     return {
         "nodes": [
@@ -193,6 +215,11 @@ class WixCatalogEditService:
             raise OptimisticLockError("Product changed")
         if preview.base_token != base_token or not set(changes) <= set(preview.values):
             raise WixEditConflict("Wix changed or a field is unavailable; review again")
+        if changes.get("visible") is True:
+            _product, _external_id, _version, raw = self._source(product_id)
+            if _token(_external_id, raw, _version) != base_token:
+                raise WixEditConflict("Wix changed; review again")
+            _digital_publish_guard(raw, expected_type=_product.product_type)
         with session_scope(self._factory) as session:
             product = session.get(Product, product_id)
             if product is None or product.row_version != expected_row_version:
@@ -253,6 +280,12 @@ class WixCatalogEditService:
         if external_id == event.payload.get("external_id") and isinstance(changes, dict) and all(
             key in actual and _same(key, value, actual[key]) for key, value in changes.items()
         ):
+            if changes.get("visible") is True:
+                try:
+                    _digital_publish_guard(raw, expected_type=_product.product_type)
+                except ValueError as exc:
+                    self._state(event, "needs_review", str(exc))
+                    return self.operation(product_id)
             self._confirm(event, external_id, raw)
         return self.operation(product_id)
 
@@ -303,6 +336,12 @@ class WixCatalogEditService:
             self._state(event, "needs_review" if event.payload.get("dispatch_started") else "conflict", "Wix mapping changed")
             return
         actual = catalog_values(raw)
+        if changes.get("visible") is True:
+            try:
+                _digital_publish_guard(raw, expected_type=product.product_type)
+            except ValueError as exc:
+                self._state(event, "needs_review" if event.payload.get("dispatch_started") else "conflict", str(exc))
+                return
         if all(key in actual and _same(key, value, actual[key]) for key, value in changes.items()):
             self._confirm(event, external_id, raw)
             return
@@ -350,6 +389,12 @@ class WixCatalogEditService:
         if confirmed and canonical_wix_id(confirmed.get("id")) == external_id and all(
             key in confirmed_values and _same(key, value, confirmed_values[key]) for key, value in changes.items()
         ):
+            if changes.get("visible") is True:
+                try:
+                    _digital_publish_guard(confirmed, expected_type=product.product_type)
+                except ValueError as exc:
+                    self._state(event, "needs_review", str(exc))
+                    return
             self._confirm(event, external_id, confirmed)
         else:
             self._state(event, "needs_review", "Wix readback did not confirm the reviewed change")
@@ -377,6 +422,18 @@ class WixCatalogEditService:
             if isinstance(bullets, list):
                 attributes["bullet_points"] = bullets
             repo.update_product(product.id, expected_row_version=product.row_version, attributes=attributes, **local)
+            changes = event.payload.get("changes")
+            if isinstance(changes, dict) and "visible" in changes and not raw.get("options") and isinstance(raw.get("variantsInfo"), dict):
+                rows = raw["variantsInfo"].get("variants")
+                default = repo.get_default_variant(product.id)
+                if isinstance(rows, list) and len(rows) == 1 and default is not None:
+                    row = rows[0]
+                    mapped = [m for m in repo.list_channel_mappings(entity_type="variant", internal_entity_id=default.id) if m.channel == "wix"]
+                    if (len(mapped) == 1 and canonical_wix_id(mapped[0].external_parent_id) == external_id
+                            and canonical_wix_id(mapped[0].external_id) == canonical_wix_id(row.get("id"))
+                            and str(row.get("sku") or "").casefold() == default.sku.casefold()
+                            and row.get("visible") == raw.get("visible")):
+                        repo.update_variant(default.id, expected_row_version=default.row_version, active=raw["visible"])
             payload = {"product": raw}
             SyncRepository(session).archive_external_payload_if_changed(
                 channel="wix", entity_type="product", external_id=external_id,
@@ -423,6 +480,7 @@ class WixCatalogEditService:
                 "base_token": token, "revision": str(raw["revision"]), "catalog_version": "v3",
                 "values": values, "can_write": self._write_enabled() and raw.get("currency") == "EUR",
                 "can_edit_weight": raw.get("productType") == "PHYSICAL" and unit in {"KG", "LB"},
+                "can_edit_visibility": bool(raw.get("options")),
                 "pending": self.operation(product_id)}
 
     def submit_variant(self, product_id: uuid.UUID, variant_id: uuid.UUID, *, expected_row_version: int,
@@ -493,6 +551,14 @@ class WixCatalogEditService:
             return
         if token != event.payload["base_token"]:
             self._state(event, "conflict", "Wix matrix changed; review again")
+            return
+        changes = event.payload.get("changes")
+        if not isinstance(changes, dict):
+            raise ValueError("Invalid reviewed variant changes")
+        try:
+            plan_edit_variant(raw, variant_id=remote_id, sku=_variant.sku, changes=changes)
+        except ValueError as exc:
+            self._state(event, "conflict", str(exc))
             return
         with session_scope(self._factory) as session:
             persisted = session.scalar(select(OutboxEvent).where(OutboxEvent.id == event.id).with_for_update())

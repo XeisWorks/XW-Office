@@ -19,6 +19,7 @@ v1 differences
 from __future__ import annotations
 
 import logging
+import math
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -421,6 +422,18 @@ class WixProductDetailsClient:
     # Read: get product detail
     # ------------------------------------------------------------------
 
+    def get_store_locale(self) -> tuple[str, str]:
+        """Read signing-site currency and locale weight unit without guessing."""
+        if not self.has_credentials():
+            raise RuntimeError("Wix credentials missing")
+        response = self._do_request("GET", "https://www.wixapis.com/ecom/v1/ecommerce-settings?fields=BUSINESS_LOCALE",
+                                    headers=self._headers())
+        locale = _dict_or_empty(_dict_or_empty(response.get("ecommerceSettings")).get("businessLocale"))
+        currency, unit = locale.get("currency"), locale.get("weightUnit")
+        if response.get("errors") or not isinstance(currency, str) or not currency:
+            raise RuntimeError("Wix business locale currency unavailable")
+        return currency, unit if unit in {"KG", "LB"} else ""
+
     def create_product(
         self,
         *,
@@ -428,6 +441,8 @@ class WixProductDetailsClient:
         sku: str,
         product_type: str,
         price: str,
+        brand_name: str = "",
+        weight: float | None = None,
     ) -> tuple[str, CatalogVersion]:
         """Create a hidden product using the connected site's catalog version.
 
@@ -461,6 +476,11 @@ class WixProductDetailsClient:
                 f"Der Verkaufspreis „{price}“ ist kein gültiger Betrag.", catalog_version=version
             ) from exc
 
+        if not math.isfinite(amount) or amount < 0 or len(clean_name) > 80 or len(clean_sku) > 40 or len(brand_name.strip()) > 50:
+            raise WixProductCreateError("Invalid Wix product fields", catalog_version=version)
+        if weight is not None and (not math.isfinite(weight) or weight < 0 or product_type.casefold() != "physical"):
+            raise WixProductCreateError("Invalid Wix shipping weight", catalog_version=version)
+
         if version == CatalogVersion.V3:
             payload: dict[str, Any] = {
                 "product": {
@@ -470,15 +490,21 @@ class WixProductDetailsClient:
                     "variantsInfo": {
                         "variants": [
                             {
-                                "sku": clean_sku,
+                                "sku": clean_sku, "visible": False,
                                 "price": {"actualPrice": {"amount": str(price)}},
                             }
                         ]
                     },
                 }
             }
+            variant = payload["product"]["variantsInfo"]["variants"][0]
             if payload["product"]["productType"] == "PHYSICAL":
                 payload["product"]["physicalProperties"] = {}
+                variant["physicalProperties"] = {"weight": weight} if weight is not None else {}
+            else:
+                variant["digitalProperties"] = {}
+            if brand_name.strip():
+                payload["product"]["brand"] = {"name": brand_name.strip()}
             url = f"{self._V3_BASE}/products"
         else:
             payload = {
@@ -491,6 +517,10 @@ class WixProductDetailsClient:
                     "priceData": {"price": amount},
                 }
             }
+            if brand_name.strip():
+                payload["product"]["brand"] = brand_name.strip()
+            if weight is not None:
+                payload["product"]["weight"] = weight
             url = f"{self._V1_BASE}/products"
 
         try:
@@ -615,6 +645,37 @@ class WixProductDetailsClient:
     def get_last_product_raw_failure(self) -> dict[str, object] | None:
         """Return a credential-free diagnostic for the latest raw-product read."""
         return dict(self._last_raw_fetch_failure) if self._last_raw_fetch_failure else None
+
+    def query_variants_v1_strict(self, product_id: str) -> list[dict[str, Any]]:
+        """Read all legacy variants using offset paging and explicit coverage."""
+        pid = _api_product_id(product_id)
+        if not pid or not self.has_credentials():
+            raise RuntimeError("Wix V1 variant identity or credentials missing")
+        rows: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        total: int | None = None
+        for _ in range(11):
+            offset = len(rows)
+            data = self._do_request("POST", f"https://www.wixapis.com/stores-reader/v1/products/{pid}/variants/query",
+                headers=self._headers(), json_body={"includeMerchantSpecificData": True, "paging": {"limit": 100, "offset": offset}})
+            page, metadata, count = data.get("variants"), data.get("metadata"), data.get("totalResults")
+            if not isinstance(page, list) or not isinstance(metadata, dict) or type(count) is not int or not 0 <= count <= 1000:
+                raise RuntimeError("Wix V1 variant coverage unavailable")
+            if total is None:
+                total = count
+            if total != count or metadata.get("offset") != offset or metadata.get("items") != len(page) or len(page) > 100:
+                raise RuntimeError("Wix V1 variant paging inconsistent")
+            for row in page:
+                identity = canonical_wix_id(row.get("id")) if isinstance(row, dict) else ""
+                if not identity or identity in seen:
+                    raise RuntimeError("Wix V1 variant identity missing or duplicate")
+                seen.add(identity)
+                rows.append(row)
+            if len(rows) == total:
+                return rows
+            if not page or len(rows) > total:
+                raise RuntimeError("Wix V1 variant coverage incomplete")
+        raise RuntimeError("Wix V1 variant paging limit exceeded")
 
     def query_variants(self, product_id: str, *, strict: bool = False) -> list[dict[str, Any]]:
         """Read V3 variants by parent identity with documented cursor paging."""

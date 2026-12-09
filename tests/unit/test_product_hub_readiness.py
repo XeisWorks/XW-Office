@@ -188,3 +188,14 @@ def test_wix_linked_article_requires_confirmed_variant_contract(repo):
     repo.update_variant(variant.id,expected_row_version=variant.row_version,attributes={"sevdesk_onboarding_contract":{
         "part_id":"10","confirmed_fields":{"name":"Wix source","partNumber":"XW-NEW","text":"[Noten]","priceGross":"19.9","taxRate":"10","category":"7","unity":"9"},"review_fields":[]}})
     assert evaluate_product_readiness(repo,product).sevdesk_ready
+
+def test_digital_readiness_never_assumes_file_or_availability(repo):
+    product, variant = repo.create_product(sku="XW-DIGITAL", name="Digital", product_type="digital")
+    first = evaluate_product_readiness(repo, product)
+    assert "Wix-Verkaufsdatei bestaetigt" in first.wix_missing
+    assert "Wix-Digitalverfuegbarkeit bestaetigt" in first.wix_missing
+    repo.update_variant(variant.id, expected_row_version=variant.row_version, attributes={
+        "wix_digital_file_confirmed": True, "wix_digital_stock_confirmed": True})
+    confirmed = evaluate_product_readiness(repo, product)
+    assert "Wix-Verkaufsdatei bestaetigt" not in confirmed.wix_missing
+    assert "Wix-Digitalverfuegbarkeit bestaetigt" not in confirmed.wix_missing

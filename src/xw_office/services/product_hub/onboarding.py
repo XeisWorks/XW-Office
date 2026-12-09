@@ -126,15 +126,18 @@ class ProductOnboardingService:
         clean_sku = normalize_sku(sku)
         clean_name = str(name or "").strip()
         clean_type = str(product_type or "").strip().casefold()
-        if not clean_sku or not clean_name:
+        brand_name = str(brand_name or "").strip()
+        if not clean_sku or not clean_name or len(clean_sku) > 40 or len(clean_name) > 80 or len(brand_name) > 50:
             raise ValueError("SKU und Produktname sind erforderlich.")
         if clean_type not in {"physical", "digital"}:
             raise ValueError("Produkttyp muss 'physical' oder 'digital' sein.")
-        if price_gross < 0:
+        if not price_gross.is_finite() or price_gross < 0 or price_gross != price_gross.quantize(Decimal("0.01")):
             raise ValueError("Der Verkaufspreis darf nicht negativ sein.")
-        if tax_rate < 0 or tax_rate > 100:
+        if not tax_rate.is_finite() or tax_rate < 0 or tax_rate > 100:
             raise ValueError("Der Steuersatz muss zwischen 0 und 100 liegen.")
 
+        if weight_grams is not None and (clean_type != "physical" or not weight_grams.is_finite() or weight_grams < 0):
+            raise ValueError("Invalid shipping weight for product type")
         product, variant, hub_state = self._ensure_hub_product(
             sku=clean_sku,
             name=clean_name,
@@ -149,7 +152,7 @@ class ProductOnboardingService:
 
         wix = self._ensure_wix(
             product_id=product.id, sku=clean_sku, name=clean_name,
-            product_type=clean_type, price_gross=price_gross,
+            product_type=clean_type, price_gross=price_gross, brand_name=brand_name.strip(), weight_grams=weight_grams,
         )
         if wix.state in {"created", "reused", "synced"}:
             sevdesk = self._ensure_sevdesk(
@@ -255,7 +258,7 @@ class ProductOnboardingService:
                 if not resume_matches:
                     raise ValueError("Variante und Wiederaufnahme-ID passen nicht zusammen.")
                 assert variant is not None
-                if variant.name != name or variant.option_values != {option_name: option_value}:
+                if variant.name != name or variant.option_values != {option_name: option_value} or variant.weight_grams != weight_grams:
                     raise ValueError("Variantenentwurf wurde geaendert.")
                 self._verify_resume_price(repo, variant, price_gross, tax_rate)
                 return product, variant, "reused"
@@ -369,12 +372,20 @@ class ProductOnboardingService:
             default_external = canonical_wix_id(default_row.get("variantId") or default_row.get("id"))
             if not default_external or canonical_wix_id(confirmed.get("variantId") or confirmed.get("id")) != external_id:
                 raise ValueError("Wix variant identity differs from readback")
-            if str(raw.get("currency") or "").upper() != "EUR":
+            price_data = raw.get("priceData")
+            currency = raw.get("currency") if version == CatalogVersion.V3 else price_data.get("currency") if isinstance(price_data, dict) else None
+            if currency != "EUR":
                 raise ValueError("Wix EUR currency not confirmed")
             if weight_grams is not None and version == CatalogVersion.V3:
                 props = confirmed.get("physicalProperties")
                 if not isinstance(props, dict) or props.get("weight") != weight_for_site(raw, weight_grams):
                     raise ValueError("Wix variant weight not confirmed")
+            elif weight_grams is not None:
+                currency, unit = self._wix_details.get_store_locale()
+                nested = confirmed.get("variant")
+                actual_weight = nested.get("weight") if isinstance(nested, dict) else confirmed.get("weight")
+                if currency != "EUR" or actual_weight != weight_for_site({"physicalProperties": {"weightMeasurementUnitInfo": {"weightMeasurementUnit": unit}}}, weight_grams):
+                    raise ValueError("Wix V1 variant weight not confirmed")
             with session_scope(self._session_factory) as session:
                 repo = ProductHubRepository(session)
                 for internal_id, remote_id in ((variant_id, external_id), (default.id, default_external)):
@@ -389,7 +400,7 @@ class ProductOnboardingService:
                     attributes = dict(stored.attributes)
                     attributes.pop("wix_variant_add", None)
                     stored.attributes = attributes
-                    stored.active = True
+                    stored.active = bool(confirmed.get("visible", _dict_variant_visible(confirmed)))
                     stored.row_version += 1
                 original = repo.get_default_variant(product_id)
                 if original is not None and not original.option_values:
@@ -436,7 +447,7 @@ class ProductOnboardingService:
                 variant = repo.get_default_variant(product.id)
                 if variant is None:
                     raise ValueError("Das Hub-Produkt hat keine Standardvariante.")
-                if product.name != name or product.product_type != product_type:
+                if product.name != name or product.product_type != product_type or (product.brand_name or "") != brand_name or variant.weight_grams != weight_grams:
                     raise ValueError("Produktentwurf wurde geaendert.")
                 self._verify_resume_price(repo, variant, price_gross, tax_rate)
                 return product, variant, "reused"
@@ -664,22 +675,65 @@ class ProductOnboardingService:
 
     def _readback_wix_product(
         self, external_id: str, *, sku: str, name: str, product_type: str,
-        price_gross: Decimal,
-    ) -> dict[str, Any]:
+        price_gross: Decimal, brand_name: str, weight_grams: Decimal | None,
+        version: CatalogVersion, new_parent: bool,
+    ) -> tuple[dict[str, Any], dict[str, Any], str]:
         raw = self._wix_details.get_product_raw(external_id)
-        if raw is None:
-            raise RuntimeError("Wix-Produkt konnte nicht zurückgelesen werden.")
+        if raw is None or canonical_wix_id(raw.get("id")) != canonical_wix_id(external_id):
+            raise RuntimeError("Wix product identity unavailable")
         if str(raw.get("name") or "").strip() != name:
-            raise RuntimeError("Wix-Name weicht vom freigegebenen Entwurf ab.")
+            raise RuntimeError("Wix name differs from approved draft")
         if str(raw.get("productType") or "").casefold() != product_type.casefold():
-            raise RuntimeError("Wix-Produkttyp weicht vom Entwurf ab.")
+            raise RuntimeError("Wix product type differs from approved draft")
         if not isinstance(raw.get("visible"), bool):
-            raise RuntimeError("Wix-Sichtbarkeit nicht bestätigt.")
+            raise RuntimeError("Wix visibility not confirmed")
+        if new_parent and raw["visible"] is not False:
+            raise RuntimeError("New or recovered Wix product must be hidden")
+        brand = raw.get("brand")
+        actual_brand = brand.get("name") if isinstance(brand, dict) else brand
+        if brand_name and actual_brand != brand_name:
+            raise RuntimeError("Wix brand differs from approved draft")
         variants = _raw_variants(raw)
-        if not variants and not raw.get("sku"):
-            variants = self._wix_details.query_variants(external_id, strict=True)
-        _verify_variant_price(raw, variants, sku=sku, price=price_gross)
-        return raw
+        if version == CatalogVersion.V3:
+            if raw.get("currency") != "EUR":
+                raise RuntimeError("Wix EUR currency not confirmed")
+            if not variants:
+                raise RuntimeError("Wix complete variant matrix unavailable")
+            if new_parent and (len(variants) != 1 or raw.get("options")):
+                raise RuntimeError("Existing Wix product has more variants; import full parent first")
+            row = _verify_variant_price(raw, variants, sku=sku, price=price_gross)
+            remote_id = canonical_wix_id(row.get("id") or row.get("variantId"))
+            if new_parent and row.get("choices", []) != []:
+                raise RuntimeError("Wix implicit default choice not confirmed")
+            if not remote_id or not isinstance(row.get("visible"), bool):
+                raise RuntimeError("Wix explicit variant identity or visibility unavailable")
+            if not raw.get("options") and row["visible"] != raw["visible"]:
+                raise RuntimeError("Wix default visibility inconsistent with parent")
+            if weight_grams is not None:
+                physical = row.get("physicalProperties")
+                if not isinstance(physical, dict) or physical.get("weight") != weight_for_site(raw, weight_grams):
+                    raise RuntimeError("Wix shipping weight differs from approved draft")
+            return raw, row, remote_id
+        if version != CatalogVersion.V1:
+            raise RuntimeError("Wix catalog version unavailable")
+        price_data = raw.get("priceData")
+        if not isinstance(price_data, dict) or price_data.get("currency") != "EUR":
+            raise RuntimeError("Wix EUR currency not confirmed")
+        if not isinstance(raw.get("variants"), list):
+            variants = self._wix_details.query_variants_v1_strict(external_id)
+        if raw.get("manageVariants") is not False or raw.get("productOptions") or len(variants) > 1:
+            raise RuntimeError("Wix V1 managed variant requires full catalogue import")
+        _verify_variant_price(raw, [], sku=sku, price=price_gross)
+        if weight_grams is not None:
+            currency, unit = self._wix_details.get_store_locale()
+            expected = weight_for_site({"physicalProperties": {"weightMeasurementUnitInfo": {"weightMeasurementUnit": unit}}}, weight_grams)
+            if currency != "EUR" or raw.get("weight") != expected:
+                raise RuntimeError("Wix V1 shipping weight differs from approved draft")
+        row = variants[0] if variants else raw
+        remote_id = canonical_wix_id(row.get("id")) if variants else ""
+        if variants and _raw_variant_sku(row) and _raw_variant_sku(row) != sku:
+            raise RuntimeError("Wix V1 default SKU differs")
+        return raw, row, remote_id
 
     def _ensure_wix(
         self,
@@ -689,6 +743,8 @@ class ProductOnboardingService:
         name: str,
         product_type: str,
         price_gross: Decimal,
+        brand_name: str,
+        weight_grams: Decimal | None,
     ) -> ChannelOnboardingResult:
         mapping = self._existing_mapping(
             channel="wix", entity_type="product", internal_id=product_id
@@ -696,6 +752,9 @@ class ProductOnboardingService:
         if not self._wix_details.has_credentials():
             return ChannelOnboardingResult("wix", "error", message="Wix-Zugangsdaten fehlen.")
         try:
+            version = self._wix_details.detect_catalog_version()
+            if version == CatalogVersion.UNKNOWN:
+                raise RuntimeError("Wix catalog version unavailable")
             state = "synced" if mapping is not None else "reused"
             if mapping is not None:
                 external_id = mapping.external_id
@@ -710,11 +769,16 @@ class ProductOnboardingService:
                 if matches:
                     external_id = matches[0].id.strip()
                 else:
-                    version = self._wix_details.detect_catalog_version()
-                    if version == CatalogVersion.UNKNOWN:
-                        raise RuntimeError("Wix-Katalogversion nicht ermittelbar.")
                     if version == CatalogVersion.V1 and product_type == "digital":
                         raise RuntimeError("Wix V1: Digitalprodukt in Wix anlegen und hier fortsetzen.")
+                    currency, weight_unit = self._wix_details.get_store_locale()
+                    if currency != "EUR":
+                        raise RuntimeError("Wix store currency must be EUR")
+                    weight = None
+                    if weight_grams is not None:
+                        if product_type != "physical":
+                            raise ValueError("Digital product cannot have shipping weight")
+                        weight = weight_for_site({"physicalProperties": {"weightMeasurementUnitInfo": {"weightMeasurementUnit": weight_unit}}}, weight_grams)
                     if not self._claim_wix_create(product_id):
                         return ChannelOnboardingResult(
                             "wix", "blocked",
@@ -723,17 +787,17 @@ class ProductOnboardingService:
                     try:
                         external_id, _version = self._wix_details.create_product(
                             name=name, sku=sku, product_type=product_type, price=str(price_gross),
+                            brand_name=brand_name, weight=weight,
                         )
                     except WixProductCreateError as exc:
                         if exc.status_code in {400, 401, 403, 404, 422}:
                             self._clear_wix_claim(product_id)
                         raise
                     state = "created"
-            raw = self._readback_wix_product(
+            raw, row, remote_variant_id = self._readback_wix_product(
                 external_id, sku=sku, name=name, product_type=product_type, price_gross=price_gross,
+                brand_name=brand_name, weight_grams=weight_grams, version=version, new_parent=mapping is None,
             )
-            if state == "created" and raw["visible"] is not False:
-                raise RuntimeError("Neues Wix-Produkt wurde nicht als verborgen bestätigt.")
             with session_scope(self._session_factory) as session:
                 repo = ProductHubRepository(session)
                 product = repo.get_product(product_id)
@@ -751,8 +815,23 @@ class ProductOnboardingService:
                     active=raw["visible"], attributes=attributes,
                 )
                 default_variant = repo.get_default_variant(product_id)
-                if default_variant is not None:
-                    default_variant.active = True
+                if default_variant is None:
+                    raise RuntimeError("Local default variant missing")
+                existing = [m for m in repo.list_channel_mappings(entity_type="variant", internal_entity_id=default_variant.id) if m.channel == "wix"]
+                if existing:
+                    if len(existing) != 1 or canonical_wix_id(existing[0].external_id) != remote_variant_id or canonical_wix_id(existing[0].external_parent_id) != canonical_wix_id(external_id):
+                        raise ValueError("Existing default Wix variant mapping changed; no reassignment")
+                elif remote_variant_id:
+                    repo.create_channel_mapping(channel="wix", entity_type="variant", internal_entity_id=default_variant.id,
+                        external_id=remote_variant_id, external_parent_id=canonical_wix_id(external_id), sync_status="synced")
+                variant_attrs = {**default_variant.attributes, "wix_variant_identity_confirmed": bool(remote_variant_id)}
+                if product_type == "digital":
+                    digital = row.get("digitalProperties")
+                    variant_attrs["wix_digital_file_confirmed"] = bool(isinstance(digital, dict) and isinstance(digital.get("digitalFile"), dict) and digital["digitalFile"].get("id"))
+                    inventory = row.get("inventoryStatus")
+                    variant_attrs["wix_digital_stock_confirmed"] = isinstance(inventory, dict) and inventory.get("inStock") is True
+                repo.update_variant(default_variant.id, expected_row_version=default_variant.row_version,
+                    active=row.get("visible", raw["visible"]) if version == CatalogVersion.V3 else raw["visible"], attributes=variant_attrs)
             return ChannelOnboardingResult("wix", state, external_id)
         except Exception as exc:  # noqa: BLE001 - provider boundary
             return ChannelOnboardingResult("wix", "error", message=str(exc))
@@ -813,6 +892,11 @@ def _variant_price(row: dict[str, Any]) -> Decimal | None:
         return Decimal(str(value)) if value is not None else None
     except ArithmeticError:
         return None
+
+
+def _dict_variant_visible(row: dict[str, Any]) -> bool:
+    nested = row.get("variant")
+    return isinstance(nested, dict) and nested.get("visible") is True
 
 
 def _raw_variant_sku(row: dict[str, Any]) -> str:
