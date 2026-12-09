@@ -1158,3 +1158,36 @@ def test_v1_strict_variant_query_confirms_empty_and_single_default():
         return httpx.Response(200, json={"variants": [{"id": "v1", "choices": {}}], "metadata": {"items": 1, "offset": 0}, "totalResults": 1})
     client = WixProductDetailsClient(secret_service=_Secrets(), http_client=httpx.Client(transport=httpx.MockTransport(handler)))
     assert client.query_variants_v1_strict("parent") == [{"id": "v1", "choices": {}}]
+
+def test_strict_metadata_choices_paged_and_scoped():
+    calls = []
+    def handler(request):
+        payload = json.loads(request.content)
+        calls.append((request.url.path, payload))
+        if request.url.path.endswith("/brands/query"):
+            if not payload["query"]["cursorPaging"].get("cursor"):
+                return httpx.Response(200, json={"brands": [{"id": "a", "name": "A"}],
+                    "pagingMetadata": {"count": 1, "hasNext": True, "cursors": {"next": "next"}}})
+            return httpx.Response(200, json={"brands": [{"id": "b", "name": "B"}],
+                    "pagingMetadata": {"count": 1, "hasNext": False}})
+        assert payload["treeReference"] == {"appNamespace": "@wix/stores"}
+        assert payload["returnNonVisibleCategories"] is True
+        return httpx.Response(200, json={"categories": [{"id": "c", "name": "Subcategory", "visible": False,
+             "breadcrumbsInfo": {"breadcrumbs": [{"categoryName": "Parent"}]}}],
+             "pagingMetadata": {"count": 1, "hasNext": False}})
+    client = WixProductDetailsClient(secret_service=_Secrets(), http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert client.query_brands_strict() == [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}]
+    assert client.query_store_categories_strict() == [{"id": "c", "name": "Subcategory", "visible": False, "path": ["Parent", "Subcategory"]}]
+    assert len(calls) == 3
+
+
+def test_reviewed_metadata_patch_never_retries():
+    calls = []
+    def handler(request):
+        calls.append(json.loads(request.content))
+        raise httpx.ReadTimeout("unknown", request=request)
+    client = WixProductDetailsClient(secret_service=_Secrets(), http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    with pytest.raises(httpx.ReadTimeout):
+        client.patch_reviewed_metadata("parent", version=CatalogVersion.V3, revision="7",
+            fields={"brand": {"id": "b"}, "infoSections": [{"id": "keep"}]})
+    assert calls == [{"product": {"id": "parent", "revision": "7", "brand": {"id": "b"}, "infoSections": [{"id": "keep"}]}}]

@@ -538,3 +538,33 @@ def test_confirmed_baseline_adopts_normal_external_change_without_push(factory):
     assert result.fields_adopted == 1
     assert products.get_product(product.id).name == "New Wix title"
     assert not SyncRepository(factory).list_open_sync_conflicts(channel="wix")
+
+def test_snapshot_adopts_confirmed_wix_metadata_and_digital_evidence(factory):
+    products = ProductHubRepository(factory)
+    product, variant = products.create_product(sku="XW-DIGITAL", name="Digital", product_type="digital")
+    products.create_channel_mapping(channel="wix", entity_type="product", internal_entity_id=product.id, external_id="wix-1")
+    products.create_channel_mapping(channel="wix", entity_type="variant", internal_entity_id=variant.id,
+                                    external_id="v1", external_parent_id="wix-1")
+    raw = {"id": "wix-1", "revision": "1", "name": "Digital", "productType": "DIGITAL", "visible": False,
+        "brand": {"id": "b", "name": "Wix Brand"}, "mainCategoryId": "c",
+        "directCategoriesInfo": {"categories": [{"id": "c"}]},
+        "infoSections": [{"id": "i", "title": "Details", "uniqueName": "Details", "plainDescription": "<p>Score</p>"}],
+        "variantsInfo": {"variants": [{"id": "v1", "sku": "XW-DIGITAL",
+            "digitalProperties": {"digitalFile": {"id": "protected", "url": "https://private.invalid/file"}},
+            "inventoryStatus": {"inStock": True}}]}}
+    wix = _FakeWix(raw)
+    service = WixSnapshotService(factory, wix_client=wix)
+    assert service.run(force=True).products_fetched == 2
+    assert wix.raw_calls == 1  # parent and variant share one fresh read
+    stored = products.get_product(product.id)
+    assert stored.brand_name == "Wix Brand"
+    assert stored.attributes["wix_metadata"]["info_sections"][0]["text"] == "Score"
+    attrs = products.get_variant(variant.id).attributes
+    assert attrs["wix_digital_file_confirmed"] and attrs["wix_digital_stock_confirmed"]
+    assert "private.invalid" not in str(attrs)
+    raw["variantsInfo"]["variants"][0]["inventoryStatus"]["inStock"] = False
+    raw["brand"]["name"] = "Renamed"
+    raw["revision"] = "2"
+    service.run(force=True)
+    assert products.get_product(product.id).brand_name == "Renamed"
+    assert products.get_variant(variant.id).attributes["wix_digital_stock_confirmed"] is False

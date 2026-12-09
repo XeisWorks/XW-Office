@@ -22,6 +22,7 @@ from xw_office.models.product_hub import ChannelMapping, Product, ProductVariant
 from xw_office.repositories.product_hub import ProductHubRepository, normalize_sku
 from xw_office.services.sevdesk.part_client import PartClient
 from xw_office.services.wix.client import WixProductsClient
+from xw_office.services.wix.metadata_edit import digital_variant_evidence
 from xw_office.services.wix.identifiers import canonical_wix_id
 from xw_office.services.wix.variant_matrix import plan_add_variant, verify_add_plan, choices_by_name, weight_for_site
 from xw_office.services.wix.product_details_client import (
@@ -826,10 +827,7 @@ class ProductOnboardingService:
                         external_id=remote_variant_id, external_parent_id=canonical_wix_id(external_id), sync_status="synced")
                 variant_attrs = {**default_variant.attributes, "wix_variant_identity_confirmed": bool(remote_variant_id)}
                 if product_type == "digital":
-                    digital = row.get("digitalProperties")
-                    variant_attrs["wix_digital_file_confirmed"] = bool(isinstance(digital, dict) and isinstance(digital.get("digitalFile"), dict) and digital["digitalFile"].get("id"))
-                    inventory = row.get("inventoryStatus")
-                    variant_attrs["wix_digital_stock_confirmed"] = isinstance(inventory, dict) and inventory.get("inStock") is True
+                    variant_attrs.update(digital_variant_evidence(row))
                 repo.update_variant(default_variant.id, expected_row_version=default_variant.row_version,
                     active=row.get("visible", raw["visible"]) if version == CatalogVersion.V3 else raw["visible"], attributes=variant_attrs)
             return ChannelOnboardingResult("wix", state, external_id)

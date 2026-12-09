@@ -9,6 +9,8 @@ import hashlib
 import html
 import json
 import uuid
+
+import httpx
 from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -26,6 +28,7 @@ from xw_office.repositories.settings_kv import SettingKvRepository
 from xw_office.repositories.product_hub_sync import SyncRepository, append_outbox_event
 from xw_office.services.product_hub.outbox_worker import DEFAULT_MAX_ATTEMPTS
 from xw_office.services.wix.identifiers import canonical_wix_id
+from xw_office.services.wix.metadata_edit import metadata_token, metadata_values, plan_metadata, verify_metadata
 from xw_office.services.wix.variant_matrix import matrix, plan_edit_variant, verify_add_plan
 from xw_office.services.wix.product_details_client import CatalogVersion, WixProductDetailsClient
 
@@ -270,6 +273,10 @@ class WixCatalogEditService:
             return self.operation(product_id)
         if not event.payload.get("dispatch_started"):
             return pending
+        if event.payload.get("metadata_edit"):
+            with SettingKvRepository(self._factory).advisory_lock(f"product-onboarding:{product_id}"):
+                self._dispatch_metadata(event, read_only=True)
+            return self.operation(product_id)
         if event.payload.get("variant_id"):
             with SettingKvRepository(self._factory).advisory_lock(f"product-onboarding:{product_id}"):
                 self._dispatch_variant(event, read_only=True)
@@ -321,6 +328,9 @@ class WixCatalogEditService:
             raise RuntimeError("Wix catalog writes disabled")
         pending = self.operation(event.aggregate_id)
         if not pending or pending.get("event_id") != str(event.id) or pending.get("state") == "confirmed":
+            return
+        if event.payload.get("metadata_edit"):
+            self._dispatch_metadata(event)
             return
         if event.payload.get("variant_id"):
             self._dispatch_variant(event)
@@ -629,3 +639,164 @@ class WixCatalogEditService:
                 external_id=str(event.payload["external_id"]), payload=payload, payload_hash=_digest(payload))
             repo.record_audit(actor_type="system", actor_id="wix-edit", entity_type="product_variant", entity_id=variant.id,
                 action="wix_variant_edit.confirmed", changed_fields=list(changes), after_data={"event_id": str(event.id), **changes})
+
+    def _metadata_choices(self, version: CatalogVersion) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None]:
+        if version != CatalogVersion.V3:
+            return None, None
+        brands = categories = None
+        try:
+            brands = sorted(self._wix.query_brands_strict(), key=lambda row: row["id"])
+        except (httpx.HTTPError, RuntimeError, ValueError):
+            pass
+        try:
+            categories = sorted(self._wix.query_store_categories_strict(), key=lambda row: row["id"])
+        except (httpx.HTTPError, RuntimeError, ValueError):
+            pass
+        return brands, categories
+
+    def metadata_preview(self, product_id: uuid.UUID) -> dict[str, Any]:
+        product, external_id, version, raw = self._source(product_id)
+        current = metadata_values(raw, version.value)
+        brands, categories = self._metadata_choices(version)
+        # Only direct categories can be primary. Never silently assign a product
+        # to a previously unrelated category in the metadata editor.
+        direct = set(current["direct_category_ids"] or [])
+        category_choices = [row for row in categories if row["id"] in direct] if categories is not None else None
+        token = _digest({"source": metadata_token(raw, version.value), "brands": brands, "categories": category_choices})
+        return {"external_id": external_id, "row_version": product.row_version, "catalog_version": version.value,
+                "revision": str(raw.get("revision") or ""), "base_token": token, "values": current,
+                "brands": brands, "categories": category_choices,
+                "can_write": self._write_enabled(), "pending": self.operation(product_id)}
+
+    def submit_metadata(self, product_id: uuid.UUID, *, expected_row_version: int,
+                        base_token: str, changes: dict[str, Any]) -> uuid.UUID:
+        if not self._write_enabled():
+            raise RuntimeError("Wix catalog writes disabled")
+        if any(v.attributes.get("wix_variant_add") for v in self._repo.list_variants(product_id)):
+            raise WixEditConflict("Earlier variant operation requires reconciliation")
+        product, external_id, version, raw = self._source(product_id)
+        if product.row_version != expected_row_version:
+            raise OptimisticLockError("Product changed")
+        current = metadata_values(raw, version.value)
+        brands, categories = self._metadata_choices(version)
+        direct = set(current["direct_category_ids"] or [])
+        category_choices = [row for row in categories if row["id"] in direct] if categories is not None else None
+        token = _digest({"source": metadata_token(raw, version.value), "brands": brands, "categories": category_choices})
+        if token != base_token:
+            raise WixEditConflict("Wix metadata or choices changed; review again")
+        plan = plan_metadata(raw, version.value, changes, brands=brands, categories=category_choices)
+        with session_scope(self._factory) as session:
+            current_product = session.get(Product, product_id)
+            if current_product is None or current_product.row_version != expected_row_version:
+                raise OptimisticLockError("Product changed")
+            pending = current_product.attributes.get("wix_edit")
+            if isinstance(pending, dict) and pending.get("state") in {"queued", "dispatching", "needs_review"}:
+                raise WixEditConflict("A Wix edit is already pending")
+            event = append_outbox_event(session, aggregate_type="product", aggregate_id=product_id, event_type=EVENT_TYPE,
+                payload={"metadata_edit": True, "external_id": external_id, "base_token": metadata_token(raw, version.value),
+                         "changes": changes, "plan": plan, "dispatch_started": False})
+            claimed = session.scalar(update(Product).where(Product.id == product_id, Product.row_version == expected_row_version)
+                .values(attributes={**current_product.attributes, "wix_edit": {"event_id": str(event.id), "state": "queued",
+                        "metadata_edit": True, "changes": changes}}, row_version=expected_row_version + 1).returning(Product.id))
+            if claimed is None:
+                raise OptimisticLockError("Product changed")
+            return event.id
+
+    def _dispatch_metadata(self, event: OutboxEvent, *, read_only: bool = False) -> None:
+        pending = self.operation(event.aggregate_id)
+        if not pending or pending.get("event_id") != str(event.id) or pending.get("state") == "confirmed":
+            return
+        plan = event.payload.get("plan")
+        changes = event.payload.get("changes")
+        if not isinstance(plan, dict) or not isinstance(changes, dict):
+            raise ValueError("Invalid metadata plan")
+        previous = bool(event.payload.get("dispatch_started"))
+        try:
+            _product, external_id, version, raw = self._source(event.aggregate_id)
+            if external_id != event.payload["external_id"] or version.value != plan["version"]:
+                raise ValueError("Wix metadata mapping changed")
+            if any(v.attributes.get("wix_variant_add") for v in self._repo.list_variants(event.aggregate_id)):
+                raise ValueError("Earlier variant operation requires reconciliation")
+        except (KeyError, ValueError):
+            self._state(event, "needs_review" if previous else "conflict", "Wix source identity changed")
+            return
+        try:
+            verified = verify_metadata(raw, plan)
+        except ValueError:
+            pass
+        else:
+            self._confirm_metadata(event, raw, verified)
+            return
+        if read_only or previous:
+            self._state(event, "needs_review", "Previous Wix metadata request outcome unconfirmed")
+            return
+        if metadata_token(raw, version.value) != event.payload["base_token"]:
+            self._state(event, "conflict", "Wix metadata changed; review again")
+            return
+        brands, categories = self._metadata_choices(version)
+        try:
+            if plan_metadata(raw, version.value, changes, brands=brands, categories=categories) != plan:
+                raise ValueError("Wix choice identity changed")
+        except ValueError as exc:
+            self._state(event, "conflict", str(exc))
+            return
+        with session_scope(self._factory) as session:
+            persisted = session.scalar(select(OutboxEvent).where(OutboxEvent.id == event.id).with_for_update())
+            if persisted is None:
+                raise RuntimeError("Metadata request missing")
+            started = bool(persisted.payload.get("dispatch_started"))
+            if not started:
+                persisted.payload = {**persisted.payload, "dispatch_started": True}
+        if started:
+            self._state(event, "needs_review", "Previous Wix metadata request outcome unconfirmed")
+            return
+        self._state(event, "dispatching")
+        try:
+            self._wix.patch_reviewed_metadata(external_id, version=version, revision=plan["revision"], fields=plan["fields"])
+        except Exception:
+            pass
+        try:
+            confirmed = self._wix.get_product_raw(external_id)
+            if not confirmed:
+                raise ValueError("Missing readback")
+            verified = verify_metadata(confirmed, plan)
+        except Exception:
+            self._state(event, "needs_review", "Wix metadata readback did not confirm the reviewed changes")
+            return
+        self._confirm_metadata(event, confirmed, verified)
+
+    def _confirm_metadata(self, event: OutboxEvent, raw: dict[str, Any], verified: dict[str, Any]) -> None:
+        with session_scope(self._factory) as session:
+            product = session.scalar(select(Product).where(Product.id == event.aggregate_id).with_for_update())
+            if product is None:
+                raise KeyError("Product missing")
+            pending = product.attributes.get("wix_edit")
+            if not isinstance(pending, dict) or pending.get("event_id") != str(event.id) or pending.get("state") == "confirmed":
+                return
+            repo = ProductHubRepository(session)
+            mappings = [m for m in repo.list_channel_mappings(entity_type="product", internal_entity_id=product.id) if m.channel == "wix"]
+            if len(mappings) != 1 or canonical_wix_id(mappings[0].external_id) != event.payload["external_id"]:
+                raise WixEditConflict("Mapping changed during readback")
+            plan = event.payload.get("plan")
+            if not isinstance(plan, dict):
+                raise ValueError("Invalid metadata plan")
+            verified = verify_metadata(raw, plan)
+            cached = {key: value for key, value in verified.items()}
+            expected = plan["expected"]
+            old_cache = product.attributes.get("wix_metadata")
+            if "category_name" in expected:
+                cached["main_category_name"] = expected["category_name"]
+            elif isinstance(old_cache, dict) and old_cache.get("main_category_id") == cached["main_category_id"]:
+                cached["main_category_name"] = old_cache.get("main_category_name")
+            local: dict[str, Any] = {}
+            if "brand" in expected:
+                local["brand_name"] = verified["brand"]["name"]
+            repo.update_product(product.id, expected_row_version=product.row_version,
+                attributes={**product.attributes, "wix_metadata": cached, "wix_edit": {
+                    **pending, "state": "confirmed", "message": "Wix metadata readback confirmed"}}, **local)
+            payload = {"product": raw}
+            SyncRepository(session).archive_external_payload_if_changed(channel="wix", entity_type="product",
+                external_id=str(event.payload["external_id"]), payload=payload, payload_hash=_digest(payload))
+            repo.record_audit(actor_type="system", actor_id="wix-edit", entity_type="product", entity_id=product.id,
+                action="wix_metadata_edit.confirmed", changed_fields=list(plan["fields"]),
+                after_data={"event_id": str(event.id)})

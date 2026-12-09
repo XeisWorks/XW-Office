@@ -4,6 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 from decimal import Decimal
 import uuid
+import html
 
 import pytest
 from sqlalchemy import create_engine
@@ -26,13 +27,43 @@ class Wix:
         self.fail_before = False
         self.fail_after = False
         self.corrupt_variant = False
+        self.version = CatalogVersion.V3
+        self.brands = [{"id": "brand-a", "name": "Old Brand"}, {"id": "brand-b", "name": "New Brand"}]
+        self.categories = [{"id": "cat-a", "name": "Scores", "visible": True}, {"id": "cat-b", "name": "Ensemble", "visible": True}]
+        self.corrupt_metadata = False
 
     def detect_catalog_version(self):
-        return CatalogVersion.V3
+        return self.version
 
     def get_product_raw(self, product_id):
         assert product_id == "wix-1"
-        return dict(self.raw)
+        return deepcopy(self.raw)
+
+    def query_brands_strict(self):
+        return deepcopy(self.brands)
+
+    def query_store_categories_strict(self):
+        return deepcopy(self.categories)
+
+    def patch_reviewed_metadata(self, product_id, *, version, revision, fields):
+        assert version == self.version and revision == self.raw.get("revision", "")
+        self.calls.append(deepcopy(fields))
+        if self.fail_before:
+            raise TimeoutError("unknown")
+        for key, value in fields.items():
+            if version == CatalogVersion.V3 and key == "brand":
+                self.raw[key] = next(row for row in self.brands if row["id"] == value["id"])
+            elif version == CatalogVersion.V3 and key == "infoSections":
+                old = {row["id"]: row for row in self.raw.get(key, [])}
+                self.raw[key] = [deepcopy(old[row["id"]]) if "id" in row else {**row, "id": f"new-{i}", "plainDescription": "".join("<p>" + html.escape(p["nodes"][0]["textData"]["text"]) + "</p>" for p in row["description"]["nodes"])} for i, row in enumerate(value)]
+            else:
+                self.raw[key] = deepcopy(value)
+        if revision:
+            self.raw["revision"] = str(int(revision) + 1)
+        if self.corrupt_metadata:
+            self.raw["infoSections"][0]["title"] = "Unexpected title"
+        if self.fail_after:
+            raise TimeoutError("response lost")
 
     def patch_reviewed_variant_matrix(self, product_id, *, revision, options, variants):
         assert revision == self.raw["revision"]
@@ -266,3 +297,79 @@ def test_digital_publication_requires_file_and_stock_at_review_and_dispatch(setu
     event = queue(setup, {"visible": True})
     worker.process_once(event_id=event)
     assert service.operation(product_id)["state"] == "confirmed" and len(wix.calls) == 1
+
+@pytest.fixture
+def metadata_setup(setup):
+    _product_id, _repo, _factory, wix, _service, _worker = setup
+    wix.raw.update(brand={"id": "brand-a", "name": "Old Brand"},
+        mainCategoryId="cat-a", directCategoriesInfo={"categories": [{"id": "cat-a"}, {"id": "cat-b"}]},
+        infoSections=[{"id": "shared", "uniqueName": "Shared", "title": "Shipping", "plainDescription": "<p>Shared policy.</p>",
+                       "description": {"nodes": []}}])
+    return setup
+
+
+def queue_metadata(setup, changes):
+    product_id, _repo, _factory, _wix, service, _worker = setup
+    preview = service.metadata_preview(product_id)
+    return service.submit_metadata(product_id, expected_row_version=preview["row_version"],
+        base_token=preview["base_token"], changes=changes)
+
+
+def test_metadata_review_preserves_shared_sections_and_uses_exact_ids(metadata_setup):
+    product_id, repo, factory, wix, service, worker = metadata_setup
+    original = deepcopy(wix.raw["infoSections"][0])
+    changes = {"brand_id": "brand-b", "main_category_id": "cat-b", "info_sections": [
+        {"id": "shared"}, {"title": "Besetzung", "text": "A & B\n< C"}]}
+    event = queue_metadata(metadata_setup, changes)
+    assert repo.get_product(product_id).brand_name != "New Brand"
+    payload = SyncRepository(factory).get_outbox_event(event).payload
+    assert payload["plan"]["fields"]["brand"] == {"id": "brand-b"}
+    assert payload["plan"]["fields"]["infoSections"][0] == {"id": "shared"}
+    wix.fail_after = True
+    worker.process_once(event_id=event)
+    assert service.operation(product_id)["state"] == "confirmed"
+    assert len(wix.calls) == 1 and wix.raw["infoSections"][0] == original
+    cached = repo.get_product(product_id)
+    assert cached.brand_name == "New Brand"
+    assert cached.attributes["wix_metadata"]["main_category_name"] == "Ensemble"
+    assert cached.attributes["wix_metadata"]["info_sections"][1]["text"] == "A & B\n< C"
+
+
+def test_metadata_drift_and_unknown_outcome_do_not_repeat(metadata_setup):
+    product_id, repo, _factory, wix, service, worker = metadata_setup
+    event = queue_metadata(metadata_setup, {"brand_id": "brand-b"})
+    wix.brands[1]["name"] = "Renamed"
+    worker.process_once(event_id=event)
+    assert not wix.calls and service.operation(product_id)["state"] == "conflict"
+    event = queue_metadata(metadata_setup, {"info_sections": [{"id": "shared"}, {"title": "New", "text": "Text"}]})
+    wix.corrupt_metadata = True
+    worker.process_once(event_id=event)
+    assert service.operation(product_id)["state"] == "needs_review"
+    assert "wix_metadata" not in repo.get_product(product_id).attributes
+    service.recheck(product_id)
+    assert len(wix.calls) == 1
+
+
+def test_legacy_metadata_replaces_only_reviewed_sections(setup):
+    product_id, repo, _factory, wix, service, worker = setup
+    wix.version = CatalogVersion.V1
+    wix.raw.pop("revision")
+    wix.raw.update(brand="Old", additionalInfoSections=[{"title": "Existing", "description": "<p><b>Keep</b></p>"}])
+    preview = service.metadata_preview(product_id)
+    retained = preview["values"]["info_sections"][0]["id"]
+    event = queue_metadata(setup, {"brand_name": "New", "info_sections": [
+        {"id": retained}, {"title": "New", "text": "Plain < text"}]})
+    worker.process_once(event_id=event)
+    assert service.operation(product_id)["state"] == "confirmed"
+    assert wix.calls[0]["additionalInfoSections"][0] == {"title": "Existing", "description": "<p><b>Keep</b></p>"}
+    assert repo.get_product(product_id).brand_name == "New"
+
+
+def test_metadata_rejects_outside_category_or_unknown_section(metadata_setup):
+    _product_id, _repo, _factory, wix, _service, _worker = metadata_setup
+    wix.categories.append({"id": "outside", "name": "Other", "visible": True})
+    with pytest.raises(ValueError, match="direct"):
+        queue_metadata(metadata_setup, {"main_category_id": "outside"})
+    with pytest.raises(ValueError, match="Unknown"):
+        queue_metadata(metadata_setup, {"info_sections": [{"id": "unknown"}]})
+    assert not wix.calls

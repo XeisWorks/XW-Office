@@ -32,6 +32,7 @@ from xw_office.services.product_hub.wix_import import _inline_variants, gallery_
 from xw_office.services.product_hub.wix_catalog_import import import_wix_parent
 from xw_office.services.product_hub.wix_catalog_edit import catalog_values
 from xw_office.services.wix.identifiers import canonical_wix_id
+from xw_office.services.wix.metadata_edit import cached_metadata, digital_variant_evidence
 
 logger = logging.getLogger(__name__)
 
@@ -223,6 +224,7 @@ class WixSnapshotService:
         catalog_index = self._load_catalog_index(mappings, report, force=force)
         self._scan_unmapped_hub_products(mappings, catalog_index, report)
         self._scan_catalog_reconciliation(mappings, catalog_index, report)
+        details: dict[str, tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]] = {}
         for mapping in mappings:
             try:
                 product_id = _mapping_product_id(mapping, self._products)
@@ -243,7 +245,7 @@ class WixSnapshotService:
                     # a critical case. Confirm absence with the established detail
                     # endpoint, which is also how legacy/malformed IDs are diagnosed.
                     self._snapshot_one(
-                        mapping, product_id, external_product_id, report
+                        mapping, product_id, external_product_id, report, details
                     )
                     continue
                 if (
@@ -259,7 +261,7 @@ class WixSnapshotService:
                     )
                     continue
                 self._snapshot_one(
-                    mapping, product_id, external_product_id, report
+                    mapping, product_id, external_product_id, report, details
                 )
             except Exception as exc:  # noqa: BLE001 - one remote object must not abort a scan
                 logger.exception("Wix snapshot failed for %s", mapping.external_id)
@@ -420,24 +422,26 @@ class WixSnapshotService:
         product_id: uuid.UUID,
         external_product_id: str,
         report: WixSnapshotReport,
+        details: dict[str, tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]],
     ) -> None:
-        raw = self._wix.get_product_raw(external_product_id)
-        if raw is None:
-            failure_reader = getattr(self._wix, "get_last_product_raw_failure", None)
-            failure = failure_reader() if callable(failure_reader) else None
-            error = str((failure or {}).get("error") or "product detail fetch returned nothing")
-            raise RuntimeError(error)
-
-        # A Catalog V1 shop returns product details/media through its V1 product
-        # endpoint, but has no compatible V3 variants/inventory query endpoints.
-        # Avoid four guaranteed 404 probes per product; V1 stock/inline variants
-        # remain part of the raw product payload and are therefore still archived.
-        if _is_catalog_v1(self._wix):
-            variants = _inline_variants(raw)
-            inventory: list[dict[str, Any]] = []
+        key = canonical_wix_id(external_product_id)
+        if key in details:
+            raw, variants, inventory = details[key]
         else:
-            variants = _inline_variants(raw) or self._wix.query_variants(external_product_id, strict=True)
-            inventory = self._wix.query_inventory(external_product_id, strict=True)
+            raw_value = self._wix.get_product_raw(external_product_id)
+            if raw_value is None or canonical_wix_id(raw_value.get("id")) != key:
+                failure_reader = getattr(self._wix, "get_last_product_raw_failure", None)
+                failure = failure_reader() if callable(failure_reader) else None
+                error = str((failure or {}).get("error") or ("product detail fetch returned nothing" if raw_value is None else "product detail identity unavailable"))
+                raise RuntimeError(error)
+            raw = raw_value
+            if _is_catalog_v1(self._wix):
+                variants = _inline_variants(raw)
+                inventory = []
+            else:
+                variants = _inline_variants(raw) or self._wix.query_variants(external_product_id, strict=True)
+                inventory = self._wix.query_inventory(external_product_id, strict=True)
+            details[key] = (raw, variants, inventory)
         if mapping.entity_type == "variant" and not _raw_has_variant(
             {"variants": variants}, mapping.external_id
         ):
@@ -496,10 +500,40 @@ class WixSnapshotService:
         if product is None:
             raise RuntimeError(f"mapped Product Hub product {product_id} is missing")
         if mapping.entity_type != "product":
+            if str(raw.get("productType") or "").upper() == "DIGITAL":
+                mapped_variant = self._products.get_variant(mapping.internal_entity_id)
+                if mapped_variant is not None:
+                    rows = [r for r in variants if canonical_wix_id(r.get("variantId") or r.get("id")) == canonical_wix_id(mapping.external_id)
+                            and variant_sku(r).casefold() == mapped_variant.sku.casefold()]
+                    evidence = digital_variant_evidence(rows[0] if len(rows) == 1 else {})
+                    if any(mapped_variant.attributes.get(k) != v for k, v in evidence.items()):
+                        self._products.update_variant(mapped_variant.id, expected_row_version=mapped_variant.row_version,
+                            attributes={**mapped_variant.attributes, **evidence})
+                        report.fields_adopted += 1
             archive_confirmed_read()
             report.products_fetched += 1
             return
         pending = product.attributes.get("wix_edit")
+        if len(all_parent_ids) <= 1:
+            metadata = cached_metadata(raw, "v1" if _is_catalog_v1(self._wix) else "v3")
+            if metadata is not None and not (isinstance(pending, dict) and pending.get("metadata_edit")
+                    and pending.get("state") in {"queued", "dispatching", "needs_review"}):
+                old = product.attributes.get("wix_metadata")
+                if isinstance(old, dict) and old.get("main_category_id") == metadata["main_category_id"] and old.get("main_category_name"):
+                    metadata["main_category_name"] = old["main_category_name"]
+                local: dict[str, Any] = {}
+                brand = metadata["brand"]
+                if isinstance(brand, dict) and brand["name"] != product.brand_name:
+                    local["brand_name"] = brand["name"]
+                elif brand is None and isinstance(old, dict) and old.get("brand") is not None:
+                    local["brand_name"] = None
+                if old != metadata:
+                    local["attributes"] = {**product.attributes, "wix_metadata": metadata}
+                if local:
+                    product = self._products.update_product(product_id, expected_row_version=product.row_version, **local)
+                    self._products.record_audit(actor_type="system", actor_id="wix-snapshot", entity_type="product",
+                        entity_id=product_id, action="wix_metadata_readback_adopted", changed_fields=list(local))
+                    report.fields_adopted += 1
         pending_fields = (
             pending.get("changes", {}) if isinstance(pending, dict)
             and pending.get("state") in {"queued", "dispatching", "needs_review", "conflict"}

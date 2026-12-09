@@ -26,6 +26,7 @@ from xw_office.services.product_hub.wix_import import (
     variant_sku,
 )
 from xw_office.services.wix.identifiers import canonical_wix_id, ambiguous_wix_variant_mapping
+from xw_office.services.wix.metadata_edit import cached_metadata, digital_variant_evidence
 
 
 def _decimal(value: object) -> Decimal | None:
@@ -145,8 +146,11 @@ def import_wix_parent(
         )
         product.active = raw["visible"]
         product.is_digital = product_type == "digital"
+        version = "v3" if "revision" in raw or "variantsInfo" in raw else "v1"
+        metadata = cached_metadata(raw, version)
         product.attributes = {
             "wix_imported": True,
+            **({"wix_metadata": metadata} if metadata is not None else {}),
             "wix_sku_missing": not bool(identities[0][1]),
             "wix_catalog_review": any(not item[1] for item in identities),
         }
@@ -174,6 +178,7 @@ def import_wix_parent(
                 "wix_sku": source_sku, "wix_variant_id": variant_id,
                 "wix_sku_missing": not bool(source_sku),
                 "wix_projection_review": True,
+                **(digital_variant_evidence(row) if product_type == "digital" else {}),
             }
             if variant_id:
                 repo.create_channel_mapping(

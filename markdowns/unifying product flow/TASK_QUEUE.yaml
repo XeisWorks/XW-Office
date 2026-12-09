@@ -193,7 +193,8 @@ phases:
     - T12
     implementation:
     - Katalogversion/Caps prüfen; Optionen/Varianten/Preise/Marke/Kategorien/Infobereiche und Medien schreiben
-    - V3 Variantenerweiterung mit vollstaendiger revisionsgebundener Matrix und dauerhaftem Claim implementiert; V1 strukturelle Aenderung bleibt manuelle Pruefung
+    - V3 Variantenerweiterung und gepr?fte Preis-/Gewichts-/Sichtbarkeitsbearbeitung mit vollst?ndiger Matrix; V1 strukturelle ?nderung bleibt manuelle Pr?fung
+    - V3 Marken-ID, bestehende Hauptkategorie und Infoabschnitte sowie V1 Marke/Infoabschnitte backendseitig gepr?ft; UI, Kategorienmitgliedschaft, Medien und Digitaldatei noch offen
     - Digital-Datei und Inventar getrennt prüfen; Readback jedes bestätigten Felds
     acceptance:
     - Cabernet-Option Besetzung mit zwei SKU/Preisen/Covern; Wix standardmäßig verborgen; V1 digital erklärt blockiert

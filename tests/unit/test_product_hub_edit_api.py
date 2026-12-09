@@ -596,3 +596,43 @@ def test_wix_variant_editor_api_queues_without_provider_write(db_path, seeded_pr
     recheck = client.post(root + "/wix-edit/recheck", headers=_auth_headers())
     assert recheck.status_code == 200 and recheck.json()["state"] == "confirmed"
     assert len(calls) == 1 and str(repo.list_prices(variant.id)[0].gross_amount) == "12.5000"
+
+def test_wix_metadata_api_reviewed_brand_and_main_category(db_path, seeded_product, monkeypatch):
+    from xw_office.services.wix.product_details_client import CatalogVersion, WixProductDetailsClient
+    repo = ProductHubRepository(sessionmaker(bind=create_engine(db_path), expire_on_commit=False))
+    repo.create_channel_mapping(channel="wix", entity_type="product",
+        internal_entity_id=seeded_product.id, external_id="wix-1")
+    raw = {"id": "wix-1", "revision": "1", "name": "Editable Book", "visible": False,
+           "brand": {"id": "a", "name": "Old"}, "mainCategoryId": "c1",
+           "directCategoriesInfo": {"categories": [{"id": "c1"}, {"id": "c2"}]}, "infoSections": []}
+    brands = [{"id": "a", "name": "Old"}, {"id": "b", "name": "New"}]
+    categories = [{"id": "c1", "name": "Old category", "visible": True},
+                  {"id": "c2", "name": "New category", "visible": True},
+                  {"id": "unrelated", "name": "Unrelated", "visible": True}]
+    calls = []
+    def patch(_self, product_id, *, version, revision, fields):
+        assert product_id == "wix-1" and revision == "1"
+        calls.append(fields)
+        raw.update(brand={"id": "b", "name": "New"}, mainCategoryId=fields["mainCategoryId"], revision="2")
+    monkeypatch.setattr(WixProductDetailsClient, "detect_catalog_version", lambda self: CatalogVersion.V3)
+    monkeypatch.setattr(WixProductDetailsClient, "get_product_raw", lambda self, pid: dict(raw))
+    monkeypatch.setattr(WixProductDetailsClient, "query_brands_strict", lambda self: brands)
+    monkeypatch.setattr(WixProductDetailsClient, "query_store_categories_strict", lambda self: categories)
+    monkeypatch.setattr(WixProductDetailsClient, "patch_reviewed_metadata", patch)
+    client = TestClient(create_app(ContentWebSettings(
+        bootstrap_token="secret-token", database_url=db_path,
+        product_hub_catalog_read_enabled=True, product_hub_edit_enabled=True, sync_push_enabled=True)))
+    root = f"/api/v1/products/{seeded_product.id}"
+    url = root + "/wix-metadata"
+    assert client.get(url).status_code == 401
+    preview = client.get(url, headers=_auth_headers()).json()
+    assert [row["id"] for row in preview["categories"]] == ["c1", "c2"]
+    body = {"expected_row_version": preview["row_version"], "base_token": preview["base_token"],
+            "changes": {"brand_id": "b", "main_category_id": "c2"}}
+    assert client.post(url, headers=_auth_headers(), json=body).status_code == 202
+    assert not calls
+    assert client.post(url, headers=_auth_headers(), json=body).status_code == 409
+    recheck = client.post(root + "/wix-edit/recheck", headers=_auth_headers()).json()
+    assert recheck["state"] == "confirmed" and recheck["metadata_edit"] is True
+    assert calls == [{"brand": {"id": "b"}, "mainCategoryId": "c2"}]
+    assert repo.get_product(seeded_product.id).brand_name == "New"

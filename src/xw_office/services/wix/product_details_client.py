@@ -932,6 +932,47 @@ class WixProductDetailsClient:
             json_body={"product": {"id": pid, "revision": revision, "options": options,
                 "variantsInfo": {"variants": variants}}}, retry=False)
 
+    def query_brands_strict(self) -> list[dict[str, Any]]:
+        if not self.has_credentials():
+            raise RuntimeError("Wix credentials missing")
+        rows = query_cursor_rows(lambda body: self._client().post(
+            f"{self._V3_BASE}/brands/query", headers=self._headers(), json=body),
+            response_key="brands", identity=lambda row: canonical_wix_id(row.get("id")), limit=100)
+        if any(not isinstance(row.get("name"), str) or not row["name"] for row in rows):
+            raise RuntimeError("Wix brand names unavailable")
+        return [{"id": canonical_wix_id(row["id"]), "name": row["name"]} for row in rows]
+
+    def query_store_categories_strict(self) -> list[dict[str, Any]]:
+        if not self.has_credentials():
+            raise RuntimeError("Wix credentials missing")
+        rows = query_cursor_rows(lambda body: self._client().post(
+            "https://www.wixapis.com/categories/v1/categories/query", headers=self._headers(),
+            json={**body, "treeReference": {"appNamespace": "@wix/stores"},
+                  "returnNonVisibleCategories": True, "fields": ["BREADCRUMBS_INFO"]}),
+            response_key="categories", identity=lambda row: canonical_wix_id(row.get("id")), limit=1000)
+        if any(not isinstance(row.get("name"), str) or not row["name"] or not isinstance(row.get("visible"), bool) for row in rows):
+            raise RuntimeError("Wix category names or visibility unavailable")
+        return [{"id": canonical_wix_id(row["id"]), "name": row["name"], "visible": row["visible"],
+                 "path": [item["categoryName"] for item in (_dict_or_empty(row.get("breadcrumbsInfo")).get("breadcrumbs") or [])
+                          if isinstance(item, dict) and isinstance(item.get("categoryName"), str)] + [row["name"]]}
+                for row in rows]
+
+    def patch_reviewed_metadata(self, product_id: str, *, version: CatalogVersion,
+                                revision: str, fields: dict[str, Any]) -> None:
+        """Send the immutable reviewed metadata patch, never re-fetch revision."""
+        pid = _api_product_id(product_id)
+        if not pid or not self.has_credentials() or not fields:
+            raise ValueError("Wix metadata identity or fields missing")
+        if version == CatalogVersion.V3 and revision and set(fields) <= {"brand", "mainCategoryId", "infoSections"}:
+            body = {"product": {"id": pid, "revision": revision, **fields}}
+            url = f"{self._V3_BASE}/products/{pid}"
+        elif version == CatalogVersion.V1 and set(fields) <= {"brand", "additionalInfoSections"}:
+            body = {"product": fields}
+            url = f"{self._V1_BASE}/products/{pid}"
+        else:
+            raise ValueError("Unsupported Wix metadata fields or catalog version")
+        self._do_request("PATCH", url, headers=self._headers(), json_body=body, retry=False)
+
     def patch_reviewed_catalog_fields(
         self, product_id: str, *, version: CatalogVersion, revision: str,
         fields: dict[str, Any],
