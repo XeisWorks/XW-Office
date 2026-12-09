@@ -1,4 +1,4 @@
-﻿import { expect, test } from "@playwright/test";
+﻿import { expect, test } from "./fixture";
 
 test("reviewed Wix editor preserves only intended fields when source changes", async ({ page }, info) => {
   await page.addInitScript(() => localStorage.setItem("xw_product_hub_token", "synthetic"));
@@ -44,7 +44,7 @@ test("reviewed Wix editor preserves only intended fields when source changes", a
   await expect(editor.getByLabel("Wix-Name")).toHaveValue("Reviewed title");
   await expect(editor.getByLabel("Wix-Beschreibung")).toHaveValue("Changed in Wix");
   await editor.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: info.outputPath("wix-edit-review.png"), fullPage: true });
+  await page.screenshot({ path: info.outputPath("wix-edit-review.png"), fullPage: !info.project.name.includes("browserstack-mobile") });
   await editor.getByRole("button", { name: /Gepr.*nach Wix senden/ }).click();
   await expect(editor.getByRole("status")).toContainText(/Wix best/);
   expect(writes).toBe(2);

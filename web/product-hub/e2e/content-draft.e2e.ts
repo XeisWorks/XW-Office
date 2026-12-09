@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixture";
 
 test("Gemini draft can be reviewed and applied atomically", async ({ page }, info) => {
   const product = {
@@ -40,7 +40,7 @@ test("Gemini draft can be reviewed and applied atomically", async ({ page }, inf
   await panel.getByLabel("Beschreibung").fill("Reviewed text");
   await panel.getByLabel("Stichpunkte").fill("Reviewed bullet");
   await panel.getByRole("button", { name: /Text.*bernehmen/ }).scrollIntoViewIfNeeded();
-  await page.screenshot({ path: info.outputPath("content-draft.png"), fullPage: true });
+  await page.screenshot({ path: info.outputPath("content-draft.png"), fullPage: !info.project.name.includes("browserstack-mobile") });
   await panel.getByRole("button", { name: /Text.*bernehmen/ }).click();
   await expect(panel.getByLabel("Beschreibung")).toHaveCount(0);
   expect(saved).toBe(true);

@@ -1,0 +1,17 @@
+# Credentials exclusively from Doppler-injected BROWSERSTACK_USERNAME/ACCESS_KEY.
+projectName: XW-Office Product Hub
+buildName: Product Hub synthetic acceptance
+platforms:
+  - os: Windows
+    osVersion: '11'
+    browserName: chrome
+    browserVersion: '151.0'
+  - deviceName: Samsung Galaxy S24
+    osVersion: '14.0'
+    browserName: chrome
+parallelsPerPlatform: 1
+browserstackLocal: false
+disableAutoCaptureLogs: true
+debug: true
+accessibility: false
+testObservability: false

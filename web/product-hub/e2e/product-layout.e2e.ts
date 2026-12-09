@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, expectDownload, test } from "./fixture";
 import { createHash } from "node:crypto";
 
 test("product LAYOUT creates deck sheet, reviewed cover and durable sample job", async ({page},info)=>{
@@ -30,12 +30,12 @@ test("product LAYOUT creates deck sheet, reviewed cover and durable sample job",
   await page.goto("./products/product?tab=layout");
   const deck=page.getByRole("region",{name:"Deckblatt erstellen"});await expect(deck.getByLabel("Titel",{exact:true})).toHaveValue("Cabernet");
   await deck.getByRole("button",{name:"Deckblatt-Vorschau"}).click();await expect(deck.getByRole("img",{name:"Deckblatt Vorschau"})).toBeVisible();
-  const download=page.waitForEvent("download");await deck.getByRole("button",{name:"PDF herunterladen"}).click();expect((await download).suggestedFilename()).toBe("deckblatt.pdf");
+  await expectDownload(page,info,()=>deck.getByRole("button",{name:"PDF herunterladen"}).click(),"deckblatt.pdf");
   const cover=page.getByRole("region",{name:"Cover gestalten"});await cover.getByRole("button",{name:"Vorlagen laden"}).click();await cover.getByRole("combobox",{name:"Vorlage",exact:true}).selectOption("template");
   await cover.getByRole("button",{name:"Cover-Vorschau"}).click();await expect(cover.getByRole("img",{name:"Cover Vorschau"})).toBeVisible();await cover.getByRole("button",{name:"Privates Cover speichern"}).click();await expect(cover.getByText(/Cover privat gespeichert/)).toBeVisible();expect(saved).toBe(true);
   const sample=page.getByRole("region",{name:"Beispielseiten erstellen"});await sample.getByRole("combobox",{name:"Versionierte Quelle"}).selectOption("source");await sample.getByRole("button",{name:"PDF prüfen"}).click();await expect(sample.getByText(/6 Seiten/)).toBeVisible();
-  await sample.getByLabel("Seite zur Vorschau").fill("3");await sample.getByRole("button",{name:"Seite anzeigen"}).click();await expect(sample.getByRole("img",{name:"Notenseite 3 Vorschau"})).toBeVisible();await sample.getByLabel("Reguläre Seiten").fill("1,3-4");
-  await sample.getByRole("button",{name:"Render-Auftrag speichern"}).click();await expect(sample.getByText("Wartet auf Worker")).toBeVisible();
+  await sample.getByLabel("Seite zur Vorschau").fill("3");await sample.getByRole("button",{name:"Seitenvorschau öffnen"}).click();await expect(sample.getByRole("img",{name:"Notenseite 3 Vorschau"})).toBeVisible();await sample.getByRole("button",{name:"Seitenvorschau schließen"}).click();await expect(sample.getByRole("img",{name:"Notenseite 3 Vorschau"})).toHaveCount(0);
+  await sample.getByLabel("Reguläre Seiten").fill("1,3-4");await sample.getByLabel("Reguläre Seiten").press("Enter");await expect(sample.getByText("Wartet auf Worker")).toBeVisible();
   completed=true;await sample.getByRole("button",{name:"Aufträge aktualisieren"}).click();await expect(sample.getByText("Erzeugt · privat")).toBeVisible();
   await page.getByRole("region",{name:"LAYOUT am Produkt"}).screenshot({path:info.outputPath("product-layout.png")});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);

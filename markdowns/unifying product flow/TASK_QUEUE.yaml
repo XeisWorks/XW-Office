@@ -246,12 +246,13 @@ phases:
     rollback: Keep public sharing separate; disable internal export route if required, no catalog or provider changes.
   - id: T17
     title: Durchgängigen Betrieb prüfen
-    status: pending
+    status: in_progress
     depends_on_tasks:
     - T16
     implementation:
     - Worker/API-Konfiguration, Build-SHA, Health und Backup-Restore dokumentieren
     - Büro-PC-aus-, Browserrefresh-, Workerrestart- und drei-Profil-Druck-Szenario ausführen
+    - BrowserStack Windows 11/Android 14 mit synthetischen Fixtures, ohne Öffnung des Büronetzes; native Android-Dateisystemabnahme separat
     acceptance:
     - Abnahmeprotokoll; verbleibende Live-Checks ausdrücklich offen; keine Behauptung ungeprüfter Funktion
     rollback: Disable new path via feature flag; retain data and read-only legacy snapshot; never restore dual writes.

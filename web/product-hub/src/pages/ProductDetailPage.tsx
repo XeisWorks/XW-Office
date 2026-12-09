@@ -52,9 +52,14 @@ export default function ProductDetailPage(props: ProductDetailPageProps) {
 }
 
 function ProductDetailWorkspace({ id, onUnauthorized }: ProductDetailPageProps & { id: string }) {
-  const [params] = useSearchParams();
-  const initialTab = TABS.find(item => item.key === params.get("tab"))?.key ?? "variants";
-  const [tab, setTab] = useState<TabKey>(initialTab);
+  const [params, setParams] = useSearchParams();
+  const tab = TABS.find(item => item.key === params.get("tab"))?.key ?? "variants";
+  function setTab(next: TabKey) {
+    if (tab === next) return;
+    const updated = new URLSearchParams(params);
+    updated.set("tab", next);
+    setParams(updated);
+  }
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = () => setRefreshKey((key) => key + 1);
 
@@ -478,18 +483,24 @@ function ProductDetailWorkspace({ id, onUnauthorized }: ProductDetailPageProps &
           </div>
           {tagError && <p className="hint hint-error">{tagError}</p>}
 
-          <nav className="tab-bar">
+          <nav className="tab-bar" aria-label="Produktbereiche">
             {TABS.map((entry) => (
               <button
                 key={entry.key}
                 type="button"
                 className={tab === entry.key ? "tab-active" : ""}
+                aria-pressed={tab === entry.key}
                 onClick={() => setTab(entry.key)}
               >
                 {entry.label}
               </button>
             ))}
           </nav>
+          <label className="mobile-product-section">Produktbereich
+            <select aria-label="Produktbereich" value={tab} onChange={event=>setTab(event.target.value as TabKey)}>
+              {TABS.map(entry=><option key={entry.key} value={entry.key}>{entry.label}</option>)}
+            </select>
+          </label>
 
           {tab === "variants" && (
             <>

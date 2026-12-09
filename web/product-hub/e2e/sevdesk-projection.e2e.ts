@@ -1,4 +1,4 @@
-﻿import { expect, test } from "@playwright/test";
+﻿import { expect, expectDownload, selectProductTab, test } from "./fixture";
 
 test("sevDesk projection compares and corrects only the reviewed fields", async ({ page }, info) => {
   await page.addInitScript(() => localStorage.setItem("xw_product_hub_token", "synthetic"));
@@ -30,7 +30,8 @@ test("sevDesk projection compares and corrects only the reviewed fields", async 
     else await route.fulfill({ json: [] });
   });
   await page.goto("./products/test-product");
-  await page.getByRole("button", { name: /Sync \/ Kan/ }).click();
+  await expect(page.getByRole("button", { name: "Wix-Shop bearbeiten" })).toBeVisible();
+  await selectProductTab(page, "channels", /Sync \/ Kan/);
   await page.getByLabel("Verknüpfte Variante").selectOption(variant.id);
   const panel = page.getByRole("region", { name: "sevDesk Artikelabgleich" });
   await panel.getByRole("button", { name: "Artikel vergleichen" }).click();
@@ -53,7 +54,5 @@ test("sevDesk projection compares and corrects only the reviewed fields", async 
   await candidates.screenshot({ path: info.outputPath("sevdesk-candidates.png") });
   await candidates.getByLabel("Prüfstatus").selectOption("unknown");
   await expect(candidates.getByText("HIST-001 · Historischer Artikel")).toHaveCount(0);
-  const download = page.waitForEvent("download");
-  await candidates.getByRole("button", { name: "Prüfliste als CSV exportieren" }).click();
-  expect((await download).suggestedFilename()).toBe("sevdesk-pruefliste.csv");
+  await expectDownload(page, info, () => candidates.getByRole("button", { name: "Prüfliste als CSV exportieren" }).click(), "sevdesk-pruefliste.csv");
 });

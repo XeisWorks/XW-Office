@@ -1,4 +1,4 @@
-﻿import { expect, test } from "@playwright/test";
+﻿import { expect, selectProductTab, test } from "./fixture";
 
 test("marketing approval requires reviewed image and exports only approved media", async ({ page }, info) => {
   await page.addInitScript(()=>localStorage.setItem("xw_product_hub_token", "synthetic"));
@@ -23,7 +23,7 @@ test("marketing approval requires reviewed image and exports only approved media
     else await route.fulfill({json:[]});
   });
   await page.goto("./products/product");
-  await page.getByRole("button",{name:"Assets / Print"}).click();
+  await selectProductTab(page,"assets","Assets / Print");
   const panel = page.getByRole("region",{name:"Marketingfreigabe"});
   await expect(panel.getByRole("button",{name:"Für Marketing freigeben"})).toBeDisabled();
   await panel.getByRole("button",{name:"Vorschau anzeigen"}).click();

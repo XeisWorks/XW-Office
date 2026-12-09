@@ -427,3 +427,7 @@
   cover/sample regressions exercised (offscreen); no native UI modifications
   in this step. T11 stays in progress until live font calibration/desktop
   integration and production worker acceptance.
+
+## BrowserStack and mobile refinement (2026-12-09)
+- Actual Windows 11 Chrome and Galaxy S24 Android 14, 7/8 first smoke and 15/20 full cloud baseline. No provider writes or production login; isolated static bundle route fixture avoids local tunnel/SSL inspection.
+- Figma compact export and closed sample preview: 36:686, 36:739. Implemented collapsed profile columns, preview closure, keyboard form submission and mobile viewport resize. Build/lint/11 Vitest/20 local Playwright passed; cloud retest in progress, mobile OS filesystem download still a manual acceptance gate. T17 now in progress. See WIX_KATALOG_PLAN.md and TEST_TOOLS.md.

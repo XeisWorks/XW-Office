@@ -38,6 +38,7 @@ export default function CatalogExportPage({onUnauthorized}: {onUnauthorized: () 
   const [profile, setProfile] = useState("Händlerpreisliste");
   const [profileName, setProfileName] = useState("");
   const [newField, setNewField] = useState("");
+  const [columnsOpen, setColumnsOpen] = useState(() => !window.matchMedia("(max-width: 640px)").matches);
   const [preview, setPreview] = useState<CatalogExportPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -47,7 +48,7 @@ export default function CatalogExportPage({onUnauthorized}: {onUnauthorized: () 
   const saved = {...localProfiles, ...Object.fromEntries((shared.data ?? []).map(item => [item.name, item.spec]))};
   const fields = options.data?.fields ?? {};
   function change(patch: Partial<CatalogExportSpec>) {setSpec(current => ({...current, ...patch})); setPreview(null); setMessage("");}
-  function selectProfile(name: string) {setProfile(name); setSpec(presets[name] ?? saved[name]); setPreview(null); setMessage("");}
+  function selectProfile(name: string) {setProfile(name); setSpec(presets[name] ?? saved[name]); setPreview(null); setMessage(""); if (window.matchMedia("(max-width: 640px)").matches) setColumnsOpen(false);}
   async function saveProfile() {
     const name = profileName.trim(); if (!name || Object.hasOwn(presets, name)) return;
     const existing = shared.data?.find(item => item.name.toLocaleLowerCase("de-AT") === name.toLocaleLowerCase("de-AT"));
@@ -89,13 +90,16 @@ export default function CatalogExportPage({onUnauthorized}: {onUnauthorized: () 
         <label>Eigener Profilname<input disabled={busy} value={profileName} onChange={e => setProfileName(e.target.value)} maxLength={80}/></label>
         <button className="projection-secondary" type="button" disabled={busy || !profileName.trim() || Object.hasOwn(presets, profileName.trim())} onClick={saveProfile}>Profil speichern</button>
       </section>
-      <section className="content-draft-panel export-panel" aria-label="Spalten konfigurieren"><h3>2 · Spalten</h3><p>Spalten auswählen, benennen und anordnen.</p>
+      <section className="content-draft-panel export-panel" aria-label="Spalten konfigurieren"><h3>2 · Spalten</h3><p>{spec.columns.length} Spalten · Reihenfolge und Bezeichnungen bleiben editierbar.</p>
+        <button type="button" className="projection-secondary" aria-controls="export-column-settings" aria-expanded={columnsOpen} disabled={busy} onClick={()=>setColumnsOpen(value=>!value)}>{columnsOpen ? "Spalten einklappen" : `Spalten bearbeiten (${spec.columns.length})`}</button>
+        <div id="export-column-settings" className="export-column-settings" hidden={!columnsOpen}>
         <ol className="export-fields">{spec.columns.map((c, i) => <li key={c.field}>
           <label>{fields[c.field] ?? c.field}<input aria-label={`Spaltenname ${c.field}`} disabled={busy} value={c.label} onChange={e => change({columns: spec.columns.map((col, j) => j === i ? {...col, label: e.target.value} : col)})}/></label>
           <div className="export-field-actions"><button type="button" className="projection-secondary" aria-label={`${c.field} nach oben`} disabled={busy || i === 0} onClick={() => move(i, -1)}>↑</button><button type="button" className="projection-secondary" aria-label={`${c.field} nach unten`} disabled={busy || i === spec.columns.length - 1} onClick={() => move(i, 1)}>↓</button><button type="button" className="projection-secondary" aria-label={`${c.field} entfernen`} disabled={busy || spec.columns.length === 1} onClick={() => change({columns: spec.columns.filter((_, j) => i !== j)})}>Entfernen</button></div>
         </li>)}</ol>
         <label>Weitere Spalte<select value={newField} disabled={busy} onChange={e => setNewField(e.target.value)}><option value="">Feld wählen</option>{Object.entries(fields).filter(([key]) => !spec.columns.some(c => c.field === key)).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select></label>
         <button type="button" className="projection-secondary" disabled={busy || !newField} onClick={() => {change({columns: [...spec.columns, {field: newField, label: fields[newField]}]}); setNewField("");}}>Spalte hinzufügen</button>
+        </div>
         <button type="button" className="primary-button" disabled={busy || !valid} onClick={makePreview}>{busy ? "Wird verarbeitet …" : "Vorschau erstellen"}</button>
       </section>
     </div>

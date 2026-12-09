@@ -1,0 +1,6 @@
+# BrowserStack SDK generated files can contain private session metadata.
+/log/
+/browserstack.err
+/browserstackSetupConfig.json
+/playwright-browserstack-sdk.config.*
+/.tmp-local-e2e/

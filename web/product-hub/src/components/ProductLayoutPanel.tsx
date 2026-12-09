@@ -68,11 +68,14 @@ function SamplePages({product,assets,onRefresh,onUnauthorized}: Props) {
     <label>Versionierte Quelle<select value={source} disabled={busy} onChange={event=>selectSource(event.target.value)}><option value="">Noten-PDF wählen</option>{sources.map(item=><option value={item.id} key={item.id}>{item.original_filename??"Private Notendatei"} · {item.source_version}</option>)}</select></label>
     <button type="button" className="projection-secondary" disabled={busy||!source} onClick={inspect}>PDF prüfen</button>
     {count>0&&<><p className="draft-source">{count} Seiten · zugeordnete Version bestätigt</p><label>Seite zur Vorschau<input type="number" min={1} max={count} value={page} disabled={busy} onChange={event=>{setPage(Number(event.target.value));setUrl("");}}/></label>
-      <button type="button" className="projection-secondary" disabled={busy||page<1||page>count||!Number.isInteger(page)} onClick={showPage}>Seite anzeigen</button>{url&&<img className="layout-preview" src={url} alt={`Notenseite ${page} Vorschau`}/>}
+      <button type="button" className="projection-secondary" disabled={busy||page<1||page>count||!Number.isInteger(page)} onClick={url ? ()=>setUrl("") : showPage}>{url ? "Seitenvorschau schließen" : "Seitenvorschau öffnen"}</button>
+      {url ? <img className="layout-preview" src={url} alt={`Notenseite ${page} Vorschau`}/> : <p>Vorschau geschlossen · Quelle bleibt privat</p>}
+      <form className="layout-range-form" onSubmit={event=>{event.preventDefault();if(!busy)void enqueue();}}>
       <label>Reguläre Seiten<input value={regular} disabled={busy} onChange={event=>setRegular(event.target.value)} placeholder="1, 3-5"/></label>
       <label>Seiten mit Wasserzeichen<input value={watermarked} disabled={busy} onChange={event=>setWatermarked(event.target.value)} placeholder="6"/></label>
       {watermarked.trim()&&<label>Wasserzeichen<select value={watermark} disabled={busy} onChange={event=>setWatermark(event.target.value)}><option value="">Private PNG-Quelle wählen</option>{watermarks.map(item=><option value={item.id} key={item.id}>{item.original_filename}</option>)}</select></label>}
-      <button type="button" className="primary-button" disabled={busy} onClick={enqueue}>Render-Auftrag speichern</button>
+      <button type="submit" className="primary-button" disabled={busy}>Render-Auftrag speichern</button>
+      </form>
     </>}
     <div className="layout-job-list"><h4>Render-Aufträge</h4>{jobs.map(job=><div key={job.id}><strong>{states[job.status]??job.status}</strong><span>{job.output_manifest.length} Beispielseiten · {new Date(job.created_at).toLocaleString("de-AT")}</span>{job.status==="failed"&&<small>Quelle und Worker prüfen; Auftrag bleibt nachvollziehbar.</small>}</div>)}{!jobs.length&&<p>Keine Render-Aufträge.</p>}</div>
     <button type="button" className="projection-secondary" onClick={refreshJobs}>Aufträge aktualisieren</button>{message&&<p role="status" className="draft-source">{message}</p>}{error&&<p role="alert" className="hint-error">{error}</p>}

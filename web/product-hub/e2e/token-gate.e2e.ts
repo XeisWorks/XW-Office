@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixture";
 
 test("token gate renders without live credentials or production API calls", async ({ page }) => {
   await page.route((url) => url.pathname.startsWith("/api/"), (route) => route.abort());

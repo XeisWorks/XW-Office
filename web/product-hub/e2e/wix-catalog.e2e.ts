@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, selectProductTab, test } from "./fixture";
 
 test("Wix-only import accepts a parent with missing SKU and imports the entire product", async ({ page }, info) => {
   await page.addInitScript(() => localStorage.setItem("xw_product_hub_token", "synthetic"));
@@ -26,7 +26,7 @@ test("Wix-only import accepts a parent with missing SKU and imports the entire p
   await page.goto("./conflicts/reconciliation/wix-only");
   await expect(page.getByRole("heading", { name: "Cabernet" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath("catalog-import.png"), fullPage: true });
+  await page.screenshot({ path: info.outputPath("catalog-import.png"), fullPage: !info.project.name.includes("browserstack-mobile") });
   page.on("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: /Gesamtes Produkt.*bernehmen/ }).click();
   await expect(page.getByText(/wurde in den Hub.*bernommen/)).toBeVisible();
@@ -53,7 +53,7 @@ test("Wix media gallery shows video and image without publishing unknown media",
     else await route.fulfill({ json: [] });
   });
   await page.goto("./products/test-product");
-  await page.getByRole("button", { name: "Assets / Print" }).click();
+  await selectProductTab(page, "assets", "Assets / Print");
   const gallery = page.getByRole("region", { name: "Wix-Galerie" });
   await expect(gallery.getByRole("img", { name: "Hauptbild" })).toBeVisible();
   await expect(gallery.locator("video")).toHaveAttribute("controls", "");
@@ -61,5 +61,5 @@ test("Wix media gallery shows video and image without publishing unknown media",
   await expect(gallery.getByText(/Keine aktuelle Vorschau/)).toBeVisible();
   await gallery.scrollIntoViewIfNeeded();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath("wix-gallery.png"), fullPage: true });
+  await page.screenshot({ path: info.outputPath("wix-gallery.png"), fullPage: !info.project.name.includes("browserstack-mobile") });
 });

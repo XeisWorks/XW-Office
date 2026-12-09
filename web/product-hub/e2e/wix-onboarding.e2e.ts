@@ -1,4 +1,4 @@
-﻿import { expect, test } from "@playwright/test";
+﻿import { expect, test } from "./fixture";
 
 test("Wix-first wizard leaves sevDesk blocked until optional category is chosen", async ({ page }, info) => {
   await page.addInitScript(() => localStorage.setItem("xw_product_hub_token", "synthetic"));
@@ -35,7 +35,7 @@ test("Wix-first wizard leaves sevDesk blocked until optional category is chosen"
   await page.getByRole("button", { name: "Verborgen in Wix anlegen" }).click();
   await expect(page.getByText("Kategorie fehlt")).toBeVisible();
   await expect(page.locator(".channel-result.failure")).toHaveCount(1);
-  await page.screenshot({ path: info.outputPath("onboarding-blocked.png"), fullPage: true });
+  await page.screenshot({ path: info.outputPath("onboarding-blocked.png"), fullPage: !info.project.name.includes("browserstack-mobile") });
   await page.getByLabel("sevDesk-Kategorie (optional)").selectOption("7");
   await page.getByRole("button", { name: /Status pr.*fortsetzen/ }).click();
   await expect(page.getByText("Produkt wurde angelegt")).toBeVisible();
