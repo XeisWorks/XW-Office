@@ -438,3 +438,7 @@
 ## Wix catalogue default scope (2026-12-09)
 
 - Wix-linked cached catalogue now defaults in the UI; unlinked internal products and full audit remain explicit alternatives. API applies scope before pagination, retains legacy default for existing clients, flags ambiguous or incomplete mappings, and supports alias search. Export inherits selected scope; marketing ZIP remains Wix-only. Figma 40:769/40:800; actual Windows/Android screenshots checked. 93 targeted Python tests, Ruff/mypy, 11 Vitest, build/lint, 24 local E2E plus 4 final targeted cases and actual BrowserStack 4/4. No productive provider operations. T20 remains open for composite identity and live read-only acceptance.
+
+## Composite Wix variant identity (2026-12-09)
+
+- Migration 039 preserves existing mappings; scoped unique index for Wix variants with parent, global uniqueness elsewhere, guarded downgrade. Full import persists explicit single variants and supports reused variant IDs across parents. Conflict owner/transfer exact pair, ambiguous legacy ownership blocked; inventory projection refuses cross-parent or wrong-variant matches and subset fallback. SQLite migration tests and 105 Python/API regressions, final 18 targeted cases, Ruff/mypy passed. No productive migration; T20 remains open for PostgreSQL/live read-only tenant acceptance.

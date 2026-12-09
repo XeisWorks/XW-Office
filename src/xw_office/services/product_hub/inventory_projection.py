@@ -324,12 +324,19 @@ class InventoryProjectionService:
                     "Wix-Projektor ist nicht konfiguriert.", "wix"
                 ) for variant in variants
             ]
-        parent_id = str(product_mapping.external_id or "").strip() if product_mapping else ""
+        # A variant ID is meaningful only within its Wix parent. Never query the
+        # first parent's inventory and apply another parent's variant ID to it.
+        parents = {canonical_wix_id(product_mapping.external_id)} if product_mapping else set()
+        invalid_variant = False
         for variant in variants:
             mapping = variant_mappings.get(("wix", variant.id))
-            if mapping is not None and mapping.external_parent_id:
-                parent_id = str(mapping.external_parent_id).strip()
-                break
+            if mapping is not None:
+                parent = canonical_wix_id(mapping.external_parent_id)
+                if not parent or not canonical_wix_id(mapping.external_id):
+                    invalid_variant = True
+                else:
+                    parents.add(parent)
+        parent_id = next(iter(parents)) if len(parents) == 1 and not invalid_variant else ""
         if not parent_id:
             return [
                 self._skipped(
@@ -339,6 +346,9 @@ class InventoryProjectionService:
                 ) for variant in variants
             ]
         items = self._wix.query_inventory(canonical_wix_id(parent_id))
+        # A selected subset or inactive variants must not turn a multi-variant
+        # product into a single-variant fallback.
+        total_variants = len(self._products.list_variants(product.id))
         result: list[InventoryProjectionItem] = []
         for variant in variants:
             mapping = variant_mappings.get(("wix", variant.id)) or product_mapping
@@ -351,7 +361,7 @@ class InventoryProjectionService:
                 result.append(self._skipped(target, "Keine Wix-Varianten-Zuordnung.", "wix"))
                 continue
             match = self._match_wix_inventory_item(
-                items, mapping, product_id=parent_id, variant_count=len(variants)
+                items, mapping, product_id=parent_id, variant_count=total_variants
             )
             if match is None:
                 result.append(self._skipped(target, "Keine eindeutige Wix-Inventarposition.", "wix"))
@@ -432,10 +442,22 @@ class InventoryProjectionService:
     ) -> dict[str, Any] | None:
         external = str(mapping.external_id or "").strip()
         variant_id = canonical_wix_id(external)
+        # For explicit variant mappings, no inventory-ID alias or single-row
+        # fallback is permitted. The remote row must confirm both identities.
+        if mapping.entity_type == "variant":
+            if canonical_wix_id(mapping.external_parent_id) != canonical_wix_id(product_id) or not variant_id:
+                return None
+            exact = [
+                item for item in items
+                if canonical_wix_id(item.get("productId")) == canonical_wix_id(product_id)
+                and canonical_wix_id(item.get("variantId")) == variant_id
+            ]
+            return exact[0] if len(exact) == 1 else None
         exact = [
             item for item in items
-            if canonical_wix_id(str(item.get("variantId") or "")) == variant_id
-            or str(item.get("id") or item.get("_id") or "").strip() == external
+            if canonical_wix_id(str(item.get("productId") or "")) == canonical_wix_id(product_id)
+            and (canonical_wix_id(str(item.get("variantId") or "")) == variant_id
+                 or str(item.get("id") or item.get("_id") or "").strip() == external)
         ]
         if len(exact) == 1:
             return exact[0]
@@ -448,7 +470,7 @@ class InventoryProjectionService:
             ]
             if len(product_matches) == 1:
                 return product_matches[0]
-            if len(items) == 1:
+            if len(items) == 1 and not items[0].get("productId"):
                 return items[0]
         return None
 

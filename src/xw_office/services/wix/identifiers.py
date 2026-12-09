@@ -34,3 +34,28 @@ def is_catalog_mapping_id(value: object) -> bool:
     """
     text = str(value or "").strip(" ")
     return bool(canonical_wix_id(text)) and not any(char in text for char in "\t\r\n")
+
+
+def matches_wix_mapping(
+    entity_type: str, external_id: object, external_parent_id: object,
+    *, parent_id: str, variant_id: str = "",
+) -> bool:
+    """Compare a product or exact parent/variant pair, never a bare variant ID."""
+    if variant_id:
+        return (
+            entity_type == "variant"
+            and canonical_wix_id(external_parent_id).casefold() == parent_id.casefold()
+            and canonical_wix_id(external_id).casefold() == variant_id.casefold()
+        )
+    return entity_type == "product" and canonical_wix_id(external_id).casefold() == parent_id.casefold()
+
+
+def ambiguous_wix_variant_mapping(
+    entity_type: str, external_id: object, external_parent_id: object, *, variant_id: str,
+) -> bool:
+    """A legacy variant without a usable parent is not safe to claim or transfer."""
+    return bool(
+        variant_id and entity_type == "variant"
+        and not is_catalog_mapping_id(external_parent_id)
+        and canonical_wix_id(external_id).casefold() == variant_id.casefold()
+    )

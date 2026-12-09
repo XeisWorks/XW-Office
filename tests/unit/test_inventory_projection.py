@@ -271,3 +271,62 @@ def test_materialized_stock_mismatch_with_ledger_blocks_projection() -> None:
     assert sevdesk.reads == []
     assert sevdesk.writes == []
 
+
+def test_wix_inventory_mixed_parent_variant_is_never_written():
+    factory = _factory()
+    product_id, variant_id = _seed(factory)
+    repo = ProductHubRepository(factory)
+    repo.create_channel_mapping(channel="wix", entity_type="variant", internal_entity_id=variant_id,
+                                external_id="shared", external_parent_id="other-parent")
+    wix = _FakeWix({
+        "wix-product-1": [{"id": "inv-a", "productId": "wix-product-1", "variantId": "shared", "quantity": 2,
+                           "trackQuantity": True, "revision": "1"}],
+        "other-parent": [{"id": "inv-b", "productId": "other-parent", "variantId": "shared", "quantity": 2,
+                          "trackQuantity": True, "revision": "1"}],
+    })
+    report = InventoryProjectionService(factory, wix=wix, write_enabled=lambda: True).run(dry_run=False)
+    assert wix.writes == []
+    assert any(item.channel == "wix" and "zuordnung" in item.detail.casefold() for item in report.items)
+
+
+def test_wix_explicit_variant_does_not_fallback_to_other_variant_or_parent():
+    factory = _factory()
+    product_id, variant_id = _seed(factory)
+    repo = ProductHubRepository(factory)
+    repo.create_channel_mapping(channel="wix", entity_type="variant", internal_entity_id=variant_id,
+                                external_id="shared", external_parent_id="wix-product-1")
+    for parent, variant in [("wix-product-1", "different"), ("other-parent", "shared")]:
+        wix = _FakeWix({"wix-product-1": [
+            {"id": "inv", "productId": parent, "variantId": variant, "quantity": 2,
+             "trackQuantity": True, "revision": "1"}
+        ]})
+        InventoryProjectionService(factory, wix=wix, write_enabled=lambda: True).run(dry_run=False)
+        assert wix.writes == []
+
+
+def test_wix_explicit_variant_projects_confirmed_pair():
+    factory = _factory()
+    _, variant_id = _seed(factory)
+    repo = ProductHubRepository(factory)
+    repo.create_channel_mapping(channel="wix", entity_type="variant", internal_entity_id=variant_id,
+                                external_id="shared", external_parent_id="wix-product-1")
+    wix = _FakeWix({"wix-product-1": [
+        {"id": "inv", "productId": "wix-product-1", "variantId": "shared", "quantity": 2,
+         "trackQuantity": True, "revision": "1"}
+    ]})
+    report = InventoryProjectionService(factory, wix=wix, write_enabled=lambda: True).run(dry_run=False)
+    assert report.projected == 1
+    assert wix.writes == [("inv", "1", 12)]
+
+def test_selected_subset_does_not_enable_single_variant_inventory_fallback():
+    factory = _factory()
+    product_id, variant_id = _seed(factory)
+    ProductHubRepository(factory).create_variant(product_id=product_id, sku="XW-OTHER", name="Other", option_values={"Edition": "Other"})
+    wix = _FakeWix({"wix-product-1": [
+        {"id": "inv", "productId": "wix-product-1", "variantId": "other", "quantity": 2,
+         "trackQuantity": True, "revision": "1"}
+    ]})
+    report = InventoryProjectionService(factory, wix=wix, write_enabled=lambda: True).run(
+        dry_run=False, variant_ids=[variant_id])
+    assert report.skipped == 1
+    assert wix.writes == []

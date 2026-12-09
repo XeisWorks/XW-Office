@@ -40,6 +40,7 @@ from xw_office.models.product_hub import (
 )
 from xw_office.models.product_hub_inventory import InventoryStock
 from xw_office.models.product_hub_sync import SyncConflict
+from xw_office.services.wix.identifiers import canonical_wix_id, matches_wix_mapping
 
 _SLUG_INVALID_CHARS = re.compile(r"[^a-z0-9]+")
 
@@ -970,16 +971,27 @@ class ProductHubRepository:
     # -- channel mappings / cross-source lookups (used by the PR05 matching engine) --
 
     def get_channel_mapping(
-        self, *, channel: str, entity_type: str, external_id: str
+        self, *, channel: str, entity_type: str, external_id: str, external_parent_id: str | None = None
     ) -> ChannelMapping | None:
         with self._scope() as session:
-            return session.scalar(
-                select(ChannelMapping).where(
-                    ChannelMapping.channel == channel,
-                    ChannelMapping.entity_type == entity_type,
-                    ChannelMapping.external_id == external_id,
-                )
+            stmt = select(ChannelMapping).where(
+                ChannelMapping.channel == channel,
+                ChannelMapping.entity_type == entity_type,
             )
+            if channel == "wix" and entity_type == "variant":
+                parent = canonical_wix_id(external_parent_id)
+                variant = canonical_wix_id(external_id)
+                if not parent or not variant:
+                    raise ValueError("Wix variant lookup requires a parent ID and variant ID.")
+                matches = [
+                    row for row in session.scalars(stmt)
+                    if matches_wix_mapping(row.entity_type, row.external_id, row.external_parent_id,
+                                           parent_id=parent, variant_id=variant)
+                ]
+                if len(matches) > 1:
+                    raise ValueError("Ambiguous legacy Wix variant mappings require reconciliation.")
+                return matches[0] if matches else None
+            return session.scalar(stmt.where(ChannelMapping.external_id == external_id))
 
     def find_identifier(self, *, scheme: str, normalized_value: str) -> ProductIdentifier | None:
         with self._scope() as session:

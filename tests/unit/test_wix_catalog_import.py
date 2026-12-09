@@ -101,7 +101,20 @@ def test_explicit_single_variant_keeps_wix_variant_identity(factory):
     raw["variantsInfo"]["variants"] = raw["variantsInfo"]["variants"][:1]
     product = import_wix_parent(factory, external_id="p1", raw=raw, variants=[])
     repo = ProductHubRepository(factory)
-    # Preserve exact provider identity even before the composite variant mapping
-    # migration; an unscoped variant ID must not become globally unique by accident.
     assert repo.get_default_variant(product.id).attributes["wix_variant_id"] == "v1"
-    assert repo.list_channel_mappings_by_channel(channel="wix", entity_type="variant") == []
+    assert repo.get_channel_mapping(channel="wix", entity_type="variant", external_id="v1", external_parent_id="p1").internal_entity_id == repo.get_default_variant(product.id).id
+
+
+def test_same_variant_ids_under_distinct_parents(factory):
+    a = import_wix_parent(factory, external_id="p1", raw=raw_product(), variants=[])
+    raw = raw_product()
+    raw["id"] = "p2"
+    for row in raw["variantsInfo"]["variants"]:
+        row["sku"] += "-B"
+    b = import_wix_parent(factory, external_id="p2", raw=raw, variants=[])
+    repo = ProductHubRepository(factory)
+    for parent, product in [("p1", a), ("p2", b)]:
+        mapping = repo.get_channel_mapping(channel="wix", entity_type="variant", external_id="v1", external_parent_id=parent)
+        assert mapping.internal_entity_id == repo.get_default_variant(product.id).id
+    with pytest.raises(ValueError, match="parent ID"):
+        repo.get_channel_mapping(channel="wix", entity_type="variant", external_id="v1")

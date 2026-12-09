@@ -25,7 +25,7 @@ from xw_office.services.product_hub.wix_import import (
     variant_choices,
     variant_sku,
 )
-from xw_office.services.wix.identifiers import canonical_wix_id
+from xw_office.services.wix.identifiers import canonical_wix_id, ambiguous_wix_variant_mapping
 
 
 def _decimal(value: object) -> Decimal | None:
@@ -95,7 +95,7 @@ def import_wix_parent(
     with session_scope(factory) as session:
         repo = ProductHubRepository(session)
         mappings = repo.list_channel_mappings_by_channel(channel="wix", entity_type="product")
-        already = next((m for m in mappings if canonical_wix_id(m.external_id) == parent_id), None)
+        already = next((m for m in mappings if canonical_wix_id(m.external_id).casefold() == parent_id.casefold()), None)
         if already is not None:
             existing = repo.get_product(already.internal_entity_id)
             if existing is not None:
@@ -114,25 +114,26 @@ def import_wix_parent(
             ):
                 raise ValueError("Wix parent or variant was deferred or ignored; reopen before import.")
         variant_mappings = repo.list_channel_mappings_by_channel(channel="wix", entity_type="variant")
-        if any(canonical_wix_id(m.external_parent_id) == parent_id for m in variant_mappings):
+        if any(canonical_wix_id(m.external_parent_id).casefold() == parent_id.casefold() for m in variant_mappings):
             raise ValueError("Wix parent already has legacy variant mappings; review before import.")
         identities: list[tuple[str, str, str, dict[str, Any]]] = []
         seen_skus: set[str] = set()
         seen_ids: set[str] = set()
         for row in rows:
             variant_id = canonical_wix_id(row.get("variantId") or row.get("id")) if row is not raw else ""
-            if len(rows) > 1 and (not variant_id or variant_id in seen_ids):
+            if len(rows) > 1 and (not variant_id or variant_id.casefold() in seen_ids):
                 raise ValueError("Wix variant identity is missing or duplicated.")
             if variant_id:
-                seen_ids.add(variant_id)
+                seen_ids.add(variant_id.casefold())
             source_sku = normalize_sku(variant_sku(row))
             sku = source_sku or _storage_sku(parent_id, variant_id)
             if len(sku) > 64 or sku in seen_skus or repo.resolve_sku(sku) is not None:
                 raise ValueError(f"SKU {sku} requires explicit reconciliation.")
             seen_skus.add(sku)
-            # Older schema has globally unique variant mapping IDs. Don't steal another parent's mapping.
-            if len(rows) > 1 and any(canonical_wix_id(m.external_id) == variant_id for m in variant_mappings):
-                raise ValueError("Wix variant ID occurs under another parent; review required.")
+            if variant_id and any(ambiguous_wix_variant_mapping(
+                m.entity_type, m.external_id, m.external_parent_id, variant_id=variant_id
+            ) for m in variant_mappings):
+                raise ValueError("Wix variant has an unresolved legacy parent; review required.")
             identities.append((sku, source_sku, variant_id, row))
 
         default_sku = identities[0][0]
@@ -174,7 +175,7 @@ def import_wix_parent(
                 "wix_sku_missing": not bool(source_sku),
                 "wix_projection_review": True,
             }
-            if len(rows) > 1:
+            if variant_id:
                 repo.create_channel_mapping(
                     channel="wix", entity_type="variant", internal_entity_id=variant.id,
                     external_id=variant_id, external_parent_id=parent_id, sync_status="synced",

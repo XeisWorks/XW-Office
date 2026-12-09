@@ -472,3 +472,21 @@ def test_sevdesk_observation_cannot_reverse_sync(factory: sessionmaker[Session])
     with pytest.raises(ValueError, match="reviewed projection"):
         service.apply(case.id, expected_row_version=case.row_version, channel_apply_enabled=True)
     assert ProductHubRepository(factory).get_product(product.id).name == "Wix title"
+
+def test_wix_variant_owner_is_parent_scoped_and_legacy_parentless_is_not_claimed(factory):
+    products = ProductHubRepository(factory)
+    a, av = products.create_product(sku="XW-A", name="A")
+    b, bv = products.create_product(sku="XW-B", name="B")
+    c, cv = products.create_product(sku="XW-C", name="C")
+    service = ConflictWizardService(factory)
+    service.link_wix_reconciliation_item(product_id=a.id, external_id="p1", variant_external_id="shared")
+    service.link_wix_reconciliation_item(product_id=b.id, external_id="p2", variant_external_id="shared")
+    assert service.wix_mapping_owner(external_id="product_P1", variant_external_id="variant_SHARED")["variant_id"] == str(av.id)
+    assert service.wix_mapping_owner(external_id="p2", variant_external_id="shared")["variant_id"] == str(bv.id)
+    assert service.wix_mapping_owner(external_id="p3", variant_external_id="shared") is None
+    with pytest.raises(ValueError, match="bereits"):
+        service.link_wix_reconciliation_item(product_id=c.id, external_id="p1", variant_external_id="shared")
+    products.create_channel_mapping(channel="wix", entity_type="variant", internal_entity_id=cv.id, external_id="unscoped")
+    assert service.wix_mapping_owner(external_id="p3", variant_external_id="unscoped") is None
+    with pytest.raises(ValueError, match="bereits"):
+        service.link_wix_reconciliation_item(product_id=b.id, external_id="p3", variant_external_id="unscoped")

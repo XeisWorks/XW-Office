@@ -33,6 +33,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -523,8 +524,17 @@ class ChannelMapping(Base):
 
     __tablename__ = "channel_mapping"
     __table_args__ = (
-        UniqueConstraint(
-            "channel", "entity_type", "external_id", name="uq_channel_mapping_external"
+        Index(
+            "uq_channel_mapping_external_global", "channel", "entity_type", "external_id",
+            unique=True,
+            sqlite_where=text("NOT (channel = 'wix' AND entity_type = 'variant' AND external_parent_id IS NOT NULL AND external_parent_id <> '')"),
+            postgresql_where=text("NOT (channel = 'wix' AND entity_type = 'variant' AND external_parent_id IS NOT NULL AND external_parent_id <> '')"),
+        ),
+        Index(
+            "uq_channel_mapping_wix_variant", "channel", "entity_type", "external_parent_id", "external_id",
+            unique=True,
+            sqlite_where=text("channel = 'wix' AND entity_type = 'variant' AND external_parent_id IS NOT NULL AND external_parent_id <> ''"),
+            postgresql_where=text("channel = 'wix' AND entity_type = 'variant' AND external_parent_id IS NOT NULL AND external_parent_id <> ''"),
         ),
         UniqueConstraint(
             "channel", "entity_type", "internal_entity_id", name="uq_channel_mapping_internal"

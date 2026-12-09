@@ -27,7 +27,7 @@ from xw_office.repositories.product_hub_conflicts import (
 from xw_office.repositories.product_hub_sync import append_outbox_event
 from xw_office.services.product_hub.conflicts.classifier import classify
 from xw_office.services.product_hub.conflicts.normalizer import equivalent, normalize_value
-from xw_office.services.wix.identifiers import canonical_wix_id
+from xw_office.services.wix.identifiers import canonical_wix_id, matches_wix_mapping, ambiguous_wix_variant_mapping
 
 _TERMINAL_INTENTIONAL = {"INTENTIONAL_DIFFERENCE", "IGNORE"}
 _PRODUCT_FIELDS = {
@@ -344,8 +344,10 @@ class ConflictWizardService:
                             ChannelMapping.id != mapping.id,
                         )
                     ).all()
-                    if canonical_wix_id(row.external_id)
-                    == (selected_variant_id or selected_id)
+                    if matches_wix_mapping(row.entity_type, row.external_id, row.external_parent_id,
+                                           parent_id=selected_id, variant_id=selected_variant_id)
+                    or ambiguous_wix_variant_mapping(row.entity_type, row.external_id, row.external_parent_id,
+                                                     variant_id=selected_variant_id)
                 ),
                 None,
             )
@@ -463,7 +465,7 @@ class ConflictWizardService:
                             ChannelMapping.id != mapping.id,
                         )
                     ).all()
-                    if canonical_wix_id(row.external_id) == selected_id
+                    if matches_wix_mapping(row.entity_type, row.external_id, row.external_parent_id, parent_id=selected_id)
                 ),
                 None,
             )
@@ -506,24 +508,24 @@ class ConflictWizardService:
     ) -> dict[str, object] | None:
         """Return the Hub owner of a selected Wix product or variant ID.
 
-        This intentionally looks up the canonical *selected* ID.  A Wix parent
-        may therefore be mapped once while several of its individual variants
-        are mapped to separate Hub variants.
+        Parent IDs and variant IDs have separate namespaces. A variant owner
+        must match both parent and variant; legacy parentless rows are not owners.
         """
-        selected_id = canonical_wix_id(variant_external_id or external_id)
-        if not selected_id:
+        selected_id = canonical_wix_id(external_id)
+        selected_variant_id = canonical_wix_id(variant_external_id)
+        if not selected_id or (variant_external_id and not selected_variant_id):
             raise ValueError("Wix-Produkt-ID fehlt oder enthält mehrere IDs")
         with session_scope(self._factory) as session:
-            mapping = next(
-                (
-                    row
-                    for row in session.scalars(
-                        select(ChannelMapping).where(ChannelMapping.channel == "wix")
-                    ).all()
-                    if canonical_wix_id(row.external_id) == selected_id
-                ),
-                None,
-            )
+            matches = [
+                row for row in session.scalars(
+                    select(ChannelMapping).where(ChannelMapping.channel == "wix")
+                ).all()
+                if matches_wix_mapping(row.entity_type, row.external_id, row.external_parent_id,
+                                       parent_id=selected_id, variant_id=selected_variant_id)
+            ]
+            if len(matches) > 1:
+                raise ValueError("Mehrdeutige historische Wix-Zuordnungen; zuerst abgleichen.")
+            mapping = matches[0] if matches else None
             if mapping is None:
                 return None
             variant = (
@@ -643,14 +645,19 @@ class ConflictWizardService:
         """Attach an explicitly selected, verified Wix-only item to a Hub product."""
         selected_parent = canonical_wix_id(external_id)
         selected_variant = canonical_wix_id(variant_external_id)
-        selected_id = selected_variant or selected_parent
         if not selected_parent or (variant_external_id and not selected_variant):
             raise ValueError("Wix-Produkt- oder Varianten-ID ist ungültig")
         product = self._products.get_product(product_id)
         if product is None:
             raise KeyError("Hub-Produkt wurde nicht gefunden")
         _products, mappings = self.wix_reconciliation_context()
-        if any(canonical_wix_id(row.external_id) == selected_id for row in mappings):
+        if any(
+            matches_wix_mapping(row.entity_type, row.external_id, row.external_parent_id,
+                                parent_id=selected_parent, variant_id=selected_variant)
+            or ambiguous_wix_variant_mapping(row.entity_type, row.external_id, row.external_parent_id,
+                                             variant_id=selected_variant)
+            for row in mappings
+        ):
             raise ValueError("Diese Wix-ID ist bereits im Hub verknüpft")
         if selected_variant:
             variants = self._products.list_variants(product_id)
@@ -730,16 +737,16 @@ class ConflictWizardService:
                 )
                 if target_variant is None:
                     raise ValueError("Zur Hub-SKU wurde keine passende Hub-Variante gefunden")
-            source_mapping = next(
-                (
-                    row
-                    for row in session.scalars(
-                        select(ChannelMapping).where(ChannelMapping.channel == "wix")
-                    ).all()
-                    if canonical_wix_id(row.external_id) == selected_mapping_id
-                ),
-                None,
-            )
+            matches = [
+                row for row in session.scalars(
+                    select(ChannelMapping).where(ChannelMapping.channel == "wix")
+                ).all()
+                if matches_wix_mapping(row.entity_type, row.external_id, row.external_parent_id,
+                                       parent_id=selected_id, variant_id=selected_variant_id)
+            ]
+            if len(matches) > 1:
+                raise ValueError("Mehrdeutige historische Wix-Zuordnungen; zuerst abgleichen.")
+            source_mapping = matches[0] if matches else None
             if source_mapping is None:
                 raise ValueError("Diese Wix-Zuordnung ist nicht mehr belegt; bitte den Konflikt neu laden")
             target_entity_type = "variant" if target_variant is not None else "product"

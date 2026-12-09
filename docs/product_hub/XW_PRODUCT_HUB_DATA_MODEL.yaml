@@ -365,6 +365,9 @@ entities:
       updated_at: {type: timestamptz, nullable: false}
     constraints:
       - unique: [channel, entity_type, external_id]
+        where: "NOT (channel = 'wix' AND entity_type = 'variant' AND external_parent_id IS NOT NULL AND external_parent_id <> '')"
+      - unique: [channel, entity_type, external_parent_id, external_id]
+        where: "channel = 'wix' AND entity_type = 'variant' AND external_parent_id IS NOT NULL AND external_parent_id <> ''"
       - unique: [channel, entity_type, internal_entity_id]
 
   channel_category_mapping:
