@@ -11,6 +11,7 @@ import json
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from html.parser import HTMLParser
 from typing import Any
 
@@ -18,12 +19,14 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
-from xw_office.models.product_hub import Product
+from xw_office.models.product_hub import Product, ProductVariant
 from xw_office.models.product_hub_sync import OutboxEvent
 from xw_office.repositories.product_hub import OptimisticLockError, ProductHubRepository
+from xw_office.repositories.settings_kv import SettingKvRepository
 from xw_office.repositories.product_hub_sync import SyncRepository, append_outbox_event
 from xw_office.services.product_hub.outbox_worker import DEFAULT_MAX_ATTEMPTS
 from xw_office.services.wix.identifiers import canonical_wix_id
+from xw_office.services.wix.variant_matrix import matrix, plan_edit_variant, verify_add_plan
 from xw_office.services.wix.product_details_client import CatalogVersion, WixProductDetailsClient
 
 EVENT_TYPE = "wix.catalog_edit_requested"
@@ -183,6 +186,8 @@ class WixCatalogEditService:
                 raise ValueError("Invalid text field")
         if bullet_points is not None and ("description" not in changes or len(bullet_points) > 5):
             raise ValueError("Invalid reviewed bullet points")
+        if any(v.attributes.get("wix_variant_add") for v in self._repo.list_variants(product_id)):
+            raise WixEditConflict("An earlier variant operation needs reconciliation")
         preview = self.preview(product_id)
         if preview.row_version != expected_row_version:
             raise OptimisticLockError("Product changed")
@@ -238,6 +243,10 @@ class WixCatalogEditService:
             return self.operation(product_id)
         if not event.payload.get("dispatch_started"):
             return pending
+        if event.payload.get("variant_id"):
+            with SettingKvRepository(self._factory).advisory_lock(f"product-onboarding:{product_id}"):
+                self._dispatch_variant(event, read_only=True)
+            return self.operation(product_id)
         changes = event.payload.get("changes")
         _product, external_id, _version, raw = self._source(product_id)
         actual = catalog_values(raw)
@@ -253,7 +262,7 @@ class WixCatalogEditService:
             if product is None:
                 return
             pending = product.attributes.get("wix_edit")
-            if not isinstance(pending, dict) or pending.get("event_id") != str(event.id):
+            if not isinstance(pending, dict) or pending.get("event_id") != str(event.id) or pending.get("state") == "confirmed":
                 return
             repo = ProductHubRepository(session)
             repo.update_product(
@@ -269,6 +278,10 @@ class WixCatalogEditService:
             )
 
     def dispatch(self, event: OutboxEvent) -> None:
+        with SettingKvRepository(self._factory).advisory_lock(f"product-onboarding:{event.aggregate_id}"):
+            self._dispatch_locked(event)
+
+    def _dispatch_locked(self, event: OutboxEvent) -> None:
         if event.event_type != EVENT_TYPE:
             raise ValueError("Wrong event type")
         if not self._write_enabled():
@@ -276,9 +289,15 @@ class WixCatalogEditService:
         pending = self.operation(event.aggregate_id)
         if not pending or pending.get("event_id") != str(event.id) or pending.get("state") == "confirmed":
             return
+        if event.payload.get("variant_id"):
+            self._dispatch_variant(event)
+            return
         changes = event.payload.get("changes")
         if not isinstance(changes, dict) or not changes or not set(changes) <= SHOP_FIELDS:
             raise ValueError("Invalid catalog request")
+        if any(v.attributes.get("wix_variant_add") for v in self._repo.list_variants(event.aggregate_id)):
+            self._state(event, "conflict", "Earlier variant operation requires reconciliation")
+            return
         product, external_id, version, raw = self._source(event.aggregate_id)
         if external_id != event.payload.get("external_id"):
             self._state(event, "needs_review" if event.payload.get("dispatch_started") else "conflict", "Wix mapping changed")
@@ -368,3 +387,179 @@ class WixCatalogEditService:
                 action="wix_edit.confirmed", changed_fields=list(local),
                 after_data={"event_id": str(event.id), **local},
             )
+
+
+    def _variant_source(self, product_id: uuid.UUID, variant_id: uuid.UUID) -> tuple[Product, ProductVariant, str, str, dict[str, Any], dict[str, Any], str]:
+        product, parent, version, raw = self._source(product_id)
+        if version != CatalogVersion.V3:
+            raise ValueError("Reviewed variant matrix editing requires V3")
+        variant = self._repo.get_variant(variant_id)
+        if variant is None or variant.product_id != product_id:
+            raise KeyError("Variant not found")
+        mappings = [m for m in self._repo.list_channel_mappings(entity_type="variant", internal_entity_id=variant_id) if m.channel == "wix"]
+        if len(mappings) != 1 or canonical_wix_id(mappings[0].external_parent_id) != parent:
+            raise ValueError("Unique explicit Wix variant mapping required")
+        remote_id = canonical_wix_id(mappings[0].external_id)
+        if any(v.attributes.get("wix_variant_add") for v in self._repo.list_variants(product_id)):
+            raise WixEditConflict("An earlier variant operation needs reconciliation")
+        options, rows = matrix(raw)
+        matched = [r for r in rows if canonical_wix_id(r["id"]) == remote_id]
+        if len(matched) != 1 or str(matched[0].get("sku") or "").casefold() != variant.sku.casefold():
+            raise ValueError("Wix variant identity differs")
+        token = _digest({"parent": parent, "revision": raw["revision"], "options": options, "variants": rows,
+                         "currency": raw.get("currency"), "product_type": raw.get("productType"), "visible": raw.get("visible"),
+                         "weight_unit": raw.get("physicalProperties", {}).get("weightMeasurementUnitInfo")})
+        return product, variant, parent, remote_id, raw, matched[0], token
+
+    def variant_preview(self, product_id: uuid.UUID, variant_id: uuid.UUID) -> dict[str, Any]:
+        product, variant, parent, remote_id, raw, row, token = self._variant_source(product_id, variant_id)
+        values: dict[str, Any] = {"price_gross": row["price"]["actualPrice"]["amount"], "variant_visible": row["visible"]}
+        weight = row.get("physicalProperties", {}).get("weight")
+        unit = raw.get("physicalProperties", {}).get("weightMeasurementUnitInfo", {}).get("weightMeasurementUnit")
+        if weight is not None and unit in {"KG", "LB"}:
+            values["weight_grams"] = str((Decimal(str(weight)) * (Decimal(1000) if unit == "KG" else Decimal("453.59237"))).quantize(Decimal("0.001")))
+        return {"external_id": parent, "external_variant_id": remote_id, "sku": variant.sku,
+                "row_version": product.row_version, "variant_row_version": variant.row_version,
+                "base_token": token, "revision": str(raw["revision"]), "catalog_version": "v3",
+                "values": values, "can_write": self._write_enabled() and raw.get("currency") == "EUR",
+                "can_edit_weight": raw.get("productType") == "PHYSICAL" and unit in {"KG", "LB"},
+                "pending": self.operation(product_id)}
+
+    def submit_variant(self, product_id: uuid.UUID, variant_id: uuid.UUID, *, expected_row_version: int,
+                       expected_variant_row_version: int, base_token: str, changes: dict[str, Any]) -> uuid.UUID:
+        if not self._write_enabled():
+            raise RuntimeError("Wix catalog writes disabled")
+        product, variant, parent, remote_id, raw, _row, token = self._variant_source(product_id, variant_id)
+        if product.row_version != expected_row_version or variant.row_version != expected_variant_row_version:
+            raise OptimisticLockError("Product or variant changed")
+        if token != base_token:
+            raise WixEditConflict("Wix variant matrix changed; review again")
+        clean = dict(changes)
+        for key in ("price_gross", "weight_grams"):
+            if key in clean:
+                try:
+                    value = Decimal(str(clean[key]))
+                except InvalidOperation as exc:
+                    raise ValueError("Invalid numeric value") from exc
+                if not value.is_finite() or value < 0 or value > Decimal("99999999") or value != value.quantize(Decimal("0.01" if key == "price_gross" else "0.001")):
+                    raise ValueError("Invalid numeric value")
+                clean[key] = str(value)
+        if "price_gross" in clean and self._repo.get_price_list_by_code("RETAIL_EUR") is None:
+            raise ValueError("EUR retail price list missing")
+        plan = plan_edit_variant(raw, variant_id=remote_id, sku=variant.sku, changes=clean)
+        with session_scope(self._factory) as session:
+            current = session.get(Product, product_id)
+            current_variant = session.get(ProductVariant, variant_id)
+            if current is None or current_variant is None or current.row_version != expected_row_version or current_variant.row_version != expected_variant_row_version:
+                raise OptimisticLockError("Product or variant changed")
+            pending = current.attributes.get("wix_edit")
+            if isinstance(pending, dict) and pending.get("state") in {"queued", "dispatching", "needs_review"}:
+                raise WixEditConflict("A Wix edit is already pending")
+            event = append_outbox_event(session, aggregate_type="product", aggregate_id=product_id, event_type=EVENT_TYPE,
+                payload={"variant_id": str(variant_id), "external_variant_id": remote_id, "external_id": parent,
+                         "base_token": token, "changes": clean, "plan": plan, "dispatch_started": False})
+            claimed = session.scalar(update(Product).where(Product.id == product_id, Product.row_version == expected_row_version)
+                .values(attributes={**current.attributes, "wix_edit": {"event_id": str(event.id), "state": "queued",
+                        "variant_id": str(variant_id), "changes": clean}}, row_version=expected_row_version + 1).returning(Product.id))
+            if claimed is None:
+                raise OptimisticLockError("Product changed")
+            return event.id
+
+    def _dispatch_variant(self, event: OutboxEvent, *, read_only: bool = False) -> None:
+        variant_id = uuid.UUID(str(event.payload["variant_id"]))
+        pending = self.operation(event.aggregate_id)
+        if not pending or pending.get("event_id") != str(event.id) or pending.get("state") == "confirmed":
+            return
+        try:
+            _product, _variant, parent, remote_id, raw, _row, token = self._variant_source(event.aggregate_id, variant_id)
+        except (KeyError, ValueError, WixEditConflict):
+            self._state(event, "needs_review" if event.payload.get("dispatch_started") else "conflict", "Wix variant identity or matrix changed")
+            return
+        if parent != event.payload["external_id"] or remote_id != event.payload["external_variant_id"]:
+            self._state(event, "needs_review" if event.payload.get("dispatch_started") else "conflict", "Wix mapping changed")
+            return
+        plan = event.payload["plan"]
+        if not isinstance(plan, dict):
+            raise ValueError("Invalid matrix plan")
+        try:
+            verify_add_plan(raw, plan)
+        except ValueError:
+            pass
+        else:
+            self._confirm_variant(event, raw)
+            return
+        if read_only or event.payload.get("dispatch_started"):
+            self._state(event, "needs_review", "Previous Wix matrix request outcome unconfirmed")
+            return
+        if token != event.payload["base_token"]:
+            self._state(event, "conflict", "Wix matrix changed; review again")
+            return
+        with session_scope(self._factory) as session:
+            persisted = session.scalar(select(OutboxEvent).where(OutboxEvent.id == event.id).with_for_update())
+            if persisted is None:
+                raise RuntimeError("Catalog request missing")
+            started = bool(persisted.payload.get("dispatch_started"))
+            if not started:
+                persisted.payload = {**persisted.payload, "dispatch_started": True}
+        if started:
+            self._state(event, "needs_review", "Previous Wix matrix request outcome unconfirmed")
+            return
+        self._state(event, "dispatching")
+        try:
+            self._wix.patch_reviewed_variant_matrix(parent, revision=plan["revision"], options=plan["options"], variants=plan["variants"])
+        except Exception:
+            pass
+        try:
+            confirmed = self._wix.get_product_raw(parent)
+            if not confirmed:
+                raise ValueError("Missing readback")
+            verify_add_plan(confirmed, plan)
+        except Exception:
+            self._state(event, "needs_review", "Wix matrix readback did not confirm every row")
+            return
+        self._confirm_variant(event, confirmed)
+
+    def _confirm_variant(self, event: OutboxEvent, raw: dict[str, Any]) -> None:
+        variant_id = uuid.UUID(str(event.payload["variant_id"]))
+        with session_scope(self._factory) as session:
+            product = session.scalar(select(Product).where(Product.id == event.aggregate_id).with_for_update())
+            variant = session.scalar(select(ProductVariant).where(ProductVariant.id == variant_id).with_for_update())
+            if product is None or variant is None or variant.product_id != product.id:
+                raise KeyError("Product or variant missing")
+            pending = product.attributes.get("wix_edit")
+            if not isinstance(pending, dict) or pending.get("event_id") != str(event.id) or pending.get("state") == "confirmed":
+                return
+            repo = ProductHubRepository(session)
+            mapping = [m for m in repo.list_channel_mappings(entity_type="variant", internal_entity_id=variant.id) if m.channel == "wix"]
+            if len(mapping) != 1 or canonical_wix_id(mapping[0].external_id) != event.payload["external_variant_id"] or canonical_wix_id(mapping[0].external_parent_id) != event.payload["external_id"]:
+                raise WixEditConflict("Mapping changed during readback")
+            plan = event.payload["plan"]
+            changes = event.payload["changes"]
+            if not isinstance(plan, dict) or not isinstance(changes, dict):
+                raise ValueError("Invalid variant edit plan")
+            verify_add_plan(raw, plan)
+            local: dict[str, Any] = {}
+            if "variant_visible" in changes:
+                local["active"] = changes["variant_visible"]
+            if "weight_grams" in changes:
+                row = next(r for r in raw["variantsInfo"]["variants"] if canonical_wix_id(r["id"]) == event.payload["external_variant_id"])
+                unit = raw["physicalProperties"]["weightMeasurementUnitInfo"]["weightMeasurementUnit"]
+                local["weight_grams"] = (Decimal(str(row["physicalProperties"]["weight"])) * (Decimal(1000) if unit == "KG" else Decimal("453.59237"))).quantize(Decimal("0.001"))
+            if "price_gross" in changes:
+                price_list = repo.get_price_list_by_code("RETAIL_EUR")
+                if price_list is None:
+                    raise ValueError("EUR retail price list missing")
+                gross = Decimal(changes["price_gross"])
+                current = next((price for price in repo.list_prices(variant.id) if price.price_list_id == price_list.id and price.valid_until is None), None)
+                if current is None or current.gross_amount != gross:
+                    tax = current.tax_rate if current else None
+                    net = (gross / (1 + tax / 100)).quantize(Decimal("0.0001")) if tax is not None else None
+                    repo.set_price(variant.id, price_list_id=price_list.id, gross_amount=gross, net_amount=net, tax_rate=tax, source="wix_reviewed_variant")
+            repo.update_variant(variant.id, expected_row_version=variant.row_version, **local)
+            repo.update_product(product.id, expected_row_version=product.row_version,
+                attributes={**product.attributes, "wix_edit": {**pending, "state": "confirmed", "message": "Wix matrix readback confirmed"}})
+            payload = {"product": raw}
+            SyncRepository(session).archive_external_payload_if_changed(channel="wix", entity_type="product",
+                external_id=str(event.payload["external_id"]), payload=payload, payload_hash=_digest(payload))
+            repo.record_audit(actor_type="system", actor_id="wix-edit", entity_type="product_variant", entity_id=variant.id,
+                action="wix_variant_edit.confirmed", changed_fields=list(changes), after_data={"event_id": str(event.id), **changes})

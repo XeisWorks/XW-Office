@@ -259,7 +259,8 @@ def plan_add_variant(raw: dict[str, Any], *, option_name: str, option_value: str
         target["physicalProperties"] = {"weight": weight_for_site(raw, weight_grams)}
     variants.append(target)
     return {"parent_id": canonical_wix_id(raw["id"]), "revision": str(raw["revision"]), "options": options,
-            "variants": variants, "currency": "EUR", "product_type": "PHYSICAL", "visible": raw["visible"]}
+            "variants": variants, "currency": "EUR", "product_type": "PHYSICAL", "visible": raw["visible"],
+            **({"weight_unit": raw["physicalProperties"]["weightMeasurementUnitInfo"]["weightMeasurementUnit"]} if weight_grams is not None else {})}
 
 
 def verify_add_plan(raw: dict[str, Any], plan: dict[str, Any]) -> dict[str, str]:
@@ -268,4 +269,37 @@ def verify_add_plan(raw: dict[str, Any], plan: dict[str, Any]) -> dict[str, str]
             or raw.get("productType") != plan["product_type"]
             or raw.get("visible") != plan["visible"]):
         raise ValueError("Wix parent identity or contract changed")
+    if "weight_unit" in plan and raw.get("physicalProperties", {}).get("weightMeasurementUnitInfo", {}).get("weightMeasurementUnit") != plan["weight_unit"]:
+        raise ValueError("Wix weight unit changed")
     return verify_matrix(raw, plan["options"], plan["variants"])
+
+
+def plan_edit_variant(raw: dict[str, Any], *, variant_id: str, sku: str,
+                      changes: dict[str, Any]) -> dict[str, Any]:
+    """Change only approved fields on one exact variant in a complete V3 matrix."""
+    if not raw.get("revision") or not canonical_wix_id(raw.get("id")) or raw.get("currency") != "EUR":
+        raise ValueError("Wix revision and EUR currency required")
+    if raw.get("productType") not in {"PHYSICAL", "DIGITAL"} or not isinstance(raw.get("visible"), bool):
+        raise ValueError("Wix parent contract unavailable")
+    options, variants = matrix(raw)
+    matches = [row for row in variants if canonical_wix_id(row.get("id")) == variant_id]
+    if len(matches) != 1 or str(matches[0].get("sku") or "").casefold() != sku.casefold():
+        raise ValueError("Wix variant identity or SKU differs")
+    if sum(str(row.get("sku") or "").casefold() == sku.casefold() for row in variants) != 1:
+        raise ValueError("Wix variant SKU ambiguous")
+    if not changes or not set(changes) <= {"price_gross", "weight_grams", "variant_visible"}:
+        raise ValueError("Invalid variant fields")
+    row = matches[0]
+    if "price_gross" in changes:
+        row["price"]["actualPrice"] = _amount({"amount": changes["price_gross"]})
+    if "weight_grams" in changes:
+        if raw["productType"] != "PHYSICAL":
+            raise ValueError("Digital products have no shipping weight")
+        row.setdefault("physicalProperties", {})["weight"] = weight_for_site(raw, Decimal(str(changes["weight_grams"])))
+    if "variant_visible" in changes:
+        if not isinstance(changes["variant_visible"], bool):
+            raise ValueError("Visibility must be boolean")
+        row["visible"] = changes["variant_visible"]
+    return {"parent_id": canonical_wix_id(raw["id"]), "revision": str(raw["revision"]), "options": options,
+            "variants": variants, "currency": "EUR", "product_type": raw["productType"], "visible": raw["visible"],
+            **({"weight_unit": raw["physicalProperties"]["weightMeasurementUnitInfo"]["weightMeasurementUnit"]} if "weight_grams" in changes else {})}

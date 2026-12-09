@@ -306,6 +306,10 @@ class ProductOnboardingService:
                 raise ValueError("Hub variant identity unavailable")
             if mapping is not None and canonical_wix_id(mapping.external_parent_id) != parent_id:
                 raise ValueError("Wix variant parent mapping differs")
+            parent_product = repo.get_product(product_id)
+            edit = parent_product.attributes.get("wix_edit") if parent_product else None
+            if not variant.attributes.get("wix_variant_add") and isinstance(edit, dict) and edit.get("state") in {"queued", "dispatching", "needs_review"}:
+                raise RuntimeError("Wix edit requires reconciliation before variant addition")
             pending = variant.attributes.get("wix_variant_add")
             if isinstance(pending, dict):
                 # Remote success/local crash: use the exact immutable expected

@@ -1,11 +1,16 @@
 ﻿"""Isolated verified Wix edit operation tests."""
 from __future__ import annotations
 
+from copy import deepcopy
+from decimal import Decimal
+import uuid
+
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from xw_office.models.base import Base
+from xw_office.models.product_hub import PriceList
 from xw_office.repositories.product_hub import ProductHubRepository
 from xw_office.repositories.product_hub_sync import SyncRepository
 from xw_office.services.product_hub.outbox_worker import OutboxWorker
@@ -20,6 +25,7 @@ class Wix:
         self.calls = []
         self.fail_before = False
         self.fail_after = False
+        self.corrupt_variant = False
 
     def detect_catalog_version(self):
         return CatalogVersion.V3
@@ -27,6 +33,17 @@ class Wix:
     def get_product_raw(self, product_id):
         assert product_id == "wix-1"
         return dict(self.raw)
+
+    def patch_reviewed_variant_matrix(self, product_id, *, revision, options, variants):
+        assert revision == self.raw["revision"]
+        self.calls.append(deepcopy(variants))
+        if self.fail_before:
+            raise TimeoutError("unknown")
+        self.raw.update(options=deepcopy(options), variantsInfo={"variants": deepcopy(variants)}, revision=str(int(revision) + 1))
+        if self.corrupt_variant:
+            self.raw["variantsInfo"]["variants"][1]["sku"] = "WRONG"
+        if self.fail_after:
+            raise TimeoutError("response lost")
 
     def patch_reviewed_catalog_fields(self, product_id, *, version, revision, fields):
         assert revision == self.raw["revision"]
@@ -142,3 +159,70 @@ def test_exhausted_before_dispatch_can_be_reviewed_again(setup):
     assert service.recheck(product_id)["state"] == "conflict"
     assert not wix.calls
     assert queue(setup, {"name": "Reviewed"}) != event_id
+
+@pytest.fixture
+def variant_setup(setup):
+    product_id, repo, factory, wix, service, worker = setup
+    variant = repo.get_default_variant(product_id)
+    sibling = repo.create_variant(product_id=product_id, sku="XW-SIBLING", name="Sibling", option_values={"Format": "B"})
+    for local, remote in ((variant, "v1"), (sibling, "v2")):
+        repo.create_channel_mapping(channel="wix", entity_type="variant", internal_entity_id=local.id,
+                                    external_id=remote, external_parent_id="wix-1")
+    with factory() as session:
+        price_list = PriceList(id=uuid.uuid4(), code="RETAIL_EUR", name="Retail EUR")
+        session.add(price_list)
+        session.commit()
+        repo.set_price(variant.id, price_list_id=price_list.id, gross_amount=Decimal("10"), tax_rate=Decimal(10))
+    wix.raw.update(currency="EUR", productType="PHYSICAL",
+        physicalProperties={"weightMeasurementUnitInfo": {"weightMeasurementUnit": "KG"}},
+        options=[{"id": "o", "name": "Format", "optionRenderType": "TEXT_CHOICES",
+                  "choicesSettings": {"choices": [{"choiceId": "c1", "name": "A", "choiceType": "CHOICE_TEXT"},
+                                                  {"choiceId": "c2", "name": "B", "choiceType": "CHOICE_TEXT"}]}}],
+        variantsInfo={"variants": [
+            {"id": "v1", "sku": variant.sku, "visible": True, "choices": [{"optionChoiceIds": {"optionId": "o", "choiceId": "c1"}}],
+             "price": {"actualPrice": {"amount": "10"}}, "physicalProperties": {"weight": .1}},
+            {"id": "v2", "sku": sibling.sku, "visible": False, "choices": [{"optionChoiceIds": {"optionId": "o", "choiceId": "c2"}}],
+             "price": {"actualPrice": {"amount": "15"}}, "barcode": "A123"}]})
+    return setup, variant.id
+
+
+def queue_variant(variant_setup, changes):
+    (product_id, _repo, _factory, _wix, service, _worker), variant_id = variant_setup
+    preview = service.variant_preview(product_id, variant_id)
+    return service.submit_variant(product_id, variant_id, expected_row_version=preview["row_version"],
+        expected_variant_row_version=preview["variant_row_version"], base_token=preview["base_token"], changes=changes)
+
+
+def test_variant_reviewed_exact_readback_and_price_history(variant_setup):
+    (product_id, repo, _factory, wix, service, worker), variant_id = variant_setup
+    sibling = deepcopy(wix.raw["variantsInfo"]["variants"][1])
+    event = queue_variant(variant_setup, {"price_gross": "12.50", "weight_grams": "200", "variant_visible": False})
+    assert repo.list_prices(variant_id)[0].gross_amount == Decimal(10)
+    wix.fail_after = True
+    worker.process_once(event_id=event)
+    assert service.operation(product_id)["state"] == "confirmed"
+    assert len(wix.calls) == 1 and wix.calls[0][1] == sibling
+    updated = repo.get_variant(variant_id)
+    assert not updated.active and updated.weight_grams == Decimal(200)
+    prices = repo.list_prices(variant_id)
+    assert len(prices) == 2 and next(p for p in prices if p.valid_until is None).gross_amount == Decimal("12.5")
+
+
+def test_variant_unknown_outcome_no_repeat_and_no_local_confirmation(variant_setup):
+    (product_id, repo, _factory, wix, service, worker), variant_id = variant_setup
+    event = queue_variant(variant_setup, {"price_gross": "12.50"})
+    wix.corrupt_variant = True
+    worker.process_once(event_id=event)
+    assert service.operation(product_id)["state"] == "needs_review"
+    service.recheck(product_id)
+    assert len(wix.calls) == 1 and repo.list_prices(variant_id)[0].gross_amount == Decimal(10)
+    with pytest.raises(WixEditConflict):
+        queue_variant(variant_setup, {"price_gross": "15"})
+
+
+def test_variant_revision_drift_blocks_dispatch(variant_setup):
+    (product_id, _repo, _factory, wix, service, worker), _variant_id = variant_setup
+    event = queue_variant(variant_setup, {"price_gross": "12.50"})
+    wix.raw["revision"] = "2"
+    worker.process_once(event_id=event)
+    assert not wix.calls and service.operation(product_id)["state"] == "conflict"

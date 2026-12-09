@@ -551,3 +551,44 @@ def test_wix_editor_api_requires_reviewed_base_and_blocks_legacy_shop_patch(db_p
     assert response.json()["state"] == "confirmed"
     assert calls == [{"name": "Reviewed name"}]
     assert client.get(url, headers=_auth_headers()).json()["name"] == "Reviewed name"
+
+def test_wix_variant_editor_api_queues_without_provider_write(db_path, seeded_product, monkeypatch):
+    from xw_office.services.wix.product_details_client import CatalogVersion, WixProductDetailsClient
+
+    repo = ProductHubRepository(sessionmaker(bind=create_engine(db_path), expire_on_commit=False))
+    variant = repo.get_default_variant(seeded_product.id)
+    repo.create_channel_mapping(channel="wix", entity_type="product",
+                                internal_entity_id=seeded_product.id, external_id="wix-1")
+    repo.create_channel_mapping(channel="wix", entity_type="variant", internal_entity_id=variant.id,
+                                external_id="v1", external_parent_id="wix-1")
+    raw = {"id": "wix-1", "revision": "1", "name": "Editable Book", "visible": False,
+           "currency": "EUR", "productType": "PHYSICAL", "options": [],
+           "variantsInfo": {"variants": [{"id": "v1", "sku": variant.sku, "visible": True,
+                "choices": [], "price": {"actualPrice": {"amount": "10"}}}]}}
+    calls = []
+
+    def patch(_self, product_id, *, revision, options, variants):
+        calls.append(variants)
+        raw.update(options=options, variantsInfo={"variants": variants}, revision="2")
+
+    monkeypatch.setattr(WixProductDetailsClient, "detect_catalog_version", lambda self: CatalogVersion.V3)
+    monkeypatch.setattr(WixProductDetailsClient, "get_product_raw", lambda self, pid: dict(raw))
+    monkeypatch.setattr(WixProductDetailsClient, "patch_reviewed_variant_matrix", patch)
+    client = TestClient(create_app(ContentWebSettings(
+        bootstrap_token="secret-token", database_url=db_path,
+        product_hub_catalog_read_enabled=True, product_hub_edit_enabled=True, sync_push_enabled=True,
+    )))
+    root = f"/api/v1/products/{seeded_product.id}"
+    url = root + f"/variants/{variant.id}/wix-edit"
+    assert client.get(url).status_code == 401
+    preview = client.get(url, headers=_auth_headers()).json()
+    assert preview["values"] == {"price_gross": "10", "variant_visible": True}
+    body = {"expected_row_version": preview["row_version"], "expected_variant_row_version": preview["variant_row_version"],
+            "base_token": preview["base_token"], "changes": {"variant_visible": False}}
+    response = client.post(url, headers=_auth_headers(), json=body)
+    assert response.status_code == 202 and response.json()["state"] == "queued"
+    assert calls == []
+    assert client.post(url, headers=_auth_headers(), json=body).status_code == 409
+    recheck = client.post(root + "/wix-edit/recheck", headers=_auth_headers())
+    assert recheck.status_code == 200 and recheck.json()["state"] == "confirmed"
+    assert len(calls) == 1 and not repo.get_variant(variant.id).active
