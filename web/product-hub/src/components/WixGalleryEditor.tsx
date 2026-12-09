@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../api/client";
-import type { WixChoiceMedia, WixGalleryPreview, WixEditOperation } from "../api/types";
+import type { WixChoiceMedia, WixGalleryPreview, WixEditOperation, WixUploadPreview } from "../api/types";
 
 interface Props {productId: string; onConfirmed: () => void; onUnauthorized: () => void; onDirtyChange: (dirty: boolean) => void}
 const key = (choice: WixChoiceMedia) => JSON.stringify([choice.option_id, choice.choice_id]);
@@ -22,8 +22,12 @@ export default function WixGalleryEditor({productId,onConfirmed,onUnauthorized,o
   const [stale,setStale] = useState(false);
   const [reviewed,setReviewed] = useState(false);
   const [operation,setOperation] = useState<WixEditOperation|null>(null);
+  const [upload,setUpload] = useState<WixUploadPreview|null>(null);
+  const [assetId,setAssetId] = useState("");
+  const [uploadReviewed,setUploadReviewed] = useState(false);
   function adopt(next: WixGalleryPreview) {
     setSource(next); setIds(next.items.map(item=>item.id)); setChoices(next.choices);
+    setUpload(null); setAssetId(""); setUploadReviewed(false);
     setOperation(next.pending); setStale(false); setReviewed(false);
   }
   useEffect(()=>{
@@ -57,6 +61,19 @@ export default function WixGalleryEditor({productId,onConfirmed,onUnauthorized,o
     } catch(reason) {report(reason);setStale(true);}
     finally {setBusy(false);}
   }
+  async function loadUpload() {
+    setBusy(true); setError("");
+    try {setUpload(await api.getWixUpload(productId)); setAssetId(""); setUploadReviewed(false);}
+    catch(reason){report(reason);}
+    finally {setBusy(false);}
+  }
+  async function submitUpload() {
+    if(!upload||!assetId||!uploadReviewed||disabled||changed||!upload.can_write) return;
+    setBusy(true); setError(""); setUploadReviewed(false);
+    try {setOperation(await api.submitWixUpload(productId,{expected_row_version:upload.row_version,base_token:upload.base_token,asset_id:assetId}));setUpload(null);setAssetId("");setStale(true);}
+    catch(reason){report(reason);setStale(true);}
+    finally {setBusy(false);}
+  }
   async function submit() {
     if(!source||!changed||!reviewed||disabled) return;
     setBusy(true);setError("");setReviewed(false);
@@ -71,16 +88,34 @@ export default function WixGalleryEditor({productId,onConfirmed,onUnauthorized,o
     const next=[...ids];[next[i],next[i+d]]=[next[i+d],next[i]];setIds(next);setReviewed(false);
   }
   function name(id:string) {
-    return source?.display.find(row=>row.external_id===id)?.original_filename||source?.items.find(row=>row.id===id)?.altText||id;
+    return source?.display.find(row=>row.external_id===id)?.original_filename||source?.items.find(row=>row.id===id)?.altText||source?.uploaded?.find(row=>row.id===id)?.name||id;
   }
   return <section className="wix-metadata-editor wix-category-editor" aria-label="Wix Medienverwaltung">
     <h2>Wix-Medien</h2><p>Galerie und Optionsbilder bearbeiten. Das erste Medium ist das Hauptmedium.</p>
     {error&&<p role="alert" className="hint-error">{error}</p>}
     {operation&&<div role="status" className={`wix-operation wix-operation-${operation.state}`}>
-      <strong>{operation.gallery_edit?"Medienauftrag":"Anderer Wix-Auftrag"} · {operation.state==="confirmed"?"Wix bestätigt":operation.state==="queued"?"Auftrag gespeichert":operation.state==="needs_review"?"Ausgang nicht bestätigt":operation.state==="conflict"?"Wix-Stand geändert":"Wix-Antwort ausstehend"}</strong>
+      <strong>{operation.media_upload?"Upload-Auftrag":operation.gallery_edit?"Medienauftrag":"Anderer Wix-Auftrag"} · {operation.state==="confirmed"?"Wix bestätigt":operation.state==="queued"?"Auftrag gespeichert":operation.state==="needs_review"?"Ausgang nicht bestätigt":operation.state==="conflict"?"Wix-Stand geändert":"Wix-Antwort ausstehend"}</strong>
       {operation.state!=="confirmed"&&<button type="button" className="wix-refresh-button" disabled={busy} onClick={()=>void reload(true)}>Status prüfen</button>}
     </div>}
     {source&&<>
+      <div className="wix-category-panel wix-upload-panel">
+        <h3>Freigegebene Bilder übernehmen</h3>
+        <p>Nur freigegebene, produktgebundene Renderbilder. Maximal 10 MiB.</p>
+        {!upload?<button type="button" className="wix-metadata-secondary" disabled={disabled||changed} onClick={()=>void loadUpload()}>Freigegebene Bilder laden</button>:
+          <form className="wix-upload-form" onSubmit={event=>{event.preventDefault();void submitUpload();}}>
+            {!upload.candidates.length?<p>Keine weiteren freigegebenen Bilder verfügbar.</p>:<>
+              <label>Bild auswählen<select value={assetId} disabled={disabled||changed} onChange={event=>{setAssetId(event.target.value);setUploadReviewed(false);}}>
+                <option value="">Bitte auswählen</option>{upload.candidates.map(asset=><option key={asset.asset_id} value={asset.asset_id}>{asset.name} · {asset.mime_type} · {Math.ceil(asset.size/1024)} KiB</option>)}
+              </select></label>
+              <label className="wix-variant-confirm"><input type="checkbox" checked={uploadReviewed} disabled={disabled||changed||!assetId} onChange={event=>setUploadReviewed(event.target.checked)}/>Bild wird als öffentliches Wix-Medium hochgeladen. Noch nicht im Shop zugeordnet.</label>
+              <button type="submit" className="primary-button wix-variant-submit" disabled={disabled||changed||!upload.can_write||!assetId||!uploadReviewed}>Geprüften Upload-Auftrag erstellen</button>
+            </>}
+          </form>}
+      </div>
+      {!!source.uploaded?.some(row=>!ids.includes(row.id))&&<div className="wix-category-panel"><h3>Bereit zur Galerieaufnahme</h3>
+        {source.uploaded.filter(row=>!ids.includes(row.id)).map(row=><div className="wix-category-row" key={row.id}><div><strong>{row.name}</strong><small>Wix bestätigt</small></div><button type="button" className="primary-button" disabled={disabled||ids.length>=50} onClick={()=>{setIds([...ids,row.id]);setReviewed(false);setUploadReviewed(false);}}>Zur Galerie hinzufügen</button></div>)}
+        <p>Optionen erst nach bestätigter Galerieaufnahme zuordnen.</p>
+      </div>}
       <div className="wix-category-panel"><h3>Galerie · {ids.length} Medien</h3>
         {ids.map((id,i)=><div className="wix-category-row wix-gallery-row" key={id}>
           <div>{safePreview(source.display.find(row=>row.external_id===id && ["COVER","GALLERY_IMAGE"].includes(row.role))?.url) && <img className="wix-gallery-thumbnail" alt="" loading="lazy" src={safePreview(source.display.find(row=>row.external_id===id)?.url) ?? undefined}/>}<strong>{i+1} · {name(id)}</strong><small>{i===0?"Hauptmedium":source.display.find(row=>row.external_id===id)?.role}</small></div>
@@ -99,7 +134,7 @@ export default function WixGalleryEditor({productId,onConfirmed,onUnauthorized,o
           const label=source.choices.find(row=>key(row)===key(choice));
           return <fieldset className="wix-gallery-choices" key={key(choice)}><legend>{label?.option_name} · {label?.choice_name}</legend>
             {ids.map(id=><label key={id} className="wix-variant-confirm"><input type="checkbox" checked={choice.media_ids.includes(id)}
-              disabled={disabled||(!choice.media_ids.includes(id)&&choice.media_ids.length>=15)}
+              disabled={disabled||!originalIds.includes(id)||(!choice.media_ids.includes(id)&&choice.media_ids.length>=15)}
               onChange={event=>{setChoices(choices.map(row=>key(row)===key(choice)?{...row,media_ids:event.target.checked?[...row.media_ids,id]:row.media_ids.filter(value=>value!==id)}:row));setReviewed(false);}}/>{name(id)}</label>)}
           </fieldset>;
         })}

@@ -27,11 +27,15 @@ def gallery(raw: dict[str, Any]) -> list[dict[str, Any]]:
     return result
 
 
-def plan_gallery(raw: dict[str, Any], ids: list[str], choice_media: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def plan_gallery(raw: dict[str, Any], ids: list[str], choice_media: list[dict[str, Any]] | None = None,
+                 uploaded: list[str] | None = None) -> dict[str, Any]:
     """Reorder or detach existing gallery items, preserving all choice references."""
     before = gallery(raw)
     index = {item["id"]: item for item in before}
-    if len(ids) != len(set(ids)) or not set(ids) <= index.keys():
+    for identity in uploaded or []:
+        if identity not in index:
+            index[identity] = {"id": identity}
+    if len(ids) != len(set(ids)) or len(ids) > 50 or not set(ids) <= index.keys():
         raise ValueError("Unknown or duplicate gallery media")
     options, variants = matrix(raw)
     for option in options:
@@ -47,7 +51,8 @@ def plan_gallery(raw: dict[str, Any], ids: list[str], choice_media: list[dict[st
                   for choice in option["choicesSettings"]["choices"] if choice["choiceId"] == key[1]]
         refs = edit.get("media_ids")
         if (len(target) != 1 or key in seen_choices or not isinstance(refs, list)
-                or len(refs) > 15 or len(refs) != len(set(refs)) or not set(refs) <= set(ids)):
+                or len(refs) > 15 or len(refs) != len(set(refs)) or not set(refs) <= set(ids)
+                or not set(refs) <= {item["id"] for item in before}):
             raise ValueError("Invalid option choice media selection")
         seen_choices.add(key)
         if refs:
@@ -75,15 +80,15 @@ def plan_gallery(raw: dict[str, Any], ids: list[str], choice_media: list[dict[st
                 raise ValueError("Incomplete Wix choice media")
             references = media.get("items", [])
             for reference in references:
-                identity = reference.get("mediaId") if isinstance(reference, dict) else None
-                if not identity or identity not in index or identity in removed:
+                reference_id = reference.get("mediaId") if isinstance(reference, dict) else None
+                if not reference_id or reference_id not in index or reference_id in removed:
                     raise ValueError("Detach choice references before removing media")
     after = [deepcopy(index[identity]) for identity in ids]
     if before == after and old_options == options:
         raise ValueError("Gallery already matches")
     return {"before": before, "after": after, "options": options, "variants": variants,
             "modifiers": deepcopy(raw.get("modifiers", [])), "choice_media": choice_media,
-            "old_options": old_options}
+            "old_options": old_options, "uploaded": uploaded or []}
 
 
 def verify_gallery(raw: dict[str, Any], plan: dict[str, Any]) -> bool:

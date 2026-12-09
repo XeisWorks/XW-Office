@@ -1136,3 +1136,8 @@ a {
 .wix-gallery-thumbnail { width: 72px; height: 72px; object-fit: contain; border-radius: 5px; background: #17191d; }
 .wix-gallery-row > .wix-metadata-actions button { flex: 0 1 auto; width: auto; }
 @media (max-width: 640px) { .wix-gallery-row > .wix-metadata-actions { flex-direction: row; } .wix-gallery-row > .wix-metadata-actions button { flex: 1 1 0; min-width: 0; padding: 8px 4px; font-size: 12px; } }
+
+.wix-upload-panel { gap: 12px; padding: 16px; }
+.wix-upload-panel h3 { font-weight: 700; }
+.wix-upload-form { display: grid; gap: 12px; min-width: 0; }
+.wix-upload-form select { width: 100%; min-width: 0; }

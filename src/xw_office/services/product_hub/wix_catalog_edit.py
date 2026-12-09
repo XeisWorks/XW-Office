@@ -30,6 +30,7 @@ from xw_office.services.product_hub.outbox_worker import DEFAULT_MAX_ATTEMPTS
 from xw_office.services.wix.identifiers import canonical_wix_id
 from xw_office.services.wix.media_edit import gallery, plan_gallery, verify_gallery
 from xw_office.services.product_hub.wix_import import gallery_assets
+from xw_office.services.product_hub.wix_media_upload import approved_image_witness, load_approved_image, verify_uploaded_file
 from xw_office.services.wix.metadata_edit import metadata_token, metadata_values, plan_metadata, verify_metadata
 from xw_office.services.wix.variant_matrix import matrix, plan_edit_variant, verify_add_plan
 from xw_office.services.wix.product_details_client import CatalogVersion, WixProductDetailsClient
@@ -275,6 +276,10 @@ class WixCatalogEditService:
             return self.operation(product_id)
         if not event.payload.get("dispatch_started"):
             return pending
+        if event.payload.get("media_upload"):
+            with SettingKvRepository(self._factory).advisory_lock(f"product-onboarding:{product_id}"):
+                self._dispatch_media_upload(event, read_only=True)
+            return self.operation(product_id)
         if event.payload.get("gallery_edit"):
             with SettingKvRepository(self._factory).advisory_lock(f"product-onboarding:{product_id}"):
                 self._dispatch_gallery(event, read_only=True)
@@ -338,6 +343,9 @@ class WixCatalogEditService:
             raise RuntimeError("Wix catalog writes disabled")
         pending = self.operation(event.aggregate_id)
         if not pending or pending.get("event_id") != str(event.id) or pending.get("state") == "confirmed":
+            return
+        if event.payload.get("media_upload"):
+            self._dispatch_media_upload(event)
             return
         if event.payload.get("gallery_edit"):
             self._dispatch_gallery(event)
@@ -948,6 +956,26 @@ class WixCatalogEditService:
                 action="wix_category_edit.confirmed", changed_fields=["direct_category_ids"],
                 after_data={"event_id": str(event.id), "direct_category_ids": members})
 
+    def _uploaded_choices(self, product: Product) -> list[dict[str, Any]]:
+        receipts = product.attributes.get("wix_uploaded_media")
+        if not isinstance(receipts, dict):
+            return []
+        result = []
+        for identity, witness in receipts.items():
+            if not isinstance(identity, str) or not isinstance(witness, dict):
+                continue
+            try:
+                asset = self._repo.get_asset(uuid.UUID(witness["asset_id"]))
+                if asset is None or asset.product_id != product.id or approved_image_witness(asset) != witness:
+                    continue
+                if not verify_uploaded_file(self._wix.get_media_descriptor(identity), identity=identity,
+                        size=witness["size"], private=False, media_type="IMAGE"):
+                    continue
+            except (ValueError, KeyError, RuntimeError):
+                continue
+            result.append({"id": identity, "name": asset.original_filename or asset.role})
+        return sorted(result, key=lambda row: row["id"])
+
     def gallery_preview(self, product_id: uuid.UUID) -> dict[str, Any]:
         product, external, version, raw = self._source(product_id)
         if version != CatalogVersion.V3:
@@ -960,7 +988,8 @@ class WixCatalogEditService:
                     "choice_id": choice["choiceId"], "choice_name": choice["name"],
                     "media_ids": [ref["mediaId"] for ref in choice.get("media", {}).get("items", [])]}
                    for option in options for choice in option["choicesSettings"]["choices"]]
-        state = {"external_id": external, "revision": str(raw["revision"]), "items": items}
+        state = {"external_id": external, "revision": str(raw["revision"]), "items": items,
+                 "uploaded": self._uploaded_choices(product)}
         display, _complete = gallery_assets(raw)
         return {**state, "choices": choices, "display": display, "row_version": product.row_version, "base_token": _digest(state),
                 "can_write": self._write_enabled(), "pending": self.operation(product_id)}
@@ -972,12 +1001,13 @@ class WixCatalogEditService:
         product, external, version, raw = self._source(product_id)
         if version != CatalogVersion.V3:
             raise ValueError("Gallery editing requires Wix V3")
-        state = {"external_id": external, "revision": str(raw["revision"]), "items": gallery(raw)}
+        state: dict[str, Any] = {"external_id": external, "revision": str(raw["revision"]), "items": gallery(raw),
+                 "uploaded": self._uploaded_choices(product)}
         if product.row_version != expected_row_version:
             raise OptimisticLockError("Product changed")
         if base_token != _digest(state):
             raise WixEditConflict("Wix gallery changed; review again")
-        plan = plan_gallery(raw, media_ids, choice_media)
+        plan = plan_gallery(raw, media_ids, choice_media, [row["id"] for row in state["uploaded"] if row["id"] in media_ids])
         with session_scope(self._factory) as session:
             current = session.get(Product, product_id)
             if current is None or current.row_version != expected_row_version:
@@ -1001,7 +1031,7 @@ class WixCatalogEditService:
             raise ValueError("Invalid gallery plan")
         previous = bool(event.payload.get("dispatch_started"))
         try:
-            _, external, version, raw = self._source(event.aggregate_id)
+            product, external, version, raw = self._source(event.aggregate_id)
             if version != CatalogVersion.V3 or external != event.payload["external_id"]:
                 raise ValueError("Wix gallery identity changed")
             if any(v.attributes.get("wix_variant_add") for v in self._repo.list_variants(event.aggregate_id)):
@@ -1016,7 +1046,9 @@ class WixCatalogEditService:
             self._state(event, "needs_review", "Previous Wix gallery outcome unconfirmed")
             return
         try:
-            if str(raw["revision"]) != event.payload["revision"] or plan_gallery(raw, [i["id"] for i in plan["after"]], plan["choice_media"]) != plan:
+            if (str(raw["revision"]) != event.payload["revision"]
+                    or not set(plan["uploaded"]) <= {row["id"] for row in self._uploaded_choices(product)}
+                    or plan_gallery(raw, [i["id"] for i in plan["after"]], plan["choice_media"], plan["uploaded"]) != plan):
                 raise ValueError("Wix gallery changed")
         except ValueError:
             self._state(event, "conflict", "Wix gallery changed; review again")
@@ -1072,3 +1104,130 @@ class WixCatalogEditService:
             repo.record_audit(actor_type="system", actor_id="wix-edit", entity_type="product", entity_id=product.id,
                 action="wix_gallery_edit.confirmed", changed_fields=["media"],
                 after_data={"event_id": str(event.id)})
+
+    def upload_preview(self, product_id: uuid.UUID) -> dict[str, Any]:
+        product, external, version, raw = self._source(product_id)
+        if version != CatalogVersion.V3:
+            raise ValueError("Media upload requires Wix V3")
+        candidates = []
+        receipts = product.attributes.get("wix_uploaded_media", {})
+        uploaded_sources = {(row.get("asset_id"), row.get("sha256"))
+                            for row in receipts.values() if isinstance(row, dict)} if isinstance(receipts, dict) else set()
+        for asset in self._repo.list_assets(product_id):
+            try:
+                witness = approved_image_witness(asset)
+            except ValueError:
+                continue
+            if (witness["asset_id"], witness["sha256"]) in uploaded_sources:
+                continue
+            candidates.append({**witness, "name": asset.original_filename or asset.role})
+        state = {"external_id": external, "revision": str(raw["revision"]),
+                 "items": gallery(raw), "candidates": candidates}
+        return {**state, "row_version": product.row_version, "base_token": _digest(state),
+                "can_write": self._write_enabled(), "pending": self.operation(product_id)}
+
+    def submit_upload(self, product_id: uuid.UUID, *, expected_row_version: int,
+                      base_token: str, asset_id: uuid.UUID) -> uuid.UUID:
+        if not self._write_enabled():
+            raise RuntimeError("Wix catalog writes disabled")
+        preview = self.upload_preview(product_id)
+        if preview["row_version"] != expected_row_version:
+            raise OptimisticLockError("Product changed")
+        if preview["base_token"] != base_token:
+            raise WixEditConflict("Wix or asset changed; review again")
+        asset = self._repo.get_asset(asset_id)
+        if asset is None or asset.product_id != product_id:
+            raise KeyError("Product asset not found")
+        witness = approved_image_witness(asset)
+        if not any(row["asset_id"] == str(asset_id) and row["row_version"] == witness["row_version"] for row in preview["candidates"]):
+            raise WixEditConflict("Asset changed")
+        if len(preview["items"]) >= 50:
+            raise ValueError("Gallery full")
+        with session_scope(self._factory) as session:
+            product = session.get(Product, product_id)
+            if product is None or product.row_version != expected_row_version:
+                raise OptimisticLockError("Product changed")
+            pending = product.attributes.get("wix_edit")
+            if isinstance(pending, dict) and pending.get("state") in {"queued", "dispatching", "needs_review"}:
+                raise WixEditConflict("A Wix edit is already pending")
+            event = append_outbox_event(session, aggregate_type="product", aggregate_id=product_id,
+                event_type=EVENT_TYPE, payload={"media_upload": True, "external_id": preview["external_id"],
+                    "revision": preview["revision"], "before": preview["items"], "witness": witness, "dispatch_started": False})
+            claimed = session.scalar(update(Product).where(Product.id == product_id, Product.row_version == expected_row_version)
+                .values(attributes={**product.attributes, "wix_edit": {"event_id": str(event.id), "state": "queued",
+                    "media_upload": True, "asset_id": str(asset_id)}}, row_version=expected_row_version + 1).returning(Product.id))
+            if claimed is None:
+                raise OptimisticLockError("Product changed")
+            return event.id
+
+    def _dispatch_media_upload(self, event: OutboxEvent, *, read_only: bool = False) -> None:
+        payload = event.payload
+        witness = payload.get("witness")
+        if not isinstance(witness, dict):
+            raise ValueError("Invalid media witness")
+        identity = payload.get("file_id")
+        previous = bool(payload.get("dispatch_started"))
+        try:
+            _, external, version, raw = self._source(event.aggregate_id)
+            if version != CatalogVersion.V3 or external != payload["external_id"]:
+                raise ValueError("Wix media source changed")
+            if any(v.attributes.get("wix_variant_add") for v in self._repo.list_variants(event.aggregate_id)):
+                raise ValueError("Earlier variant operation requires reconciliation")
+            asset = self._repo.get_asset(uuid.UUID(witness["asset_id"]))
+            if asset is None or asset.product_id != event.aggregate_id or approved_image_witness(asset) != witness:
+                raise ValueError("Asset changed")
+        except (ValueError, KeyError):
+            self._state(event, "needs_review" if previous else "conflict", "Reviewed media source changed")
+            return
+        if not isinstance(identity, str):
+            if previous or read_only:
+                self._state(event, "needs_review", "Upload outcome unknown; no automatic duplicate")
+                return
+            if str(raw["revision"]) != payload["revision"] or gallery(raw) != payload["before"]:
+                self._state(event, "conflict", "Wix gallery changed before upload")
+                return
+            content = load_approved_image(asset, witness)
+            with session_scope(self._factory) as session:
+                persisted = session.scalar(select(OutboxEvent).where(OutboxEvent.id == event.id).with_for_update())
+                if persisted is None or persisted.payload.get("dispatch_started"):
+                    raise RuntimeError("Upload already claimed")
+                persisted.payload = {**persisted.payload, "dispatch_started": True}
+            self._state(event, "dispatching")
+            try:
+                identity = self._wix.upload_reviewed_media(content=content, filename=f"xw-{asset.id}.jpg",
+                    mime_type="image/jpeg", private=False, correlation_id=str(event.id))
+            except Exception:
+                self._state(event, "needs_review", "Upload outcome unknown; no automatic duplicate")
+                return
+            with session_scope(self._factory) as session:
+                persisted = session.get(OutboxEvent, event.id)
+                if persisted is None:
+                    raise RuntimeError("Upload request missing")
+                persisted.payload = {**persisted.payload, "file_id": identity}
+        try:
+            descriptor = self._wix.get_media_descriptor(identity)
+            if not verify_uploaded_file(descriptor, identity=identity, size=witness["size"], private=False, media_type="IMAGE"):
+                self._state(event, "needs_review", "Wix media processing or descriptor not confirmed")
+                return
+        except Exception:
+            self._state(event, "needs_review", "Wix media descriptor not confirmed")
+            return
+        # Upload and assignment are deliberately separate approvals. Record the
+        # exact confirmed Wix identity; gallery editing can consume this receipt.
+        with session_scope(self._factory) as session:
+            product = session.scalar(select(Product).where(Product.id == event.aggregate_id).with_for_update())
+            if product is None:
+                raise KeyError("Product missing")
+            pending = product.attributes.get("wix_edit")
+            if not isinstance(pending, dict) or pending.get("event_id") != str(event.id):
+                return
+            receipts = product.attributes.get("wix_uploaded_media", {})
+            if not isinstance(receipts, dict):
+                receipts = {}
+            repo = ProductHubRepository(session)
+            repo.update_product(product.id, expected_row_version=product.row_version,
+                attributes={**product.attributes, "wix_uploaded_media": {**receipts, identity: witness},
+                    "wix_edit": {**pending, "state": "confirmed", "message": "Wix media upload confirmed; assign in gallery"}})
+            repo.record_audit(actor_type="system", actor_id="wix-edit", entity_type="product", entity_id=product.id,
+                action="wix_media_upload.confirmed", changed_fields=["wix_uploaded_media"],
+                after_data={"event_id": str(event.id), "file_id": identity})

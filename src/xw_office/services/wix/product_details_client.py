@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from threading import RLock
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel, ConfigDict
@@ -921,6 +922,49 @@ class WixProductDetailsClient:
         except Exception as exc:  # noqa: BLE001
             logger.debug("WixProductDetailsClient v1 variant SKU PATCH failed: %s", exc)
             return False, str(exc), version
+
+    def upload_reviewed_media(self, *, content: bytes, filename: str, mime_type: str,
+                              private: bool, correlation_id: str) -> str:
+        """One bounded binary upload. Never log signed URLs or forward API credentials."""
+        types = {"image/jpeg", "image/png", "image/webp", "application/pdf"}
+        if (not self.has_credentials() or mime_type not in types or not content
+                or len(content) > 10 * 1024 * 1024 or not filename or len(filename) > 255
+                or "/" in filename or "\\" in filename or not correlation_id
+                or (mime_type == "application/pdf" and not private)):
+            raise ValueError("Invalid reviewed media upload")
+        try:
+            result = self._do_request("POST", "https://www.wixapis.com/site-media/v1/files/generate-upload-url",
+                headers=self._headers(), json_body={"mimeType": mime_type, "fileName": filename,
+                    "sizeInBytes": str(len(content)), "private": private,
+                    "externalInfo": {"origin": "xw-office", "externalIds": [correlation_id]}}, retry=False)
+            url = urlsplit(str(result.get("uploadUrl") or ""))
+            if (url.scheme != "https" or url.hostname != "upload.wixmp.com"
+                    or url.username or url.password or url.port or url.fragment):
+                raise ValueError("Unexpected Wix upload host")
+            with httpx.Client(timeout=60, follow_redirects=False, trust_env=False) as client:
+                response = client.put(url.geturl(), headers={"Content-Type": mime_type}, content=content)
+                response.raise_for_status()
+                file = response.json().get("file")
+            identity = file.get("id") if isinstance(file, dict) else None
+            if not isinstance(identity, str) or not identity:
+                raise ValueError("Wix upload identity unavailable")
+            return identity
+        except Exception:
+            raise RuntimeError("Wix media upload outcome unconfirmed") from None
+
+    def get_media_descriptor(self, file_id: str) -> dict[str, Any]:
+        if not self.has_credentials() or not file_id:
+            raise ValueError("Missing Wix media identity")
+        try:
+            response = self._client().get("https://www.wixapis.com/site-media/v1/files/get-file-by-id",
+                headers=self._headers(), params={"fileId": file_id})
+            response.raise_for_status()
+            file = response.json().get("file")
+            if not isinstance(file, dict) or file.get("id") != file_id:
+                raise ValueError("Wix media identity mismatch")
+            return file
+        except Exception:
+            raise RuntimeError("Wix media descriptor unavailable") from None
 
     def patch_reviewed_gallery(self, product_id: str, *, revision: str,
                                items: list[dict[str, Any]], options: list[dict[str, Any]] | None = None,

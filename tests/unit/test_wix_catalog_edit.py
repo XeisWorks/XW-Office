@@ -456,3 +456,74 @@ def test_gallery_job_reorders_media_once_and_updates_confirmed_copy(setup):
     assert service.operation(product_id)["state"] == "confirmed"
     assert len(calls) == 1
     assert len(repo.list_assets(product_id)) == 2
+
+
+def test_uploaded_asset_is_confirmed_then_assigned_without_duplicate_upload(setup, monkeypatch):
+    from xw_office.models.product_hub import ProductAsset
+
+    product_id, repo, factory, wix, service, worker = setup
+    wix.raw.update(media={"itemsInfo": {"items": []}}, options=[], variantsInfo={"variants": [
+        {"id": "v", "sku": repo.get_default_variant(product_id).sku, "visible": False,
+         "choices": [], "price": {"actualPrice": {"amount": "12"}}}]})
+    aid = uuid.uuid4()
+    with factory.begin() as session:
+        session.add(ProductAsset(id=aid, product_id=product_id, role="COVER", storage_kind="OBJECT_STORAGE",
+            uri="private://synthetic", original_filename="Cover.jpg", source_channel="cover-render",
+            public_share_allowed=True, health_status="ok", checksum_sha256="a"*64, mime_type="image/jpeg", size_bytes=8))
+    monkeypatch.setattr("xw_office.services.product_hub.wix_catalog_edit.load_approved_image", lambda asset, witness: b"fakejpeg")
+    uploads = []
+    def upload(**kwargs):
+        uploads.append(kwargs)
+        return "new.jpg"
+    wix.upload_reviewed_media = upload
+    descriptor = {"id": "new.jpg", "operationStatus": "PENDING", "private": False, "mediaType": "IMAGE", "sizeInBytes": "8"}
+    wix.get_media_descriptor = lambda identity: descriptor
+    preview = service.upload_preview(product_id)
+    event = service.submit_upload(product_id, expected_row_version=preview["row_version"],
+        base_token=preview["base_token"], asset_id=aid)
+    worker.process_once(event_id=event)
+    assert service.operation(product_id)["state"] == "needs_review"
+    assert len(uploads) == 1
+    descriptor["operationStatus"] = "READY"
+    assert service.recheck(product_id)["state"] == "confirmed"
+    assert len(uploads) == 1
+    preview = service.gallery_preview(product_id)
+    assert preview["uploaded"] == [{"id": "new.jpg", "name": "Cover.jpg"}]
+    assert service.upload_preview(product_id)["candidates"] == []
+    def patch(pid, *, revision, items):
+        wix.raw["media"]["itemsInfo"]["items"] = [{"id": item["id"], "image": {"url": "https://static.wixstatic.com/media/new.jpg"}} for item in items]
+        wix.raw["revision"] = "2"
+    wix.patch_reviewed_gallery = patch
+    event = service.submit_gallery(product_id, expected_row_version=preview["row_version"],
+        base_token=preview["base_token"], media_ids=["new.jpg"])
+    worker.process_once(event_id=event)
+    assert service.operation(product_id)["state"] == "confirmed"
+    assert len(uploads) == 1
+
+
+def test_upload_uncertain_result_never_repeats(setup, monkeypatch):
+    from xw_office.models.product_hub import ProductAsset
+
+    product_id, repo, factory, wix, service, worker = setup
+    wix.raw.update(media={"itemsInfo": {"items": []}}, options=[], variantsInfo={"variants": [
+        {"id": "v", "sku": repo.get_default_variant(product_id).sku, "visible": False,
+         "choices": [], "price": {"actualPrice": {"amount": "12"}}}]})
+    aid = uuid.uuid4()
+    with factory.begin() as session:
+        session.add(ProductAsset(id=aid, product_id=product_id, role="COVER", storage_kind="OBJECT_STORAGE",
+            uri="private://synthetic", original_filename="Cover.jpg", source_channel="cover-render",
+            public_share_allowed=True, health_status="ok", checksum_sha256="a"*64, mime_type="image/jpeg", size_bytes=8))
+    monkeypatch.setattr("xw_office.services.product_hub.wix_catalog_edit.load_approved_image", lambda asset, witness: b"fakejpeg")
+    attempts = []
+    def upload(**kwargs):
+        attempts.append(kwargs)
+        raise TimeoutError("Outcome unknown")
+    wix.upload_reviewed_media = upload
+    preview = service.upload_preview(product_id)
+    event = service.submit_upload(product_id, expected_row_version=preview["row_version"],
+        base_token=preview["base_token"], asset_id=aid)
+    worker.process_once(event_id=event)
+    assert service.operation(product_id)["state"] == "needs_review"
+    assert service.recheck(product_id)["state"] == "needs_review"
+    assert len(attempts) == 1
+    assert not service.gallery_preview(product_id)["uploaded"]

@@ -1226,3 +1226,48 @@ def test_category_membership_timeout_is_never_retried():
     with pytest.raises(httpx.ReadTimeout):
         client.patch_reviewed_category_membership("parent", "old", add=False, system_category_id="all")
     assert calls == ["/categories/v1/bulk/categories/old/remove-items"]
+
+
+def test_reviewed_media_upload_uses_binary_put_without_api_credentials(monkeypatch):
+    import json
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if request.url.path.endswith("generate-upload-url"):
+            body = json.loads(request.content)
+            assert body["private"] is True and body["sizeInBytes"] == "8"
+            assert request.headers.get("Authorization")
+            return httpx.Response(200, json={"uploadUrl": "https://upload.wixmp.com/upload/synthetic"})
+        if request.method == "PUT":
+            assert request.url.host == "upload.wixmp.com"
+            assert "Authorization" not in request.headers and "wix-site-id" not in request.headers
+            assert request.content == b"%PDF-1.4"
+            return httpx.Response(200, json={"file": {"id": "file-1"}})
+        assert request.url.params["fileId"] == "file-1"
+        return httpx.Response(200, json={"file": {"id": "file-1", "private": True, "operationStatus": "READY"}})
+
+    monkeypatch.setattr(httpx, "Client", _with_transport(httpx.MockTransport(handler)))
+    client = _client()
+    assert client.upload_reviewed_media(content=b"%PDF-1.4", filename="score.pdf", mime_type="application/pdf",
+        private=True, correlation_id="review") == "file-1"
+    assert client.get_media_descriptor("file-1")["private"] is True
+    assert [call.method for call in calls] == ["POST", "PUT", "GET"]
+
+
+def test_reviewed_media_rejects_unexpected_host_without_upload(monkeypatch):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json={"uploadUrl": "https://example.invalid/upload/synthetic"})
+
+    monkeypatch.setattr(httpx, "Client", _with_transport(httpx.MockTransport(handler)))
+    client = _client()
+    with pytest.raises(RuntimeError, match="outcome unconfirmed"):
+        client.upload_reviewed_media(content=b"image", filename="cover.jpg", mime_type="image/jpeg",
+            private=False, correlation_id="review")
+    with pytest.raises(ValueError):
+        client.upload_reviewed_media(content=b"pdf", filename="score.pdf", mime_type="application/pdf",
+            private=False, correlation_id="review")
+    assert len(calls) == 1
