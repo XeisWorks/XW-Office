@@ -259,7 +259,7 @@ phases:
     - T16
     implementation:
     - Worker/API-Konfiguration, Build-SHA, Health und Backup-Restore dokumentieren
-    - Railway OAuth-Live-Inventar und API-/Worker-Deployment-SHA geprüft; authentifizierter Betriebsstatus mit Heartbeat umgesetzt; eigene Worker-Image-Definition, DB-only Outbox-Audit und konsolidierte Betriebsfreigabe dokumentiert; produktive Bereitstellung steht aus
+    - Railway OAuth-Live-Inventar und API-/Worker-Deployment-SHA geprüft; authentifizierter Betriebsstatus mit Heartbeat umgesetzt; eigene Worker-Image-Definition, DB-only Outbox-Audit und konsolidierte Betriebsfreigabe dokumentiert; produktive Bereitstellung erfolgreich; API und Katalogworker SUCCESS auf 845d975a, Migration 040 und isolierter Restore best?tigt; gepr?fte Einzelwrites aktiv, automatische Korrektur und Asset-Worker aus
     - Isolierter Workerrestart und Browserrefresh nachgewiesen; Büro-PC-aus- und drei-Profil-Druck-Szenario in gemeinsamer manueller Abnahme
     - BrowserStack Windows 11/Android 14 mit synthetischen Fixtures, ohne Öffnung des Büronetzes; native Android-Dateisystemabnahme separat
     acceptance:
