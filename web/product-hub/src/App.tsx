@@ -4,6 +4,7 @@ import { clearToken, getToken } from "./api/client";
 import TokenGate from "./components/TokenGate";
 import DashboardPage from "./pages/DashboardPage";
 import ProductListPage from "./pages/ProductListPage";
+import CatalogExportPage from "./pages/CatalogExportPage";
 import ProductDetailPage from "./pages/ProductDetailPage";
 import ConflictListPage from "./pages/ConflictListPage";
 import ConflictWizardPage from "./pages/ConflictWizardPage";
@@ -49,6 +50,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<DashboardPage onUnauthorized={handleUnauthorized} />} />
           <Route path="/products" element={<ProductListPage onUnauthorized={handleUnauthorized} />} />
+          <Route path="/products/export" element={<CatalogExportPage onUnauthorized={handleUnauthorized} />} />
           <Route path="/products/new" element={<ProductOnboardingPage onUnauthorized={handleUnauthorized} />} />
           <Route path="/products/wizard" element={<ProductDraftWizardPage onUnauthorized={handleUnauthorized} />} />
           <Route path="/products/:id/variants/new" element={<VariantOnboardingPage onUnauthorized={handleUnauthorized} />} />

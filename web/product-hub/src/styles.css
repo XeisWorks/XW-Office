@@ -924,3 +924,20 @@ a {
 .projection-filters input { width: 100%; background: #272b32; color: #eef0f3; border: 1px solid #727b88; border-radius: 6px; padding: 12px; font: inherit; }
 .projection-candidates li p { font-size: .85rem; }
 @media (max-width: 640px) { .projection-filters { grid-template-columns: minmax(0, 1fr); } }
+
+.catalog-export-workspace { display: grid; gap: 12px; max-width: 100%; }
+.catalog-export-workspace .export-panel { margin: 0; max-width: none; min-width: 0; }
+.catalog-export-workspace h1 { margin: 0; color: #eef0f3; }
+.export-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; gap: 12px; min-width: 0; }
+.export-panel input { background: #272b32; color: #eef0f3; border: 1px solid #727b88; border-radius: 6px; padding: 10px; width: 100%; font: inherit; min-width: 0; }
+.export-fields { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; width: 100%; }
+.export-fields li { display: flex; align-items: end; gap: 8px; padding: 10px; background: #272b32; border-radius: 6px; min-width: 0; }
+.export-field-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.export-panel .export-field-actions button { padding: 6px 10px; min-height: 40px; }
+.export-warnings { margin: 0; padding: 12px 12px 12px 32px; background: #272b32; color: #efc478; width: 100%; border-radius: 6px; }
+.export-preview-table { width: 100%; }
+.export-preview-table .data-table { color: #eef0f3; background: #272b32; border-color: #363c45; }
+.export-preview-table .data-table th { background: #272b32; color: #aeb7c4; }
+.export-preview-table .data-table td { white-space: pre-wrap; min-width: 125px; max-width: 300px; overflow-wrap: anywhere; }
+@media (max-width: 800px) { .export-grid { grid-template-columns: minmax(0,1fr); } }
+@media (max-width: 640px) { .export-fields li { flex-wrap: wrap; } .export-panel > button { width: 100%; } }

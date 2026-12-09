@@ -220,6 +220,7 @@ export default function ProductListPage({ onUnauthorized }: ProductListPageProps
   const [visibleColumns, setVisibleColumns] = useState<ColumnKey[]>(loadVisibleColumns);
   const [columnPickerOpen, setColumnPickerOpen] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const columnPickerRef = useRef<HTMLDivElement | null>(null);
 
   const filters: ProductListFilters = {
@@ -280,7 +281,7 @@ export default function ProductListPage({ onUnauthorized }: ProductListPageProps
   const items = data?.items ?? [];
   const total = data?.total ?? 0;
   const shownColumns = COLUMNS.filter((column) => visibleColumns.includes(column.key));
-  const columnCount = shownColumns.length + 2; // + expand toggle + pinned SKU
+  const columnCount = shownColumns.length + 3; // + selection, expand toggle, pinned SKU
 
   const sortedItems = useMemo(() => {
     const sorted = [...(data?.items ?? [])];
@@ -306,6 +307,7 @@ export default function ProductListPage({ onUnauthorized }: ProductListPageProps
           <button type="button" className="primary-button" onClick={() => navigate("/products/wizard")}>
             Neues Produkt
           </button>
+          <button type="button" onClick={() => navigate("/products/export", {state: {search, status, selectedIds: [...selectedIds], total}})}>Exportieren{selectedIds.size ? ` (${selectedIds.size})` : ""}</button>
           <div className="column-picker" ref={columnPickerRef}>
           <button
             type="button"
@@ -356,13 +358,15 @@ export default function ProductListPage({ onUnauthorized }: ProductListPageProps
       </div>
 
       <AsyncState loading={loading} error={error} empty={!loading && !error && items.length === 0} />
+      {selectedIds.size > 0 && <p className="hint">{selectedIds.size} ausgewählt, auch über Filter hinweg. <button type="button" onClick={() => setSelectedIds(new Set())}>Auswahl aufheben</button></p>}
 
       {items.length > 0 && (
         <>
           <p className="hint">{total} Produkte insgesamt</p>
-          <table className="data-table">
+          <div className="asset-table-scroll"><table className="data-table">
             <thead>
               <tr>
+                <th><input type="checkbox" aria-label="Alle angezeigten Produkte auswählen" checked={items.length > 0 && items.every(item => selectedIds.has(item.id))} onChange={event => setSelectedIds(current => {const next = new Set(current); for (const item of items) {if (event.target.checked) next.add(item.id); else next.delete(item.id);} return next;})}/></th>
                 <th className="expand-th" aria-hidden="true" />
                 <th className="sortable-th">
                   <button type="button" className="sortable-header" onClick={() => handleSort("sku")}>
@@ -404,6 +408,7 @@ export default function ProductListPage({ onUnauthorized }: ProductListPageProps
                         if (event.key === "Enter") navigate(`/products/${item.id}`);
                       }}
                     >
+                      <td><input type="checkbox" aria-label={`${item.display_sku} auswählen`} checked={selectedIds.has(item.id)} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()} onChange={event => setSelectedIds(current => {const next = new Set(current); if (event.target.checked) next.add(item.id); else next.delete(item.id); return next;})}/></td>
                       <td className="expand-cell">
                         {expandable && (
                           <button
@@ -462,7 +467,7 @@ export default function ProductListPage({ onUnauthorized }: ProductListPageProps
                 );
               })}
             </tbody>
-          </table>
+          </table></div>
         </>
       )}
     </section>

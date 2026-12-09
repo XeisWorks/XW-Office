@@ -345,3 +345,27 @@
   rendered screenshots visually checked. No live provider access or writes.
   Live usage coverage/mandate validation and any productive cleanup remain
   part of the final approval; no claim of verified unused productive articles.
+
+### Configurable internal catalog exports (T21)
+
+- Authenticated internal export API, separate from public sharing. Explicit
+  Wix-linked snapshot scope or internal audit, filter or selected product IDs,
+  parent/variant grain, ordered and renamed allowlisted columns, chosen price
+  list and net/gross basis, CSV delimiter, XLSX and JSON. Preview five rows with
+  count and warnings; hash binds complete output and options, stale preview
+  produces 409. PostgreSQL repeatable-read snapshot. No provider mutations.
+- Retail never substitutes for missing dealer price; overlapping/missing
+  effective price is blank, varying parent prices use min/max. Unlinked variants
+  omitted from Wix-linked scope. Leading zero identifiers preserved in XLSX and
+  JSON; CSV formula escaping, XLSX string cells; rejected oversized Excel cells.
+  Only approved public Wix CDN references; no private asset keys or signed URLs.
+- Product selection persists across filters while on list; export page supports
+  Händlerpreisliste, Marketing-Links and Datenprüfung presets, custom device-local
+  profiles, accessible column reordering, preview and download.
+- Figma first: https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=32-536
+  and https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=32-601.
+  Rendered Windows and Android emulation screenshots reviewed.
+- 29 Python/API tests passed, Ruff/mypy passed, 9 Vitest, build/ESLint and 2
+  export Playwright tests passed. Still needed: shared server-side profile
+  persistence, actual approved marketing asset ZIP, complete Wix membership
+  migration and real BrowserStack/native desktop acceptance. T21 in progress.

@@ -609,6 +609,20 @@ export interface SevdeskUsageReport {
   deactivation_allowed: false;
   limitations?: string[];
 }
+export interface CatalogExportSpec {
+  grain: "product" | "variant";
+  scope: "wix_linked" | "internal_audit";
+  format: "csv" | "xlsx" | "json";
+  delimiter: ";" | "," | "\t";
+  price_list: string;
+  price_basis: "gross" | "net";
+  search?: string;
+  status?: string;
+  selected_ids?: string[];
+  columns: {field: string; label: string}[];
+}
+export interface CatalogExportOptions { fields: Record<string, string>; price_lists: {code: string; name: string; currency: string}[] }
+export interface CatalogExportPreview { headers: string[]; rows: string[][]; row_count: number; warnings: Record<string, number>; token: string }
 export interface WixEditPreview {
   external_id: string;
   row_version: number;

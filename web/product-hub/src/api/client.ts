@@ -15,6 +15,7 @@ import type {
   GeneratedContent,
   WixEditOperation, WixEditPreview,
   SevdeskProjectionOperation, SevdeskProjectionPreview, SevdeskReviewCandidate, SevdeskUsageReport,
+  CatalogExportSpec, CatalogExportOptions, CatalogExportPreview,
   ContentProvider,
   ImprovementCreateRequest,
   ImprovementUpdateRequest,
@@ -199,6 +200,9 @@ export const api = {
   recheckSevdeskProjection: (id: string) => request<SevdeskProjectionOperation | null>(`/api/v1/sevdesk-projection/${id}/recheck`, {method: "POST"}),
   getSevdeskReviewCandidates: () => request<SevdeskReviewCandidate[]>("/api/v1/sevdesk-projection/unmapped"),
   getSevdeskUsageReview: () => request<SevdeskUsageReport>("/api/v1/sevdesk-projection/usage-review"),
+  getCatalogExportOptions: () => request<CatalogExportOptions>("/api/v1/catalog-export/options"),
+  previewCatalogExport: (body: CatalogExportSpec) => request<CatalogExportPreview>("/api/v1/catalog-export/preview", {method: "POST", body}),
+  downloadCatalogExport: (body: CatalogExportSpec, token: string) => requestBlob("/api/v1/catalog-export/download", {method: "POST", body: {request: body, preview_token: token}}),
   scanSevdeskProjection: () => request<{variants_checked: number; differences_found: number; errors: {variant_id: string; reason: string}[]}>("/api/v1/sevdesk-projection/scan", {method: "POST"}),
   assignVariantSevdeskPart: (productId: string, variantId: string, body: SevdeskPartMappingRequest) =>
     request<ChannelMapping>(`/api/v1/products/${productId}/variants/${variantId}/channels/sevdesk`, {

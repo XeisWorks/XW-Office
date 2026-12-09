@@ -197,7 +197,7 @@ phases:
     rollback: Disable new path via feature flag; retain data and read-only legacy snapshot; never restore dual writes.
   - id: T14
     title: sevDesk-Varianten und Readback
-    status: pending
+    status: in_progress
     depends_on_tasks:
     - T13
     implementation:
@@ -233,6 +233,17 @@ phases:
     acceptance:
     - Externe sevDesk-Abweichung wird ausschließlich als Korrektur der Projektion angeboten; gleichzeitige Bearbeitung nicht überschrieben; keine Sync-Schleife
     rollback: Disable new path via feature flag; retain data and read-only legacy snapshot; never restore dual writes.
+  - id: T21
+    title: Konfigurierbare interne Katalogexporte
+    status: in_progress
+    depends_on_tasks:
+    - T20
+    implementation:
+    - Datenbasis, Auswahl, Produkt- oder Variantenzeile, Feldreihenfolge und Preisbasis explizit; CSV/XLSX/JSON mit Vorschau-Token
+    - Wiederverwendbare Profile, Händlerpreisliste, Marketing-Links und Datenprüfung; freigegebene Asset-Pakete und geräteübergreifende Profile ergänzen
+    acceptance:
+    - Kein Retail-Preisfallback, keine privaten Dateipfade, führende Nullen in XLSX, sichere Tabellenzellen, keine stillen Katalogänderungen nach Vorschau
+    rollback: Keep public sharing separate; disable internal export route if required, no catalog or provider changes.
   - id: T17
     title: Durchgängigen Betrieb prüfen
     status: pending
