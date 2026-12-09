@@ -431,3 +431,6 @@
 ## BrowserStack and mobile refinement (2026-12-09)
 - Actual Windows 11 Chrome and Galaxy S24 Android 14, 7/8 first smoke and 15/20 full cloud baseline. No provider writes or production login; isolated static bundle route fixture avoids local tunnel/SSL inspection.
 - Figma compact export and closed sample preview: 36:686, 36:739. Implemented collapsed profile columns, preview closure, keyboard form submission and mobile viewport resize. Build/lint/11 Vitest/20 local Playwright passed; cloud retest in progress, mobile OS filesystem download still a manual acceptance gate. T17 now in progress. See WIX_KATALOG_PLAN.md and TEST_TOOLS.md.
+
+## Batch Wix source catalogue import (2026-12-09)
+- Explicit parent selection up to 50, strict single full-index read, per-parent atomic import and partial outcomes. Existing aliases/mappings/deferred items excluded and rechecked. No Wix/sevDesk updates. Figma 39:747, 39:776; actual Windows/Android screenshots checked. Python 58 regression tests, 21 final targeted, mypy/Ruff passed; 22 local E2E, 11 Vitest, build/lint passed; actual BrowserStack new case 2/2 and preceding navigation retest 8/8. T20 remains open for source-of-truth default list, composite mapping identity and live read-only acceptance.

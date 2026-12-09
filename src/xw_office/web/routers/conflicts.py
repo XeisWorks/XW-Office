@@ -8,10 +8,12 @@ from dataclasses import replace
 
 import httpx
 from collections.abc import Callable, Mapping, Sequence
+from collections import Counter
 from html import escape
 from html.parser import HTMLParser
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.exc import IntegrityError
 
 from xw_office.repositories.product_hub_conflicts import ConflictOptimisticLockError
 from xw_office.services.product_hub.conflicts.advisor import (
@@ -25,7 +27,7 @@ from xw_office.services.product_hub.conflicts.service import (
     StaleConflictError,
     UnsupportedConflictAction,
 )
-from xw_office.services.product_hub.wix_snapshot import WixSnapshotService
+from xw_office.services.product_hub.wix_snapshot import WixSnapshotService, _catalog_sku_entries
 from xw_office.services.wix.client import WixProductsClient
 from xw_office.services.wix.identifiers import canonical_wix_id
 from xw_office.services.wix.product_details_client import WixProductDetailsClient
@@ -54,6 +56,8 @@ from xw_office.web.schemas.conflicts import (
     VersionedRequest,
     WixOnlyDispositionOut,
     WixOnlyDispositionRequest,
+    WixOnlyBatchImportRequest,
+    WixOnlyBatchImportItem,
     WixOnlyImportOut,
     WixOnlyImportRequest,
     WixOnlyLinkRequest,
@@ -322,7 +326,7 @@ def build_conflicts_router(
         try:
             rows = get_wix_catalog_client().list_products(include_hidden=True, strict=True)
         except Exception as exc:  # noqa: BLE001
-            raise HTTPException(status_code=503, detail=f"Wix-Katalog konnte nicht geladen werden: {exc}") from exc
+            raise HTTPException(status_code=503, detail="Wix-Katalog konnte nicht vollständig geladen werden.") from exc
         products, mappings = service.wix_reconciliation_context()
         dispositions = {
             (row.external_id.casefold(), row.variant_external_id.casefold()): row
@@ -385,6 +389,9 @@ def build_conflicts_router(
             for row in mappings
             if row.entity_type == "variant" and canonical_wix_id(row.external_id)
         }
+        sku_counts = Counter(entry["sku"].casefold() for row in rows for entry in _catalog_sku_entries(row))
+        occupied_skus = service.wix_import_occupied_skus(list(sku_counts))
+        mapped_variant_parents = {parent for parent, _ in mapped_variants}
         items: list[WixOnlyProductOut] = []
         total_variants = 0
         for row in rows:
@@ -424,11 +431,23 @@ def build_conflicts_router(
                 continue
             total_variants += len(variants)
             parent_disposition, parent_deferred_until = disposition_for(external_id)
+            parent_key = external_id.casefold()
+            blocker = ""
+            entries = _catalog_sku_entries(row)
+            if parent_mapped or parent_key in mapped_variant_parents:
+                blocker = "Vorhandene Wix-Zuordnung zuerst prüfen."
+            elif parent_hidden or any(parent == parent_key and is_hidden(parent, variant) for parent, variant in dispositions):
+                blocker = "Zurückgestellte oder ausgeblendete Position zuerst wieder aufnehmen."
+            elif any(entry["sku"].casefold() in occupied_skus for entry in entries):
+                blocker = "Vorhandene Hub-SKU zuerst zuordnen."
+            elif any(sku_counts[entry["sku"].casefold()] != 1 for entry in entries):
+                blocker = "Doppelte Wix-SKU zuerst prüfen."
             items.append(WixOnlyProductOut(
                 external_id=external_id, name=str(_catalog_value(row, "name") or "").strip(), sku=sku,
                 parent_mapped=parent_mapped, suggested_hub_product_id=suggested.id if suggested else None,
                 suggested_hub_product_name=suggested.name if suggested else "", variants=variants,
                 disposition=parent_disposition, deferred_until=parent_deferred_until,
+                import_eligible=not blocker, import_blocker=blocker,
             ))
         return WixOnlyReconciliationOut(
             items=items,
@@ -473,12 +492,33 @@ def build_conflicts_router(
             product = get_wix_snapshot_service().import_catalog_parent(body.external_id)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            raise HTTPException(status_code=409, detail="Zuordnung oder SKU wurde gleichzeitig geändert; bitte neu laden.") from exc
         except (RuntimeError, httpx.HTTPError) as exc:
             raise HTTPException(status_code=502, detail="Wix-Katalog konnte nicht vollstaendig gelesen werden.") from exc
         return WixOnlyImportOut(
             product_id=product.id, product_name=product.name, sku=product.sku,
             operation="imported_wix_parent",
         )
+
+    @router.post(
+        "/reconciliation/wix-only/import-batch", response_model=list[WixOnlyBatchImportItem],
+        dependencies=[Depends(require_edit_enabled)],
+    )
+    def import_wix_only_batch(body: WixOnlyBatchImportRequest) -> list[WixOnlyBatchImportItem]:
+        """Import explicitly selected complete parents; no provider writes."""
+        try:
+            results = get_wix_snapshot_service().import_catalog_parents(body.external_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except (RuntimeError, httpx.HTTPError) as exc:
+            raise HTTPException(status_code=502, detail="Wix-Katalog konnte nicht vollstaendig gelesen werden.") from exc
+        return [WixOnlyBatchImportItem(
+            external_id=result.external_id, state=result.state,
+            product_id=result.product.id if result.product else None,
+            product_name=result.product.name if result.product else "",
+            sku=result.product.sku if result.product else "", reason=result.reason,
+        ) for result in results]
 
     @router.post(
         "/reconciliation/wix-only/disposition",

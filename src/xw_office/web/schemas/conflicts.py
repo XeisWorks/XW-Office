@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime
 import uuid
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -115,6 +115,8 @@ class WixOnlyProductOut(BaseModel):
     name: str = ""
     sku: str = ""
     parent_mapped: bool = False
+    import_eligible: bool = False
+    import_blocker: str = ""
     suggested_hub_product_id: uuid.UUID | None = None
     suggested_hub_product_name: str = ""
     disposition: str = "active"
@@ -149,6 +151,19 @@ class WixOnlyImportOut(BaseModel):
     product_name: str
     sku: str
     operation: str = "imported_as_draft"
+
+
+class WixOnlyBatchImportRequest(BaseModel):
+    external_ids: list[Annotated[str, Field(min_length=1, max_length=240)]] = Field(min_length=1, max_length=50)
+
+
+class WixOnlyBatchImportItem(BaseModel):
+    external_id: str
+    state: Literal["available", "review", "unavailable"]
+    product_id: uuid.UUID | None = None
+    product_name: str = ""
+    sku: str = ""
+    reason: str = ""
 
 
 class WixOnlyDispositionRequest(BaseModel):

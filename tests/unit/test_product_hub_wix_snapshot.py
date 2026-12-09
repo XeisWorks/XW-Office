@@ -424,6 +424,107 @@ def test_full_variant_index_imports_parent_with_multiple_variants(factory):
     assert len(ProductHubRepository(factory).list_variants(product.id)) == 2
 
 
+def test_batch_import_reads_catalog_once_preserves_siblings_and_is_repeatable(factory):
+    from tests.unit.test_wix_catalog_import import raw_product
+
+    class Catalog:
+        calls = 0
+
+        def list_products(self, *, include_hidden=True, strict=False):
+            assert strict and include_hidden
+            self.calls += 1
+            return [
+                {"id": "p1", "variants": [{"id": "v1", "sku": "XW-001"}, {"id": "v2", "sku": "XW-002"}]},
+                {"id": "p2", "sku": "COLLISION"},
+                {"id": "p3", "sku": "MISSING"},
+                {"id": "p4", "sku": "COLLISION"},
+            ]
+
+    class Details(_FakeWix):
+        def get_product_raw(self, product_id):
+            return raw_product() if product_id == "p1" else None
+
+    catalog = Catalog()
+    service = WixSnapshotService(factory, wix_client=Details({}), wix_catalog_client=catalog)
+    result = service.import_catalog_parents(["p2", "p1", "p3", "absent"])
+    assert catalog.calls == 1
+    assert [r.state for r in result] == ["review", "available", "unavailable", "review"]
+    assert result[1].product is not None
+    repo = ProductHubRepository(factory)
+    assert len(repo.list_products()) == 1
+    retry = service.import_catalog_parents(["p1"])
+    assert retry[0].product.id == result[1].product.id
+    assert len(repo.list_products()) == 1
+    with pytest.raises(ValueError, match="distinct"):
+        service.import_catalog_parents(["p1", "p1"])
+    assert catalog.calls == 2
+
+
+def test_batch_import_http_contract_and_edit_gate(tmp_path):
+    from fastapi import FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+    from tests.unit.test_wix_catalog_import import raw_product
+    from xw_office.web.routers.conflicts import build_conflicts_router
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'batch.db'}", future=True)
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+    class Catalog:
+        def list_products(self, *, include_hidden=True, strict=False):
+            assert strict
+            return [{"id": "p1", "name": "Cabernet", "variants": [
+                {"id": "v1", "sku": "XW-001"}, {"id": "v2", "sku": "XW-002"}]},
+                {"id": "p2", "name": "Historical", "sku": "OLD-ALIAS"}]
+
+    class Details(_FakeWix):
+        def get_product_raw(self, product_id):
+            return self.raw if product_id == "p1" else None
+
+    catalog = Catalog()
+    snapshot = WixSnapshotService(factory, wix_client=Details(raw_product()), wix_catalog_client=catalog)
+    allowed = False
+
+    def edit_gate():
+        if not allowed:
+            raise HTTPException(status_code=503, detail="disabled")
+
+    app = FastAPI()
+    app.include_router(build_conflicts_router(lambda: ConflictWizardService(factory), lambda: snapshot,
+        lambda: None, edit_gate, lambda: False, lambda: None, lambda: catalog))
+    client = TestClient(app)
+    route = "/api/v1/conflicts/reconciliation/wix-only"
+    repo = ProductHubRepository(factory)
+    legacy, variant = repo.create_product(sku="LEGACY", name="Legacy", status="archived")
+    repo.add_sku_alias(legacy.id, alias_sku="OLD-ALIAS", variant_id=variant.id)
+    items = client.get(route).json()["items"]
+    assert items[0]["import_eligible"] is True
+    assert items[1]["import_eligible"] is False
+    assert client.post(route + "/import-batch", json={"external_ids": ["p1"]}).status_code == 503
+    assert [row.id for row in repo.list_products()] == [legacy.id]
+    allowed = True
+    assert client.post(route + "/import-batch", json={"external_ids": []}).status_code == 422
+    response = client.post(route + "/import-batch", json={"external_ids": ["p1", "unknown"]})
+    assert response.status_code == 200
+    assert [row["state"] for row in response.json()] == ["available", "review"]
+    assert response.json()[0]["product_id"]
+    assert len(repo.list_products()) == 2
+
+
+def test_batch_import_fails_before_detail_on_incomplete_catalog(factory):
+    class FailingCatalog:
+        def list_products(self, *, include_hidden=True, strict=False):
+            assert strict
+            raise RuntimeError("Incomplete pagination")
+
+    details = _FakeWix({})
+    service = WixSnapshotService(factory, wix_client=details, wix_catalog_client=FailingCatalog())
+    with pytest.raises(RuntimeError, match="Incomplete pagination"):
+        service.import_catalog_parents(["p1", "p2"])
+    assert details.raw_calls == 0
+    assert ProductHubRepository(factory).list_products() == []
+
+
 def test_confirmed_baseline_adopts_normal_external_change_without_push(factory):
     products = ProductHubRepository(factory)
     product, _ = products.create_product(sku="XW-EDITED", name="Old title", description="Text")

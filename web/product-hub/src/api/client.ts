@@ -8,6 +8,7 @@ import type {
   ConflictCreateWixProductResult,
   ConflictMappingOwner,
   WixOnlyReconciliation,
+  WixBatchImportItem,
   WixVariantSkuUpdateResult,
   ConflictSummary,
   ChannelMapping,
@@ -298,6 +299,9 @@ export const api = {
     request<{ product_id: string; product_name: string; sku: string; operation: "imported_as_draft" }>("/api/v1/conflicts/reconciliation/wix-only/import", {
       method: "POST", body: { external_id: externalId, sku, name, ...(variantExternalId ? { variant_external_id: variantExternalId } : {}) },
     }),
+  importWixCatalogBatch: (externalIds: string[]) => request<WixBatchImportItem[]>("/api/v1/conflicts/reconciliation/wix-only/import-batch", {
+    method: "POST", body: { external_ids: externalIds },
+  }),
   setWixOnlyReconciliationDisposition: (
     externalId: string,
     disposition: "active" | "deferred" | "ignored",

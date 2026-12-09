@@ -565,6 +565,13 @@ class ConflictWizardService:
         with session_scope(self._factory) as session:
             return list(session.scalars(select(WixReconciliationDisposition)).all())
 
+    def wix_import_occupied_skus(self, skus: list[str]) -> set[str]:
+        """Include variant SKUs and historical aliases, not only active parents."""
+        occupied: set[str] = set()
+        for offset in range(0, len(skus), 500):
+            occupied.update(sku.casefold() for sku in self._products.resolve_skus(skus[offset:offset + 500]))
+        return occupied
+
     def set_wix_reconciliation_disposition(
         self,
         *,

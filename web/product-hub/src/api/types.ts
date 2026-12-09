@@ -473,6 +473,8 @@ export interface WixOnlyProduct {
   name: string;
   sku: string;
   parent_mapped: boolean;
+  import_eligible: boolean;
+  import_blocker: string;
   suggested_hub_product_id: string | null;
   suggested_hub_product_name: string;
   disposition: "active" | "deferred" | "ignored";
@@ -486,6 +488,15 @@ export interface WixOnlyReconciliation {
   total_variants: number;
   deferred_items: number;
   ignored_items: number;
+}
+
+export interface WixBatchImportItem {
+  external_id: string;
+  state: "available" | "review" | "unavailable";
+  product_id: string | null;
+  product_name: string;
+  sku: string;
+  reason: string;
 }
 
 export interface InventoryCutoverCheck {

@@ -885,10 +885,24 @@ a {
 .wix-catalog-workspace .mapping-candidate-actions { gap: 6px; }
 .wix-catalog-workspace .mapping-candidate > div:first-child { flex: 1 1 14rem; }
 .wix-catalog-workspace :focus-visible { outline: 2px solid #e1bf76; outline-offset: 3px; }
+.wix-batch-panel { max-width: none; margin: 12px 0; }
+.wix-batch-panel h2 { margin: 0; color: #eef0f3; }
+.wix-batch-panel .edit-form-actions { width: 100%; }
+.wix-batch-choice { display: flex; align-items: center; gap: 8px; color: #e1bf76; margin: 8px 0; min-height: 44px; overflow-wrap: anywhere; }
+.wix-batch-choice input { accent-color: #e1bf76; width: 20px; height: 20px; flex-shrink: 0; }
+.wix-batch-results { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; width: 100%; }
+.wix-batch-results li { background: #272b32; border-radius: 6px; padding: 10px; display: grid; gap: 6px; overflow-wrap: anywhere; }
+.wix-batch-results a { color: #79d6aa; }
+.wix-batch-results span { color: #efc478; }
+.wix-refresh-button { min-height: 44px; padding: 10px 16px; border-radius: 6px; border: 1px solid #727b88; background: #272b32; color: #eef0f3; font: inherit; font-weight: 600; }
+.wix-import-workspace .conflict-heading > div { min-width: 0; overflow-wrap: anywhere; }
 .asset-table-scroll { max-width: 100%; overflow-x: auto; }
 @media (max-width: 640px) {
   .wix-catalog-workspace .mapping-candidate > div:first-child { flex: 0 1 auto; }
   .wix-catalog-workspace button { width: 100%; }
+  .wix-batch-panel .edit-form-actions button { width: 100%; }
+  .wix-import-workspace .conflict-heading { flex-wrap: wrap; }
+  .wix-refresh-button { width: 100%; }
 }
 
 .wix-shop-editor input:not([type="checkbox"]) {

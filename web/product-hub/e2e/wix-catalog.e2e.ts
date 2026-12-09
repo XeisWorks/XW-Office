@@ -14,7 +14,7 @@ test("Wix-only import accepts a parent with missing SKU and imports the entire p
         total_products: imported ? 0 : 1, total_variants: imported ? 0 : 2,
         deferred_items: 0, ignored_items: 0,
         items: imported ? [] : [{
-          external_id: "parent-1", name: "Cabernet", sku: "", parent_mapped: false, disposition: "active",
+          external_id: "parent-1", name: "Cabernet", sku: "", parent_mapped: false, import_eligible:true, import_blocker:"", disposition: "active",
           variants: [
             { external_id: "v1", name: "Gross", sku: "XW-001", disposition: "active" },
             { external_id: "v2", name: "Klein", sku: "", disposition: "active" },
@@ -31,6 +31,43 @@ test("Wix-only import accepts a parent with missing SKU and imports the entire p
   await page.getByRole("button", { name: /Gesamtes Produkt.*bernehmen/ }).click();
   await expect(page.getByText(/wurde in den Hub.*bernommen/)).toBeVisible();
   expect(imported).toBe(true);
+});
+
+test("batch import selects only eligible parents and displays partial results", async ({page}, info) => {
+  await page.addInitScript(() => localStorage.setItem("xw_product_hub_token", "synthetic"));
+  let imported = false;
+  const parent = (id:string,name:string,eligible:boolean) => ({external_id:id,name,sku:id,parent_mapped:false,import_eligible:eligible,import_blocker:eligible?"":"Vorhandene Hub-SKU zuerst zuordnen.",disposition:"active",variants:[]});
+  await page.route("**/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/import-batch")) {
+      expect(route.request().postDataJSON()).toEqual({external_ids:["p1","p2"]});
+      imported = true;
+      await route.fulfill({json:[
+        {external_id:"p1",state:"available",product_id:"synthetic",product_name:"Cabernet",sku:"p1",reason:""},
+        {external_id:"p2",state:"unavailable",product_id:null,product_name:"",sku:"",reason:"Wix-Detail nicht verfügbar"},
+      ]});
+    } else if (path.endsWith("/wix-only")) {
+      const items = [parent("p1","Cabernet",true),parent("p2","Neue Ausgabe",true),parent("p3","Historische Ausgabe",false)].filter(item=>!imported||item.external_id!=="p1");
+      await route.fulfill({json:{items,total_products:items.length,total_variants:0,deferred_items:0,ignored_items:0}});
+    } else await route.abort();
+  });
+  await page.goto("./conflicts/reconciliation/wix-only");
+  await page.getByRole("button",{name:"Geeignete auswählen"}).click();
+  await expect(page.getByRole("checkbox",{name:"Cabernet auswählen"})).toBeChecked();
+  await expect(page.getByRole("checkbox",{name:"Neue Ausgabe auswählen"})).toBeChecked();
+  await expect(page.getByRole("checkbox",{name:"Historische Ausgabe auswählen"})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Auswahl übernehmen (2)"})).toBeEnabled();
+  page.on("dialog",dialog=>dialog.accept());
+  await page.getByRole("button",{name:"Auswahl übernehmen (2)"}).click();
+  const results = page.getByRole("region",{name:"Import-Ergebnis"});
+  await expect(results.getByText("1 verfügbar · 1 prüfen")).toBeVisible();
+  await expect(results.getByRole("link",{name:/Im Hub verfügbar/})).toHaveAttribute("href","/app/products/synthetic");
+  await expect(results.getByText(/Wix-Detail nicht verfügbar/)).toBeVisible();
+  await expect(page.getByRole("checkbox",{name:"Neue Ausgabe auswählen"})).not.toBeChecked();
+  await expect(page.getByRole("checkbox",{name:"Cabernet auswählen"})).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+  await results.scrollIntoViewIfNeeded();
+  await page.screenshot({path:info.outputPath("wix-batch.png"),fullPage:!info.project.name.includes("browserstack-mobile")});
 });
 
 test("Wix media gallery shows video and image without publishing unknown media", async ({ page }, info) => {

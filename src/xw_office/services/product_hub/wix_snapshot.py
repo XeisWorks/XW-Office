@@ -15,10 +15,13 @@ import json
 import logging
 import uuid
 from dataclasses import dataclass, field
+from collections import Counter
 from collections.abc import Mapping, Sequence
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.exc import IntegrityError
+import httpx
 
 from xw_office.repositories.product_hub import ProductHubRepository
 from xw_office.repositories.product_hub import ProductFilter
@@ -45,6 +48,14 @@ class WixCatalogIndexSource(Protocol):
     """Cheap paginated catalog index used to avoid per-product detail reads."""
 
     def list_products(self, *, include_hidden: bool = True, strict: bool = False) -> Sequence[object]: ...
+
+
+@dataclass(frozen=True)
+class WixParentImportResult:
+    external_id: str
+    state: Literal["available", "review", "unavailable"]
+    product: Product | None = None
+    reason: str = ""
 
 
 @dataclass
@@ -135,18 +146,49 @@ class WixSnapshotService:
         A strict catalog scan verifies cross-product SKU uniqueness, then the
         detailed read supplies source metadata; no provider write occurs.
         """
+        rows, counts = self._strict_import_index()
+        return self._import_indexed_parent(external_id, rows, counts)
+
+    def _strict_import_index(self) -> tuple[Sequence[object], Counter[str]]:
         if self._catalog is None:
             raise RuntimeError("Wix catalog not configured.")
-        target = _canonical_wix_id(external_id)
         rows = self._catalog.list_products(include_hidden=True, strict=True)
+        counts = Counter(entry["sku"].casefold() for row in rows for entry in _catalog_sku_entries(row))
+        return rows, counts
+
+    def import_catalog_parents(self, external_ids: Sequence[str]) -> list[WixParentImportResult]:
+        """One complete index read, explicit parent selection, one transaction per parent.
+
+        A catalogue-read failure aborts the whole request before any local write.
+        Review/transport failures of individual parents do not roll back completed
+        siblings. Repeating a selection returns the same canonical product IDs.
+        """
+        targets = [_canonical_wix_id(value) for value in external_ids]
+        if not 1 <= len(targets) <= 50 or not all(targets) or len(targets) != len({target.casefold() for target in targets}):
+            raise ValueError("Select 1–50 distinct Wix parent IDs.")
+        rows, counts = self._strict_import_index()
+        results = []
+        for target in targets:
+            try:
+                product = self._import_indexed_parent(target, rows, counts)
+                results.append(WixParentImportResult(target, "available", product))
+            except ValueError as exc:
+                results.append(WixParentImportResult(target, "review", reason=str(exc)))
+            except IntegrityError:
+                results.append(WixParentImportResult(target, "review", reason="Concurrent mapping or SKU change; reload and review."))
+            except (RuntimeError, httpx.HTTPError):
+                results.append(WixParentImportResult(target, "unavailable", reason="Wix detail could not be verified; retry later."))
+        return results
+
+    def _import_indexed_parent(self, external_id: str, rows: Sequence[object], counts: Counter[str]) -> Product:
+        target = _canonical_wix_id(external_id)
         candidates = [row for row in rows if _canonical_wix_id(_index_value(row, "id")) == target]
         if not target or len(candidates) != 1:
             raise ValueError("Wix parent identity missing or ambiguous.")
-        index_entries = [entry for row in rows for entry in _catalog_sku_entries(row)]
-        target_entries = [entry for entry in index_entries if entry["external_id"] == target]
+        target_entries = _catalog_sku_entries(candidates[0])
         skus = {entry["sku"].casefold() for entry in target_entries}
         for sku in skus:
-            if sum(entry["sku"].casefold() == sku for entry in index_entries) != 1:
+            if counts[sku] != 1:
                 raise ValueError("Wix SKU collision; review before import.")
         raw = self._wix.get_product_raw(target)
         if raw is None:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+import datetime
 
 import pytest
 from sqlalchemy import create_engine
@@ -9,6 +10,7 @@ from sqlalchemy.orm import sessionmaker
 
 from xw_office.models.base import Base
 from xw_office.models.product_hub import PriceList
+from xw_office.models.product_hub_conflicts import WixReconciliationDisposition
 from xw_office.repositories.product_hub import ProductHubRepository
 from xw_office.repositories.product_hub_sync import SyncRepository
 from xw_office.services.product_hub.wix_catalog_import import import_wix_parent
@@ -83,3 +85,23 @@ def test_collision_rolls_back_entire_import_and_leaves_existing_product_untouche
         import_wix_parent(factory, external_id="p1", raw=raw_product(), variants=[])
     assert [p.id for p in repo.list_products()] == [legacy.id]
     assert repo.list_channel_mappings_by_channel(channel="wix", entity_type="product") == []
+
+
+def test_pending_variant_disposition_prevents_whole_parent_import(factory):
+    with factory.begin() as session:
+        session.add(WixReconciliationDisposition(external_id="p1", variant_external_id="v2", disposition="deferred",
+            deferred_until=datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=1)))
+    with pytest.raises(ValueError, match="reopen"):
+        import_wix_parent(factory, external_id="p1", raw=raw_product(), variants=[])
+    assert ProductHubRepository(factory).list_products() == []
+
+
+def test_explicit_single_variant_keeps_wix_variant_identity(factory):
+    raw = raw_product()
+    raw["variantsInfo"]["variants"] = raw["variantsInfo"]["variants"][:1]
+    product = import_wix_parent(factory, external_id="p1", raw=raw, variants=[])
+    repo = ProductHubRepository(factory)
+    # Preserve exact provider identity even before the composite variant mapping
+    # migration; an unscoped variant ID must not become globally unique by accident.
+    assert repo.get_default_variant(product.id).attributes["wix_variant_id"] == "v1"
+    assert repo.list_channel_mappings_by_channel(channel="wix", entity_type="variant") == []

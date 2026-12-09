@@ -169,6 +169,8 @@ phases:
     implementation:
     - Vollständigkeit, Varianten, Medienrollen und Herkunft nachweisen
     - Unbekannte Medien nicht als Notenproben freigeben
+    - Explizite Mehrfachübernahme bis 50 vollständige Wix-Eltern mit einem strikten Indexlesevorgang, lokalen Einzeltransaktionen und nachvollziehbaren Teilergebnissen
+    - Verbleibend: Wix-geführte Standard-Katalogansicht, zusammengesetzte Variantenidentität und Mandantenabnahme
     acceptance:
     - K01 bis K03 aus WIX_KATALOG_ABNAHME.yaml
     rollback: Keine produktiven Schreiboperationen im Import.

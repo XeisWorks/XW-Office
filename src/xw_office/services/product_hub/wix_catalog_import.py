@@ -7,13 +7,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import func, select
 
 from xw_office.core.database import session_scope
 from xw_office.models.product_hub import Product, ProductVariant
+from xw_office.models.product_hub_conflicts import WixReconciliationDisposition
 from xw_office.repositories.product_hub import ProductHubRepository, normalize_sku
 from xw_office.repositories.product_hub_sync import SyncRepository
 from xw_office.services.product_hub.wix_import import (
@@ -98,6 +101,18 @@ def import_wix_parent(
             if existing is not None:
                 return existing
             raise ValueError("Existing Wix mapping has no Hub parent.")
+        decisions = session.scalars(select(WixReconciliationDisposition).where(
+            func.lower(WixReconciliationDisposition.external_id) == parent_id.casefold()
+        )).all()
+        now = datetime.datetime.now(datetime.UTC)
+        for decision in decisions:
+            until = decision.deferred_until
+            if until is not None and until.tzinfo is None:
+                until = until.replace(tzinfo=datetime.UTC)
+            if decision.disposition == "ignored" or (
+                decision.disposition == "deferred" and until is not None and until > now
+            ):
+                raise ValueError("Wix parent or variant was deferred or ignored; reopen before import.")
         variant_mappings = repo.list_channel_mappings_by_channel(channel="wix", entity_type="variant")
         if any(canonical_wix_id(m.external_parent_id) == parent_id for m in variant_mappings):
             raise ValueError("Wix parent already has legacy variant mappings; review before import.")
