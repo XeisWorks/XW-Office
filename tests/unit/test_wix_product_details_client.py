@@ -1347,3 +1347,25 @@ def test_mixed_not_found_and_transport_error_is_not_confirmed_absence():
     result = _raw_fetch_failure([404], ["ReadTimeout"], False)
     assert result["state"] == "temporary_error"
     assert _raw_fetch_failure([404], [], True)["state"] == "invalid_response"
+
+def test_create_digital_requires_file_before_provider_write():
+    requests = []
+    def handler(request):
+        requests.append(request)
+        if "query" in str(request.url):
+            return httpx.Response(200,json={"products":[]})
+        return httpx.Response(200,json={"product":{"id":"digital-test"}})
+    original = httpx.Client
+    httpx.Client = _with_transport(httpx.MockTransport(handler))
+    try:
+        client = _client()
+        with pytest.raises(WixProductCreateError,match="verified private sales PDF"):
+            client.create_product(name="Test",sku="PDF",product_type="digital",price="12.90")
+        assert len(requests)==1
+        identity,version=client.create_product(name="Test",sku="PDF",product_type="digital",price="12.90",digital_file_id="private.pdf")
+        assert identity=="digital-test" and version==CatalogVersion.V3
+        data=json.loads(requests[-1].content)["product"]
+        assert data["visible"] is False and data["variantsInfo"]["variants"][0]["digitalProperties"]=={"digitalFile":{"id":"private.pdf"}}
+        assert data["variantsInfo"]["variants"][0]["visible"] is False
+    finally:
+        httpx.Client=original

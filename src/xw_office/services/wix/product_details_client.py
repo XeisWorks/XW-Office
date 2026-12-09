@@ -445,6 +445,7 @@ class WixProductDetailsClient:
         price: str,
         brand_name: str = "",
         weight: float | None = None,
+        digital_file_id: str | None = None,
     ) -> tuple[str, CatalogVersion]:
         """Create a hidden product using the connected site's catalog version.
 
@@ -483,6 +484,10 @@ class WixProductDetailsClient:
         if weight is not None and (not math.isfinite(weight) or weight < 0 or product_type.casefold() != "physical"):
             raise WixProductCreateError("Invalid Wix shipping weight", catalog_version=version)
 
+        if product_type.casefold() == "digital" and not digital_file_id:
+            raise WixProductCreateError("Wix V3 requires a verified private sales PDF before creation.", catalog_version=version)
+        if digital_file_id and product_type.casefold() != "digital":
+            raise WixProductCreateError("A physical product cannot have a digital sales file.", catalog_version=version)
         if version == CatalogVersion.V3:
             payload: dict[str, Any] = {
                 "product": {
@@ -504,7 +509,7 @@ class WixProductDetailsClient:
                 payload["product"]["physicalProperties"] = {}
                 variant["physicalProperties"] = {"weight": weight} if weight is not None else {}
             else:
-                variant["digitalProperties"] = {}
+                variant["digitalProperties"] = {"digitalFile": {"id": digital_file_id}}
             if brand_name.strip():
                 payload["product"]["brand"] = {"name": brand_name.strip()}
             url = f"{self._V3_BASE}/products"

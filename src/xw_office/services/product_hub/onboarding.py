@@ -21,6 +21,7 @@ from xw_office.core.database import session_scope
 from xw_office.models.product_hub import ChannelMapping, Product, ProductVariant
 from xw_office.repositories.product_hub import ProductHubRepository, normalize_sku
 from xw_office.services.sevdesk.part_client import PartClient
+from xw_office.services.product_hub.wix_media_upload import load_sales_pdf, sales_pdf_witness, verify_uploaded_file
 from xw_office.services.wix.client import WixProductsClient
 from xw_office.services.wix.metadata_edit import digital_variant_evidence
 from xw_office.services.wix.identifiers import canonical_wix_id
@@ -343,9 +344,10 @@ class ProductOnboardingService:
                     raise RuntimeError("Another Wix variant operation requires reconciliation")
                 # New structural operation: no write unless all preceding
                 # variant fields and option identities are available.
+                file_id = self._prepare_precreate_sales_pdf(product_id, variant_id) if digital else None
                 plan = plan_add_variant(raw, option_name=option_name, option_value=option_value,
                     default_choice=existing_default_option_value, default_sku=default.sku,
-                    sku=sku, price=price_gross, weight_grams=weight_grams)
+                    sku=sku, price=price_gross, weight_grams=weight_grams, digital_file_id=file_id)
                 if not self._claim_wix_variant_matrix(variant_id, plan):
                     raise RuntimeError("Wix variant operation already claimed; read again")
                 self._wix_details.patch_reviewed_variant_matrix(parent_id, revision=plan["revision"],
@@ -369,9 +371,9 @@ class ProductOnboardingService:
                 raise RuntimeError("Wix variant coverage unavailable")
             confirmed = _verify_variant_price(raw, rows, sku=sku, price=price_gross)
             if digital and mapping is None:
-                properties = confirmed.get("digitalProperties")
-                if confirmed.get("visible") is not False or (isinstance(properties, dict) and properties.get("digitalFile")):
-                    raise ValueError("New digital variant must be hidden and have no assigned sales file")
+                latest = repo.get_variant(variant_id)
+                if confirmed.get("visible") is not False or latest is None or not self._confirmed_precreate_file(confirmed, latest):
+                    raise ValueError("New digital variant must be hidden and match the reviewed private sales file")
             default_rows = [row for row in rows if _raw_variant_sku(row).casefold() == default.sku.casefold()]
             if len(default_rows) != 1:
                 raise ValueError("Wix default SKU not confirmed")
@@ -412,8 +414,8 @@ class ProductOnboardingService:
                     attributes = dict(stored.attributes)
                     attributes.pop("wix_variant_add", None)
                     if digital and mapping is None:
-                        attributes["wix_digital_file_confirmed"] = False
-                        attributes["wix_digital_stock_confirmed"] = False
+                        attributes.update(digital_variant_evidence(confirmed))
+                        attributes.pop("wix_precreate_upload", None)
                     stored.attributes = attributes
                     stored.active = bool(confirmed.get("visible", _dict_variant_visible(confirmed)))
                     stored.row_version += 1
@@ -750,6 +752,56 @@ class ProductOnboardingService:
             raise RuntimeError("Wix V1 default SKU differs")
         return raw, row, remote_id
 
+    def _prepare_precreate_sales_pdf(self, product_id: uuid.UUID, variant_id: uuid.UUID) -> str:
+        """Upload an explicitly assigned, pinned sales PDF before any digital create.
+
+        Persist the upload claim before transport and the identity immediately after
+        response. An ambiguous upload is never automatically repeated.
+        """
+        repo = ProductHubRepository(self._session_factory)
+        variant = repo.get_variant(variant_id)
+        if variant is None or variant.product_id != product_id:
+            raise ValueError("Digital draft variant unavailable")
+        assets = [asset for asset in repo.list_assets(product_id)
+                  if asset.role == "SALES_PDF" and asset.variant_id == variant_id]
+        if len(assets) != 1:
+            raise ValueError("Select exactly one private sales PDF for this variant before Wix creation")
+        asset = assets[0]
+        witness = sales_pdf_witness(asset, variant_id=variant_id)
+        pending = variant.attributes.get("wix_precreate_upload")
+        if isinstance(pending, dict):
+            if pending.get("witness") != witness:
+                raise ValueError("Reviewed sales PDF changed after upload claim")
+            identity = pending.get("file_id")
+            if not isinstance(identity, str) or not identity:
+                raise ValueError("Private upload outcome unknown; review before retry")
+        else:
+            data = load_sales_pdf(asset, witness)
+            marker = {"witness": witness, "file_id": None}
+            repo.update_variant(variant.id, expected_row_version=variant.row_version,
+                attributes={**variant.attributes, "wix_precreate_upload": marker})
+            identity = self._wix_details.upload_reviewed_media(content=data,
+                filename=asset.original_filename or "sales.pdf", mime_type="application/pdf",
+                private=True, correlation_id=str(variant.id))
+            current = repo.get_variant(variant.id)
+            if current is None or current.attributes.get("wix_precreate_upload") != marker:
+                raise ValueError("Private upload claim changed")
+            repo.update_variant(current.id, expected_row_version=current.row_version,
+                attributes={**current.attributes, "wix_precreate_upload": {**marker, "file_id": identity}})
+        descriptor = self._wix_details.get_media_descriptor(identity)
+        if not verify_uploaded_file(descriptor, identity=identity, size=witness["size"],
+                                    private=True, media_type="DOCUMENT"):
+            raise ValueError("Private sales PDF descriptor not yet confirmed")
+        return identity
+
+    @staticmethod
+    def _confirmed_precreate_file(row: dict[str, Any], variant: ProductVariant) -> bool:
+        marker = variant.attributes.get("wix_precreate_upload")
+        props = row.get("digitalProperties")
+        current = props.get("digitalFile") if isinstance(props, dict) else None
+        return bool(isinstance(marker, dict) and marker.get("file_id") and
+                    isinstance(current, dict) and current.get("id") == marker["file_id"])
+
     def _ensure_wix(
         self,
         *,
@@ -794,6 +846,12 @@ class ProductOnboardingService:
                         if product_type != "physical":
                             raise ValueError("Digital product cannot have shipping weight")
                         weight = weight_for_site({"physicalProperties": {"weightMeasurementUnitInfo": {"weightMeasurementUnit": weight_unit}}}, weight_grams)
+                    file_id = None
+                    if product_type == "digital":
+                        default = ProductHubRepository(self._session_factory).get_default_variant(product_id)
+                        if default is None:
+                            raise ValueError("Digital default variant missing")
+                        file_id = self._prepare_precreate_sales_pdf(product_id, default.id)
                     if not self._claim_wix_create(product_id):
                         return ChannelOnboardingResult(
                             "wix", "blocked",
@@ -803,6 +861,7 @@ class ProductOnboardingService:
                         external_id, _version = self._wix_details.create_product(
                             name=name, sku=sku, product_type=product_type, price=str(price_gross),
                             brand_name=brand_name, weight=weight,
+                            **({"digital_file_id": file_id} if file_id else {}),
                         )
                     except WixProductCreateError as exc:
                         if exc.status_code in {400, 401, 403, 404, 422}:
@@ -818,6 +877,10 @@ class ProductOnboardingService:
                 product = repo.get_product(product_id)
                 if product is None:
                     raise RuntimeError("Lokaler Entwurf fehlt.")
+                if mapping is None and product_type == "digital":
+                    default = repo.get_default_variant(product_id)
+                    if default is None or not self._confirmed_precreate_file(row, default):
+                        raise ValueError("Wix digital file does not match the reviewed upload")
                 if mapping is None:
                     repo.create_channel_mapping(
                         channel="wix", entity_type="product", internal_entity_id=product_id,
@@ -842,6 +905,7 @@ class ProductOnboardingService:
                 variant_attrs = {**default_variant.attributes, "wix_variant_identity_confirmed": bool(remote_variant_id)}
                 if product_type == "digital":
                     variant_attrs.update(digital_variant_evidence(row))
+                    variant_attrs.pop("wix_precreate_upload", None)
                 repo.update_variant(default_variant.id, expected_row_version=default_variant.row_version,
                     active=row.get("visible", raw["visible"]) if version == CatalogVersion.V3 else raw["visible"], attributes=variant_attrs)
             return ChannelOnboardingResult("wix", state, external_id)

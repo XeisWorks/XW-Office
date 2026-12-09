@@ -216,7 +216,7 @@ def verify_matrix(raw: dict[str, Any], expected_options: list[dict[str, Any]],
 
 def plan_add_variant(raw: dict[str, Any], *, option_name: str, option_value: str,
                      default_choice: str, default_sku: str, sku: str, price: Decimal,
-                     weight_grams: Decimal | None) -> dict[str, Any]:
+                     weight_grams: Decimal | None, digital_file_id: str | None = None) -> dict[str, Any]:
     """Prepare one complete V3 array write without changing the source object."""
     if not raw.get("revision") or not canonical_wix_id(raw.get("id")) or not isinstance(raw.get("visible"), bool):
         raise ValueError("Wix parent revision unavailable")
@@ -265,7 +265,9 @@ def plan_add_variant(raw: dict[str, Any], *, option_name: str, option_value: str
     if weight_grams is not None:
         target["physicalProperties"] = {"weight": weight_for_site(raw, weight_grams)}
     if product_type == "DIGITAL":
-        target["digitalProperties"] = {}
+        if not digital_file_id:
+            raise ValueError("Verified private sales PDF required before adding digital variant")
+        target["digitalProperties"] = {"digitalFile": {"id": digital_file_id}}
     variants.append(target)
     return {"parent_id": canonical_wix_id(raw["id"]), "revision": str(raw["revision"]), "options": options,
             "variants": variants, "currency": "EUR", "product_type": product_type, "visible": raw["visible"],

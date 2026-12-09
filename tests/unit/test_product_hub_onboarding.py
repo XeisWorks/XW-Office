@@ -83,6 +83,8 @@ class FakeWixDetails:
         self.currency = "EUR"
         self.weight_unit = "KG"
         self.corrupt_create = ""
+        self.uploads = {}
+        self.fail_upload = False
 
     def has_credentials(self) -> bool:
         return True
@@ -98,7 +100,7 @@ class FakeWixDetails:
     def get_store_locale(self):
         return self.currency, self.weight_unit
 
-    def create_product(self, *, name: str, sku: str, product_type: str, price: str, brand_name: str = "", weight: float | None = None):
+    def create_product(self, *, name: str, sku: str, product_type: str, price: str, brand_name: str = "", weight: float | None = None, digital_file_id: str | None = None):
         self.create_calls += 1
         if self.fail_create:
             raise RuntimeError("Wix test failure")
@@ -111,6 +113,9 @@ class FakeWixDetails:
                 {"id": "variant-1", "sku": sku, "visible": False, "choices": [], "price": {"actualPrice": {"amount": price}}, "physicalProperties": {"weight": weight} if weight is not None else {}}
             ]},
         }
+        if product_type == "digital":
+            assert digital_file_id
+            raw["variantsInfo"]["variants"][0]["digitalProperties"] = {"digitalFile": {"id": digital_file_id}}
         if self.corrupt_create == "variant_id":
             raw["variantsInfo"]["variants"][0].pop("id")
         elif self.corrupt_create == "brand":
@@ -126,6 +131,17 @@ class FakeWixDetails:
         if self.fail_after_create:
             raise RuntimeError("Timeout after remote success")
         return product_id, CatalogVersion.V3
+
+    def upload_reviewed_media(self, *, content, filename, mime_type, private, correlation_id):
+        assert private and mime_type == "application/pdf"
+        identity = f"private-{len(self.uploads)+1}.pdf"
+        self.uploads[identity] = len(content)
+        if self.fail_upload:
+            raise RuntimeError("Timeout after upload")
+        return identity
+
+    def get_media_descriptor(self, identity):
+        return {"id":identity,"private":True,"mediaType":"DOCUMENT","operationStatus":"READY","sizeInBytes":str(self.uploads[identity])}
 
     def patch_reviewed_variant_matrix(self, product_id, *, revision, options, variants):
         self.variant_patch_calls += 1
@@ -348,12 +364,15 @@ def test_durable_onboarding_queue_reconciles_after_remote_timeout(tmp_path):
     assert details.create_calls == 1 and len(parts.parts) == 1
 
 @pytest.mark.parametrize("product_type", ["physical", "digital"])
-def test_durable_variant_queue_does_not_dispatch_before_worker(tmp_path, product_type):
+def test_durable_variant_queue_does_not_dispatch_before_worker(tmp_path, product_type, monkeypatch):
     from xw_office.services.product_hub.onboarding_queue import OnboardingQueue, EVENT_TYPE
     from xw_office.services.product_hub.outbox_worker import OutboxWorker
     import pytest
     service, factory, parts, catalog, details = _service(tmp_path)
     parent = _onboard(service, product_type=product_type)
+    if product_type == "digital":
+        _attach_sales(factory, parent, monkeypatch)
+        parent = _onboard(service, product_type=product_type, resume_product_id=parent.product_id)
     queue = OnboardingQueue(factory, service=service, write_enabled=lambda: True)
     values = dict(product_id=parent.product_id, sku="XW-QUEUE-V", name="Small arrangement",
                   option_name="Besetzung", option_value="Klein", existing_default_option_value="Gross",
@@ -364,12 +383,15 @@ def test_durable_variant_queue_does_not_dispatch_before_worker(tmp_path, product
     assert queue.submit(**values)["event_id"] == job["event_id"]
     with pytest.raises(ValueError, match="different onboarding"):
         queue.submit(**{**values, "price_gross": Decimal("14.90")})
+    assert job["digital_file_pending"] == (product_type == "digital")
+    if product_type == "digital":
+        _attach_sales(factory, SimpleNamespace(product_id=uuid.UUID(job["product_id"]), variant_id=uuid.UUID(job["variant_id"])), monkeypatch)
     worker = OutboxWorker(factory)
     worker.register_handler(EVENT_TYPE, queue.dispatch)
     assert worker.process_once(registered_only=True).processed == 1
     status = queue.status(uuid.UUID(job["event_id"]))
     assert status["complete"]
-    assert status["digital_file_pending"] == (product_type == "digital")
+    assert status["digital_file_pending"] is False
     assert len(catalog.products[0].all_skus) == 2 and len(parts.parts) == 2
 
 def test_retry_exhausted_onboarding_keeps_provider_claim_and_exact_payload(tmp_path):
@@ -617,14 +639,38 @@ def test_parent_readback_rejects_mismatch_and_never_recreates(tmp_path, field):
     second = _onboard(service, brand_name="XeisWorks", weight_grams=Decimal(100), resume_product_id=first.product_id)
     assert not second.complete and details.create_calls == 1 and len(catalog.products) == 1
 
-def test_digital_product_created_hidden_not_assumed_sellable(tmp_path):
+def _attach_sales(factory, result, monkeypatch):
+    content = b"%PDF-1.4 synthetic"
+    monkeypatch.setattr("xw_office.services.product_hub.onboarding.load_sales_pdf", lambda *_: content)
+    ProductHubRepository(factory).add_asset(product_id=result.product_id, variant_id=result.variant_id,
+        role="SALES_PDF", storage_kind="ONEDRIVE", uri="onedrive://drive/item", source_channel="onedrive",
+        source_external_id="drive:item", source_version="etag", original_filename="sales.pdf", size_bytes=len(content))
+
+
+def test_digital_product_requires_private_file_before_create(tmp_path, monkeypatch):
     service, factory, parts, catalog, details = _service(tmp_path)
-    result = _onboard(service, product_type="digital")
-    assert result.complete and len(parts.parts) == 1
+    pending = _onboard(service, product_type="digital")
+    assert not pending.complete and details.create_calls == 0 and not parts.parts
+    _attach_sales(factory, pending, monkeypatch)
+    result = _onboard(service, product_type="digital", resume_product_id=pending.product_id)
+    assert result.complete and len(parts.parts) == 1 and len(details.uploads) == 1
     variant = ProductHubRepository(factory).get_variant(result.variant_id)
     assert not variant.active
-    assert variant.attributes["wix_digital_file_confirmed"] is False
+    assert variant.attributes["wix_digital_file_confirmed"] is True
     assert variant.attributes["wix_digital_stock_confirmed"] is False
+    assert "wix_precreate_upload" not in variant.attributes
+
+
+def test_ambiguous_precreate_pdf_upload_never_repeats(tmp_path, monkeypatch):
+    service, factory, parts, catalog, details = _service(tmp_path)
+    pending = _onboard(service, product_type="digital")
+    _attach_sales(factory, pending, monkeypatch)
+    details.fail_upload = True
+    first = _onboard(service, product_type="digital", resume_product_id=pending.product_id)
+    assert not first.complete and len(details.uploads)==1 and details.create_calls==0
+    details.fail_upload = False
+    second = _onboard(service, product_type="digital", resume_product_id=pending.product_id)
+    assert not second.complete and len(details.uploads)==1 and details.create_calls==0 and not parts.parts
 
 
 def test_legacy_single_product_readback_uses_parent_price_and_explicit_id(tmp_path):
@@ -642,9 +688,11 @@ def test_legacy_single_product_readback_uses_parent_price_and_explicit_id(tmp_pa
 
 
 @pytest.mark.parametrize("lost_response", [False, True])
-def test_digital_variant_addition_is_hidden_and_preserves_existing_sale(tmp_path, lost_response):
+def test_digital_variant_addition_is_hidden_and_preserves_existing_sale(tmp_path, lost_response, monkeypatch):
     service, factory, parts, catalog, details = _service(tmp_path)
-    parent = _onboard(service, product_type="digital")
+    pending = _onboard(service, product_type="digital")
+    _attach_sales(factory, pending, monkeypatch)
+    parent = _onboard(service, product_type="digital", resume_product_id=pending.product_id)
     assert parent.complete
     raw = catalog.products[0].raw
     raw["visible"] = True
@@ -656,8 +704,11 @@ def test_digital_variant_addition_is_hidden_and_preserves_existing_sale(tmp_path
                   price_gross=Decimal("24.90"), tax_rate=Decimal(10), sevdesk_category_id="7", sevdesk_category_name="Noten")
     with pytest.raises(ValueError, match="shipping weight"):
         service.onboard_variant(**values, weight_grams=Decimal(10))
+    draft = service.onboard_variant(**values)
+    assert not draft.complete and details.variant_patch_calls == 0
+    _attach_sales(factory, draft, monkeypatch)
     details.fail_after_variant_patch = lost_response
-    first = service.onboard_variant(**values)
+    first = service.onboard_variant(**values, resume_variant_id=draft.variant_id)
     if lost_response:
         assert not first.complete and "XW-PDF2" not in parts.parts
         details.fail_after_variant_patch = False
@@ -666,9 +717,9 @@ def test_digital_variant_addition_is_hidden_and_preserves_existing_sale(tmp_path
     old, new = raw["variantsInfo"]["variants"]
     assert raw["visible"] is True and old["visible"] is True
     assert old["digitalProperties"] == {"digitalFile": {"id": "private-existing"}}
-    assert new["visible"] is False and new["digitalProperties"] == {} and "physicalProperties" not in new
+    assert new["visible"] is False and new["digitalProperties"] == {"digitalFile": {"id": "private-2.pdf"}} and "physicalProperties" not in new
     variant = ProductHubRepository(factory).get_variant(first.variant_id)
     assert not variant.active and not variant.stock_enabled
-    assert variant.attributes["wix_digital_file_confirmed"] is False
+    assert variant.attributes["wix_digital_file_confirmed"] is True
     assert variant.attributes["wix_digital_stock_confirmed"] is False
     assert set(parts.parts) == {"XW-NEW-1", "XW-PDF2"}

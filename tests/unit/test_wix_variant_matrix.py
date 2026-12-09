@@ -44,7 +44,7 @@ def test_digital_matrix_readback_rejects_unintended_visibility_or_file():
               "options":[], "variantsInfo":{"variants":[{"id":"v", "sku":"OLD", "visible":True, "choices":[],
                 "price":{"actualPrice":{"amount":"10"}}, "digitalProperties":{"digitalFile":{"id":"private"}}}]}}
     plan = plan_add_variant(source, option_name="Ausgabe", option_value="Neu", default_choice="Alt",
-        default_sku="OLD", sku="NEW", price=Decimal(12), weight_grams=None)
+        default_sku="OLD", sku="NEW", price=Decimal(12), weight_grams=None, digital_file_id="new-private")
     result = deepcopy(source)
     result["options"] = deepcopy(plan["options"])
     result["options"][0]["id"]="o"

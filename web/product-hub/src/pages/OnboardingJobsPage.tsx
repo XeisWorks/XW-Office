@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import type { ProductOnboardingResult } from "../api/types";
 import { isChannelConfirmed } from "../utils/onboardingStatus";
+import PrecreateSalesPdf from "../components/PrecreateSalesPdf";
 import ProviderLinksPanel from "../components/ProviderLinksPanel";
 
 const fieldLabel: Record<string,string> = { name:"Name", partNumber:"SKU", text:"Belegtext", priceGross:"Bruttopreis", taxRate:"Umsatzsteuer",category:"Kategorie",unity:"Einheit" };
@@ -91,7 +92,8 @@ export default function OnboardingJobsPage({ onUnauthorized }: { onUnauthorized:
         <p className="hint">{!job.complete && job.hub_state !== "needs_review" ? "Letzter Stand wird automatisch aktualisiert." : "Gespeicherter Auftragsstatus."}</p>
         <button className="job-action job-secondary" type="button" onClick={() => void refresh()}>Status aktualisieren</button>
         <Link className="primary-button job-action" to={`/products/${job.product_id}`}>Produkt im Hub öffnen</Link>
-        {job.digital_file_pending && <div className="publish-note"><strong>Digitale Verkaufsdatei ausstehend</strong><p>Die Anlage ist keine Verkaufsfreigabe. Private Verkaufs-PDF und Sichtbarkeit separat prüfen.</p><Link className="job-action job-secondary" to={`/products/${job.product_id}?tab=layout`}>Zu LAYOUT</Link></div>}
+        {job.digital_file_pending && !job.channels.some(channel=>channel.channel==="wix"&&isChannelConfirmed(channel.state)) && <PrecreateSalesPdf key={job.variant_id} productId={job.product_id} variantId={job.variant_id} onUnauthorized={onUnauthorized} onSaved={()=>void refresh()}/>}
+        {job.digital_file_pending && job.channels.some(channel=>channel.channel==="wix"&&isChannelConfirmed(channel.state)) && <div className="publish-note"><strong>Digitale Verkaufsdatei ausstehend</strong><p>Die Anlage ist keine Verkaufsfreigabe. Private Verkaufs-PDF und Sichtbarkeit separat prüfen.</p><Link className="job-action job-secondary" to={`/products/${job.product_id}?tab=layout`}>Zu LAYOUT</Link></div>}
         {job.channels.some(item=>item.channel==="sevdesk"&&item.review_fields?.length) && <Link className="job-action job-secondary" to={`/products/${job.product_id}?tab=channels`}>Zum sevDesk-Artikelabgleich</Link>}
       </article>
       {job.channels.some(channel=>isChannelConfirmed(channel.state)) && <ProviderLinksPanel key={`${job.product_id}:${job.variant_id}:${job.complete}`} productId={job.product_id} variantId={job.variant_id} onUnauthorized={onUnauthorized}/>}

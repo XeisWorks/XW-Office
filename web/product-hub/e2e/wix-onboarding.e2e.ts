@@ -77,7 +77,7 @@ for (const productType of ["physical", "digital"]) test(`variant wizard submits 
   const parent = "parent-test";
   let submitted = 0;
   const job = { event_id: "variant-job", product_id: parent, variant_id: "new-variant", sku: "XW-SMALL",
-    title: "Kleine Besetzung", hub_state: productType === "digital" ? "complete" : "queued", complete: productType === "digital", digital_file_pending: productType === "digital",
+    title: "Kleine Besetzung", hub_state: "queued", complete: false, digital_file_pending: productType === "digital",
     channels: [{ channel: "wix", state: "queued" }, { channel: "sevdesk", state: "blocked" }] };
   await page.route("**/api/**", async route => {
     const path = new URL(route.request().url()).pathname;
@@ -90,6 +90,7 @@ for (const productType of ["physical", "digital"]) test(`variant wizard submits 
       if (productType === "digital") expect(route.request().postDataJSON().weight_grams).toBeUndefined();
       await route.fulfill({ status: 202, json: job });
     } else if (path.endsWith("/onboarding-jobs/variant-job")) await route.fulfill({ json: job });
+    else if (path.endsWith("/assets")) await route.fulfill({json: []});
     else await route.abort();
   });
   await page.goto(`./products/${parent}/variants/new`);
@@ -104,8 +105,36 @@ for (const productType of ["physical", "digital"]) test(`variant wizard submits 
   await page.getByRole("button", { name: "Variantenauftrag speichern" }).click();
   await expect(page.getByText("XW-SMALL · Kleine Besetzung")).toBeVisible();
   if (productType === "digital") {
-    await expect(page.getByText("Digitale Verkaufsdatei ausstehend")).toBeVisible();
-    await expect(page.getByRole("link", {name:"Zu LAYOUT"})).toHaveAttribute("href", /tab=layout/);
+    await expect(page.getByRole("region",{name:"Verkaufsdatei vor Wix-Anlage"})).toBeVisible();
+    await expect(page.getByRole("button",{name:"Private Verkaufs-PDF zuordnen"})).toBeDisabled();
   } else await expect(page.getByText("Wartet auf Wix")).toBeVisible();
   expect(submitted).toBe(1);
+});
+
+test("digital job requires reviewed private PDF before provider creation", async ({page},info) => {
+  await page.addInitScript(()=>localStorage.setItem("xw_product_hub_token","synthetic"));
+  let attached=false;
+  const job={event_id:"digital-first",product_id:"draft-product",variant_id:"draft-variant",sku:"XW-PDF",title:"Digitale Ausgabe",hub_state:"needs_review",complete:false,digital_file_pending:true,channels:[{channel:"wix",state:"blocked"},{channel:"sevdesk",state:"blocked"}]};
+  const asset={id:"asset",role:"SALES_PDF",variant_id:"draft-variant",original_filename:"sales.pdf"};
+  await page.route("**/api/**",async route=>{
+    const p=new URL(route.request().url()).pathname;
+    if(p.endsWith("/onboarding-jobs/digital-first"))await route.fulfill({json:job});
+    else if(p.endsWith("/assets/onedrive")){
+      expect(route.request().postDataJSON()).toEqual({role:"SALES_PDF",variant_id:"draft-variant",drive_id:"drive",item_id:"item",expected_etag:"version"});
+      attached=true;await route.fulfill({json:asset});
+    }else if(p.endsWith("/assets"))await route.fulfill({json:attached?[asset]:[]});
+    else if(p.endsWith("/onedrive/children"))await route.fulfill({json:[{drive_id:"drive",item_id:"item",name:"sales.pdf",etag:"version",size:1234,is_folder:false}]});
+    else await route.abort();
+  });
+  await page.goto("./onboarding-jobs/digital-first");
+  const region=page.getByRole("region",{name:"Verkaufsdatei vor Wix-Anlage"});
+  await region.getByRole("button",{name:"OneDrive öffnen"}).click();
+  await region.getByRole("button",{name:"Auswählen: sales.pdf"}).click();
+  await expect(region.getByRole("button",{name:"Private Verkaufs-PDF zuordnen"})).toBeDisabled();
+  await region.getByRole("checkbox").check();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+  await region.screenshot({path:info.outputPath("digital-first.png")});
+  await region.getByRole("button",{name:"Private Verkaufs-PDF zuordnen"}).click();
+  await expect(region.getByText("Private Datei zugeordnet: sales.pdf")).toBeVisible();
+  expect(attached).toBe(true);
 });

@@ -599,3 +599,5 @@
 
 ## Authorized operational acceptance follow-up
 - Full UI suite 433/433 at 125% DPI; fixed stale mock and isolated actual Qt process shutdown by running marked lifecycle tests last. PostgreSQL DPAPI backup, local restore and migration rehearsal passed, production Alembic 040 confirmed. Read-only snapshot indexed 409, zero errors; 10 eligible Wix parents imported locally. Tenant and Stk unit verified read-only. Separate catalog worker provisioned in read-only mode, deployment pending. No destructive cleanup or provider writes.
+
+- Live acceptance found V3 requires digitalFile already on create; corrected file-first onboarding with explicit variant-bound private source and durable upload claim, Figma 62 + real screenshots, 132 Python, 8 local Playwright, 19 Vitest, BrowserStack 2/2. 33 reviewed Playalong mappings added atomically, exact ordered title and one-to-one SKU/variant; 41 regression tests.

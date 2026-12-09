@@ -138,6 +138,7 @@ export default function ProductOnboardingPage({ onUnauthorized }: Props) {
               <div><dt>USt.</dt><dd>{form.tax_rate} %</dd></div><div><dt>sevDesk</dt><dd>{selectedCategory?.name ?? "Nicht gewählt"}</dd></div>
             </dl>
             <div className="publish-note"><strong>Danach in Wix ergänzen:</strong> Produktbilder, ausführliche Beschreibung, SEO, Kategorien/Collections und Sichtbarkeit. Das neue Wix-Produkt bleibt bis dahin verborgen.</div>
+            {form.product_type === "digital" && <div className="publish-note"><strong>Private Verkaufs-PDF erforderlich:</strong> Im gespeicherten Anlageauftrag die Datei dieser Variante ausdrücklich zuordnen. Ohne bestätigte Datei wird kein Wix-Produkt erstellt.</div>}
             {submitError && <p className="error-message">{submitError}</p>}
             <div className="wizard-actions"><button type="button" onClick={() => setStep(2)}>Zurück</button><button className="primary-button" type="submit" disabled={submitting}>{submitting ? "Auftrag wird gespeichert …" : "Anlageauftrag speichern"}</button></div>
           </fieldset>

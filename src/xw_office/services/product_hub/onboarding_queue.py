@@ -109,7 +109,7 @@ class OnboardingQueue:
                 event_type=EVENT_TYPE, payload={"values": payload_values, "parent_id": str(product_id) if product_id else None,
                     "product_id": str(product.id), "variant_id": str(variant.id),
                     "depends_on": str(_depends_on) if _depends_on else None})
-            attributes = {**variant.attributes, "onboarding": {
+            attributes = {**variant.attributes, **({"wix_digital_file_confirmed": False} if product.product_type == "digital" else {}), "onboarding": {
                 "event_id": str(event.id), "state": "queued",
                 "channels": [{"channel": "wix", "state": "queued"}, {"channel": "sevdesk", "state": "blocked"}],
             }}

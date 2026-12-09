@@ -90,9 +90,9 @@ export default function VariantOnboardingPage({ onUnauthorized }: Props) {
         <div className="publish-note"><strong>Wix:</strong> „{form.option_name || "Option"}“ wird um „{form.option_value || "neue Auswahl"}“ erweitert. Bestehende Varianten werden vollständig mitgesendet und nicht überschrieben.</div>
         {product?.product_type === "digital" && <div className="publish-note" aria-label="Digitale Verkaufsfreigabe">
           <strong>Digital · zunächst verborgen</strong>
-          <p>Bestehende Ausgaben behalten ihre Sichtbarkeit und Verkaufsdateien. Die neue Variante hat zunächst keine Verkaufsdatei.</p>
-          <ol><li>Variantenauftrag speichern</li><li>Private Verkaufs-PDF in LAYOUT prüfen und zuordnen</li><li>Datei, Bestand und Sichtbarkeit getrennt bestätigen</li></ol>
-          <small>Für die Dateizuordnung muss auch das Hauptprodukt vorübergehend verborgen sein.</small>
+          <p>Bestehende Ausgaben behalten ihre Sichtbarkeit und Verkaufsdateien. Die neue Variante benötigt bereits vor der Anlage eine private Verkaufsdatei.</p>
+          <ol><li>Variantenauftrag speichern</li><li>Private Verkaufs-PDF im Anlageauftrag prüfen und zuordnen</li><li>Datei, Bestand und Sichtbarkeit getrennt bestätigen</li></ol>
+          <small>Die neue Ausgabe bleibt verborgen; bestehende Varianten werden nicht veröffentlicht oder ausgeblendet.</small>
         </div>}
         {error && <p className="error-message">{error}</p>}
         <div className="wizard-actions"><button type="button" onClick={() => navigate(`/products/${id}`)}>Abbrechen</button><button className="primary-button" disabled={submitting || !form.sevdesk_category_id}>{submitting ? "Auftrag wird gespeichert …" : "Variantenauftrag speichern"}</button></div>
