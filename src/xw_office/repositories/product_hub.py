@@ -1014,9 +1014,9 @@ class ProductHubRepository:
             return asset
 
     def sync_wix_image_assets(
-        self, product_id: uuid.UUID, *, images: list[dict[str, object]]
+        self, product_id: uuid.UUID, *, images: list[dict[str, object]], mark_stale: bool = True
     ) -> tuple[int, int, int]:
-        """Idempotently mirror Wix image metadata for one mapped product.
+        """Idempotently mirror Wix gallery metadata for one mapped product.
 
         Bytes are deliberately not downloaded: ``uri`` and ``source_url`` remain Wix
         URLs. Removed Wix images are marked stale, not deleted, to retain provenance.
@@ -1028,6 +1028,7 @@ class ProductHubRepository:
                     select(ProductAsset).where(
                         ProductAsset.product_id == product_id,
                         ProductAsset.source_channel == "wix",
+                        ProductAsset.storage_kind == "WIX_MEDIA",
                     )
                 ).all()
                 if asset.source_external_id
@@ -1047,11 +1048,14 @@ class ProductHubRepository:
                             id=uuid.uuid4(), product_id=product_id, role=role,
                             sort_order=sort_order, storage_kind="WIX_MEDIA", uri=url,
                             source_channel="wix", source_external_id=external_id,
-                            source_url=url, public_share_allowed=False, health_status="unknown",
+                            source_url=url, original_filename=image.get("original_filename"),
+                            public_share_allowed=False, health_status="unknown",
                         )
                     )
                     created += 1
                     continue
+                if not url:
+                    url = asset.uri  # a missing URL is not proof of removal
                 changed = any(
                     getattr(asset, field) != value
                     for field, value in {
@@ -1069,7 +1073,7 @@ class ProductHubRepository:
                     asset.row_version += 1
                     updated += 1
             for external_id, asset in existing.items():
-                if external_id not in seen and asset.health_status != "stale":
+                if mark_stale and external_id not in seen and asset.health_status != "stale":
                     asset.health_status = "stale"
                     asset.row_version += 1
                     stale += 1

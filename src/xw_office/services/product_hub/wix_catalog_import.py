@@ -1,0 +1,187 @@
+﻿"""Explicit, read-only-provider import of an entire Wix parent product.
+
+Legacy Hub products, SKU aliases and print relationships are never overwritten.
+New products are created atomically from verified Wix detail and media data.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+from sqlalchemy.orm import Session, sessionmaker
+
+from xw_office.core.database import session_scope
+from xw_office.models.product_hub import Product, ProductVariant
+from xw_office.repositories.product_hub import ProductHubRepository, normalize_sku
+from xw_office.repositories.product_hub_sync import SyncRepository
+from xw_office.services.product_hub.wix_import import (
+    _inline_variants,
+    gallery_assets,
+    variant_choices,
+    variant_sku,
+)
+from xw_office.services.wix.identifiers import canonical_wix_id
+
+
+def _decimal(value: object) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        result = Decimal(str(value))
+    except InvalidOperation:
+        return None
+    return result if result.is_finite() and result >= 0 else None
+
+
+def _price(row: dict[str, Any], raw: dict[str, Any]) -> tuple[Decimal | None, str]:
+    nested = row.get("variant")
+    values = nested if isinstance(nested, dict) else row
+    currency = str(raw.get("currency") or "")
+    price = values.get("price")
+    if isinstance(price, dict):
+        actual = price.get("actualPrice")
+        if isinstance(actual, dict):
+            return _decimal(actual.get("amount")), str(actual.get("currency") or currency)
+    price_data = values.get("priceData")
+    if isinstance(price_data, dict):
+        return _decimal(price_data.get("price")), str(price_data.get("currency") or currency)
+    # V1 single implicit variant, no managed options.
+    if row is raw:
+        return _decimal(raw.get("price")), currency
+    return None, currency
+
+
+def _storage_sku(parent_id: str, variant_id: str) -> str:
+    # A storage identity, never a sellable SKU. Stable and scoped by Wix parent.
+    return "WIX-UNASSIGNED-" + hashlib.sha256(
+        f"{parent_id}:{variant_id}".encode("utf-8")
+    ).hexdigest()[:32].upper()
+
+
+def import_wix_parent(
+    factory: sessionmaker[Session],
+    *,
+    external_id: str,
+    raw: dict[str, Any],
+    variants: list[dict[str, Any]],
+) -> Product:
+    parent_id = canonical_wix_id(external_id)
+    if not parent_id or canonical_wix_id(raw.get("id")) != parent_id:
+        raise ValueError("Wix product identity does not match.")
+    name = raw.get("name")
+    product_type = str(raw.get("productType") or "").casefold()
+    if not isinstance(name, str) or not name.strip() or product_type not in {"physical", "digital"}:
+        raise ValueError("Wix name or product type is not confirmed.")
+    if not isinstance(raw.get("visible"), bool):
+        raise ValueError("Wix visibility is not confirmed.")
+    rows = variants or _inline_variants(raw) or [raw]
+    if len(rows) > 1 and any(not variant_choices(row) for row in rows):
+        raise ValueError("Wix variant option data incomplete.")
+    media, _complete = gallery_assets(raw)
+    # Explicitly do not fabricate tax, stock or accounting data.
+    description = raw.get("description")
+    if not isinstance(description, str):
+        description = raw.get("plainDescription")
+    if not isinstance(description, str):
+        description = ""
+    brand = raw.get("brand")
+    brand_name = str(brand.get("name") or "") if isinstance(brand, dict) else str(brand or "")
+
+    with session_scope(factory) as session:
+        repo = ProductHubRepository(session)
+        mappings = repo.list_channel_mappings_by_channel(channel="wix", entity_type="product")
+        already = next((m for m in mappings if canonical_wix_id(m.external_id) == parent_id), None)
+        if already is not None:
+            existing = repo.get_product(already.internal_entity_id)
+            if existing is not None:
+                return existing
+            raise ValueError("Existing Wix mapping has no Hub parent.")
+        variant_mappings = repo.list_channel_mappings_by_channel(channel="wix", entity_type="variant")
+        if any(canonical_wix_id(m.external_parent_id) == parent_id for m in variant_mappings):
+            raise ValueError("Wix parent already has legacy variant mappings; review before import.")
+        identities: list[tuple[str, str, str, dict[str, Any]]] = []
+        seen_skus: set[str] = set()
+        seen_ids: set[str] = set()
+        for row in rows:
+            variant_id = canonical_wix_id(row.get("variantId") or row.get("id")) if row is not raw else ""
+            if len(rows) > 1 and (not variant_id or variant_id in seen_ids):
+                raise ValueError("Wix variant identity is missing or duplicated.")
+            if variant_id:
+                seen_ids.add(variant_id)
+            source_sku = normalize_sku(variant_sku(row))
+            sku = source_sku or _storage_sku(parent_id, variant_id)
+            if len(sku) > 64 or sku in seen_skus or repo.resolve_sku(sku) is not None:
+                raise ValueError(f"SKU {sku} requires explicit reconciliation.")
+            seen_skus.add(sku)
+            # Older schema has globally unique variant mapping IDs. Don't steal another parent's mapping.
+            if len(rows) > 1 and any(canonical_wix_id(m.external_id) == variant_id for m in variant_mappings):
+                raise ValueError("Wix variant ID occurs under another parent; review required.")
+            identities.append((sku, source_sku, variant_id, row))
+
+        default_sku = identities[0][0]
+        product, default_variant = repo.create_product(
+            sku=default_sku, name=name, product_type=product_type,
+            status="live" if raw["visible"] else "review",
+            description=description, brand_name=brand_name,
+            stock_enabled=False,
+        )
+        product.active = raw["visible"]
+        product.is_digital = product_type == "digital"
+        product.attributes = {
+            "wix_imported": True,
+            "wix_sku_missing": not bool(identities[0][1]),
+            "wix_catalog_review": any(not item[1] for item in identities),
+        }
+        repo.create_channel_mapping(
+            channel="wix", entity_type="product", internal_entity_id=product.id,
+            external_id=parent_id, sync_status="synced",
+        )
+        price_list = repo.get_price_list_by_code("RETAIL_EUR")
+
+        for index, (sku, source_sku, variant_id, row) in enumerate(identities):
+            choices = variant_choices(row)
+            label = " / ".join(choices.values()) or name
+            variant: ProductVariant
+            if index == 0:
+                variant = default_variant
+                variant.option_values = dict(choices)
+                variant.name = label
+            else:
+                variant = repo.create_variant(
+                    product_id=product.id, sku=sku, name=label,
+                    option_values=dict(choices), stock_enabled=False,
+                )
+            variant.active = bool(source_sku and row.get("visible", raw["visible"]))
+            variant.attributes = {
+                "wix_sku": source_sku, "wix_variant_id": variant_id,
+                "wix_sku_missing": not bool(source_sku),
+                "wix_projection_review": True,
+            }
+            if len(rows) > 1:
+                repo.create_channel_mapping(
+                    channel="wix", entity_type="variant", internal_entity_id=variant.id,
+                    external_id=variant_id, external_parent_id=parent_id, sync_status="synced",
+                )
+            price, currency = _price(row, raw)
+            if price_list and price is not None and currency.upper() == "EUR":
+                repo.set_price(
+                    variant.id, price_list_id=price_list.id, currency="EUR",
+                    gross_amount=price, source="wix_catalog_import",
+                )
+
+        repo.sync_wix_image_assets(product.id, images=media, mark_stale=False)
+        payload: dict[str, object] = {"product": raw, "variants": rows, "inventory": []}
+        digest = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+        ).hexdigest()
+        SyncRepository(session).archive_external_payload_if_changed(
+            channel="wix", entity_type="product", external_id=parent_id,
+            payload=payload, payload_hash=digest,
+        )
+        repo.record_audit(
+            actor_type="user", actor_id="wix-catalog-import", entity_type="product",
+            entity_id=product.id, action="wix_catalog_import", changed_fields=["product", "variants", "media"],
+        )
+        return product

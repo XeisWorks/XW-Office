@@ -294,9 +294,9 @@ class ProductOnboardingService:
             raw = self._wix_details.get_product_raw(parent_id)
             if raw is None:
                 raise RuntimeError("Wix-Variante konnte nicht zurückgelesen werden.")
-            rows = _raw_variants(raw) or self._wix_details.query_variants(parent_id)
+            rows = _raw_variants(raw) or self._wix_details.query_variants(parent_id, strict=True)
             confirmed = _verify_variant_price(raw, rows, sku=sku, price=price_gross)
-            if str(confirmed.get("id") or confirmed.get("variantId") or "") != external_id:
+            if str(confirmed.get("variantId") or confirmed.get("id") or "") != external_id:
                 raise RuntimeError("Wix-Varianten-ID stimmt nicht mit Rücklesen überein.")
             with session_scope(self._session_factory) as session:
                 repo = ProductHubRepository(session)
@@ -540,7 +540,7 @@ class ProductOnboardingService:
             raise RuntimeError("Wix-Sichtbarkeit nicht bestätigt.")
         variants = _raw_variants(raw)
         if not variants and not raw.get("sku"):
-            variants = self._wix_details.query_variants(external_id)
+            variants = self._wix_details.query_variants(external_id, strict=True)
         _verify_variant_price(raw, variants, sku=sku, price=price_gross)
         return raw
 

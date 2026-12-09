@@ -185,7 +185,7 @@ export interface ProductAsset {
   id: string;
   product_id: string;
   variant_id: string | null;
-  role: "COVER" | "GALLERY_IMAGE" | "SAMPLE_SCORE" | "PRINT_PDF" | "PREVIEW_PDF" | "AUDIO" | "DOWNLOAD" | "OTHER";
+  role: "COVER" | "GALLERY_IMAGE" | "VIDEO" | "SAMPLE_SCORE" | "PRINT_PDF" | "PREVIEW_PDF" | "AUDIO" | "DOWNLOAD" | "OTHER";
   sort_order: number;
   storage_kind: "OBJECT_STORAGE" | "NETWORK_PATH" | "ONEDRIVE" | "WIX_MEDIA" | "EXTERNAL_URL";
   uri: string;

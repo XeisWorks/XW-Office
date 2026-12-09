@@ -466,7 +466,7 @@ def test_query_variants_returns_variant_list() -> None:
     original = httpx.Client
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if "variants/query" in str(request.url):
+        if "products/query-variants" in str(request.url):
             return httpx.Response(200, json={"variants": variants})
         return httpx.Response(200, json={"products": []})
 
@@ -487,7 +487,7 @@ def test_query_variants_returns_empty_on_no_options_product() -> None:
     original = httpx.Client
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if "variants/query" in str(request.url):
+        if "products/query-variants" in str(request.url):
             return httpx.Response(200, json={"variants": []})
         return httpx.Response(200, json={"products": []})
 
@@ -507,7 +507,7 @@ def test_query_inventory_returns_items() -> None:
     original = httpx.Client
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if "inventoryItems/query" in str(request.url):
+        if "inventory-items/query" in str(request.url):
             return httpx.Response(200, json={"inventoryItems": items})
         return httpx.Response(200, json={"products": []})
 
@@ -1151,3 +1151,35 @@ def test_create_product_does_not_retry_ambiguous_response():
     finally:
         httpx.Client = original
     assert attempts == 1
+
+
+def test_strict_variant_reader_uses_documented_cursor_and_parent_filter():
+    calls = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        assert request.url.path == "/stores/v3/products/query-variants"
+        cursor = body["query"]["cursorPaging"].get("cursor")
+        row = {"variantId": "v2" if cursor else "v1", "sku": "XW-1", "productData": {"productId": "P-1"}}
+        return httpx.Response(200, json={
+            "variants": [row],
+            "pagingMetadata": {"count": 1, "hasNext": not cursor, "cursors": {} if cursor else {"next": "next"}},
+        })
+
+    client = WixProductDetailsClient(secret_service=_Secrets(), http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert len(client.query_variants("P-1", strict=True)) == 2
+    assert calls[0]["query"]["filter"] == {"productData.productId": {"$eq": "P-1"}}
+    assert "filter" not in calls[1]["query"]
+
+
+def test_get_product_raw_requests_complete_v3_fields():
+    def handler(request):
+        if request.method == "POST":
+            return httpx.Response(200, json={"products": []})
+        fields = request.url.params.get_list("fields")
+        assert {"MEDIA_ITEMS_INFO", "DESCRIPTION", "CURRENCY", "VARIANT_OPTION_CHOICE_NAMES"}.issubset(fields)
+        return httpx.Response(200, json={"product": {"id": "P-1"}})
+
+    client = WixProductDetailsClient(secret_service=_Secrets(), http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert client.get_product_raw("P-1") == {"id": "P-1"}

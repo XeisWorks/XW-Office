@@ -10,6 +10,7 @@ Media rule: product images are preserved as product images (first = cover, subse
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import uuid
 from dataclasses import dataclass, field
@@ -33,9 +34,9 @@ class WixDetailsSource(Protocol):
 
     def get_product_raw(self, product_id: str) -> dict[str, Any] | None: ...
 
-    def query_variants(self, product_id: str) -> list[dict[str, Any]]: ...
+    def query_variants(self, product_id: str, *, strict: bool = False) -> list[dict[str, Any]]: ...
 
-    def query_inventory(self, product_id: str) -> list[dict[str, Any]]: ...
+    def query_inventory(self, product_id: str, *, strict: bool = False) -> list[dict[str, Any]]: ...
 
 
 @dataclass
@@ -109,8 +110,13 @@ class WixProductImporter:
         raw_product = self._details_client.get_product_raw(product_id)
         if raw_product is None:
             raise RuntimeError("product detail fetch returned nothing")
-        raw_variants = self._details_client.query_variants(product_id)
-        raw_inventory = self._details_client.query_inventory(product_id)
+        raw_variants = _inline_variants(raw_product)
+        version_reader = getattr(self._details_client, "detect_catalog_version", None)
+        version = version_reader() if callable(version_reader) else None
+        is_v1 = str(getattr(version, "value", version)).casefold() == "v1"
+        if not raw_variants and not is_v1:
+            raw_variants = self._details_client.query_variants(product_id, strict=True)
+        raw_inventory = [] if is_v1 else self._details_client.query_inventory(product_id, strict=True)
 
         sku, name = _default_sku_and_name(raw_product, raw_variants)
         revision = str(raw_product.get("revision") or raw_product.get("_revision") or "")
@@ -143,39 +149,31 @@ class WixProductImporter:
         }
 
     def _stage_media(self, staging_product_id: uuid.UUID, raw_product: dict[str, Any]) -> int:
-        media_items = _extract_media_items(raw_product)
-        image_index = 0
-        for index, item in enumerate(media_items):
-            is_image = _is_image_item(item)
-            role = "COVER" if is_image and image_index == 0 else (
-                "GALLERY_IMAGE" if is_image else ("VIDEO" if _is_video_item(item) else "OTHER")
-            )
+        rows, _complete = gallery_assets(raw_product)
+        for item in rows:
             self._import_repo.add_asset(
-                staging_product_id,
-                role=role,
-                source_external_id=str(item.get("id") or "").strip(),
-                source_url=_media_url(item),
-                sort_order=index,
+                staging_product_id, role=str(item["role"]),
+                source_external_id=str(item["external_id"]),
+                source_url=str(item["url"]),
+                sort_order=int(str(item["sort_order"])),
             )
-            if is_image:
-                image_index += 1
-        return len(media_items)
+        return len(rows)
 
     def _stage_variants(
         self, staging_product_id: uuid.UUID, raw_variants: list[dict[str, Any]]
     ) -> int:
         for variant in raw_variants:
-            sku = str(variant.get("sku") or "").strip()
-            choices = variant.get("choices") if isinstance(variant.get("choices"), dict) else {}
+            sku = variant_sku(variant)
+            choices = variant_choices(variant)
             name = ", ".join(f"{key}: {value}" for key, value in choices.items()) if choices else sku
             self._import_repo.add_variant(
                 staging_product_id,
                 sku=sku,
                 name=name,
                 source_external_id=str(
-                    variant.get("id") or variant.get("variantId") or ""
+                    variant.get("variantId") or variant.get("id") or ""
                 ).strip(),
-                option_values=choices,
+                option_values=dict(choices),
                 raw_payload=variant,
             )
         return len(raw_variants)
@@ -210,37 +208,108 @@ class WixProductImporter:
 # ---------------------------------------------------------------------------
 
 
-def _extract_media_items(raw_product: dict[str, Any]) -> list[dict[str, Any]]:
+def _gallery_items(raw_product: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
     media = raw_product.get("media")
     if not isinstance(media, dict):
-        return []
-    for key in ("items", "item"):
-        candidate = media.get(key)
+        return [], False
+    for candidate in (media.get("items"), media.get("item"),
+                      (media.get("itemsInfo") or {}).get("items") if isinstance(media.get("itemsInfo"), dict) else None):
         if isinstance(candidate, list):
-            return [item for item in candidate if isinstance(item, dict)]
-    items_info = media.get("itemsInfo")
-    if isinstance(items_info, dict):
-        candidate = items_info.get("items")
-        if isinstance(candidate, list):
-            return [item for item in candidate if isinstance(item, dict)]
+            items = [item for item in candidate if isinstance(item, dict)]
+            return items, len(items) == len(candidate)
     main = media.get("main")
-    if isinstance(main, dict):
-        return [main]
-    return []
+    return ([main] if isinstance(main, dict) else []), False
+
+
+def _extract_media_items(raw_product: dict[str, Any]) -> list[dict[str, Any]]:
+    return _gallery_items(raw_product)[0]
 
 
 def _media_url(item: dict[str, Any]) -> str:
-    image = item.get("image")
-    if isinstance(image, dict):
-        url = str(image.get("url") or "").strip()
-        if url:
-            return url
     video = item.get("video")
     if isinstance(video, dict):
-        video_url = video.get("url")
-        if isinstance(video_url, str) and video_url.strip():
-            return video_url.strip()
+        resolutions = video.get("resolutions")
+        if isinstance(resolutions, list):
+            for resolution in resolutions:
+                if isinstance(resolution, dict) and str(resolution.get("format") or "").casefold() == "mp4":
+                    url = str(resolution.get("url") or "").strip()
+                    if url:
+                        return url
+            for resolution in resolutions:
+                if isinstance(resolution, dict) and resolution.get("url"):
+                    return str(resolution["url"]).strip()
+        if video.get("url"):
+            return str(video["url"]).strip()
+    image = item.get("image")
+    if isinstance(image, dict) and image.get("url"):
+        return str(image["url"]).strip()
     return str(item.get("url") or "").strip()
+
+
+def gallery_assets(raw: dict[str, Any]) -> tuple[list[dict[str, object]], bool]:
+    """Preserve gallery order and identity; incomplete lists cannot mark media stale."""
+    items, complete = _gallery_items(raw)
+    results: list[dict[str, object]] = []
+    seen: set[str] = set()
+    has_cover = False
+    for index, item in enumerate(items):
+        url = _media_url(item)
+        nested = item.get("video") if _is_video_item(item) else item.get("image")
+        external_id = str(item.get("id") or (
+            nested.get("id") if isinstance(nested, dict) else ""
+        ) or "").strip()
+        if not external_id and url:
+            external_id = "wix-media:" + hashlib.sha256(url.encode("utf-8")).hexdigest()
+        if not external_id or external_id in seen:
+            complete = False
+            continue
+        seen.add(external_id)
+        if _is_image_item(item):
+            role = "GALLERY_IMAGE" if has_cover else "COVER"
+            has_cover = True
+        else:
+            role = "VIDEO" if _is_video_item(item) else "OTHER"
+        results.append({
+            "external_id": external_id, "url": url, "role": role, "sort_order": index,
+            "original_filename": (
+                str(nested.get("filename") or item.get("displayName") or "") or None
+                if isinstance(nested, dict) else str(item.get("displayName") or "") or None
+            ),
+        })
+    return results, complete
+
+
+def _inline_variants(raw: dict[str, Any]) -> list[dict[str, Any]]:
+    rows = raw.get("variants")
+    if not isinstance(rows, list):
+        info = raw.get("variantsInfo")
+        rows = info.get("variants") if isinstance(info, dict) else None
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
+def variant_sku(row: dict[str, Any]) -> str:
+    nested = row.get("variant")
+    return str(row.get("sku") or (nested.get("sku") if isinstance(nested, dict) else "") or "").strip()
+
+
+def variant_choices(row: dict[str, Any]) -> dict[str, str]:
+    choices = row.get("choices")
+    if isinstance(choices, dict):
+        return {str(k): str(v) for k, v in choices.items()}
+    if not isinstance(choices, list):
+        choices = row.get("optionChoices")
+    result: dict[str, str] = {}
+    if isinstance(choices, list):
+        for choice in choices:
+            if not isinstance(choice, dict):
+                continue
+            names = choice.get("optionChoiceNames")
+            if not isinstance(names, dict):
+                names = choice
+            name, value = names.get("optionName"), names.get("choiceName")
+            if name and value:
+                result[str(name)] = str(value)
+    return result
 
 
 def _is_video_item(item: dict[str, Any]) -> bool:
@@ -266,7 +335,7 @@ def _default_sku_and_name(
     name = str(raw_product.get("name") or "").strip()
     sku = ""
     if raw_variants:
-        sku = str(raw_variants[0].get("sku") or "").strip()
+        sku = variant_sku(raw_variants[0])
     if not sku:
         inline_variants = raw_product.get("variants")
         if not isinstance(inline_variants, list):

@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from xw_office.core.performance_metrics import performance_metrics
 from xw_office.services.shipping.countries import country_label_for_address, country_name_en
 from xw_office.services.wix.order_cache import WixOrderCache
+from xw_office.services.wix.catalog_reads import query_cursor_rows, variant_identity
 
 if TYPE_CHECKING:
     from xw_office.services.secrets.service import SecretService
@@ -116,6 +117,12 @@ def _variant_name(raw: dict[str, Any]) -> str:
     if not isinstance(choices, dict) and isinstance(nested, dict):
         choices = nested.get("choices")
     if not isinstance(choices, dict):
+        option_choices = raw.get("optionChoices")
+        if isinstance(option_choices, list):
+            return " / ".join(
+                str(item.get("choiceName") or _dict_or_empty(item.get("optionChoiceNames")).get("choiceName") or "")
+                for item in option_choices if isinstance(item, dict)
+            )
         return ""
     values = [
         f"{str(key).strip()}: {str(value).strip()}"
@@ -461,6 +468,9 @@ class WixProductsClient:
         results: list[WixProduct] = []
         max_pages = 50
         endpoints = self._product_query_endpoint_candidates()
+        if strict:
+            preferred = f"{self._base_url}/products/query"
+            endpoints = [preferred, *(url for url in endpoints if "/stores-reader/" in url or "/stores/v1/" in url)]
 
         with httpx.Client(timeout=_TIMEOUT) as client:
             chosen_endpoint = ""
@@ -473,8 +483,10 @@ class WixProductsClient:
                         "POST",
                         endpoint,
                         headers=headers,
-                        json_body=self._product_query_body(
-                            endpoint, limit=1, include_hidden=include_hidden
+                        json_body=(
+                            {"query": {"cursorPaging": {"limit": 1}}}
+                            if strict and "/stores/v3/" in endpoint
+                            else self._product_query_body(endpoint, limit=1, include_hidden=include_hidden)
                         ),
                         cancel_token=cancel_token,
                     )
@@ -483,6 +495,11 @@ class WixProductsClient:
                         chosen_endpoint = endpoint
                         break
                 except Exception as exc:  # noqa: BLE001
+                    if strict and (
+                        not isinstance(exc, httpx.HTTPStatusError)
+                        or exc.response.status_code not in {404, 428}
+                    ):
+                        raise
                     logger.info(
                         "WixProductsClient: product endpoint probe failed %s: %s", endpoint, exc
                     )
@@ -494,6 +511,9 @@ class WixProductsClient:
                 return []
 
             logger.info("WixProductsClient: using product query endpoint %s", chosen_endpoint)
+            if strict and "/stores/v3/" in chosen_endpoint:
+                return self._strict_v3_catalog(client, headers=headers, cancel_token=cancel_token)
+
 
             cursor: str | None = None
             seen_cursors: set[str] = set()
@@ -592,6 +612,53 @@ class WixProductsClient:
 
         logger.info("WixProductsClient: fetched %s products", len(results))
         return results
+
+    def _strict_v3_catalog(
+        self, client: httpx.Client, *, headers: dict[str, str],
+        cancel_token: CancellationToken | None,
+    ) -> list[WixProduct]:
+        def request(path: str, body: dict[str, Any]) -> httpx.Response:
+            return self._request_with_retry(
+                client, "POST", f"{self._base_url}/{path}", headers=headers,
+                json_body=body, cancel_token=cancel_token,
+            )
+
+        products = query_cursor_rows(
+            lambda body: request("products/query", body),
+            response_key="products", identity=lambda row: str(row.get("id") or "").casefold(),
+            limit=_PRODUCTS_PAGE_SIZE,
+        )
+        if not products:
+            return []
+        variants = query_cursor_rows(
+            lambda body: request("products/query-variants", body),
+            response_key="variants", identity=variant_identity,
+        )
+        by_parent: dict[str, list[dict[str, Any]]] = {
+            str(raw["id"]).casefold(): [] for raw in products
+        }
+        for variant in variants:
+            parent = str(_dict_or_empty(variant.get("productData")).get("productId") or "").casefold()
+            if parent not in by_parent:
+                raise RuntimeError("Wix product and variant indexes disagree")
+            by_parent[parent].append(variant)
+        result = []
+        for raw in products:
+            rows = by_parent[str(raw["id"]).casefold()]
+            if not rows:
+                raise RuntimeError("Wix product variant coverage incomplete")
+            parsed = _parse_product(raw)
+            parsed.variants = [
+                WixProductVariant(
+                    id=str(row["variantId"]), sku=str(row.get("sku") or ""),
+                    name=_variant_name(row),
+                )
+                for row in rows
+            ]
+            parsed.skus = [v.sku for v in parsed.variants if v.sku]
+            parsed.sku = parsed.skus[0] if parsed.skus else ""
+            result.append(parsed)
+        return result
 
     def update_product_brand(self, product_id: str, *, brand_name: str, brand_id: str = "") -> None:
         """Update Wix product brand (best-effort payload compatibility).

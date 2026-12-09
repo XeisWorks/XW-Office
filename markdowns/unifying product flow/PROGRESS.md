@@ -182,3 +182,45 @@
   restart-resumption UI, catalog membership filter, and full readback of all
   supported fields. T12 remains in_progress; do not treat partial result as
   complete K04/K07 acceptance.
+
+## 2026-12-09 - T20 full Wix parent import and media
+
+- Official Wix REST contract verified: Products V3 Query omits variant data;
+  Get Product accepts explicit detail fields; Read-Only Variants V3 uses
+  POST /stores/v3/products/query-variants with productData.productId filter
+  and cursorPaging; inventory uses POST /stores/v3/inventory-items/query.
+  Strict index joins complete product and variant cursors, including SKU-less
+  entries, and rejects inconsistent parent coverage. Detail reads request
+  rich description, full media, currency, options, categories and other
+  documented fields. No provider writes during tests.
+- Catalog import now takes the whole parent and all verified variants in
+  one local transaction rather than creating a disconnected minimal draft.
+  Raw rich text and metadata are archived, plain text is usable in Hub,
+  zero and different EUR variant prices preserved. Tax and stock are not
+  invented. A stable internal storage key for a missing Wix SKU is explicitly
+  flagged, its variant inactive and not eligible for projection.
+  SKU/alias collisions and existing legacy parent relations block import.
+- Wix IDs are scoped by product: official V3 variantId is not globally
+  unique. Current legacy mapping constraint prevents safe storage of some
+  repeated variant IDs across parents. Import blocks those cases instead of
+  stealing a mapping. Composite-ID migration remains necessary.
+- Snapshot gallery includes VIDEO (MP4 resolution where available), IMAGE and
+  OTHER in original order; missing/incomplete galleries do not stale earlier
+  media, grouped parents do not stale each other's media. Omitted scalar
+  fields do not create fake conflicts. Raw source retains all available
+  metadata; unknown media is not a sample-score asset.
+- Figma draft and rendered visual review:
+  https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=28-502
+  https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=28-520
+  Full-parent import action including SKU-less products; gallery has media
+  previews, video controls, unavailable state and separate production assets.
+  Initial contrast problem corrected and visual browser tests repeated.
+- 164 targeted Python/API regressions passed, Ruff and mypy passed.
+  8 Vitest and 10 Playwright tests (Windows Chromium, Android emulation),
+  Vite build and ESLint passed; screenshots inspected using synthetic data.
+- Doppler dev contains BrowserStack credential names, but no WIX/SEVDESK/
+  GEMINI/OPENAI names. No actual secret values printed. Live provider
+  permission/mandate checks remain pending. Real BrowserStack tests next.
+- Remaining T20: complete automatic migration/batch import, membership
+  filter and historical states, composite variant identity, full rich-text
+  writeback, missing field/permission reporting and live read-only acceptance.

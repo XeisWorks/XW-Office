@@ -23,9 +23,10 @@ from sqlalchemy.orm import Session, sessionmaker
 from xw_office.repositories.product_hub import ProductHubRepository
 from xw_office.repositories.product_hub import ProductFilter
 from xw_office.repositories.product_hub_sync import SyncRepository
-from xw_office.models.product_hub import ChannelMapping
+from xw_office.models.product_hub import ChannelMapping, Product
 from xw_office.services.product_hub.conflicts.normalizer import equivalent
-from xw_office.services.product_hub.wix_import import _extract_media_items, _media_url
+from xw_office.services.product_hub.wix_import import _inline_variants, gallery_assets, variant_sku
+from xw_office.services.product_hub.wix_catalog_import import import_wix_parent
 from xw_office.services.wix.identifiers import canonical_wix_id
 
 logger = logging.getLogger(__name__)
@@ -34,9 +35,9 @@ logger = logging.getLogger(__name__)
 class WixSnapshotSource(Protocol):
     def get_product_raw(self, product_id: str) -> dict[str, Any] | None: ...
 
-    def query_variants(self, product_id: str) -> list[dict[str, Any]]: ...
+    def query_variants(self, product_id: str, *, strict: bool = False) -> list[dict[str, Any]]: ...
 
-    def query_inventory(self, product_id: str) -> list[dict[str, Any]]: ...
+    def query_inventory(self, product_id: str, *, strict: bool = False) -> list[dict[str, Any]]: ...
 
 
 class WixCatalogIndexSource(Protocol):
@@ -119,10 +120,49 @@ class WixSnapshotService:
         wix_client: WixSnapshotSource,
         wix_catalog_client: WixCatalogIndexSource | None = None,
     ) -> None:
+        self._factory = factory
         self._products = ProductHubRepository(factory)
         self._sync = SyncRepository(factory)
         self._wix = wix_client
         self._catalog = wix_catalog_client
+
+    def import_catalog_parent(self, external_id: str) -> Product:
+        """Import confirmed Wix parent + all variants in one local transaction.
+
+        A strict catalog scan verifies cross-product SKU uniqueness, then the
+        detailed read supplies source metadata; no provider write occurs.
+        """
+        if self._catalog is None:
+            raise RuntimeError("Wix catalog not configured.")
+        target = _canonical_wix_id(external_id)
+        rows = self._catalog.list_products(include_hidden=True, strict=True)
+        candidates = [row for row in rows if _canonical_wix_id(_index_value(row, "id")) == target]
+        if not target or len(candidates) != 1:
+            raise ValueError("Wix parent identity missing or ambiguous.")
+        index_entries = [entry for row in rows for entry in _catalog_sku_entries(row)]
+        target_entries = [entry for entry in index_entries if entry["external_id"] == target]
+        skus = {entry["sku"].casefold() for entry in target_entries}
+        for sku in skus:
+            if sum(entry["sku"].casefold() == sku for entry in index_entries) != 1:
+                raise ValueError("Wix SKU collision; review before import.")
+        raw = self._wix.get_product_raw(target)
+        if raw is None:
+            raise RuntimeError("Wix product detail unavailable.")
+        variants = _inline_variants(raw)
+        if not variants and not _is_catalog_v1(self._wix):
+            variants = self._wix.query_variants(target, strict=True)
+            if not variants:
+                raise RuntimeError("Wix V3 variant coverage incomplete.")
+        indexed_variants = _sequence_values(_index_value(candidates[0], "variants"))
+        if indexed_variants:
+            indexed_ids = {_canonical_wix_id(_index_value(row, "id")) for row in indexed_variants}
+            detailed_ids = {_canonical_wix_id(row.get("variantId") or row.get("id")) for row in variants}
+            if indexed_ids != detailed_ids or len(indexed_variants) != len(variants):
+                raise ValueError("Wix variant index and detail disagree; reload before import.")
+        detailed_skus = {variant_sku(row).casefold() for row in (variants or [raw]) if variant_sku(row)}
+        if detailed_skus != skus:
+            raise ValueError("Wix SKU index and detail disagree; reload before import.")
+        return import_wix_parent(self._factory, external_id=target, raw=raw, variants=variants)
 
     def run(self, *, force: bool = False) -> WixSnapshotReport:
         report = WixSnapshotReport(full_refresh=force)
@@ -285,7 +325,8 @@ class WixSnapshotService:
             if _canonical_wix_id(_mapping_external_product_id(mapping))
         }
         mapped_variant_ids = {
-            _canonical_wix_id(mapping.external_id).casefold()
+            (_canonical_wix_id(mapping.external_parent_id).casefold(),
+             _canonical_wix_id(mapping.external_id).casefold())
             for mapping in mappings
             if mapping.entity_type == "variant" and _canonical_wix_id(mapping.external_id)
         }
@@ -299,7 +340,7 @@ class WixSnapshotService:
             for row in rows
             for entry in _catalog_sku_entries(row)
             if entry["variant_external_id"]
-            and entry["variant_external_id"].casefold() not in mapped_variant_ids
+            and (entry["external_id"].casefold(), entry["variant_external_id"].casefold()) not in mapped_variant_ids
         )
 
         for product in self._products.list_products(ProductFilter(active=True)):
@@ -341,19 +382,22 @@ class WixSnapshotService:
             failure = failure_reader() if callable(failure_reader) else None
             error = str((failure or {}).get("error") or "product detail fetch returned nothing")
             raise RuntimeError(error)
-        if mapping.entity_type == "variant" and not _raw_has_variant(raw, mapping.external_id):
-            raise RuntimeError("Wix-Variante unter der gespeicherten ID nicht gefunden")
-        self._record_mapping_healthy(mapping=mapping, report=report)
+
         # A Catalog V1 shop returns product details/media through its V1 product
         # endpoint, but has no compatible V3 variants/inventory query endpoints.
         # Avoid four guaranteed 404 probes per product; V1 stock/inline variants
         # remain part of the raw product payload and are therefore still archived.
         if _is_catalog_v1(self._wix):
-            variants: list[dict[str, Any]] = []
+            variants = _inline_variants(raw)
             inventory: list[dict[str, Any]] = []
         else:
-            variants = self._wix.query_variants(external_product_id)
-            inventory = self._wix.query_inventory(external_product_id)
+            variants = _inline_variants(raw) or self._wix.query_variants(external_product_id, strict=True)
+            inventory = self._wix.query_inventory(external_product_id, strict=True)
+        if mapping.entity_type == "variant" and not _raw_has_variant(
+            {"variants": variants}, mapping.external_id
+        ):
+            raise RuntimeError("Wix-Variante unter der gespeicherten ID nicht gefunden")
+        self._record_mapping_healthy(mapping=mapping, report=report)
         payload: dict[str, object] = {
             "product": raw,
             "variants": variants,
@@ -377,8 +421,22 @@ class WixSnapshotService:
             payload_hash=payload_hash,
             external_updated_at=_updated_at(raw),
         )
+        gallery, media_complete = gallery_assets(raw)
+        all_parent_ids = {
+            _mapping_external_product_id(item)
+            for item in self._products.list_channel_mappings(entity_type="product", internal_entity_id=product_id)
+            if item.channel == "wix"
+        }
+        for variant in self._products.list_variants(product_id):
+            all_parent_ids.update(
+                _mapping_external_product_id(item)
+                for item in self._products.list_channel_mappings(
+                    entity_type="variant", internal_entity_id=variant.id
+                ) if item.channel == "wix"
+            )
         created, updated, stale = self._products.sync_wix_image_assets(
-            product_id, images=_image_assets(raw)
+            product_id, images=gallery,
+            mark_stale=media_complete and len(all_parent_ids) <= 1,
         )
         report.images_created += created
         report.images_updated += updated
@@ -483,7 +541,7 @@ def _raw_has_variant(raw: dict[str, Any], external_id: str) -> bool:
             continue
         raw_nested = item.get("variant")
         nested = raw_nested if isinstance(raw_nested, dict) else {}
-        actual = _canonical_wix_id(item.get("id") or nested.get("id")).casefold()
+        actual = _canonical_wix_id(item.get("variantId") or item.get("id") or nested.get("id")).casefold()
         if actual == wanted:
             return True
     return False
@@ -576,42 +634,19 @@ def _mapping_is_current(mapping: ChannelMapping, index_entry: object) -> bool:
 
 
 def _comparable_fields(product: Any, raw: dict[str, Any]) -> list[tuple[str, str, str]]:
-    """The fields that already have safe Conflict-Wizard resolution semantics."""
-    return [
-        ("name", str(product.name or ""), str(raw.get("name") or "")),
-        (
-            "description",
-            str(product.description or ""),
-            str(raw.get("description") or raw.get("plainDescription") or ""),
-        ),
-        (
-            "visible",
-            "true" if product.active else "false",
-            "true" if bool(raw.get("visible", True)) else "false",
-        ),
-    ]
-
-
-def _image_assets(raw: dict[str, Any]) -> list[dict[str, object]]:
-    images: list[dict[str, object]] = []
-    for item in _extract_media_items(raw):
-        image = item.get("image")
-        media_type = str(item.get("mediaType") or item.get("type") or "").lower()
-        url = _media_url(item)
-        if not url or (not isinstance(image, dict) and media_type not in {"image", "photo"}):
-            continue
-        external_id = str(item.get("id") or "").strip()
-        if not external_id:
-            external_id = "wix-media:" + hashlib.sha256(url.encode("utf-8")).hexdigest()
-        images.append(
-            {
-                "external_id": external_id,
-                "url": url,
-                "role": "COVER" if not images else "GALLERY_IMAGE",
-                "sort_order": len(images),
-            }
-        )
-    return images
+    """Only explicitly present scalar values may generate field conflicts."""
+    fields: list[tuple[str, str, str]] = []
+    if isinstance(raw.get("name"), str):
+        fields.append(("name", str(product.name or ""), raw["name"]))
+    description = raw.get("description")
+    if not isinstance(description, str):
+        description = raw.get("plainDescription")
+    if isinstance(description, str):
+        fields.append(("description", str(product.description or ""), description))
+    if isinstance(raw.get("visible"), bool):
+        fields.append(("visible", "true" if product.active else "false",
+                       "true" if raw["visible"] else "false"))
+    return fields
 
 
 def _updated_at(raw: dict[str, Any]) -> datetime.datetime | None:

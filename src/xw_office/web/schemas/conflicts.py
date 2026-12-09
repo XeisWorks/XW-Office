@@ -140,8 +140,8 @@ class WixOnlyLinkRequest(BaseModel):
 class WixOnlyImportRequest(BaseModel):
     external_id: str = Field(min_length=1, max_length=240)
     variant_external_id: str | None = Field(default=None, max_length=240)
-    sku: str = Field(min_length=1, max_length=120)
-    name: str = Field(min_length=1, max_length=256)
+    sku: str = Field(default="", max_length=120)
+    name: str = Field(default="", max_length=256)
 
 
 class WixOnlyImportOut(BaseModel):

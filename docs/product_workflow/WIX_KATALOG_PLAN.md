@@ -96,3 +96,15 @@ Aktualisiere bei Abweichungen gezielt diesen Fachplan, seine YAML-Abnahmen und d
 - Arbeitskorb priorisiert überprüfbare Aufgaben (fehlende Medien, offene Entwürfe, blockierte Projektion) statt einer weiteren unabhängigen Produktdatenbank.
 - Backend-Verträge vor UI-Umbau prüfen; Figma-Komponenten vor sichtbarer Implementierung. Produktive Umschaltung bleibt von den isolierten Tests getrennt.
 - Bestehende Railway-Installation besitzt nur production; eine Cloud-Abnahme darf deshalb nicht auf unisolierte Live-Schreibwege zugreifen.
+
+### Catalog V3 contract correction (09.12.2026)
+
+Wix variant identity is the pair of productData.productId and variantId, not
+the deprecated id alone. Strict query joins products with the complete
+read-only variant cursor. The existing Hub global variant mapping constraint
+must be migrated additively before accepting collisions across parents.
+The importer deliberately blocks such cases, preserving existing consumers.
+
+- https://dev.wix.com/docs/api-reference/business-solutions/stores/catalog-v3/products-v3/get-product
+- https://dev.wix.com/docs/api-reference/business-solutions/stores/catalog-v3/read-only-variants-v3/query-variants
+- https://dev.wix.com/docs/api-reference/business-solutions/stores/catalog-v3/inventory-items-v3/query-inventory-items

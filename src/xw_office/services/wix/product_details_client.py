@@ -29,6 +29,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict
 
 from xw_office.services.wix.identifiers import canonical_wix_id
+from xw_office.services.wix.catalog_reads import V3_DETAIL_FIELDS, query_cursor_rows, variant_identity
 
 if TYPE_CHECKING:
     from xw_office.services.secrets.service import SecretService
@@ -580,6 +581,8 @@ class WixProductDetailsClient:
 
         version = self.detect_catalog_version()
         urls = self._get_endpoint_candidates(pid, version)
+        if version == CatalogVersion.V3:
+            urls = [f"{self._V3_BASE}/products/{pid}"]
         headers = self._headers()
 
         client = self._client()
@@ -588,12 +591,15 @@ class WixProductDetailsClient:
         invalid_response = False
         for url in urls:
             try:
-                resp = client.get(url, headers=headers)
+                resp = client.get(
+                    url, headers=headers,
+                    params=[("fields", field) for field in V3_DETAIL_FIELDS] if version == CatalogVersion.V3 else None,
+                )
                 statuses.append(resp.status_code)
                 if resp.status_code < 400:
                     raw = resp.json() if resp.content else {}
                     product_raw = raw.get("product") or raw
-                    if isinstance(product_raw, dict) and product_raw.get("id"):
+                    if isinstance(product_raw, dict) and canonical_wix_id(product_raw.get("id")) == pid:
                         return product_raw
                     invalid_response = True
             except Exception as exc:  # noqa: BLE001
@@ -610,69 +616,63 @@ class WixProductDetailsClient:
         """Return a credential-free diagnostic for the latest raw-product read."""
         return dict(self._last_raw_fetch_failure) if self._last_raw_fetch_failure else None
 
-    def query_variants(self, product_id: str) -> list[dict[str, Any]]:
-        """Return raw Catalog V3 variants for one product (Read-Only Variants API).
-
-        Wix Catalog V3 does not include variants in the product query/get response —
-        they must be fetched separately, up to 1000 per query (per Wix docs). Returns
-        ``[]`` for a no-options product or a non-V3 site; callers should then fall back
-        to the product's own single implicit variant (see ``get_product_raw``/``sku``).
-        """
+    def query_variants(self, product_id: str, *, strict: bool = False) -> list[dict[str, Any]]:
+        """Read V3 variants by parent identity with documented cursor paging."""
         pid = _api_product_id(product_id)
         if not pid or not self.has_credentials():
+            if strict:
+                raise RuntimeError("Wix variant read: missing credentials or product identity")
             return []
-        headers = self._headers()
-        endpoints = [
-            f"{self._V3_BASE}/products/{pid}/variants/query",
-            f"{self._V3_BASE}/catalog/products/{pid}/variants/query",
-        ]
-        body: dict[str, Any] = {"query": {"paging": {"limit": 1000}}}
-        client = self._client()
-        for url in endpoints:
-            try:
-                resp = client.post(url, headers=headers, json=body)
-                if resp.status_code >= 400:
-                    continue
-                data = resp.json() if resp.content else {}
-            except Exception as exc:  # noqa: BLE001
-                logger.debug(
-                    "WixProductDetailsClient.query_variants %s failed at %s: %s", pid, url, exc
-                )
-                continue
-            variants = data.get("variants") if isinstance(data, dict) else None
-            if isinstance(variants, list):
-                return [variant for variant in variants if isinstance(variant, dict)]
-        return []
+        try:
+            rows = query_cursor_rows(
+                lambda body: self._client().post(
+                    f"{self._V3_BASE}/products/query-variants",
+                    headers=self._headers(), json=body,
+                ),
+                response_key="variants",
+                identity=lambda row: variant_identity(row, require_parent=strict),
+                query_filter={"productData.productId": {"$eq": pid}},
+                fields=["CURRENCY", "WEIGHT_MEASUREMENT_UNIT_INFO", "MERCHANT_DATA"],
+                strict=strict,
+            )
+            for row in rows:
+                parent = row.get("productData")
+                if isinstance(parent, dict) and canonical_wix_id(parent.get("productId")) != pid:
+                    raise RuntimeError("Wix returned a variant of another product")
+            return rows
+        except (httpx.HTTPError, ValueError, RuntimeError):
+            if strict:
+                raise
+            return []
 
-    def query_inventory(self, product_id: str) -> list[dict[str, Any]]:
-        """Return raw Inventory V3 items (variant/location-based) for one product."""
+    def query_inventory(self, product_id: str, *, strict: bool = False) -> list[dict[str, Any]]:
+        """Read V3 inventory provenance; strict mode rejects incomplete pages."""
         pid = _api_product_id(product_id)
         if not pid or not self.has_credentials():
+            if strict:
+                raise RuntimeError("Wix inventory read: missing credentials or product identity")
             return []
-        headers = self._headers()
-        endpoints = [
-            f"{self._V3_BASE}/inventoryItems/query",
-            f"{self._V3_BASE}/catalog/inventoryItems/query",
-        ]
-        body: dict[str, Any] = {
-            "query": {"filter": {"productId": pid}, "paging": {"limit": 1000}}
-        }
-        client = self._client()
-        for url in endpoints:
-            try:
-                resp = client.post(url, headers=headers, json=body)
-                if resp.status_code >= 400:
-                    continue
-                data = resp.json() if resp.content else {}
-            except Exception as exc:  # noqa: BLE001
-                logger.debug(
-                    "WixProductDetailsClient.query_inventory %s failed at %s: %s", pid, url, exc
-                )
-                continue
-            items = data.get("inventoryItems") if isinstance(data, dict) else None
-            if isinstance(items, list):
-                return [item for item in items if isinstance(item, dict)]
-        return []
+        try:
+            rows = query_cursor_rows(
+                lambda body: self._client().post(
+                    f"{self._V3_BASE}/inventory-items/query",
+                    headers=self._headers(), json=body,
+                ),
+                response_key="inventoryItems",
+                identity=lambda row: str(row.get("id") or ""),
+                query_filter={"productId": {"$eq": pid}},
+                strict=strict,
+            )
+            if any(
+                canonical_wix_id(row.get("productId")) != pid
+                for row in rows if strict or row.get("productId")
+            ):
+                raise RuntimeError("Wix returned inventory of another product")
+            return rows
+        except (httpx.HTTPError, ValueError, RuntimeError):
+            if strict:
+                raise
+            return []
 
     def update_inventory_item(
         self,

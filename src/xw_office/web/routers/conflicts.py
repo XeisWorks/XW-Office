@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import datetime
 import uuid
+
+import httpx
 from collections.abc import Callable, Mapping, Sequence
 from html import escape
 from html.parser import HTMLParser
@@ -314,7 +316,7 @@ def build_conflicts_router(
         if get_wix_catalog_client is None:
             raise HTTPException(status_code=503, detail="Wix-Katalog ist nicht konfiguriert")
         try:
-            rows = get_wix_catalog_client().list_products(include_hidden=True)
+            rows = get_wix_catalog_client().list_products(include_hidden=True, strict=True)
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=503, detail=f"Wix-Katalog konnte nicht geladen werden: {exc}") from exc
         products, mappings = service.wix_reconciliation_context()
@@ -375,7 +377,7 @@ def build_conflicts_router(
             if row.entity_type == "product" and canonical_wix_id(row.external_id)
         }
         mapped_variants = {
-            canonical_wix_id(row.external_id).casefold()
+            (canonical_wix_id(row.external_parent_id).casefold(), canonical_wix_id(row.external_id).casefold())
             for row in mappings
             if row.entity_type == "variant" and canonical_wix_id(row.external_id)
         }
@@ -392,13 +394,15 @@ def build_conflicts_router(
             # Catalog V1's list response may expose the first variant SKU as
             # ``product.sku``.  A parent with options is therefore never offered
             # for automatic parent mapping/import; its concrete variants are.
-            sku = "" if raw_variants else str(_catalog_value(row, "sku") or "").strip()
+            sku = "" if len(raw_variants) > 1 else str(_catalog_value(row, "sku") or "").strip()
             suggested = products_by_sku.get(sku.casefold()) if sku else None
             variants: list[WixOnlyVariantOut] = []
             for variant in raw_variants:
+                if len(raw_variants) == 1 and external_id.casefold() in mapped_parents:
+                    continue
                 variant_id = canonical_wix_id(_catalog_value(variant, "id"))
                 variant_sku = str(_catalog_value(variant, "sku") or "").strip()
-                if not variant_id or variant_id.casefold() in mapped_variants:
+                if not variant_id or (external_id.casefold(), variant_id.casefold()) in mapped_variants:
                     continue
                 if is_hidden(external_id, variant_id) and not include_deferred:
                     continue
@@ -436,7 +440,7 @@ def build_conflicts_router(
     ) -> dict[str, str]:
         if get_wix_catalog_client is None:
             raise HTTPException(status_code=503, detail="Wix-Katalog ist nicht konfiguriert")
-        rows = get_wix_catalog_client().list_products(include_hidden=True)
+        rows = get_wix_catalog_client().list_products(include_hidden=True, strict=True)
         if _catalog_reconciliation_row(rows, external_id=body.external_id, variant_external_id=body.variant_external_id, sku=body.sku) is None:
             raise HTTPException(status_code=409, detail="Die Wix-Position oder ihre SKU hat sich geändert; bitte Liste neu laden")
         products, _mappings = service.wix_reconciliation_context()
@@ -458,21 +462,19 @@ def build_conflicts_router(
     def import_wix_only(
         body: WixOnlyImportRequest, service: ConflictWizardService = Depends(get_service)
     ) -> WixOnlyImportOut:
-        if get_wix_catalog_client is None:
-            raise HTTPException(status_code=503, detail="Wix-Katalog ist nicht konfiguriert")
-        rows = get_wix_catalog_client().list_products(include_hidden=True)
-        verified = _catalog_reconciliation_row(rows, external_id=body.external_id, variant_external_id=body.variant_external_id, sku=body.sku)
-        if verified is None:
-            raise HTTPException(status_code=409, detail="Die Wix-Position oder ihre SKU hat sich geändert; bitte Liste neu laden")
-        wix_name, variant_name = verified
+        if body.variant_external_id:
+            # Import the whole Wix parent rather than inventing separate physical products.
+            raise HTTPException(status_code=409, detail="Bitte das gesamte Wix-Produkt importieren oder die vorhandene Variante verknuepfen.")
         try:
-            product = service.import_wix_reconciliation_item(
-                sku=body.sku, name=body.name or variant_name or wix_name or body.sku,
-                external_id=body.external_id, variant_external_id=body.variant_external_id,
-            )
+            product = get_wix_snapshot_service().import_catalog_parent(body.external_id)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return WixOnlyImportOut(product_id=product.id, product_name=product.name, sku=product.sku)
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except (RuntimeError, httpx.HTTPError) as exc:
+            raise HTTPException(status_code=502, detail="Wix-Katalog konnte nicht vollstaendig gelesen werden.") from exc
+        return WixOnlyImportOut(
+            product_id=product.id, product_name=product.name, sku=product.sku,
+            operation="imported_wix_parent",
+        )
 
     @router.post(
         "/reconciliation/wix-only/disposition",

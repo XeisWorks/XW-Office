@@ -27,15 +27,14 @@ export default function WixReconciliationPage({ onUnauthorized }: { onUnauthoriz
     finally { setBusy(""); }
   }
 
-  async function importDraft(externalId: string, sku: string, name: string, variantExternalId?: string) {
+  async function importParent(externalId: string, sku: string, name: string) {
     if (!window.confirm(
-      `Für „${name}“ mit SKU ${sku} einen Hub-Entwurf anlegen und verknüpfen?\n\n` +
-      "Es werden nur Name, SKU und die Wix-Verknüpfung angelegt. Preise, Bilder, Texte und Sichtbarkeit werden nicht kopiert; Wix bleibt unverändert.",
+      "Gesamtes Wix-Produkt mit Varianten, Texten und Medien übernehmen? Wix und sevDesk bleiben unverändert.",
     )) return;
-    setBusy(`${externalId}:${variantExternalId || "product"}`);
+    setBusy(`${externalId}:product`);
     try {
-      const created = await api.importWixOnlyReconciliation(externalId, sku, name, variantExternalId);
-      setMessage(`Erfolg: Hub-Entwurf „${created.product_name}“ wurde angelegt und verknüpft. Bitte Inhalte und Freigabe im Hub ergänzen.`);
+      const created = await api.importWixOnlyReconciliation(externalId, sku, name);
+      setMessage(`Wix-Produkt ${created.product_name} wurde in den Hub übernommen. Ungeklärte Artikel- und Steuerdaten bleiben zur Prüfung offen.`);
       setReload((value) => value + 1);
     } catch (error) { handleError(error); }
     finally { setBusy(""); }
@@ -74,10 +73,12 @@ export default function WixReconciliationPage({ onUnauthorized }: { onUnauthoriz
       <button type="button" disabled={busy === key} onClick={() => setDisposition(parentId, "active", variantId)}>Wieder aufnehmen</button>
     </div>;
     return <div className="mapping-candidate-actions">
-      {!sku ? <span className="hint">Ohne SKU: keine automatische Verknüpfung oder Anlage.</span>
-        : entry.suggested_hub_product_id
-        ? <button type="button" disabled={busy === key} onClick={() => link(entry.suggested_hub_product_id!, parentId, sku, variantId)}>Mit „{entry.suggested_hub_product_name}“ verknüpfen</button>
-        : <button className="primary-button" type="button" disabled={busy === key} onClick={() => importDraft(parentId, sku, variant ? `${parentName} – ${entry.name || sku}` : entry.name || sku, variantId)}>Als Hub-Entwurf übernehmen</button>}
+      {sku && entry.suggested_hub_product_id
+        ? <button type="button" disabled={Boolean(busy)} onClick={() => link(entry.suggested_hub_product_id!, parentId, sku, variantId)}>Mit {entry.suggested_hub_product_name} verknüpfen</button>
+        : variant
+        ? <span className="hint">Variante mit dem gesamten Produkt übernehmen oder SKU-Zuordnung prüfen.</span>
+        : <button className="primary-button" type="button" disabled={Boolean(busy)} onClick={() => importParent(parentId, sku, entry.name || parentName)}>Gesamtes Produkt übernehmen</button>}
+      {!sku && <span className="hint">Keine eigene SKU. Fehlende Artikelnummer bleibt zur Prüfung offen.</span>}
       <button type="button" disabled={busy === key} onClick={() => setDisposition(parentId, "deferred", variantId)}>In 30 Tagen prüfen</button>
       <button type="button" disabled={busy === key} onClick={() => setDisposition(parentId, "ignored", variantId)}>Dauerhaft ausblenden</button>
     </div>;
@@ -85,14 +86,14 @@ export default function WixReconciliationPage({ onUnauthorized }: { onUnauthoriz
 
   return <section>
     <Link to="/conflicts">← Zur Konfliktliste</Link>
-    <div className="conflict-heading"><div><h1>Wix-only-Abgleich</h1><p>Wix-Produkte und Varianten ohne Hub-Verknüpfung</p></div><button type="button" onClick={() => setReload((value) => value + 1)}>Liste aktualisieren</button></div>
+    <div className="conflict-heading"><div><h1>Wix-only-Abgleich</h1><p>Gesamtes Produkt mit Varianten, Text und Medien übernehmen. Kein Schreibvorgang in Wix oder sevDesk.</p></div><button type="button" onClick={() => setReload((value) => value + 1)}>Liste aktualisieren</button></div>
     {message && <p className="hint">{message}</p>}
     {result.loading && <p className="hint">Wix-Katalog wird geladen …</p>}
     {result.error && <p className="hint-error">{result.error}</p>}
     {result.data && <>
       <p className="hint">{result.data.total_products} Wix-Produkte mit offenen Zuordnungen · {result.data.total_variants} Wix-Varianten ohne eigene Hub-Verknüpfung</p>
       <label className="reconciliation-toggle"><input type="checkbox" checked={showDeferred} onChange={(event) => setShowDeferred(event.target.checked)} /> Ausgeblendete anzeigen ({result.data.deferred_items} zurückgestellt, {result.data.ignored_items} ignoriert)</label>
-      <div className="reconciliation-list">{result.data.items.map((item) => <article className="mapping-comparison" key={item.external_id}>
+      <div className="reconciliation-list wix-catalog-workspace">{result.data.items.map((item) => <article className="mapping-comparison" key={item.external_id}>
         <h2>{item.name || "Ohne Produktname"}</h2>
         <div className="mapping-candidate"><div><strong>Wix-Produkt</strong><span>{item.sku || "ohne eigene SKU"}</span><span className="mapping-id">{item.external_id}</span></div>{!item.parent_mapped && actions(item, item.external_id, item.name)}</div>
         {item.variants.length > 0 && <div className="mapping-candidate-list"><h3>Nicht einzeln verknüpfte Varianten</h3>{item.variants.map((variant) => <div className="mapping-candidate" key={variant.external_id}><div><strong>{variant.name || "Variante"}</strong><span>{variant.sku || "ohne SKU"}</span><span className="mapping-id">{variant.external_id}</span></div>{actions(variant, item.external_id, item.name, true)}</div>)}</div>}

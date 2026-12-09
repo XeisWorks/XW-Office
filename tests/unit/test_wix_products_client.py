@@ -242,3 +242,57 @@ def test_strict_catalog_requires_credentials():
     client = WixProductsClient(secret_service=_SecretService(key="", site=""))
     with pytest.raises(RuntimeError):
         client.list_products(strict=True)
+
+
+def test_strict_v3_catalog_hydrates_variants_including_skuless(monkeypatch):
+    import json
+    original = httpx.Client
+    requests = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        requests.append((request.url.path, body))
+        if request.url.path.endswith("/products/query-variants"):
+            cursor = body["query"]["cursorPaging"].get("cursor")
+            if not cursor:
+                return httpx.Response(200, json={
+                    "variants": [
+                        {"variantId": "same", "sku": "XW-1", "productData": {"productId": "p1"}},
+                    ],
+                    "pagingMetadata": {"count": 1, "hasNext": True, "cursors": {"next": "cursor-2"}},
+                })
+            return httpx.Response(200, json={
+                "variants": [
+                    {"variantId": "same", "productData": {"productId": "p2"}},
+                    {"variantId": "v2", "sku": "XW-2", "productData": {"productId": "p1"}},
+                ],
+                "pagingMetadata": {"count": 2, "hasNext": False},
+            })
+        return httpx.Response(200, json={
+            "products": [{"id": "p1", "name": "One"}, {"id": "p2", "name": "Two", "visible": False}],
+            "pagingMetadata": {"count": 2, "hasNext": False},
+        })
+
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: original(
+        transport=httpx.MockTransport(handler), **kwargs
+    ))
+    products = WixProductsClient(secret_service=_SecretService(key="k", site="s")).list_products(strict=True)
+    assert products[0].all_skus == ("XW-1", "XW-2")
+    assert products[1].sku == "" and products[1].visible is False
+    assert products[1].variants[0].id == "same"
+    assert requests[-1][1]["query"]["cursorPaging"]["cursor"] == "cursor-2"
+
+
+def test_strict_v3_catalog_rejects_missing_variant_coverage(monkeypatch):
+    original = httpx.Client
+
+    def handler(request):
+        if request.url.path.endswith("/products/query-variants"):
+            return httpx.Response(200, json={"variants": [], "pagingMetadata": {"hasNext": False}})
+        return httpx.Response(200, json={"products": [{"id": "p1"}], "pagingMetadata": {"hasNext": False}})
+
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: original(
+        transport=httpx.MockTransport(handler), **kwargs
+    ))
+    with pytest.raises(RuntimeError, match="coverage"):
+        WixProductsClient(secret_service=_SecretService(key="k", site="s")).list_products(strict=True)

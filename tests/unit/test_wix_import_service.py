@@ -41,10 +41,10 @@ class _FakeDetailsClient:
     def get_product_raw(self, product_id: str) -> dict[str, Any] | None:
         return self._raw_products.get(product_id)
 
-    def query_variants(self, product_id: str) -> list[dict[str, Any]]:
+    def query_variants(self, product_id: str, *, strict: bool = False) -> list[dict[str, Any]]:
         return list(self._variants.get(product_id, []))
 
-    def query_inventory(self, product_id: str) -> list[dict[str, Any]]:
+    def query_inventory(self, product_id: str, *, strict: bool = False) -> list[dict[str, Any]]:
         return list(self._inventory.get(product_id, []))
 
 

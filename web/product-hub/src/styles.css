@@ -850,3 +850,37 @@ a {
 @media (max-width: 640px) {
   .wix-onboarding .wizard-actions > button { width: 100%; }
 }
+
+/* Wix catalog and media workspaces, aligned with the Graphite & Brass panels. */
+.wix-catalog-workspace .mapping-comparison, .wix-gallery {
+  background: #1e2126; color: #eef0f3; border: 1px solid #363c45; border-radius: 8px;
+  padding: 20px;
+  --color-surface: #272b32; --color-bg: #272b32; --color-text: #eef0f3;
+  --color-border: #363c45; --color-muted: #aeb7c4; --color-brand: #e1bf76;
+}
+.wix-catalog-workspace .primary-button { color: #17191d; background: #e1bf76; border-color: #e1bf76; }
+.wix-catalog-workspace button { min-height: 44px; }
+.wix-catalog-workspace .mapping-candidate { flex-wrap: wrap; }
+.wix-catalog-workspace .mapping-id { overflow-wrap: anywhere; }
+.wix-gallery p { color: #aeb7c4; }
+.wix-gallery .product-image-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+.wix-gallery .product-image-card { background: #272b32; color: #eef0f3; padding: 12px; border-color: #363c45; }
+.wix-gallery .product-image-card video { width: 100%; aspect-ratio: 16 / 9; background: #17191d; }
+.wix-gallery .product-image-card small { color: #aeb7c4; }
+.gallery-placeholder { min-height: 100px; display: grid; place-items: center; padding: 12px; color: #efc478; }
+@media (max-width: 640px) {
+  .wix-gallery, .wix-catalog-workspace .mapping-comparison { padding: 12px; }
+}
+.wix-catalog-workspace .mapping-comparison { --color-neutral-bg: #272b32; }
+.wix-catalog-workspace button:not(.primary-button) {
+  color: #eef0f3; background: #272b32; border: 1px solid #727b88;
+  border-radius: 6px; padding: 8px 12px;
+}
+.wix-catalog-workspace .mapping-candidate-actions { gap: 6px; }
+.wix-catalog-workspace .mapping-candidate > div:first-child { flex: 1 1 14rem; }
+.wix-catalog-workspace :focus-visible { outline: 2px solid #e1bf76; outline-offset: 3px; }
+.asset-table-scroll { max-width: 100%; overflow-x: auto; }
+@media (max-width: 640px) {
+  .wix-catalog-workspace .mapping-candidate > div:first-child { flex: 0 1 auto; }
+  .wix-catalog-workspace button { width: 100%; }
+}

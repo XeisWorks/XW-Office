@@ -30,10 +30,10 @@ class _FakeWix:
         self.raw_calls += 1
         return self.raw if product_id == "wix-1" else None
 
-    def query_variants(self, product_id: str) -> list[dict[str, Any]]:
+    def query_variants(self, product_id: str, *, strict: bool = False) -> list[dict[str, Any]]:
         return [{"id": "variant-1", "sku": "XW-SNAPSHOT"}]
 
-    def query_inventory(self, product_id: str) -> list[dict[str, Any]]:
+    def query_inventory(self, product_id: str, *, strict: bool = False) -> list[dict[str, Any]]:
         return [{"variantId": "variant-1", "quantity": 4}]
 
 
@@ -75,7 +75,7 @@ def test_snapshot_archives_mapped_wix_product_and_preserves_all_product_images(
 
     assert first.products_fetched == 1
     assert first.payloads_archived == 1
-    assert first.images_created == 2
+    assert first.images_created == 3
     assert first.conflicts_created == 1
     assert second.payloads_unchanged == 1
     assert second.images_created == 0
@@ -85,6 +85,7 @@ def test_snapshot_archives_mapped_wix_product_and_preserves_all_product_images(
     assert [(row.role, row.source_external_id, row.uri) for row in assets] == [
         ("COVER", "cover", "https://cdn.example/cover.jpg"),
         ("GALLERY_IMAGE", "inside", "https://cdn.example/inside.jpg"),
+        ("VIDEO", "movie", "https://cdn.example/movie.mp4"),
     ]
     assert all(row.storage_kind == "WIX_MEDIA" for row in assets)
 
@@ -195,11 +196,11 @@ def test_catalog_v1_snapshot_avoids_v3_variant_and_inventory_probes(
         def detect_catalog_version(self) -> str:
             return "v1"
 
-        def query_variants(self, product_id: str) -> list[dict[str, Any]]:
+        def query_variants(self, product_id: str, *, strict: bool = False) -> list[dict[str, Any]]:
             self.variant_calls += 1
             return super().query_variants(product_id)
 
-        def query_inventory(self, product_id: str) -> list[dict[str, Any]]:
+        def query_inventory(self, product_id: str, *, strict: bool = False) -> list[dict[str, Any]]:
             self.inventory_calls += 1
             return super().query_inventory(product_id)
 
@@ -384,3 +385,40 @@ def test_catalog_reconciliation_surfaces_duplicate_wix_sku_and_resolves_after_fi
         for row in SyncRepository(factory).list_open_sync_conflicts(channel="wix")
         if row.field_name == "wix_sku_uniqueness"
     ]
+
+
+def test_partial_gallery_does_not_find_removed_images_or_fake_description_conflicts(factory):
+    products = ProductHubRepository(factory)
+    product, _ = products.create_product(sku="XW-PARTIAL", name="Same", description="Existing")
+    products.create_channel_mapping(channel="wix", entity_type="product", internal_entity_id=product.id, external_id="wix-1")
+    wix = _FakeWix({
+        "id": "wix-1", "name": "Same", "visible": True, "description": "Existing",
+        "media": {"items": [{"id": "cover", "image": {"url": "https://example.invalid/cover.jpg"}}]},
+    })
+    service = WixSnapshotService(factory, wix_client=wix)
+    service.run()
+    wix.raw = {"id": "wix-1", "name": "Same", "description": {"nodes": []}}
+    report = service.run()
+    assert report.images_marked_stale == 0
+    assert report.conflicts_created == 0
+    assert products.list_assets(product.id)[0].health_status == "unknown"
+
+
+def test_full_variant_index_imports_parent_with_multiple_variants(factory):
+    from tests.unit.test_wix_catalog_import import raw_product
+
+    class Catalog:
+        def list_products(self, *, include_hidden=True, strict=False):
+            assert strict
+            return [{
+                "id": "p1", "name": "Cabernet",
+                "variants": [{"id": "v1", "sku": "XW-001"}, {"id": "v2", "sku": "XW-002"}],
+            }]
+
+    class Details(_FakeWix):
+        def get_product_raw(self, product_id):
+            return raw_product() if product_id == "p1" else None
+
+    service = WixSnapshotService(factory, wix_client=Details({}), wix_catalog_client=Catalog())
+    product = service.import_catalog_parent("p1")
+    assert len(ProductHubRepository(factory).list_variants(product.id)) == 2
