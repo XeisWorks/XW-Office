@@ -395,3 +395,35 @@
   No live media retrieval, public release or provider write; test ZIP actual
   archive parsed and private/print sources excluded. Live permissions and
   BrowserStack/native acceptance remain pending.
+
+### Product-bound LAYOUT workspace (T08/T09/T11)
+
+- Product detail has a LAYOUT tab: deck sheet PDF and raster preview using the
+  existing LayoutToolsService, with title and known music metadata prefilled;
+  selectable existing ISBN. Long title now wraps/fits instead of silently
+  running off the page. Private cover templates/fonts and exact preview digest
+  required for save; content-addressed R2 asset, idempotent duplicate save,
+  separate approval for marketing package, no publication.
+- OneDrive source browser and versioned attachment (PDF/PNG), complete child
+  pagination under configured root, private PDF page count and one raster page
+  preview only. Sample selection supports ranges, regular/watermarked pages,
+  max 30, persistent job list and status. Source and watermark ETags pinned
+  before/after bounded reads; changed source requires new review. Sample job
+  records all derived assets and succeeded status atomically after upload;
+  content-addressed private objects, no approval by default.
+- Dedicated catalog worker can additionally consume sample render requests with
+  explicit `--apply --render-assets` and `XW_PRODUCT_HUB_ASSET_WORKER_ENABLED`.
+  No live worker activation or provider writes. Existing unpinned legacy queued
+  jobs require a newly reviewed request rather than silently rendering a new
+  source version. Private commercial fonts and live OneDrive/R2 still require
+  permission and reference-render acceptance.
+- Figma first: https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=34-584
+  and https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=34-673.
+  Rendered desktop/mobile UI screenshots and actual long-title PDF inspected.
+- 56 Python/Qt layout, cover, sample and legacy regression tests passed;
+  42 targeted tests after source/atomic-job improvements, 43 API/worker tests
+  after final routing changes; Ruff/mypy passed. 11 Vitest, Vite build, ESLint,
+  2 Windows/Android emulation Playwright layout scenarios passed. Native Qt
+  cover/sample regressions exercised (offscreen); no native UI modifications
+  in this step. T11 stays in progress until live font calibration/desktop
+  integration and production worker acceptance.

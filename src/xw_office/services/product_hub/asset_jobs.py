@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
-from xw_office.models.product_hub import ProductAsset
+from xw_office.models.product_hub import Product, ProductAsset
 from xw_office.models.product_hub_sync import OutboxEvent, ProductAssetJob
 from xw_office.repositories.product_hub_sync import append_outbox_event
 from xw_office.services.layout.sample_pages_models import SamplePageExportSettings, SamplePageJob
@@ -20,6 +20,7 @@ from xw_office.services.product_hub.onedrive import OneDriveAssetClient
 from xw_office.services.product_hub.r2_storage import R2Storage
 
 RENDERER_VERSION = "sample-pages-v1"
+MAX_SOURCE_BYTES = 80 * 1024 * 1024
 
 
 class AssetJobError(ValueError):
@@ -64,12 +65,16 @@ class ProductAssetJobService:
 
     @staticmethod
     def _recipe(*, pages: list[int], watermarked_pages: list[int], watermark_asset_id: uuid.UUID | None) -> dict[str, object]:
+        if any(type(page) is not int or page < 1 for page in [*pages, *watermarked_pages]):
+            raise AssetJobError("Page numbers start at 1")
         regular = sorted(set(pages))
         watermarked = sorted(set(watermarked_pages))
         if not regular and not watermarked:
             raise AssetJobError("At least one page must be selected")
         if any(page < 1 for page in [*regular, *watermarked]):
             raise AssetJobError("Page numbers start at 1")
+        if len(regular) + len(watermarked) > 30:
+            raise AssetJobError("Select at most 30 sample pages per job")
         if set(regular).intersection(watermarked):
             raise AssetJobError("A page cannot be regular and watermarked at the same time")
         if watermarked and watermark_asset_id is None:
@@ -99,10 +104,22 @@ class ProductAssetJobService:
             watermark_asset_id=watermark_asset_id,
         )
         with session_scope(self._session_factory) as session:
+            session.scalar(select(Product).where(Product.id == product_id).with_for_update())
             source = session.get(ProductAsset, source_asset_id)
             if source is None or source.product_id != product_id:
                 raise KeyError("Source asset not found for this product")
             _private_source_ids(source)
+            if source.role != "PRINT_PDF" or not source.source_version:
+                raise AssetJobError("Sample pages require a versioned print PDF source")
+            recipe["source_identity"] = source.source_external_id
+            recipe["source_version"] = source.source_version
+            if watermark_asset_id is not None:
+                watermark = session.get(ProductAsset, watermark_asset_id)
+                if watermark is None or watermark.product_id != product_id or not watermark.source_version:
+                    raise AssetJobError("Watermark must be a versioned private asset of this product")
+                _private_source_ids(watermark)
+                recipe["watermark_identity"] = watermark.source_external_id
+                recipe["watermark_version"] = watermark.source_version
             if variant_id is not None:
                 from xw_office.models.product_hub import ProductVariant
                 variant = session.get(ProductVariant, variant_id)
@@ -127,14 +144,52 @@ class ProductAssetJobService:
         with session_scope(self._session_factory) as session:
             return session.get(ProductAssetJob, job_id)
 
+    def list_jobs(self, product_id: uuid.UUID) -> list[ProductAssetJob]:
+        with session_scope(self._session_factory) as session:
+            return list(session.scalars(select(ProductAssetJob).where(ProductAssetJob.product_id == product_id).order_by(ProductAssetJob.created_at.desc())))
+
+    @staticmethod
+    def _read_pinned_source(graph: OneDriveAssetClient, drive_id: str, item_id: str, etag: str, *, max_bytes: int = MAX_SOURCE_BYTES) -> bytes:
+        graph.assert_within_root(drive_id, item_id)
+        before = graph.get_item(drive_id, item_id)
+        if not etag or before.etag != etag or before.is_folder or before.size > max_bytes:
+            raise AssetJobError("Private source changed or exceeds size limit; attach current version")
+        content = graph.download(drive_id, item_id, max_bytes=max_bytes)
+        after = graph.get_item(drive_id, item_id)
+        if after.etag != etag or len(content) != before.size:
+            raise AssetJobError("Private source changed during read")
+        return content
+
+    def inspect_source(self, *, product_id: uuid.UUID, asset_id: uuid.UUID, page: int | None = None) -> tuple[int, bytes | None]:
+        """Authenticated count/one raster preview only; never return the source PDF."""
+        import fitz  # type: ignore[import-untyped]
+        with session_scope(self._session_factory) as session:
+            asset = session.get(ProductAsset, asset_id)
+            if asset is None or asset.product_id != product_id:
+                raise KeyError("Source asset not found")
+            if asset.role != "PRINT_PDF" or not asset.source_version:
+                raise AssetJobError("Versioned print PDF required")
+            drive_id, item_id = _private_source_ids(asset)
+            version = asset.source_version
+        content = self._read_pinned_source(OneDriveAssetClient.from_environment(), drive_id, item_id, version)
+        with fitz.open(stream=content, filetype="pdf") as document:
+            count = document.page_count
+            if page is None:
+                return count, None
+            if not 1 <= page <= count:
+                raise AssetJobError("Page outside current document")
+            source_page = document[page - 1]
+            scale = min(1.0, 800 / max(source_page.rect.width, source_page.rect.height))
+            return count, bytes(source_page.get_pixmap(matrix=fitz.Matrix(scale, scale)).tobytes("png"))
+
     def read_preview(self, *, product_id: uuid.UUID, asset_id: uuid.UUID) -> tuple[bytes, str]:
         """Return an authenticated sample image, never a source PDF or R2 URL."""
         with session_scope(self._session_factory) as session:
             asset = session.get(ProductAsset, asset_id)
             if asset is None or asset.product_id != product_id:
                 raise KeyError("Sample-page asset not found")
-            if (asset.role != "SAMPLE_SCORE" or asset.storage_kind != "OBJECT_STORAGE"
-                    or asset.source_channel != "sample-page-render" or asset.mime_type != "image/jpeg"
+            if ((asset.role, asset.source_channel) not in {("SAMPLE_SCORE", "sample-page-render"), ("COVER", "cover-render")}
+                    or asset.storage_kind != "OBJECT_STORAGE" or asset.mime_type != "image/jpeg"
                     or asset.health_status != "ok" or not asset.checksum_sha256):
                 raise AssetJobError("Only generated sample-page images can be previewed")
             uri, checksum = asset.uri, asset.checksum_sha256
@@ -154,21 +209,14 @@ class ProductAssetJobService:
             job.status = "running"
             job.last_error = None
         try:
-            manifest = self._render(job_id)
+            self._render(job_id)
         except Exception as exc:
             with session_scope(self._session_factory) as session:
                 job = session.get(ProductAssetJob, job_id)
-                if job is not None:
+                if job is not None and job.status != "succeeded":
                     job.status = "failed"
                     job.last_error = str(exc)[:4000]
             raise
-        with session_scope(self._session_factory) as session:
-            job = session.get(ProductAssetJob, job_id)
-            if job is None:
-                raise KeyError("Asset job not found")
-            job.status = "succeeded"
-            job.output_manifest = manifest
-            job.last_error = None
 
     def _render(self, job_id: uuid.UUID) -> list[dict[str, object]]:
         with session_scope(self._session_factory) as session:
@@ -181,9 +229,10 @@ class ProductAssetJobService:
             drive_id, item_id = _private_source_ids(source)
             recipe: dict[str, object] = dict(job.recipe)
             product_id, variant_id = job.product_id, job.variant_id
+            if not recipe.get("source_version") or source.source_external_id != recipe.get("source_identity") or source.source_version != recipe.get("source_version"):
+                raise AssetJobError("Stored source version changed; create a reviewed new request")
         graph = OneDriveAssetClient.from_environment()
-        graph.assert_within_root(drive_id, item_id)
-        pdf_bytes = graph.download(drive_id, item_id)
+        pdf_bytes = self._read_pinned_source(graph, drive_id, item_id, str(recipe["source_version"]))
         storage = R2Storage.from_environment()
         with tempfile.TemporaryDirectory(prefix="xw-sample-pages-") as directory:
             work_dir = Path(directory)
@@ -196,10 +245,11 @@ class ProductAssetJobService:
                     watermark = session.get(ProductAsset, uuid.UUID(watermark_raw))
                     if watermark is None or watermark.product_id != product_id:
                         raise AssetJobError("Watermark asset not found for this product")
+                    if watermark.source_external_id != recipe.get("watermark_identity") or watermark.source_version != recipe.get("watermark_version"):
+                        raise AssetJobError("Watermark version changed; create a new request")
                     watermark_drive, watermark_item = _private_source_ids(watermark)
-                graph.assert_within_root(watermark_drive, watermark_item)
                 watermark_path = work_dir / "watermark.png"
-                watermark_path.write_bytes(graph.download(watermark_drive, watermark_item))
+                watermark_path.write_bytes(self._read_pinned_source(graph, watermark_drive, watermark_item, str(recipe["watermark_version"]), max_bytes=12*1024*1024))
             results = SamplePageExportService().export(
                 [SamplePageJob(
                     source_path,
@@ -214,13 +264,24 @@ class ProductAssetJobService:
                 ),
             )
             manifest: list[dict[str, object]] = []
+            uploaded = []
             for result in results:
                 marker = f"{result.page_number}-{'watermarked' if result.is_watermarked else 'regular'}"
-                object_key = f"product-assets/{product_id}/{job_id}/{marker}.jpg"
                 content = result.output_path.read_bytes()
+                digest = hashlib.sha256(content).hexdigest()
+                object_key = f"product-assets/{product_id}/{job_id}/{marker}-{digest}.jpg"
                 uri = storage.put_private(key=object_key, content=content, content_type="image/jpeg")
                 external_id = f"{job_id}:{marker}"
-                with session_scope(self._session_factory) as session:
+                uploaded.append((result, uri, external_id, len(content), digest))
+            # Publish all private local asset records and terminal job status in
+            # one transaction only after every upload has succeeded.
+            with session_scope(self._session_factory) as session:
+                job = session.scalar(select(ProductAssetJob).where(ProductAssetJob.id == job_id).with_for_update())
+                if job is None:
+                    raise KeyError("Asset job not found")
+                if job.status == "succeeded":
+                    return job.output_manifest
+                for result, uri, external_id, content_size, digest in uploaded:
                     existing = session.scalar(select(ProductAsset).where(
                         ProductAsset.source_channel == "sample-page-render",
                         ProductAsset.source_external_id == external_id,
@@ -228,14 +289,18 @@ class ProductAssetJobService:
                     if existing is None:
                         asset = ProductAsset(id=uuid.uuid4(), product_id=product_id, variant_id=variant_id,
                             role="SAMPLE_SCORE", storage_kind="OBJECT_STORAGE", uri=uri,
-                            original_filename=result.output_path.name, mime_type="image/jpeg", size_bytes=len(content),
-                            checksum_sha256=hashlib.sha256(content).hexdigest(), source_channel="sample-page-render",
+                            original_filename=result.output_path.name, mime_type="image/jpeg", size_bytes=content_size,
+                            checksum_sha256=digest, source_channel="sample-page-render",
                             source_external_id=external_id, source_version=RENDERER_VERSION,
                             public_share_allowed=False, health_status="ok")
                         session.add(asset)
                     else:
+                        if existing.checksum_sha256 != digest:
+                            raise AssetJobError("Existing rendered sample differs; review source before retry")
                         asset = existing
-                manifest.append({"asset_id": str(asset.id), "page_number": result.page_number,
-                                 "watermarked": result.is_watermarked, "uri": uri,
-                                 "size_bytes": len(content)})
+                    manifest.append({"asset_id": str(asset.id), "page_number": result.page_number,
+                                     "watermarked": result.is_watermarked, "size_bytes": content_size})
+                job.status = "succeeded"
+                job.output_manifest = manifest
+                job.last_error = None
             return manifest

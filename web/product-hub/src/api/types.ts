@@ -66,6 +66,9 @@ export interface OneDriveBrowseItem { drive_id: string; item_id: string; name: s
 export interface CoverTemplate { item_id: string; name: string; etag: string; size: number; }
 export interface CoverFontReadiness { available_families: string[]; missing_families: string[]; export_ready: boolean; }
 export interface CoverConfiguration { output_width_px: number; output_height_px: number; output_format: string; preserve_aspect_ratio: boolean; required_families: string[]; }
+export interface ProductAssetJob { id: string; product_id: string; source_asset_id: string; status: string; recipe: Record<string, unknown>; output_manifest: {asset_id?: string; page_number?: number; watermarked?: boolean}[]; last_error: string | null; created_at: string; updated_at: string }
+export interface DeckSheetInput { title: string; subtitle: string; author: string; isbn: string }
+export interface CoverRenderInput { template_id: string; title: string; composer: string; arranger: string; edition: string }
 
 export interface ChannelOnboardingResult {
   channel: "wix" | "sevdesk";
@@ -189,6 +192,7 @@ export interface ProductAsset {
   sort_order: number;
   storage_kind: "OBJECT_STORAGE" | "NETWORK_PATH" | "ONEDRIVE" | "WIX_MEDIA" | "EXTERNAL_URL";
   uri: string;
+  original_filename?: string | null;
   mime_type: string | null;
   size_bytes: number | null;
   source_channel: string | null;

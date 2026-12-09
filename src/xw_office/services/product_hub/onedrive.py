@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 
 import msal  # type: ignore[import-untyped]
 import requests
@@ -107,18 +107,38 @@ class OneDriveAssetClient:
             "$select": "id,name,eTag,size,folder,parentReference",
             "$top": min(max(limit, 1), 100),
         }
-        response = requests.get(
-            f"https://graph.microsoft.com/v1.0/drives/{self.root_drive_id}/items/{parent_id}/children",
-            headers=self._headers(),
-            params=params,
-            timeout=30,
-        )
-        response.raise_for_status()
-        payload = response.json()
-        values = payload.get("value", [])
-        if not isinstance(values, list):
-            raise OneDriveConfigurationError("Microsoft Graph returned an invalid child listing")
-        return [self._item_from_payload(self.root_drive_id, value) for value in values if isinstance(value, dict)]
+        path = f"/v1.0/drives/{self.root_drive_id}/items/{parent_id}/children"
+        url = f"https://graph.microsoft.com{path}"
+        seen_links: set[str] = set()
+        seen_items: set[str] = set()
+        result: list[OneDriveItem] = []
+        for _ in range(100):
+            if url in seen_links:
+                raise OneDriveConfigurationError("Microsoft Graph repeated child listing page")
+            seen_links.add(url)
+            response = requests.get(url, headers=self._headers(), params=params, timeout=30)
+            response.raise_for_status()
+            payload = response.json()
+            values = payload.get("value", [])
+            if not isinstance(values, list):
+                raise OneDriveConfigurationError("Microsoft Graph returned an invalid child listing")
+            for value in values:
+                if not isinstance(value, dict):
+                    raise OneDriveConfigurationError("Microsoft Graph returned an invalid child item")
+                item = self._item_from_payload(self.root_drive_id, value)
+                if not item.item_id or item.item_id in seen_items:
+                    raise OneDriveConfigurationError("Microsoft Graph returned duplicate or missing item identity")
+                seen_items.add(item.item_id)
+                result.append(item)
+            next_link = payload.get("@odata.nextLink")
+            if not next_link:
+                return result
+            parsed = urlsplit(str(next_link))
+            if parsed.scheme != "https" or parsed.netloc != "graph.microsoft.com" or unquote(parsed.path) != path or parsed.fragment:
+                raise OneDriveConfigurationError("Microsoft Graph child pagination is invalid")
+            url = str(next_link)
+            params = {}
+        raise OneDriveConfigurationError("Microsoft Graph child listing exceeds page limit")
 
     def assert_within_root(self, drive_id: str, item_id: str) -> None:
         """Reject IDs outside the configured subtree before reading their content."""
@@ -136,7 +156,16 @@ class OneDriveAssetClient:
             current_id = current.parent_id
         raise ValueError("The selected item is outside the configured OneDrive root")
 
-    def download(self, drive_id: str, item_id: str) -> bytes:
+    def download(self, drive_id: str, item_id: str, *, max_bytes: int | None = None) -> bytes:
+        if max_bytes is not None:
+            with requests.get(f"https://graph.microsoft.com/v1.0/drives/{drive_id}/items/{item_id}/content", headers=self._headers(), timeout=60, stream=True) as response:
+                response.raise_for_status()
+                data = bytearray()
+                for chunk in response.iter_content(chunk_size=65536):
+                    data.extend(chunk)
+                    if len(data) > max_bytes:
+                        raise OneDriveConfigurationError("Private source exceeds size limit")
+                return bytes(data)
         response = requests.get(f"https://graph.microsoft.com/v1.0/drives/{drive_id}/items/{item_id}/content", headers=self._headers(), timeout=60)
         response.raise_for_status()
         content = response.content

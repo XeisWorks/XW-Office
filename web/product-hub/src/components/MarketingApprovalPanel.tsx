@@ -6,7 +6,7 @@ function publicMedia(asset: ProductAsset): string | null {
   if (!["WIX_MEDIA", "EXTERNAL_URL"].includes(asset.storage_kind) || !["ok", "unknown"].includes(asset.health_status)) return null;
   try {const url = new URL(asset.source_url ?? "");return url.protocol === "https:" && ["static.wixstatic.com", "video.wixstatic.com", "media.wix.com"].includes(url.hostname) && !url.username && !url.password && !url.search && !url.hash && !url.port ? url.href : null;} catch {return null;}
 }
-function generatedSample(asset: ProductAsset): boolean {return asset.role === "SAMPLE_SCORE" && asset.storage_kind === "OBJECT_STORAGE" && asset.source_channel === "sample-page-render" && asset.health_status === "ok" && asset.mime_type === "image/jpeg";}
+function generatedSample(asset: ProductAsset): boolean {return ((asset.role === "SAMPLE_SCORE" && asset.source_channel === "sample-page-render") || (asset.role === "COVER" && asset.source_channel === "cover-render")) && asset.storage_kind === "OBJECT_STORAGE" && asset.health_status === "ok" && asset.mime_type === "image/jpeg";}
 function ApprovalCard({asset, onChange, onUnauthorized}: {asset: ProductAsset; onChange: () => void; onUnauthorized: () => void}) {
   const [blobUrl, setBlobUrl] = useState("");
   const [reviewed, setReviewed] = useState(false);

@@ -87,3 +87,49 @@ def test_persisted_sample_page_recipe_rejects_invalid_page_lists(value: object) 
 def test_persisted_sample_page_recipe_rejects_invalid_positive_integers(value: object) -> None:
     with pytest.raises(AssetJobError, match="target_height_px.*invalid"):
         _recipe_positive_int({"target_height_px": value}, "target_height_px")
+
+
+def test_sample_job_uses_versioned_source_and_real_renderer(tmp_path, monkeypatch):
+    import fitz
+    from types import SimpleNamespace
+    from xw_office.services.product_hub.onedrive import OneDriveAssetClient
+    from xw_office.services.product_hub.outbox_worker import OutboxWorker
+
+    factory = _factory(tmp_path)
+    product, source = _source_asset(factory)
+    with fitz.open() as document:
+        for title in ("Page 1", "Page 2"):
+            page = document.new_page()
+            page.insert_text((60,60), title)
+        pdf = document.tobytes()
+    class Graph:
+        etag = "etag-1"
+        def assert_within_root(self, drive, item):
+            assert (drive, item) == ("drive", "item")
+        def get_item(self, drive, item):
+            return SimpleNamespace(etag=self.etag, size=len(pdf), is_folder=False)
+        def download(self, drive, item, *, max_bytes):
+            assert max_bytes >= len(pdf)
+            return pdf
+    graph = Graph()
+    class Storage:
+        def put_private(self, *, key, content, content_type):
+            assert content[:3] == b"\xff\xd8\xff" and content_type == "image/jpeg"
+            return "r2://private/" + key
+    monkeypatch.setattr(OneDriveAssetClient, "from_environment", lambda: graph)
+    monkeypatch.setattr(R2Storage, "from_environment", lambda: Storage())
+    service = ProductAssetJobService(factory)
+    count, image = service.inspect_source(product_id=product.id, asset_id=source.id, page=2)
+    assert count == 2 and image.startswith(b"\x89PNG")
+    job = service.enqueue(product_id=product.id, source_asset_id=source.id, pages=[2])
+    worker = OutboxWorker(factory)
+    worker.register_handler("product.asset_render_requested", service.run)
+    assert worker.process_once().processed == 1
+    actual = service.list_jobs(product.id)[0]
+    assert actual.id == job.id and actual.status == "succeeded"
+    assets = ProductHubRepository(factory).list_assets(product.id)
+    sample = next(a for a in assets if a.role == "SAMPLE_SCORE")
+    assert not sample.public_share_allowed and sample.checksum_sha256
+    graph.etag = "changed"
+    with pytest.raises(AssetJobError, match="changed"):
+        service.inspect_source(product_id=product.id, asset_id=source.id)

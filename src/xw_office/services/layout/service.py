@@ -525,26 +525,23 @@ class LayoutToolsService:
         except ImportError as exc:
             raise RuntimeError("PyMuPDF not installed") from exc
 
-        doc = fitz.open()
-        page = doc.new_page(width=width_pt, height=height_pt)
-        x_title = width_pt * 0.1
-        y_title = height_pt * 0.4
-        page.insert_text((x_title, y_title), title, fontsize=font_size_title, color=(0, 0, 0))
-        if subtitle:
-            page.insert_text(
-                (x_title, y_title + font_size_title * 1.6),
-                subtitle,
-                fontsize=font_size_subtitle,
-                color=(0.3, 0.3, 0.3),
-            )
-        details = [value for value in (author.strip(), isbn.strip()) if value]
-        if details:
-            page.insert_text(
-                (x_title, y_title + font_size_title * 2.6),
-                " | ".join(details),
-                fontsize=12.0,
-                color=(0.35, 0.35, 0.35),
-            )
-        buf = io.BytesIO()
-        doc.save(buf)
-        return buf.getvalue()
+        with fitz.open() as doc:
+            page = doc.new_page(width=width_pt, height=height_pt)
+            def fit_text(text: str, top: float, bottom: float, size: float, minimum: float, color: tuple[float, float, float]) -> None:
+                if not text.strip():
+                    return
+                rect = fitz.Rect(width_pt * .1, height_pt * top, width_pt * .9, height_pt * bottom)
+                while size >= minimum:
+                    shape = page.new_shape()
+                    if shape.insert_textbox(rect, text, fontsize=size, color=color) >= 0:
+                        shape.commit()
+                        return
+                    size -= 1
+                raise ValueError("Deckblatttext passt nicht in das Layout; bitte kürzen")
+            fit_text(title, .28, .48, font_size_title, 14, (0, 0, 0))
+            fit_text(subtitle, .49, .63, font_size_subtitle, 10, (.3, .3, .3))
+            details = [value for value in (author.strip(), isbn.strip()) if value]
+            fit_text(" | ".join(details), .64, .77, 12, 9, (.35, .35, .35))
+            buf = io.BytesIO()
+            doc.save(buf)
+            return buf.getvalue()

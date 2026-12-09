@@ -66,3 +66,20 @@ def test_onedrive_client_resolves_a_safe_relative_folder_to_a_root_checked_id(mo
     assert str(called["url"]).endswith("root:/02%20XeisWorks/29%20Web-Grafiken/Cover-Hintergr%C3%BCnde")
     with pytest.raises(OneDriveConfigurationError, match="relative folder path"):
         client.resolve_relative_folder("02 XeisWorks/../outside")
+
+
+def test_graph_child_listing_follows_complete_next_page(monkeypatch):
+    monkeypatch.setattr("xw_office.services.product_hub.onedrive.msal.ConfidentialClientApplication", lambda *args, **kwargs: object())
+    client = OneDriveAssetClient(tenant_id="tenant", client_id="client", client_secret="secret", root_item_id="drive:root")
+    monkeypatch.setattr(client,"_headers",lambda:{"Authorization":"Bearer synthetic"})
+    calls=[]
+    class Response:
+        def __init__(self, payload): self.payload=payload
+        def raise_for_status(self): pass
+        def json(self): return self.payload
+    first={"value":[{"id":"1","name":"first.pdf"}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/drives/drive/items/root/children?$skiptoken=next"}
+    def get(url, **kwargs):
+        calls.append(url)
+        return Response(first if len(calls)==1 else {"value":[{"id":"2","name":"second.pdf"}]})
+    monkeypatch.setattr("xw_office.services.product_hub.onedrive.requests.get",get)
+    assert [item.item_id for item in client.list_children()] == ["1","2"]

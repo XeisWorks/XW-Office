@@ -4,6 +4,7 @@ import { api, ConflictApiError } from "../api/client";
 import AsyncState from "../components/AsyncState";
 import WixShopEditor from "../components/WixShopEditor";
 import MarketingApprovalPanel from "../components/MarketingApprovalPanel";
+import ProductLayoutPanel from "../components/ProductLayoutPanel";
 import { SevdeskProjectionPanel } from "../components/SevdeskProjectionPanel";
 import StatusBadge from "../components/StatusBadge";
 import { healthTone, readinessTone, syncTone } from "../components/tone";
@@ -28,11 +29,12 @@ interface ProductDetailPageProps {
   onUnauthorized: () => void;
 }
 
-type TabKey = "variants" | "assets" | "channels" | "improvements" | "audit";
+type TabKey = "variants" | "assets" | "layout" | "channels" | "improvements" | "audit";
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: "variants", label: "Varianten" },
   { key: "assets", label: "Assets / Print" },
+  { key: "layout", label: "LAYOUT" },
   { key: "channels", label: "Sync / Kanäle" },
   { key: "improvements", label: "Verbesserungen" },
   { key: "audit", label: "Audit-Log" },
@@ -526,6 +528,8 @@ function ProductDetailWorkspace({ id, onUnauthorized }: ProductDetailPageProps &
               )}
             </>
           )}
+
+          {tab === "layout" && <ProductLayoutPanel product={product.data} assets={assets.data ?? []} onRefresh={refresh} onUnauthorized={onUnauthorized}/>}
 
           {tab === "assets" && (
             <>

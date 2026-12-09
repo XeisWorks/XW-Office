@@ -131,7 +131,7 @@ def marketing_asset_eligible(asset: ProductAsset) -> bool:
     if asset.role not in {"COVER", "GALLERY_IMAGE", "SAMPLE_SCORE"}:
         return False
     if asset.storage_kind == "OBJECT_STORAGE":
-        return bool(asset.role == "SAMPLE_SCORE" and asset.source_channel == "sample-page-render"
+        return bool((asset.role, asset.source_channel) in {("SAMPLE_SCORE", "sample-page-render"), ("COVER", "cover-render")}
                     and asset.public_share_allowed and asset.health_status == "ok" and asset.checksum_sha256
                     and asset.mime_type == "image/jpeg" and asset.size_bytes and asset.size_bytes <= MAX_ASSET_BYTES)
     return bool(_approved_media(asset))
@@ -141,7 +141,7 @@ def _can_approve_marketing(asset: ProductAsset) -> bool:
     if asset.role not in {"COVER", "GALLERY_IMAGE", "VIDEO", "SAMPLE_SCORE"}:
         return False
     if asset.storage_kind == "OBJECT_STORAGE":
-        return bool(asset.role == "SAMPLE_SCORE" and asset.source_channel == "sample-page-render"
+        return bool((asset.role, asset.source_channel) in {("SAMPLE_SCORE", "sample-page-render"), ("COVER", "cover-render")}
                     and asset.health_status == "ok" and asset.checksum_sha256 and asset.mime_type == "image/jpeg"
                     and asset.size_bytes and asset.size_bytes <= MAX_ASSET_BYTES)
     return bool(_public_media_url(asset))

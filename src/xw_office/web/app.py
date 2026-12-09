@@ -76,6 +76,8 @@ from xw_office.web.routers.inventory_alert_tasks import build_inventory_alert_ta
 from xw_office.web.routers.products import build_products_router
 from xw_office.services.product_hub.catalog_export import CatalogExportService
 from xw_office.web.routers.catalog_export import build_catalog_export_router
+from xw_office.services.product_hub.layout_assets import ProductLayoutService
+from xw_office.web.routers.product_layout import build_product_layout_router
 from xw_office.web.routers.share_public import build_share_public_router
 from xw_office.web.routers.sharing_admin import build_sharing_admin_router
 from xw_office.web.routers.sync import build_sync_router
@@ -418,6 +420,12 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
         return CatalogExportService(_session_factory)
 
     app.include_router(build_catalog_export_router(get_catalog_export_service, require_product_hub_edit_enabled),
+        dependencies=[Depends(require_bootstrap_token), Depends(require_product_hub_enabled)])
+    def get_product_layout_service() -> ProductLayoutService:
+        assert _session_factory is not None
+        return ProductLayoutService(_session_factory)
+
+    app.include_router(build_product_layout_router(get_product_layout_service, get_cover_templates, get_asset_jobs, require_product_hub_edit_enabled),
         dependencies=[Depends(require_bootstrap_token), Depends(require_product_hub_enabled)])
     app.include_router(
         build_covers_router(get_cover_templates),

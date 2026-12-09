@@ -950,3 +950,10 @@ a {
 .marketing-asset-card .coverage-warning { color: #efc478; }
 .marketing-asset-card .marketing-check { display: flex; align-items: center; gap: 8px; }
 .marketing-check input { flex-shrink: 0; width: 20px; height: 20px; accent-color: #e1bf76; }
+
+.product-layout-workspace { margin: 14px 0; }
+.product-layout-workspace h2 { margin: 0; color: #eef0f3; }
+.layout-preview { display: block; width: min(100%, 420px); max-height: 560px; object-fit: contain; border: 1px solid #363c45; border-radius: 6px; background: #17191d; }
+.layout-job-list, .layout-source-browser { width: 100%; display: grid; gap: 8px; background: #272b32; border-radius: 6px; padding: 12px; min-width: 0; }
+.layout-job-list h4 { margin: 0; }.layout-job-list > div { display: grid; gap: 4px; padding: 8px 0; border-bottom: 1px solid #363c45; }.layout-job-list span,.layout-job-list small { color: #aeb7c4; }
+.layout-source-browser ul { padding: 0; margin: 0; display: grid; gap: 6px; list-style: none; max-height: 350px; overflow-y: auto; }.layout-source-browser button { max-width: 100%; overflow-wrap: anywhere; }

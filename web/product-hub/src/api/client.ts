@@ -35,6 +35,7 @@ import type {
   ProductDraft, ProductDraftTemplate,
   OneDriveBrowseItem,
   CoverTemplate, CoverFontReadiness, CoverConfiguration,
+  ProductAssetJob, DeckSheetInput, CoverRenderInput,
   VariantOnboardingRequest,
   ProductReadiness,
   ProductSkuRenameRequest,
@@ -179,9 +180,17 @@ export const api = {
   getCoverTemplateThumbnail: (templateId: string) => requestBlob(`/api/v1/covers/templates/${encodeURIComponent(templateId)}/thumbnail`),
   previewCover: (body: { template_id: string; composer?: string; title?: string; arranger?: string; edition?: string }) =>
     requestBlob("/api/v1/covers/preview", { method: "POST", body }),
+  renderDeckSheet: (id: string, body: DeckSheetInput, preview = false) => requestBlob(`/api/v1/product-layout/${id}/deck-sheet?preview=${preview}`, {method:"POST",body}),
+  saveProductCover: (id: string, body: CoverRenderInput & {expected_digest: string; variant_id?: string}) => request<ProductAsset>(`/api/v1/product-layout/${id}/cover`, {method:"POST", body}),
+  attachOneDriveAsset: (id: string, body: {role: string; drive_id: string; item_id: string}) => request<ProductAsset>(`/api/v1/products/${id}/assets/onedrive`, {method:"POST",body}),
+  getSourceInfo: (id: string, asset: string) => request<{page_count: number}>(`/api/v1/product-layout/${id}/source/${asset}`),
+  getSourcePage: (id: string, asset: string, page: number) => requestBlob(`/api/v1/product-layout/${id}/source/${asset}/page/${page}`),
+  enqueueSamplePages: (id: string, body: {source_asset_id: string; pages: number[]; watermarked_pages: number[]; watermark_asset_id?: string; variant_id?: string}) => request<ProductAssetJob>(`/api/v1/products/${id}/asset-jobs/sample-pages`, {method:"POST",body}),
+  listSampleJobs: (id: string) => request<ProductAssetJob[]>(`/api/v1/product-layout/${id}/sample-jobs`),
   listProducts: (filters: ProductListFilters = {}) =>
     request<Page<ParentProductListItem>>(`/api/v1/products?${buildQuery(filters)}`),
   getProduct: (id: string) => request<ProductDetail>(`/api/v1/products/${id}`),
+  getProductIdentifiers: (id: string) => request<{scheme: string; value: string}[]>(`/api/v1/products/${id}/identifiers`),
   getProductBySku: (sku: string) =>
     request<ProductDetail>(`/api/v1/products/by-sku/${encodeURIComponent(sku)}`),
   getVariants: (id: string) => request<ProductVariant[]>(`/api/v1/products/${id}/variants`),

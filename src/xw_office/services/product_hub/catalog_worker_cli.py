@@ -17,6 +17,7 @@ from xw_office.core.config import load_config
 from xw_office.core.database import create_session_factory
 from xw_office.services.http_client import build_sevdesk_connection
 from xw_office.services.product_hub.conflicts.service import ConflictWizardService
+from xw_office.services.product_hub.asset_jobs import ProductAssetJobService
 from xw_office.services.product_hub.outbox_worker import OutboxWorker
 from xw_office.services.product_hub.sevdesk_master_projection import EVENT_TYPE as SEVDESK_EVENT, SevdeskMasterProjection
 from xw_office.services.product_hub.wix_catalog_edit import EVENT_TYPE as WIX_EVENT, WixCatalogEditService
@@ -66,11 +67,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--auto-correct", action="store_true")
+    parser.add_argument("--render-assets", action="store_true")
     parser.add_argument("--scan-interval", type=int, default=3600)
     parser.add_argument("--poll-interval", type=int, default=60)
     args = parser.parse_args(argv)
     if args.auto_correct and (not args.apply or not _flag("XW_PRODUCT_HUB_SEVDESK_AUTO_CORRECT")):
         parser.error("Automatic correction requires --apply and XW_PRODUCT_HUB_SEVDESK_AUTO_CORRECT=true")
+    if args.render_assets and (not args.apply or not _flag("XW_PRODUCT_HUB_ASSET_WORKER_ENABLED")):
+        parser.error("Asset rendering requires --apply and XW_PRODUCT_HUB_ASSET_WORKER_ENABLED=true")
     config = load_config()
     if not (config.database_url or "").strip():
         parser.error("DATABASE_URL required")
@@ -95,6 +99,8 @@ def main(argv: list[str] | None = None) -> int:
         worker.register_handler(WIX_EVENT, WixCatalogEditService(factory, wix=wix, write_enabled=wix_enabled).dispatch)
     if sevdesk_enabled():
         worker.register_handler(SEVDESK_EVENT, sevdesk.dispatch)
+    if args.render_assets:
+        worker.register_handler("product.asset_render_requested", ProductAssetJobService(factory).run)
     conflicts = ConflictWizardService(factory)
     logging.basicConfig(level=logging.INFO)
     logging.getLogger("httpx").setLevel(logging.WARNING)

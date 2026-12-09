@@ -152,6 +152,7 @@ class ProductAssetOut(BaseModel):
     sort_order: int
     storage_kind: str
     uri: str
+    original_filename: str | None = None
     mime_type: str | None = None
     size_bytes: int | None = None
     source_channel: str | None = None
@@ -566,7 +567,7 @@ class OneDriveBrowseItemOut(BaseModel):
 
 class SamplePageJobRequest(BaseModel):
     source_asset_id: uuid.UUID
-    pages: list[int] = Field(min_length=1, max_length=30)
+    pages: list[int] = Field(default_factory=list, max_length=30)
     watermarked_pages: list[int] = Field(default_factory=list, max_length=30)
     watermark_asset_id: uuid.UUID | None = None
     variant_id: uuid.UUID | None = None

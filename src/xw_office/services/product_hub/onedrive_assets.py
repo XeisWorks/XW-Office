@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import uuid
+from pathlib import PurePath
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
-from xw_office.models.product_hub import ProductAsset
+from xw_office.models.product_hub import Product, ProductAsset, ProductVariant
 from xw_office.repositories.product_hub import ProductHubRepository
 from xw_office.services.product_hub.onedrive import OneDriveAssetClient, OneDriveItem
 
@@ -20,10 +22,21 @@ class OneDriveAssetService:
         item = self._client.get_item(drive_id, item_id)
         if item.is_folder:
             raise ValueError("A OneDrive folder cannot be attached as a product asset")
+        if role == "PRINT_PDF" and (PurePath(item.name).suffix.casefold() != ".pdf" or not item.etag):
+            raise ValueError("Print source requires a versioned PDF")
         with session_scope(self._session_factory) as session:
             repo = ProductHubRepository(session)
-            if repo.get_product(product_id) is None:
+            if session.scalar(select(Product).where(Product.id == product_id).with_for_update()) is None:
                 raise KeyError(f"Product {product_id} not found")
+            if variant_id is not None:
+                variant = session.get(ProductVariant, variant_id)
+                if variant is None or variant.product_id != product_id:
+                    raise ValueError("Variant does not belong to this product")
+            existing = session.scalar(select(ProductAsset).where(ProductAsset.product_id == product_id,
+                ProductAsset.variant_id == variant_id, ProductAsset.role == role, ProductAsset.source_channel == "onedrive",
+                ProductAsset.source_external_id == f"{item.drive_id}:{item.item_id}", ProductAsset.source_version == item.etag))
+            if existing is not None:
+                return existing
             return repo.add_asset(product_id=product_id, variant_id=variant_id, role=role,
                 storage_kind="ONEDRIVE", uri=f"onedrive://{item.drive_id}/{item.item_id}",
                 source_channel="onedrive", source_external_id=f"{item.drive_id}:{item.item_id}",
