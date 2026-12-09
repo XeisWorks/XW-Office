@@ -504,3 +504,6 @@
 
 ## Category membership transport (2026-12-09)
 - Verified official Wix V3 category management recipe. Added strict direct-membership read, system category identity verification, and single reviewed add/remove transport without blind retries; response identity and success checked. 60 client tests passed, Ruff/mypy passed. Durable membership workflow and UI remain open; no provider writes.
+
+## Reviewed category membership jobs (2026-12-09)
+- GET/202 POST /api/v1/products/{id}/wix-categories, exact single membership action, protected system and primary category, durable shared outbox claim, full direct membership readback, no repeat on ambiguity. 94 tests passed; Ruff/mypy passed. UI integration and productive acceptance remain open.

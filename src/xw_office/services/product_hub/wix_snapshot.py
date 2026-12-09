@@ -516,7 +516,7 @@ class WixSnapshotService:
         pending = product.attributes.get("wix_edit")
         if len(all_parent_ids) <= 1:
             metadata = cached_metadata(raw, "v1" if _is_catalog_v1(self._wix) else "v3")
-            if metadata is not None and not (isinstance(pending, dict) and pending.get("metadata_edit")
+            if metadata is not None and not (isinstance(pending, dict) and (pending.get("metadata_edit") or pending.get("category_edit"))
                     and pending.get("state") in {"queued", "dispatching", "needs_review"}):
                 old = product.attributes.get("wix_metadata")
                 if isinstance(old, dict) and old.get("main_category_id") == metadata["main_category_id"] and old.get("main_category_name"):

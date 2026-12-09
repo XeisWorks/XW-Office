@@ -273,6 +273,10 @@ class WixCatalogEditService:
             return self.operation(product_id)
         if not event.payload.get("dispatch_started"):
             return pending
+        if event.payload.get("category_edit"):
+            with SettingKvRepository(self._factory).advisory_lock(f"product-onboarding:{product_id}"):
+                self._dispatch_category(event, read_only=True)
+            return self.operation(product_id)
         if event.payload.get("metadata_edit"):
             with SettingKvRepository(self._factory).advisory_lock(f"product-onboarding:{product_id}"):
                 self._dispatch_metadata(event, read_only=True)
@@ -328,6 +332,9 @@ class WixCatalogEditService:
             raise RuntimeError("Wix catalog writes disabled")
         pending = self.operation(event.aggregate_id)
         if not pending or pending.get("event_id") != str(event.id) or pending.get("state") == "confirmed":
+            return
+        if event.payload.get("category_edit"):
+            self._dispatch_category(event)
             return
         if event.payload.get("metadata_edit"):
             self._dispatch_metadata(event)
@@ -800,3 +807,134 @@ class WixCatalogEditService:
             repo.record_audit(actor_type="system", actor_id="wix-edit", entity_type="product", entity_id=product.id,
                 action="wix_metadata_edit.confirmed", changed_fields=list(plan["fields"]),
                 after_data={"event_id": str(event.id)})
+
+    def _category_source(self, product_id: uuid.UUID) -> tuple[Product, str, dict[str, Any], str, list[str], list[dict[str, Any]]]:
+        product, external_id, version, raw = self._source(product_id)
+        if version != CatalogVersion.V3:
+            raise ValueError("Category membership editing requires Wix V3")
+        system = self._wix.get_all_products_category_id()
+        members = self._wix.get_direct_category_ids(external_id)
+        categories = sorted(self._wix.query_store_categories_strict(), key=lambda row: row["id"])
+        if system not in members or not set(members) - {system} <= {c["id"] for c in categories}:
+            raise ValueError("Incomplete Wix category membership coverage")
+        return product, external_id, raw, system, members, categories
+
+    def category_preview(self, product_id: uuid.UUID) -> dict[str, Any]:
+        product, external_id, raw, system, members, categories = self._category_source(product_id)
+        state = {"external_id": external_id, "system_category_id": system, "direct_category_ids": members,
+                 "main_category_id": canonical_wix_id(raw.get("mainCategoryId")), "categories": categories}
+        return {**state, "row_version": product.row_version, "base_token": _digest(state),
+                "can_write": self._write_enabled(), "pending": self.operation(product_id)}
+
+    def submit_category(self, product_id: uuid.UUID, *, expected_row_version: int,
+                        base_token: str, category_id: str, add: bool) -> uuid.UUID:
+        if not self._write_enabled():
+            raise RuntimeError("Wix catalog writes disabled")
+        preview = self.category_preview(product_id)
+        if preview["row_version"] != expected_row_version:
+            raise OptimisticLockError("Product changed")
+        if preview["base_token"] != base_token:
+            raise WixEditConflict("Wix category membership changed; review again")
+        if category_id == preview["system_category_id"] or category_id not in {c["id"] for c in preview["categories"]}:
+            raise ValueError("Protected or unknown Wix category")
+        if not add and category_id == preview["main_category_id"]:
+            raise ValueError("Choose a different primary category before removing this membership")
+        members = set(preview["direct_category_ids"])
+        if add == (category_id in members):
+            raise ValueError("Category membership already matches request")
+        desired = sorted(members | {category_id} if add else members - {category_id})
+        plan = {"external_id": preview["external_id"], "system_category_id": preview["system_category_id"],
+                "before": sorted(members), "after": desired, "category_id": category_id, "add": add,
+                "main_category_id": preview["main_category_id"],
+                "category": next(c for c in preview["categories"] if c["id"] == category_id)}
+        with session_scope(self._factory) as session:
+            product = session.get(Product, product_id)
+            if product is None or product.row_version != expected_row_version:
+                raise OptimisticLockError("Product changed")
+            pending = product.attributes.get("wix_edit")
+            if isinstance(pending, dict) and pending.get("state") in {"queued", "dispatching", "needs_review"}:
+                raise WixEditConflict("A Wix edit is already pending")
+            event = append_outbox_event(session, aggregate_type="product", aggregate_id=product_id, event_type=EVENT_TYPE,
+                payload={"category_edit": True, "external_id": preview["external_id"], "plan": plan, "dispatch_started": False})
+            claimed = session.scalar(update(Product).where(Product.id == product_id, Product.row_version == expected_row_version)
+                .values(attributes={**product.attributes, "wix_edit": {"event_id": str(event.id), "state": "queued",
+                    "category_edit": True, "category_id": category_id, "add": add}}, row_version=expected_row_version + 1).returning(Product.id))
+            if claimed is None:
+                raise OptimisticLockError("Product changed")
+            return event.id
+
+    def _dispatch_category(self, event: OutboxEvent, *, read_only: bool = False) -> None:
+        pending = self.operation(event.aggregate_id)
+        if not pending or pending.get("event_id") != str(event.id) or pending.get("state") == "confirmed":
+            return
+        plan = event.payload.get("plan")
+        if not isinstance(plan, dict):
+            raise ValueError("Invalid category plan")
+        previous = bool(event.payload.get("dispatch_started"))
+        try:
+            _product, external_id, raw, system, members, categories = self._category_source(event.aggregate_id)
+            if external_id != plan["external_id"] or system != plan["system_category_id"]:
+                raise ValueError("Wix category identity changed")
+            if canonical_wix_id(raw.get("mainCategoryId")) != plan["main_category_id"]:
+                raise ValueError("Wix primary category changed")
+            if any(v.attributes.get("wix_variant_add") for v in self._repo.list_variants(event.aggregate_id)):
+                raise ValueError("Earlier variant operation requires reconciliation")
+        except (ValueError, KeyError):
+            self._state(event, "needs_review" if previous else "conflict", "Wix category source changed")
+            return
+        if members == plan["after"]:
+            self._confirm_category(event, raw, members)
+            return
+        if read_only or previous:
+            self._state(event, "needs_review", "Previous Wix category outcome unconfirmed")
+            return
+        if members != plan["before"] or plan["category"] not in categories:
+            self._state(event, "conflict", "Wix category membership changed; review again")
+            return
+        with session_scope(self._factory) as session:
+            persisted = session.scalar(select(OutboxEvent).where(OutboxEvent.id == event.id).with_for_update())
+            if persisted is None:
+                raise RuntimeError("Category request missing")
+            started = bool(persisted.payload.get("dispatch_started"))
+            if not started:
+                persisted.payload = {**persisted.payload, "dispatch_started": True}
+        if started:
+            self._state(event, "needs_review", "Previous Wix category outcome unconfirmed")
+            return
+        self._state(event, "dispatching")
+        try:
+            self._wix.patch_reviewed_category_membership(external_id, plan["category_id"], add=plan["add"], system_category_id=system)
+        except Exception:
+            pass
+        try:
+            _, parent, confirmed, protected, actual, _choices = self._category_source(event.aggregate_id)
+            if parent != external_id or protected != system or actual != plan["after"] or canonical_wix_id(confirmed.get("mainCategoryId")) != plan["main_category_id"]:
+                raise ValueError("Wix category readback differs")
+        except Exception:
+            self._state(event, "needs_review", "Wix category readback did not confirm reviewed membership")
+            return
+        self._confirm_category(event, confirmed, actual)
+
+    def _confirm_category(self, event: OutboxEvent, raw: dict[str, Any], members: list[str]) -> None:
+        with session_scope(self._factory) as session:
+            product = session.scalar(select(Product).where(Product.id == event.aggregate_id).with_for_update())
+            if product is None:
+                raise KeyError("Product missing")
+            pending = product.attributes.get("wix_edit")
+            if not isinstance(pending, dict) or pending.get("event_id") != str(event.id) or pending.get("state") == "confirmed":
+                return
+            repo = ProductHubRepository(session)
+            mappings = [m for m in repo.list_channel_mappings(entity_type="product", internal_entity_id=product.id) if m.channel == "wix"]
+            if len(mappings) != 1 or canonical_wix_id(mappings[0].external_id) != event.payload["external_id"]:
+                raise WixEditConflict("Mapping changed during readback")
+            cache = metadata_values(raw, "v3")
+            cache["direct_category_ids"] = members
+            old = product.attributes.get("wix_metadata")
+            if isinstance(old, dict) and old.get("main_category_id") == cache["main_category_id"]:
+                cache["main_category_name"] = old.get("main_category_name")
+            repo.update_product(product.id, expected_row_version=product.row_version,
+                attributes={**product.attributes, "wix_metadata": cache, "wix_edit": {
+                    **pending, "state": "confirmed", "message": "Wix category readback confirmed"}})
+            repo.record_audit(actor_type="system", actor_id="wix-edit", entity_type="product", entity_id=product.id,
+                action="wix_category_edit.confirmed", changed_fields=["direct_category_ids"],
+                after_data={"event_id": str(event.id), "direct_category_ids": members})

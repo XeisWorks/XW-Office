@@ -373,3 +373,59 @@ def test_metadata_rejects_outside_category_or_unknown_section(metadata_setup):
     with pytest.raises(ValueError, match="Unknown"):
         queue_metadata(metadata_setup, {"info_sections": [{"id": "unknown"}]})
     assert not wix.calls
+
+def test_category_membership_exact_durable_readback_and_protection(metadata_setup):
+    product_id, repo, _factory, wix, service, worker = metadata_setup
+    members = {"all", "cat-a"}
+    calls = []
+    wix.get_all_products_category_id = lambda: "all"
+    wix.get_direct_category_ids = lambda _: sorted(members)
+    def patch(pid, category, *, add, system_category_id):
+        calls.append((category, add))
+        assert system_category_id == "all"
+        if add:
+            members.add(category)
+        else:
+            members.remove(category)
+        raise TimeoutError("response lost")
+    wix.patch_reviewed_category_membership = patch
+    def submit(category, add):
+        preview = service.category_preview(product_id)
+        return service.submit_category(product_id, expected_row_version=preview["row_version"],
+            base_token=preview["base_token"], category_id=category, add=add)
+    with pytest.raises(ValueError, match="Protected"):
+        submit("all", False)
+    with pytest.raises(ValueError, match="primary"):
+        submit("cat-a", False)
+    event = submit("cat-b", True)
+    assert not calls
+    worker.process_once(event_id=event)
+    assert service.operation(product_id)["state"] == "confirmed"
+    assert calls == [("cat-b", True)]
+    assert repo.get_product(product_id).attributes["wix_metadata"]["direct_category_ids"] == ["all", "cat-a", "cat-b"]
+    event = submit("cat-b", False)
+    worker.process_once(event_id=event)
+    assert calls[-1] == ("cat-b", False) and service.operation(product_id)["state"] == "confirmed"
+
+
+def test_category_unknown_outcome_read_only_reconciliation(metadata_setup):
+    product_id, _repo, _factory, wix, service, worker = metadata_setup
+    members = {"all", "cat-a"}
+    calls = []
+    wix.get_all_products_category_id = lambda: "all"
+    wix.get_direct_category_ids = lambda _: sorted(members)
+    def patch(*args, **kwargs):
+        calls.append(1)
+        raise TimeoutError("unknown")
+    wix.patch_reviewed_category_membership = patch
+    preview = service.category_preview(product_id)
+    event = service.submit_category(product_id, expected_row_version=preview["row_version"],
+        base_token=preview["base_token"], category_id="cat-b", add=True)
+    worker.process_once(event_id=event)
+    assert service.operation(product_id)["state"] == "needs_review"
+    service.recheck(product_id)
+    assert len(calls) == 1
+    members.add("cat-b")
+    service.recheck(product_id)
+    assert service.operation(product_id)["state"] == "confirmed"
+    assert len(calls) == 1

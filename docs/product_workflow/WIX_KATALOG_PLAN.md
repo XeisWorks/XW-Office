@@ -247,3 +247,6 @@ contract tests pass; no production deployment or cutover has been performed.
 - Stale revision retains authored text. When the full info section array changes externally, submission stays blocked until the user either adopts the new list or merges only the authored text into the fresh list; unrelated new Wix attachments, order and shared content are not silently overwritten. Queue restoration and exact readback confirmed across reload.
 - Build/lint passed, 19 Vitest tests, 32 full local Playwright cases, 4/4 real BrowserStack cases (Windows 11 Chrome 151, Galaxy S24 Android 14). Actual desktop/mobile and coupled-visibility screenshots inspected. No backend changes in this slice; preceding 155 service/API regressions cover the contract. No productive writes.
 - T13 remains open for full category membership, Wix media assignment and secure digital sales files.
+
+## Reviewed category membership jobs (2026-12-09)
+- GET/202 POST /api/v1/products/{id}/wix-categories, exact single membership action, protected system and primary category, durable shared outbox claim, full direct membership readback, no repeat on ambiguity. 94 tests passed; Ruff/mypy passed. UI integration and productive acceptance remain open.
