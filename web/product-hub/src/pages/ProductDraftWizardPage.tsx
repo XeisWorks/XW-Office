@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import DraftSalesPanel from "../components/DraftSalesPanel";
 import { api, ApiError, ConflictApiError } from "../api/client";
 import type { CoverConfiguration, CoverFontReadiness, CoverTemplate, OneDriveBrowseItem, ProductDraft, ProductDraftTemplate } from "../api/types";
 
@@ -13,6 +14,10 @@ function suggestedEditionFromSelectedVariant(draft: ProductDraft): string {
 
 export default function ProductDraftWizardPage({ onUnauthorized }: { onUnauthorized: () => void }) {
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const draftId = params.get("draft");
+  const [recent, setRecent] = useState<ProductDraft[]>([]);
+  const [draftLoading, setDraftLoading] = useState(false);
   const [templates, setTemplates] = useState<ProductDraftTemplate[]>([]);
   const [draft, setDraft] = useState<ProductDraft | null>(null);
   const [title, setTitle] = useState("");
@@ -36,6 +41,23 @@ export default function ProductDraftWizardPage({ onUnauthorized }: { onUnauthori
     if (e instanceof ApiError && e.status === 401) onUnauthorized(); else setMessage("Vorlagen konnten nicht geladen werden.");
   }); }, [onUnauthorized]);
 
+  useEffect(() => {
+    let cancelled = false;
+    if (draftId) {
+      setDraftLoading(true);
+      api.getDraft(draftId).then(next => {
+        if (!cancelled) { setDraft(next); setTitle(String(next.data.title_full ?? "")); }
+      }).catch(e => { if (!cancelled) setMessage(e instanceof Error ? e.message : "Entwurf nicht gefunden."); })
+        .finally(() => { if (!cancelled) setDraftLoading(false); });
+    } else {
+      setDraft(null); setTitle(""); setDraftLoading(false);
+      api.listDrafts().then(next => { if (!cancelled) setRecent(next); }).catch(e => {
+        if (!cancelled && e instanceof ApiError && e.status === 401) onUnauthorized();
+      });
+    }
+    return () => { cancelled = true; };
+  }, [draftId, onUnauthorized]);
+
   async function loadOneDriveFolder(itemId?: string, trail: OneDriveBrowseItem[] = []) {
     setOneDriveLoading(true);
     try {
@@ -48,14 +70,14 @@ export default function ProductDraftWizardPage({ onUnauthorized }: { onUnauthori
   }
 
   useEffect(() => {
-    if (draft) void loadOneDriveFolder();
+    if (draft && !draft.submission?.product_id) void loadOneDriveFolder();
     // A new draft begins at the configured server root. Folder navigation calls
     // loadOneDriveFolder explicitly and does not get reset by autosave.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft?.id]);
 
   useEffect(() => {
-    if (!draft?.id) return;
+    if (!draft?.id || draft.submission?.product_id) return;
     let cancelled = false;
     const generatedUrls: string[] = [];
     async function loadCoverSetup() {
@@ -84,7 +106,7 @@ export default function ProductDraftWizardPage({ onUnauthorized }: { onUnauthori
     }
     void loadCoverSetup();
     return () => { cancelled = true; generatedUrls.forEach((url) => URL.revokeObjectURL(url)); };
-  }, [draft?.id, onUnauthorized]);
+  }, [draft?.id, draft?.submission?.product_id, onUnauthorized]);
 
   useEffect(() => {
     if (!draft) return;
@@ -100,7 +122,7 @@ export default function ProductDraftWizardPage({ onUnauthorized }: { onUnauthori
   async function start(templateCode = "") {
     try {
       const next = await api.createDraft({ template_code: templateCode, data: title ? { title_full: title } : {} });
-      setDraft(next); setTitle(String(next.data.title_full ?? "")); setMessage("Entwurf gespeichert. Du kannst ihn später auf jedem Gerät fortsetzen.");
+      setDraft(next); setTitle(String(next.data.title_full ?? "")); setParams({draft:next.id}); setMessage("Entwurf gespeichert. Du kannst ihn später auf jedem Gerät fortsetzen.");
     } catch (e) { setMessage(e instanceof Error ? e.message : "Entwurf konnte nicht angelegt werden."); }
   }
   async function save(step: number, additions: Record<string, unknown> = {}) {
@@ -165,8 +187,17 @@ export default function ProductDraftWizardPage({ onUnauthorized }: { onUnauthori
     ? String((selectedCover as Record<string, unknown>).item_id ?? "") : "";
   const suggestedEdition = draft ? suggestedEditionFromSelectedVariant(draft) : "";
 
-  return <section className="onboarding-page"><div className="onboarding-heading"><div><p className="eyebrow">Gemeinsamer Wizard</p><h1>Produktentwurf</h1><p className="hint">Unvollständige Angaben werden sicher gespeichert. Veröffentlichung startet erst nach vollständiger Prüfung.</p></div><div className="wizard-actions"><button className="link-button" onClick={() => navigate("/onboarding-jobs")}>Anlageaufträge</button><button className="link-button" onClick={() => navigate("/products/new")}>Produktanlage</button><button className="link-button" onClick={() => navigate("/products")}>Zurück</button></div></div>
-    {!draft ? <div className="wizard-card"><label>Arbeitstitel <input value={title} onChange={(e) => setTitle(e.target.value)} /></label><div className="wizard-actions"><button className="primary-button" onClick={() => start()}>Leer beginnen</button>{templates.map((item) => <button key={item.code} onClick={() => start(item.code)}>{item.name}</button>)}</div></div> : <><div className="wizard-card"><p>Schritt {draft.current_step} von 7 · Version {draft.row_version}</p><label>Vollständiger Titel <input value={title} onChange={(e) => setTitle(e.target.value)} /></label><div className="wizard-actions"><button onClick={() => save(Math.min(7, draft.current_step + 1))}>Speichern & weiter</button><button className="primary-button" onClick={() => save(draft.current_step)}>Jetzt speichern</button></div></div><div className="wizard-card"><h2>Noten-PDF aus OneDrive</h2><p className="hint">Es werden nur Metadaten aus dem freigegebenen Produkt-Ordner angezeigt. Es gibt keinen öffentlichen PDF-Link.</p>{oneDriveTrail.length > 0 && <button onClick={() => { void loadOneDriveFolder(parentId, parentTrail); }}>Ordner zurück</button>}<p className="hint">{oneDriveTrail.map((item) => item.name).join(" / ") || "Stammordner"}</p>{oneDriveLoading ? <p>Lade OneDrive…</p> : <ul className="wizard-list">{oneDriveItems.map((item) => <li key={item.item_id}><button onClick={() => item.is_folder ? void loadOneDriveFolder(item.item_id, [...oneDriveTrail, item]) : void selectOneDriveFile(item)}>{item.is_folder ? "Ordner: " : "PDF: "}{item.name}</button>{!item.is_folder && <span className="hint"> ({Math.ceil(item.size / 1024)} KB)</span>}</li>)}</ul>}{selectedName && <p className="hint">Ausgewählt: {selectedName}. Die stabile OneDrive-Referenz wird beim Produktabschluss übernommen.</p>}</div></>}
-    {draft && <div className="wizard-card"><h2>Coverhintergrund</h2><p className="hint">Vorlagen und Miniaturen bleiben im angemeldeten Wizard privat. Schild, Schatten und Balken werden nicht neu gezeichnet.</p>{coverLoading ? <p>Lade Cover-Vorlagen…</p> : <div className="wizard-actions">{coverTemplates.map((item) => <button key={item.item_id} onClick={() => void selectCoverTemplate(item)} className={selectedCoverId === item.item_id ? "primary-button" : ""}>{coverThumbnailUrls[item.item_id] && <img src={coverThumbnailUrls[item.item_id]} alt="" width={72} height={96} style={{ objectFit: "contain", verticalAlign: "middle", marginRight: 8 }} />}{item.name}</button>)}</div>}{coverConfig && <p className="hint">Ausgabe: {coverConfig.output_width_px} × {coverConfig.output_height_px} px, proportional skaliert.</p>}{coverFontReadiness && !coverFontReadiness.export_ready && <p className="error-message">Coverexport blockiert: Schrift fehlt ({coverFontReadiness.missing_families.join(", ")}). Der Entwurf bleibt speicherbar.</p>}{selectedCoverId && <><div className="wizard-actions"><label>Komponist:in <input value={coverComposer} onChange={(e) => setCoverComposer(e.target.value)} /></label><label>Arrangeur:in <input value={coverArranger} onChange={(e) => setCoverArranger(e.target.value)} /></label><label>Edition <input value={coverEdition} onChange={(e) => setCoverEdition(e.target.value)} /></label></div>{suggestedEdition && <p className="hint">Vorschlag aus ausgewählter Besetzung: {suggestedEdition} <button onClick={() => setCoverEdition(suggestedEdition)}>als Edition übernehmen</button></p>}<div className="wizard-actions"><button onClick={() => void saveCoverText()}>Covertext speichern</button><button className="primary-button" disabled={!coverFontReadiness?.export_ready || coverPreviewing} onClick={() => void previewCover()}>{coverPreviewing ? "Erstelle Vorschau…" : "Private Vorschau erstellen"}</button></div>{coverPreviewUrl && <img src={coverPreviewUrl} alt="Private Covervorschau" style={{ display: "block", maxWidth: 300, width: "100%", height: "auto" }} />}</>}{coverError && <p className="error-message">{coverError}</p>}</div>}
+  if (draftLoading) return <p role="status">Entwurf wird geladen …</p>;
+  if (draft?.submission?.product_id) return <section className="onboarding-page onboarding-jobs">
+    <p className="eyebrow">PRODUCT HUB · PRODUKTENTWURF</p><h1>{String(draft.data.title_full ?? "Produktentwurf")}</h1>
+    <article className="job-card"><h2 className="job-state">Entwurf übergeben</h2><p>Die geprüfte Version wurde unveränderlich in Anlageaufträge überführt.</p>
+      {(draft.submission.event_ids ?? []).map((eventId, i) => <Link key={eventId} className="primary-button job-action" to={`/onboarding-jobs/${eventId}`}>Auftrag {i + 1} öffnen</Link>)}
+      <Link className="job-action job-secondary" to={`/products/${draft.submission.product_id}`}>Produkt im Hub öffnen</Link>
+      <Link className="job-action job-secondary" to="/products/wizard">Alle Entwürfe</Link></article></section>;
+  return <section className="onboarding-page wix-onboarding draft-wizard"><div className="onboarding-heading"><div><p className="eyebrow">Gemeinsamer Wizard</p><h1>{draft && title ? title : "Produktentwurf"}</h1><p className="hint">Unvollständige Angaben werden sicher gespeichert. Die Anlage erfolgt erst nach Prüfung und bleibt im Shop verborgen.</p></div><div className="wizard-actions"><button className="link-button" onClick={() => navigate("/onboarding-jobs")}>Anlageaufträge</button><button className="link-button" onClick={() => navigate("/products/new")}>Schnellanlage</button><button className="link-button" onClick={() => navigate("/products")}>Zurück</button></div></div>
+    {!draft ? <><div className="wizard-card"><label>Arbeitstitel <input value={title} onChange={(e) => setTitle(e.target.value)} /></label><div className="wizard-actions"><button className="primary-button" onClick={() => start()}>Leer beginnen</button>{templates.map((item) => <button key={item.code} onClick={() => start(item.code)}>{item.name}</button>)}</div></div>{recent.length>0 && <div className="wizard-card"><h2>Gespeicherte Entwürfe</h2><ul className="wizard-list">{recent.map(item => <li key={item.id}><button type="button" onClick={() => setParams({draft:item.id})}>{String(item.data.title_full || "Unbenannter Entwurf")} · {item.submission?.product_id ? "übergeben" : `Version ${item.row_version}`}</button></li>)}</ul></div>}</> : <><div className="wizard-card"><p>Gespeicherter Entwurf · Version {draft.row_version}</p><label>Vollständiger Titel <input value={title} onChange={(e) => setTitle(e.target.value)} /></label><div className="wizard-actions"><button type="button" onClick={() => document.getElementById("draft-sales")?.scrollIntoView({block:"start"})}>Zu Verkauf und Freigabe</button><button className="primary-button" onClick={() => save(draft.current_step)}>Jetzt speichern</button></div></div><details className="wizard-card draft-optional"><summary>Noten-PDF aus OneDrive {selectedName && <span> · {selectedName}</span>}</summary><p className="hint">Es werden nur Metadaten aus dem freigegebenen Produkt-Ordner angezeigt. Es gibt keinen öffentlichen PDF-Link.</p>{oneDriveTrail.length > 0 && <button onClick={() => { void loadOneDriveFolder(parentId, parentTrail); }}>Ordner zurück</button>}<p className="hint">{oneDriveTrail.map((item) => item.name).join(" / ") || "Stammordner"}</p>{oneDriveLoading ? <p>Lade OneDrive…</p> : <ul className="wizard-list">{oneDriveItems.map((item) => <li key={item.item_id}><button onClick={() => item.is_folder ? void loadOneDriveFolder(item.item_id, [...oneDriveTrail, item]) : void selectOneDriveFile(item)}>{item.is_folder ? "Ordner: " : "PDF: "}{item.name}</button>{!item.is_folder && <span className="hint"> ({Math.ceil(item.size / 1024)} KB)</span>}</li>)}</ul>}{selectedName && <p className="hint">Ausgewählt: {selectedName}. Die stabile OneDrive-Referenz wird beim Produktabschluss übernommen.</p>}</details></>}
+    {draft && <details className="wizard-card draft-optional"><summary>Coverhintergrund {selectedCoverId && <span> · ausgewählt</span>}</summary><p className="hint">Vorlagen und Miniaturen bleiben im angemeldeten Wizard privat. Schild, Schatten und Balken werden nicht neu gezeichnet.</p>{coverLoading ? <p>Lade Cover-Vorlagen…</p> : <div className="wizard-actions">{coverTemplates.map((item) => <button key={item.item_id} onClick={() => void selectCoverTemplate(item)} className={selectedCoverId === item.item_id ? "primary-button" : ""}>{coverThumbnailUrls[item.item_id] && <img src={coverThumbnailUrls[item.item_id]} alt="" width={72} height={96} style={{ objectFit: "contain", verticalAlign: "middle", marginRight: 8 }} />}{item.name}</button>)}</div>}{coverConfig && <p className="hint">Ausgabe: {coverConfig.output_width_px} × {coverConfig.output_height_px} px, proportional skaliert.</p>}{coverFontReadiness && !coverFontReadiness.export_ready && <p className="error-message">Coverexport blockiert: Schrift fehlt ({coverFontReadiness.missing_families.join(", ")}). Der Entwurf bleibt speicherbar.</p>}{selectedCoverId && <><div className="wizard-actions"><label>Komponist:in <input value={coverComposer} onChange={(e) => setCoverComposer(e.target.value)} /></label><label>Arrangeur:in <input value={coverArranger} onChange={(e) => setCoverArranger(e.target.value)} /></label><label>Edition <input value={coverEdition} onChange={(e) => setCoverEdition(e.target.value)} /></label></div>{suggestedEdition && <p className="hint">Vorschlag aus ausgewählter Besetzung: {suggestedEdition} <button onClick={() => setCoverEdition(suggestedEdition)}>als Edition übernehmen</button></p>}<div className="wizard-actions"><button onClick={() => void saveCoverText()}>Covertext speichern</button><button className="primary-button" disabled={!coverFontReadiness?.export_ready || coverPreviewing} onClick={() => void previewCover()}>{coverPreviewing ? "Erstelle Vorschau…" : "Private Vorschau erstellen"}</button></div>{coverPreviewUrl && <img src={coverPreviewUrl} alt="Private Covervorschau" style={{ display: "block", maxWidth: 300, width: "100%", height: "auto" }} />}</>}{coverError && <p className="error-message">{coverError}</p>}</details>}
+    {draft && <DraftSalesPanel key={draft.id} draft={draft} titleSaved={title.trim()===String(draft.data.title_full??"").trim()} onChange={setDraft} onUnauthorized={onUnauthorized} />}
+    {draft && <button type="button" className="link-button" onClick={() => setParams({})}>Alle Entwürfe</button>}
     {message && <p className="hint">{message}</p>}</section>;
 }

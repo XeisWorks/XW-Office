@@ -340,6 +340,7 @@ class ProductDraftOut(BaseModel):
     schema_version: int
     completed_steps: list[object] = Field(default_factory=list)
     data: dict[str, object] = Field(default_factory=dict)
+    submission: dict[str, object] = Field(default_factory=dict)
     row_version: int
     created_at: datetime.datetime
     updated_at: datetime.datetime
@@ -369,6 +370,40 @@ class ProductDraftUpdateRequest(BaseModel):
     completed_steps: list[int] | None = None
     data: dict[str, object] | None = None
     template_code: str | None = Field(default=None, max_length=80)
+
+
+class DraftSalesVariant(BaseModel):
+    selected: bool = True
+    sku: str = Field(min_length=1, max_length=64)
+    choice: str = Field(default="", max_length=120)
+    price_gross: Decimal | None = Field(default=None, ge=0)
+    tax_rate: Decimal | None = Field(default=None, ge=0, le=100)
+
+
+class DraftSalesRequest(BaseModel):
+    expected_row_version: int
+    product_type: Literal["physical", "digital"]
+    brand_name: str = Field(default="", max_length=128)
+    category: str = Field(default="", max_length=64)
+    sevdesk_category_id: str = ""
+    sevdesk_category_name: str = ""
+    weight_grams: Decimal | None = Field(default=None, ge=0)
+    option_name: str = Field(default="", max_length=80)
+    variants: list[DraftSalesVariant] = Field(min_length=1, max_length=30)
+
+
+class DraftSubmitRequest(BaseModel):
+    expected_row_version: int
+    default_variant_id: uuid.UUID
+    reviewed: Literal[True]
+
+
+class DraftSubmissionOut(BaseModel):
+    draft_id: uuid.UUID
+    product_id: uuid.UUID
+    event_ids: list[uuid.UUID]
+    reviewed_row_version: int
+    default_variant_id: uuid.UUID
 
 
 class ProductDraftOptionCreateRequest(BaseModel):

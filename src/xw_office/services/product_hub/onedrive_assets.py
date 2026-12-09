@@ -43,5 +43,13 @@ class OneDriveAssetService:
                 source_version=item.etag,
                 original_filename=item.name, size_bytes=item.size, public_share_allowed=False)
 
+    def verify_draft_source(self, drive_id: str, item_id: str, expected_etag: str) -> OneDriveItem:
+        """Recheck the exact reviewed private PDF without downloading bytes."""
+        self._client.assert_within_root(drive_id, item_id)
+        item = self._client.get_item(drive_id, item_id)
+        if item.is_folder or PurePath(item.name).suffix.casefold() != ".pdf" or not expected_etag or item.etag != expected_etag:
+            raise ValueError("OneDrive source changed or is not a versioned PDF; select again")
+        return item
+
     def list_children(self, item_id: str | None = None) -> list[OneDriveItem]:
         return self._client.list_children(item_id)

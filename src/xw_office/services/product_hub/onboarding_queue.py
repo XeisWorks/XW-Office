@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime
 import uuid
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import asdict
 from decimal import Decimal
 from typing import Any
@@ -39,7 +40,8 @@ class OnboardingQueue:
     def enabled(self) -> bool:
         return self._enabled()
 
-    def submit(self, *, product_id: uuid.UUID | None = None, **values: Any) -> dict[str, object]:
+    def submit(self, *, product_id: uuid.UUID | None = None, _session: Session | None = None,
+               _depends_on: uuid.UUID | None = None, **values: Any) -> dict[str, object]:
         if not self._enabled():
             raise RuntimeError("Product onboarding disabled")
         values = dict(values)
@@ -60,7 +62,7 @@ class OnboardingQueue:
         if not product_id:
             values["product_type"] = str(values["product_type"]).casefold()
         payload_values = {k: str(v.normalize()) if isinstance(v, Decimal) else v for k, v in values.items()}
-        with session_scope(self._factory) as session:
+        with (nullcontext(_session) if _session is not None else session_scope(self._factory)) as session:
             repo = ProductHubRepository(session)
             # A lost HTTP response may be retried with the same input. Never
             # adopt an unrelated existing SKU or overwrite a different request.
@@ -100,7 +102,8 @@ class OnboardingQueue:
                 )
             event = append_outbox_event(session, aggregate_type="product_variant", aggregate_id=variant.id,
                 event_type=EVENT_TYPE, payload={"values": payload_values, "parent_id": str(product_id) if product_id else None,
-                    "product_id": str(product.id), "variant_id": str(variant.id)})
+                    "product_id": str(product.id), "variant_id": str(variant.id),
+                    "depends_on": str(_depends_on) if _depends_on else None})
             attributes = {**variant.attributes, "onboarding": {
                 "event_id": str(event.id), "state": "queued",
                 "channels": [{"channel": "wix", "state": "queued"}, {"channel": "sevdesk", "state": "blocked"}],
@@ -196,6 +199,15 @@ class OnboardingQueue:
         current = self.status(event.id)
         if current["complete"]:
             return
+        dependency = event.payload.get("depends_on")
+        if dependency:
+            parent = self.status(uuid.UUID(str(dependency)))
+            channels = parent.get("channels")
+            if not isinstance(channels, list) or not any(
+                isinstance(x, dict) and x.get("channel") == "wix"
+                and x.get("state") in {"created", "reused", "synced"} for x in channels
+            ):
+                raise RuntimeError("Waiting for confirmed Wix parent")
         stored_values = event.payload["values"]
         if not isinstance(stored_values, dict):
             raise RuntimeError("Invalid onboarding request")

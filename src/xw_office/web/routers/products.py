@@ -35,6 +35,7 @@ from xw_office.services.product_hub.content_generation import (
 from xw_office.services.product_hub.editing import EditingService, UnknownFieldError
 from xw_office.services.product_hub.onboarding import ProductOnboardingService
 from xw_office.services.product_hub.onboarding_queue import OnboardingQueue
+from xw_office.services.product_hub.draft_submission import DraftSubmissionService
 from xw_office.services.product_hub.onedrive_assets import OneDriveAssetService
 from xw_office.services.product_hub.asset_jobs import ProductAssetJobService
 from xw_office.services.product_hub.readiness import (
@@ -67,6 +68,7 @@ from xw_office.web.schemas.products import (
     ProductAssetJobOut,
     ProductDetail,
     ProductDraftCreateRequest,
+    DraftSalesRequest, DraftSubmitRequest, DraftSubmissionOut,
     ProductDraftCopyRequest,
     ProductDraftOptionCreateRequest,
     ProductDraftOptionOut,
@@ -123,6 +125,7 @@ def build_products_router(
     get_onedrive_assets: OneDriveAssetDependency,
     get_asset_jobs: AssetJobDependency,
     get_onboarding_queue: Callable[[], OnboardingQueue],
+    get_draft_submission: Callable[[], DraftSubmissionService],
 ) -> APIRouter:
     """Build the products router, parameterized by a repo + editing-service dependency.
 
@@ -185,6 +188,36 @@ def build_products_router(
     @router.get("/product-drafts/templates", response_model=list[ProductDraftTemplateOut])
     def list_product_draft_templates() -> list[ProductDraftTemplateOut]:
         return [ProductDraftTemplateOut(code=code, name=name, data=data) for code, (name, data) in DRAFT_TEMPLATES.items()]
+
+    @router.get("/product-drafts", response_model=list[ProductDraftOut])
+    def list_product_drafts(drafts: ProductDraftRepository = Depends(get_drafts)) -> list[ProductDraftOut]:
+        return [_draft_out(drafts, draft) for draft in drafts.list()]
+
+    @write_router.put("/product-drafts/{draft_id}/sales", response_model=ProductDraftOut)
+    def replace_draft_sales(draft_id: uuid.UUID, body: DraftSalesRequest,
+                            drafts: ProductDraftRepository = Depends(get_drafts)) -> ProductDraftOut:
+        try:
+            return _draft_out(drafts, drafts.replace_sales(draft_id, **body.model_dump()))
+        except OptimisticLockError:
+            current = drafts.get(draft_id)
+            if current is None:
+                raise HTTPException(status_code=404, detail="Draft not found") from None
+            raise HTTPException(status_code=409, detail=jsonable_encoder(_draft_out(drafts, current))) from None
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @write_router.post("/product-drafts/{draft_id}/submit", response_model=DraftSubmissionOut, status_code=202)
+    def submit_product_draft(draft_id: uuid.UUID, body: DraftSubmitRequest,
+                             service: DraftSubmissionService = Depends(get_draft_submission)) -> DraftSubmissionOut:
+        try:
+            return DraftSubmissionOut.model_validate(service.submit(draft_id, expected_row_version=body.expected_row_version,
+                default_variant_id=body.default_variant_id))
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, OptimisticLockError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     @router.get("/product-drafts/{draft_id}", response_model=ProductDraftOut)
     def get_product_draft(

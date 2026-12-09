@@ -1033,3 +1033,19 @@ a {
 .job-review { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .job-review input { width: 20px; height: 20px; accent-color: #e1bf76; }
 @media (max-width: 640px) { .onboarding-jobs { padding: 16px; } .job-channels { grid-template-columns: minmax(0, 1fr); } }
+
+.draft-sales { max-width: 100%; margin-top: 16px; }
+.draft-sales label { display: grid; gap: 6px; color: #aeb7c4; font-size: 14px; }
+.draft-sales label.job-review { display: flex; }
+.draft-sales input:not([type=checkbox]), .draft-sales select { box-sizing: border-box; width: 100%; min-height: 44px; min-width: 0; padding: 10px; border: 1px solid #79818d; border-radius: 6px; background: #181a1d; color: #eef0f3; }
+.draft-variant-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin-top: 16px; }
+.draft-variant-card { display: grid; min-width: 0; border: 1px solid #444a53; background: #1e2126; border-radius: 6px; padding: 12px; gap: 10px; }
+.draft-variant-card legend { color: #e1bf76; font-weight: 600; }
+.draft-variant-card button { min-height: 44px; border-radius: 6px; background: #272b32; color: #eef0f3; border: 1px solid #79818d; }
+@media(max-width:640px) { .draft-variant-grid { grid-template-columns: minmax(0,1fr); } .draft-sales input:not([type=checkbox]), .draft-sales select { font-size: 16px; } }
+
+.draft-wizard > .wizard-card { margin-bottom: 12px; }
+.draft-wizard > .wizard-card > label { display: grid; gap: 6px; color: #aeb7c4; }
+.draft-wizard > .wizard-card > label input { box-sizing: border-box; width: 100%; padding: 10px; min-width: 0; border: 1px solid #79818d; border-radius: 6px; color: #eef0f3; background: #181a1d; }
+.draft-optional summary { cursor: pointer; color: #eef0f3; font-weight: 600; padding: 4px 0; overflow-wrap: anywhere; }
+.draft-optional summary span { color: #aeb7c4; font-weight: 400; }

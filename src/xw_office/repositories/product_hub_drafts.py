@@ -8,7 +8,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
@@ -44,6 +44,8 @@ class ProductDraftRepository:
 
     @staticmethod
     def _require_version(draft: ProductDraft, expected: int) -> None:
+        if draft.submission:
+            raise OptimisticLockError("Submitted draft is immutable")
         if draft.row_version != expected:
             raise OptimisticLockError(
                 f"Draft {draft.id} row_version is {draft.row_version}, expected {expected}"
@@ -134,7 +136,7 @@ class ProductDraftRepository:
         if unknown:
             raise ValueError(f"Unknown draft field(s): {', '.join(sorted(unknown))}")
         with self._scope() as session:
-            draft = session.get(ProductDraft, draft_id)
+            draft = session.scalar(select(ProductDraft).where(ProductDraft.id == draft_id).with_for_update())
             if draft is None:
                 raise KeyError(f"Draft {draft_id} not found")
             self._require_version(draft, expected_row_version)
@@ -162,7 +164,7 @@ class ProductDraftRepository:
         if len({value.casefold() for value in clean_values}) != len(clean_values):
             raise ValueError("Option values must be unique")
         with self._scope() as session:
-            draft = session.get(ProductDraft, draft_id)
+            draft = session.scalar(select(ProductDraft).where(ProductDraft.id == draft_id).with_for_update())
             if draft is None:
                 raise KeyError(f"Draft {draft_id} not found")
             self._require_version(draft, expected_draft_row_version)
@@ -190,7 +192,7 @@ class ProductDraftRepository:
         if not clean_sku:
             raise ValueError("SKU is required")
         with self._scope() as session:
-            draft = session.get(ProductDraft, draft_id)
+            draft = session.scalar(select(ProductDraft).where(ProductDraft.id == draft_id).with_for_update())
             if draft is None:
                 raise KeyError(f"Draft {draft_id} not found")
             self._require_version(draft, expected_draft_row_version)
@@ -204,6 +206,54 @@ class ProductDraftRepository:
             self._touch(draft)
             session.flush()
             return variant
+
+    def replace_sales(self, draft_id: uuid.UUID, *, expected_row_version: int,
+                      product_type: str, brand_name: str, category: str, sevdesk_category_id: str,
+                      sevdesk_category_name: str, weight_grams: Decimal | None, option_name: str,
+                      variants: builtins.list[dict[str, object]]) -> ProductDraft:
+        """Replace draft-only sales rows atomically before submission."""
+        if product_type not in {"physical", "digital"} or not variants or len(variants) > 30:
+            raise ValueError("Invalid product type or variant count")
+        option = option_name.strip()
+        if len(variants) > 1 and not option:
+            raise ValueError("Multiple variants require one option name")
+        if len(variants) == 1 and option:
+            raise ValueError("Use the implicit variant for a single sellable item")
+        rows = []
+        skus: set[str] = set()
+        choices: set[str] = set()
+        for item in variants:
+            sku = normalize_sku(str(item.get("sku") or ""))
+            choice = str(item.get("choice") or "").strip()
+            if not sku or len(sku) > 64 or sku in skus:
+                raise ValueError("Variant SKUs must be unique and nonempty")
+            if (option and (not choice or choice.casefold() in choices)) or (not option and choice):
+                raise ValueError("Variant choices must be unique and match the option")
+            skus.add(sku)
+            choices.add(choice.casefold())
+            rows.append((sku, choice, item.get("price_gross"), item.get("tax_rate"), item.get("selected", True) is True))
+        with self._scope() as session:
+            draft = session.scalar(select(ProductDraft).where(ProductDraft.id == draft_id).with_for_update())
+            if draft is None:
+                raise KeyError("Draft not found")
+            self._require_version(draft, expected_row_version)
+            # Only local draft rows are replaced; none are catalog entities.
+            session.execute(delete(ProductDraftVariant).where(ProductDraftVariant.draft_id == draft_id))
+            session.execute(delete(ProductDraftOption).where(ProductDraftOption.draft_id == draft_id))
+            if option:
+                session.add(ProductDraftOption(id=uuid.uuid4(), draft_id=draft.id, name=option,
+                    values=[row[1] for row in rows], sort_order=0, row_version=1))
+            for sku, choice, price, tax, selected in rows:
+                session.add(ProductDraftVariant(id=uuid.uuid4(), draft_id=draft.id, sku=sku,
+                    option_values={option: choice} if option else {},
+                    price_gross=price, tax_rate=tax, currency="EUR", selected=selected, row_version=1))
+            draft.data = {**draft.data, "product_type": product_type, "brand_name": brand_name,
+                "category": category, "sevdesk_category_id": sevdesk_category_id,
+                "sevdesk_category_name": sevdesk_category_name,
+                "weight_grams": str(weight_grams) if weight_grams is not None else ""}
+            self._touch(draft)
+            session.flush()
+            return draft
 
     def sku_available(self, sku: str) -> bool:
         clean_sku = normalize_sku(sku)

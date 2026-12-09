@@ -205,6 +205,7 @@ class ProductDraft(Base):
     schema_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     completed_steps: Mapped[list[object]] = mapped_column(JSONVariant, default=list, nullable=False)
     data: Mapped[dict[str, object]] = mapped_column(JSONVariant, default=dict, nullable=False)
+    submission: Mapped[dict[str, object]] = mapped_column(JSONVariant, default=dict, nullable=False)
     row_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

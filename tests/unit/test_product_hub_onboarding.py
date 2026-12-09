@@ -347,3 +347,108 @@ def test_retry_exhausted_onboarding_keeps_provider_claim_and_exact_payload(tmp_p
     assert worker.process_once(registered_only=True).processed == 1
     assert queue.status(event_id)["complete"]
     assert details.create_calls == 1 and len(catalog.products) == 1 and len(parts.parts) == 1
+
+def test_draft_submission_atomically_reserves_all_variants_source_and_jobs(tmp_path):
+    import pytest
+    from xw_office.repositories.product_hub_drafts import ProductDraftRepository
+    from xw_office.repositories.product_hub import OptimisticLockError
+    from xw_office.services.product_hub.draft_submission import DraftSubmissionService
+    from xw_office.services.product_hub.onboarding_queue import OnboardingQueue, EVENT_TYPE
+    from xw_office.services.product_hub.onedrive import OneDriveItem
+    from xw_office.services.product_hub.outbox_worker import OutboxWorker
+    from xw_office.models.product_hub_sync import OutboxEvent
+    service, factory, parts, catalog, details = _service(tmp_path)
+    drafts = ProductDraftRepository(factory)
+    draft = drafts.create(data={"title_full": "Cabernet", "description": "Editorial draft",
+        "source_asset": {"provider": "onedrive", "drive_id": "drive", "item_id": "score", "etag": "v1"}})
+    saved = drafts.replace_sales(draft.id, expected_row_version=1, product_type="physical",
+        brand_name="XeisWorks", category="Noten", sevdesk_category_id="7", sevdesk_category_name="Noten",
+        weight_grams=Decimal("100"), option_name="Besetzung", variants=[
+            {"sku": "XW-DRAFT-G", "choice": "Gross", "price_gross": Decimal("19.90"), "tax_rate": Decimal(10)},
+            {"sku": "XW-DRAFT-K", "choice": "Klein", "price_gross": Decimal("12.90"), "tax_rate": Decimal(10)},
+        ])
+    default = drafts.list_variants(draft.id)[0]
+    def verify(drive, item, etag):
+        assert (drive, item, etag) == ("drive", "score", "v1")
+        return OneDriveItem(drive, item, "Cabernet.pdf", etag, 100)
+    queue = OnboardingQueue(factory, service=service, write_enabled=lambda: True)
+    submitter = DraftSubmissionService(factory, queue=queue, verify_source=verify)
+    with pytest.raises(OptimisticLockError):
+        submitter.submit(draft.id, expected_row_version=1, default_variant_id=default.id)
+    result = submitter.submit(draft.id, expected_row_version=saved.row_version, default_variant_id=default.id)
+    assert len(result["event_ids"]) == 2
+    assert submitter.submit(draft.id, expected_row_version=saved.row_version, default_variant_id=default.id) == result
+    assert not catalog.products and not parts.parts
+    product_id = uuid.UUID(result["product_id"])
+    repo = ProductHubRepository(factory)
+    product = repo.get_product(product_id)
+    assert not product.active and product.description in ("", None)
+    assert product.attributes["onboarding_content_draft"]["description"] == "Editorial draft"
+    variants = repo.list_variants(product_id)
+    assert len(variants) == 2 and not any(v.active for v in variants)
+    assets = repo.list_assets(product_id)
+    assert len(assets) == 1 and assets[0].source_version == "v1" and not assets[0].public_share_allowed
+    with pytest.raises(OptimisticLockError, match="immutable"):
+        drafts.update(draft.id, expected_row_version=saved.row_version + 1, data={})
+    with factory() as session:
+        parent = session.get(OutboxEvent, uuid.UUID(result["event_ids"][0]))
+        child = session.get(OutboxEvent, uuid.UUID(result["event_ids"][1]))
+        assert child.payload["depends_on"] == str(parent.id)
+        with pytest.raises(RuntimeError, match="Waiting for confirmed Wix parent"):
+            queue.dispatch(child)
+    worker = OutboxWorker(factory)
+    worker.register_handler(EVENT_TYPE, queue.dispatch)
+    assert worker.process_once(event_id=uuid.UUID(result["event_ids"][0])).processed == 1
+    assert worker.process_once(event_id=uuid.UUID(result["event_ids"][1])).processed == 1
+    assert details.create_calls == 1 and len(parts.parts) == 2
+
+
+def test_draft_submission_conflicting_sku_rolls_back_everything(tmp_path):
+    import pytest
+    from xw_office.repositories.product_hub_drafts import ProductDraftRepository
+    from xw_office.services.product_hub.draft_submission import DraftSubmissionService
+    from xw_office.services.product_hub.onboarding_queue import OnboardingQueue
+    from xw_office.models.product_hub_sync import OutboxEvent
+    service, factory, parts, catalog, _details = _service(tmp_path)
+    repo = ProductHubRepository(factory)
+    old, _ = repo.create_product(sku="XW-TAKEN", name="Existing")
+    drafts = ProductDraftRepository(factory)
+    draft = drafts.create(data={"title_full": "Test"})
+    saved = drafts.replace_sales(draft.id, expected_row_version=1, product_type="physical",
+        brand_name="", category="", sevdesk_category_id="7", sevdesk_category_name="Noten",
+        weight_grams=None, option_name="Besetzung", variants=[
+            {"sku": "XW-FREE", "choice": "Gross", "price_gross": Decimal("19.90"), "tax_rate": Decimal(10)},
+            {"sku": "XW-TAKEN", "choice": "Klein", "price_gross": Decimal("12.90"), "tax_rate": Decimal(10)}])
+    submitter = DraftSubmissionService(factory, queue=OnboardingQueue(factory, service=service, write_enabled=lambda: True),
+        verify_source=lambda *_: None)
+    with pytest.raises(ValueError, match="unavailable"):
+        submitter.submit(draft.id, expected_row_version=saved.row_version, default_variant_id=drafts.list_variants(draft.id)[0].id)
+    assert [p.id for p in repo.list_products()] == [old.id]
+    assert drafts.get(draft.id).submission == {}
+    with factory() as session:
+        assert session.query(OutboxEvent).count() == 0
+    assert not catalog.products and not parts.parts
+
+def test_draft_submission_rolls_back_parent_if_late_asset_validation_fails(tmp_path):
+    import pytest
+    from xw_office.repositories.product_hub_drafts import ProductDraftRepository
+    from xw_office.services.product_hub.draft_submission import DraftSubmissionService
+    from xw_office.services.product_hub.onboarding_queue import OnboardingQueue
+    from xw_office.models.product_hub_sync import OutboxEvent
+    service, factory, parts, catalog, _details = _service(tmp_path)
+    drafts = ProductDraftRepository(factory)
+    draft = drafts.create(data={"title_full":"Invalid asset","asset_references":[
+        {"source_asset_id":str(uuid.uuid4()),"explicitly_selected":True}]})
+    saved = drafts.replace_sales(draft.id, expected_row_version=1, product_type="physical",
+        brand_name="",category="",sevdesk_category_id="7",sevdesk_category_name="Noten",
+        weight_grams=None,option_name="",variants=[
+            {"sku":"XW-LATE","choice":"","price_gross":Decimal("19.90"),"tax_rate":Decimal(10)}])
+    submitter = DraftSubmissionService(factory, queue=OnboardingQueue(factory,service=service,write_enabled=lambda:True),
+        verify_source=lambda *_: None)
+    with pytest.raises(ValueError,match="Copied asset unavailable"):
+        submitter.submit(draft.id,expected_row_version=saved.row_version,default_variant_id=drafts.list_variants(draft.id)[0].id)
+    assert not ProductHubRepository(factory).list_products()
+    assert not drafts.get(draft.id).submission
+    with factory() as session:
+        assert session.query(OutboxEvent).count()==0
+    assert not catalog.products and not parts.parts

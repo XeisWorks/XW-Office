@@ -181,7 +181,7 @@ phases:
     - T11
     - T20
     implementation:
-    - Transaktionale Anlagejobs, Status-API, Verlauf, explizite Wiederaufnahme und ausschließlicher Worker-Pfad umgesetzt; vollständigen Entwurfsabschluss und Kanal-Readback ergänzen.
+    - Transaktionale Anlagejobs, Status-API, Verlauf, explizite Wiederaufnahme und ausschließlicher Worker-Pfad umgesetzt; persistierten Entwurfsabschluss mit ausgewählten Varianten und privaten Quellen umgesetzt; verbleibend: vollständiger Provider-Fachfeld-Readback, produktive Abnahme.
     - 'Remote-Erfolg/lokaler Fehler: Reconcile vor erneutem Create; operation key/Lock/Backoff'
     acceptance:
     - Timeout nach Remote-Create erzeugt kein Duplikat; Restart setzt fehlende Jobs fort

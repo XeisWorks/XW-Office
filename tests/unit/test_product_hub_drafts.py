@@ -100,3 +100,52 @@ def test_templates_and_copy_create_an_isolated_editable_draft(tmp_path: Path) ->
     assert copied.json()["data"]["cover_status"] == "regenerate_required"
     assert repo.get_variant(variant.id).sku == "XW-COPY-1"
     engine.dispose()
+
+def test_draft_sales_submission_api_is_revision_bound_and_shared(tmp_path, monkeypatch):
+    from xw_office.models.product_hub import PriceList
+    from xw_office.models.product_hub_sync import OutboxEvent
+    db = f"sqlite:///{tmp_path / 'drafts.db'}"
+    engine = create_engine(db)
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    with factory.begin() as session:
+        session.add(PriceList(code="RETAIL_EUR", name="Retail"))
+    for flag in ("XW_PRODUCT_HUB_ONBOARDING_ENABLED", "XW_PRODUCT_HUB_SEVDESK_PROJECTION_ENABLED"):
+        monkeypatch.setenv(flag, "true")
+    monkeypatch.setenv("XW_PRODUCT_HUB_SEVDESK_TENANT_ID", "isolated")
+    client = TestClient(create_app(ContentWebSettings(bootstrap_token="test-token", database_url=db,
+        product_hub_edit_enabled=True, sync_push_enabled=True)))
+    draft = client.post("/api/v1/product-drafts", headers=_headers(), json={"data": {"title_full":"Cabernet"}}).json()
+    base = f"/api/v1/product-drafts/{draft['id']}"
+    saved = client.put(base+"/sales", headers=_headers(), json={"expected_row_version":1, "product_type":"physical",
+        "sevdesk_category_id":"7", "option_name":"Besetzung", "variants":[
+            {"sku":"XW-G", "choice":"Gross", "price_gross":"19.90", "tax_rate":"10"},
+            {"sku":"XW-K", "choice":"Klein", "price_gross":"12.90", "tax_rate":"10"}]})
+    assert saved.status_code == 200, saved.text
+    saved = saved.json()
+    body = {"expected_row_version":saved["row_version"], "default_variant_id":saved["variants"][0]["id"], "reviewed":True}
+    assert client.post(base+"/submit", headers=_headers(), json={**body,"reviewed":False}).status_code == 422
+    result = client.post(base+"/submit", headers=_headers(), json=body)
+    assert result.status_code == 202, result.text
+    submission = result.json()
+    assert len(submission["event_ids"]) == 2
+    assert client.post(base+"/submit", headers=_headers(), json=body).json() == submission
+    assert client.get(base, headers=_headers()).json()["submission"] == submission
+    assert client.get("/api/v1/product-drafts", headers=_headers()).json()[0]["submission"] == submission
+    assert client.patch(base, headers=_headers(), json={"expected_row_version":saved["row_version"]+1,"data":{}}).status_code == 409
+    with factory() as session:
+        assert session.query(OutboxEvent).filter_by(event_type="product.onboarding_requested").count() == 2
+
+def test_sales_edit_preserves_unselected_draft_rows(tmp_path):
+    from decimal import Decimal
+    from xw_office.repositories.product_hub_drafts import ProductDraftRepository
+    engine = create_engine(f"sqlite:///{tmp_path / 'draft-selection.db'}")
+    Base.metadata.create_all(engine)
+    drafts = ProductDraftRepository(sessionmaker(bind=engine, expire_on_commit=False))
+    draft = drafts.create(data={"title_full":"Cabernet"})
+    drafts.replace_sales(draft.id, expected_row_version=1, product_type="physical",
+        brand_name="",category="",sevdesk_category_id="7",sevdesk_category_name="Noten",
+        weight_grams=None,option_name="Besetzung",variants=[
+            {"sku":"XW-A","choice":"A","price_gross":Decimal("19.90"),"tax_rate":Decimal(10),"selected":True},
+            {"sku":"XW-B","choice":"B","price_gross":Decimal("12.90"),"tax_rate":Decimal(10),"selected":False}])
+    assert [(v.sku,v.selected) for v in drafts.list_variants(draft.id)] == [("XW-A",True),("XW-B",False)]

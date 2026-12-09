@@ -450,3 +450,7 @@
 ## Durable onboarding UI and reviewed retry (2026-12-09)
 
 - Product and variant forms now enqueue immutable jobs; direct provider-write HTTP routes retired with 409. Job history across devices, stable URL, status polling, explicit reviewed retry of exhausted unclaimed event preserving payload and provider claims. Figma 42:803/830 and 43:823/844, actual Windows/Android screenshots checked. 41 Python/API regressions plus final review API test, build/lint/Ruff/mypy, 11 Vitest, 24 full local E2E + 4 final targeted, actual BrowserStack 4/4. No production writes/flags. T12 remains open for complete draft-to-job workflow and channel field readback.
+
+## Persisted draft handoff (2026-12-09)
+
+- Migration 040 immutable draft submission association; atomic draft-to-parent/selected variants/jobs, versioned private OneDrive source, editorial metadata retained as unconfirmed draft. SKU and late asset failures rollback everything; dependency waits for confirmed Wix parent. Shared draft list, stable URL, sale matrix, default choice, explicit saved-version review and read-only final handoff. Figma 44:863/933, visual local and real Windows/Android checks. 40 Python/API regression and 20 final targeted tests, type/lint, 11 Vitest, actual BrowserStack 2/2. No production writes. T13/T14 remain open for provider option, media and Part field contracts.

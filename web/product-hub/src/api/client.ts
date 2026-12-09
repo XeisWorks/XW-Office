@@ -33,7 +33,7 @@ import type {
   ProductOnboardingOptions,
   ProductOnboardingRequest,
   ProductOnboardingResult,
-  ProductDraft, ProductDraftTemplate,
+  ProductDraft, ProductDraftTemplate, DraftSalesInput, DraftSubmission,
   OneDriveBrowseItem,
   CoverTemplate, CoverFontReadiness, CoverConfiguration,
   ProductAssetJob, DeckSheetInput, CoverRenderInput,
@@ -171,6 +171,9 @@ function buildQuery(filters: ProductListFilters): string {
 }
 
 export const api = {
+  listDrafts: () => request<ProductDraft[]>("/api/v1/product-drafts"),
+  saveDraftSales: (id: string, body: DraftSalesInput) => request<ProductDraft>(`/api/v1/product-drafts/${id}/sales`, { method: "PUT", body }),
+  submitDraft: (id: string, body: {expected_row_version: number; default_variant_id: string; reviewed: true}) => request<DraftSubmission>(`/api/v1/product-drafts/${id}/submit`, {method:"POST",body}),
   listDraftTemplates: () => request<ProductDraftTemplate[]>("/api/v1/product-drafts/templates"),
   createDraft: (body: { template_code?: string; data?: Record<string, unknown> }) => request<ProductDraft>("/api/v1/product-drafts", { method: "POST", body }),
   getDraft: (id: string) => request<ProductDraft>(`/api/v1/product-drafts/${id}`),

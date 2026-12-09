@@ -60,7 +60,9 @@ export interface ProductOnboardingRequest {
 
 export interface ProductDraftOption { id: string; name: string; values: unknown[]; sort_order: number; row_version: number; }
 export interface ProductDraftVariant { id: string; sku: string; option_values: Record<string, unknown>; price_gross: string | null; tax_rate: string | null; currency: string; selected: boolean; row_version: number; }
-export interface ProductDraft { id: string; source_product_id: string | null; template_code: string | null; current_step: number; schema_version: number; completed_steps: number[]; data: Record<string, unknown>; row_version: number; options: ProductDraftOption[]; variants: ProductDraftVariant[]; }
+export interface DraftSubmission { draft_id: string; product_id: string; event_ids: string[]; reviewed_row_version: number; default_variant_id: string }
+export interface DraftSalesInput { expected_row_version: number; product_type: "physical" | "digital"; brand_name: string; category: string; sevdesk_category_id: string; sevdesk_category_name: string; weight_grams?: string; option_name: string; variants: {sku: string; choice: string; price_gross: string | null; tax_rate: string | null; selected: boolean}[] }
+export interface ProductDraft { id: string; source_product_id: string | null; template_code: string | null; current_step: number; schema_version: number; completed_steps: number[]; data: Record<string, unknown>; submission?: Partial<DraftSubmission>; row_version: number; options: ProductDraftOption[]; variants: ProductDraftVariant[]; }
 export interface ProductDraftTemplate { code: string; name: string; data: Record<string, unknown>; }
 export interface OneDriveBrowseItem { drive_id: string; item_id: string; name: string; etag: string; size: number; is_folder: boolean; }
 export interface CoverTemplate { item_id: string; name: string; etag: string; size: number; }
