@@ -179,3 +179,12 @@ def test_build_readiness_summary_aggregates_across_products(
     assert summary.total_products == 2
     assert summary.missing_cover == 1
     assert summary.open_improvements == 1
+
+def test_wix_linked_article_requires_confirmed_variant_contract(repo):
+    product, variant=repo.create_product(sku="XW-NEW",name="Wix source")
+    repo.create_channel_mapping(channel="wix",entity_type="product",internal_entity_id=product.id,external_id="wix-1")
+    repo.create_channel_mapping(channel="sevdesk",entity_type="variant",internal_entity_id=variant.id,external_id="10")
+    assert not evaluate_product_readiness(repo,product).sevdesk_ready
+    repo.update_variant(variant.id,expected_row_version=variant.row_version,attributes={"sevdesk_onboarding_contract":{
+        "part_id":"10","confirmed_fields":{"name":"Wix source","partNumber":"XW-NEW","text":"[Noten]","priceGross":"19.9","taxRate":"10","category":"7","unity":"9"},"review_fields":[]}})
+    assert evaluate_product_readiness(repo,product).sevdesk_ready

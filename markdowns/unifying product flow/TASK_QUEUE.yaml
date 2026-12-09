@@ -203,8 +203,8 @@ phases:
     depends_on_tasks:
     - T13
     implementation:
-    - Part je SKU mit echter Kategorie/Unity; Decimal-Konvertierung an API-Grenze
-    - Preis/Steuer/Text/Kategorie prüfen; bestehende eindeutige Parts kontrolliert verknüpfen
+    - Part je SKU mit geprüfter Tenant-/Kategorie-/Unity-Identität, Decimal und vollständigem Readback implementiert
+    - Geprüfte Fachfeldkorrektur und konfliktbehaftete eindeutige Verknüpfung implementiert; verbleibend: Buchhaltungsvertrag für importierte Altvarianten und produktive Mandantenabnahme
     acceptance:
     - Zwei Varianten ergeben zwei richtige Parts; Mapping allein ergibt keinen Erfolgsstatus
     rollback: Disable new path via feature flag; retain data and read-only legacy snapshot; never restore dual writes.

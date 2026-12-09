@@ -3,8 +3,8 @@
 test("sevDesk projection compares and corrects only the reviewed fields", async ({ page }, info) => {
   await page.addInitScript(() => localStorage.setItem("xw_product_hub_token", "synthetic"));
   let writes = 0;
-  let current = { name: "Alter Titel", priceGross: "19.90" };
-  const desired = { name: "Cabernet – Ausgabe für Blechbläser", priceGross: "24.90" };
+  let current = { name: "Alter Titel", priceGross: "19.90", taxRate:"20", category:"8", unity:"1" };
+  const desired = { name: "Cabernet – Ausgabe für Blechbläser", priceGross: "24.90", taxRate:"10", category:"7", unity:"9" };
   const product = { id: "test-product", name: "Cabernet", sku: "XW-TEST", product_type: "PHYSICAL", row_version: 1, attributes: {} };
   const variant = { id: "variant-1", product_id: product.id, sku: "XW-TEST", name: "Druckausgabe", row_version: 1, attributes: {}, option_values: {} };
   await page.route("**/api/**", async route => {
@@ -37,8 +37,12 @@ test("sevDesk projection compares and corrects only the reviewed fields", async 
   await panel.getByRole("button", { name: "Artikel vergleichen" }).click();
   await expect(panel.getByText("Alter Titel")).toBeVisible();
   await expect(panel.getByText(desired.name)).toBeVisible();
+  await expect(panel.getByText("Geprüfte Zuordnung · Umsatzsteuer")).toBeVisible();
+  await expect(panel.getByText("10 %",{exact:true})).toBeVisible();
+  await expect(panel.getByRole("button",{name:"Geprüfte Korrektur ausführen"})).toBeDisabled();
+  await panel.getByLabel("Buchhaltungszuordnung geprüft").check();
   await panel.scrollIntoViewIfNeeded();
-  await panel.screenshot({ path: info.outputPath("sevdesk-preview.png") });
+  await page.screenshot({ path: info.outputPath("sevdesk-preview.png"), fullPage: !info.project.name.includes("browserstack-mobile") });
   await panel.getByRole("button", { name: "Geprüfte Korrektur ausführen" }).click();
   await expect(panel.getByText("Alle geprüften Felder stimmen überein.")).toBeVisible();
   await expect(panel.getByText("sevDesk bestätigt")).toBeVisible();

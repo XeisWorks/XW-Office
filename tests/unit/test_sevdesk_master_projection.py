@@ -279,3 +279,51 @@ def test_auto_contract_honors_intentional_exception(setup):
     wizard.decide(case.id, expected_row_version=case.row_version, resolution_type="INTENTIONAL_DIFFERENCE")
     assert service.enqueue_approved_differences()["review_required"] == 1
     assert not parts.calls
+
+def test_reviewed_onboarding_accounting_contract_is_explicit_and_preserves_gross(setup):
+    from decimal import Decimal
+    variant, parts, service = setup
+    service._expected_tenant = "42"
+    service._gross_price_enabled=lambda:True
+    service._automatic_enabled=lambda:True
+    service._wix.query_variants=lambda *args,**kw:[{"variantId":"var-1","sku":"XW-TEST","choices":{"Edition":"Print"},
+        "price":{"actualPrice":{"amount":"19.90","currency":"EUR"}}}]
+    parts.rows[0].update(name="Wix title - Print",priceGross="19.90",taxRate="20",category={"id":"8"},
+        unity={"id":"1"},text="[Noten]",sevClient={"id":"42"})
+    parts.verify_onboarding_scope=lambda **kwargs:"Noten"
+    service._repo.update_variant(variant.id,expected_row_version=variant.row_version,attributes={
+        **variant.attributes,"sevdesk_onboarding_contract":{"tenant":"42","part_id":"10","category":"7","unity":"9",
+            "taxRate":"10","desired_fields":{"text":"[Noten]"}}})
+    preview=service.preview(variant.id)
+    assert preview.changes=={"taxRate":"10","priceGross":"19.9","category":"7","unity":"9"}
+    with pytest.raises(ValueError,match="explicit review"):
+        service.submit(variant.id,source_token=preview.source_token,changes=preview.changes,automatic=True)
+    event=service.submit(variant.id,source_token=preview.source_token,changes=preview.changes)
+    worker=OutboxWorker(service._factory)
+    worker.register_handler(EVENT_TYPE,service.dispatch)
+    assert worker.process_once(event_id=event).processed==1
+    assert service.operation(variant.id)["state"]=="confirmed"
+    assert parts.calls==[("10",{"taxRate":10.0,"priceGross":19.9,"category":{"id":"7","objectName":"Category"},
+        "unity":{"id":"9","objectName":"Unity"}})]
+    assert Decimal(str(parts.rows[0]["priceGross"]))==Decimal("19.90")
+    assert parts.rows[0]["stock"]==42 and not service.preview(variant.id).changes
+
+def test_full_reviewed_readback_detects_side_effect_on_unchanged_field(setup):
+    variant,parts,service=setup
+    service._gross_price_enabled=lambda:True
+    service._wix.query_variants=lambda *args,**kw:[{"variantId":"var-1","sku":"XW-TEST","choices":{"Edition":"Print"},
+        "price":{"actualPrice":{"amount":"19.90","currency":"EUR"}}}]
+    parts.rows[0].update(priceGross="19.90",taxRate="10")
+    def update(part_id,fields):
+        parts.calls.append((part_id,fields))
+        parts.rows[0].update(fields)
+        parts.rows[0]["priceGross"]="99.00"
+    parts.update_reviewed_master_fields=update
+    preview=service.preview(variant.id)
+    assert preview.changes=={"name":"Wix title - Print"}
+    event=service.submit(variant.id,source_token=preview.source_token,changes=preview.changes)
+    worker=OutboxWorker(service._factory)
+    worker.register_handler(EVENT_TYPE,service.dispatch)
+    assert worker.process_once(event_id=event).processed==1
+    assert service.operation(variant.id)["state"]=="needs_review"
+    assert len(parts.calls)==1

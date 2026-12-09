@@ -230,7 +230,7 @@ class OnboardingQueue:
             # Provider errors can contain private remote response details. Store
             # only a bounded state and generic intervention message.
             channels = [
-                {**asdict(item), "message": "Provider confirmation pending; review mapping and retry." if item.state in {"error", "blocked"} else ""}
+                {**asdict(item), "review_fields": list(item.review_fields), "message": "Provider confirmation pending; review mapping and retry." if item.state in {"error", "blocked"} else ""}
                 for item in result.channels
             ]
             claimed = session.scalar(update(ProductVariant).where(

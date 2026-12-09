@@ -391,6 +391,10 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
             wix_catalog=_onboarding_wix_catalog,
             wix_details=_onboarding_wix_details,
             sevdesk_configured=bool(_runtime_config.sevdesk.api_token.strip()),
+            sevdesk_tenant_id=os.getenv("XW_PRODUCT_HUB_SEVDESK_TENANT_ID", ""),
+            sevdesk_unity_id=os.getenv("XW_PRODUCT_HUB_SEVDESK_UNITY_ID", ""),
+            sevdesk_gross_verified=lambda: os.getenv("XW_PRODUCT_HUB_SEVDESK_GROSS_PRICE_VERIFIED", "").lower() == "true",
+            sevdesk_receipt_text_verified=lambda: os.getenv("XW_PRODUCT_HUB_SEVDESK_RECEIPT_TEXT_VERIFIED", "").lower() == "true",
         )
         if _session_factory is not None
         else None

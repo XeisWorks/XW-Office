@@ -4,6 +4,7 @@ import { api, ApiError } from "../api/client";
 import type { ProductOnboardingResult } from "../api/types";
 import { isChannelConfirmed } from "../utils/onboardingStatus";
 
+const fieldLabel: Record<string,string> = { name:"Name", partNumber:"SKU", text:"Belegtext", priceGross:"Bruttopreis", taxRate:"Umsatzsteuer",category:"Kategorie",unity:"Einheit" };
 const statusLabel = (job: ProductOnboardingResult) => job.complete ? "Anlage bestätigt"
   : job.hub_state === "needs_review" ? "Prüfung erforderlich"
   : job.hub_state === "retrying" ? "Bestätigung noch ausstehend" : "Auftrag gespeichert";
@@ -81,13 +82,15 @@ export default function OnboardingJobsPage({ onUnauthorized }: { onUnauthorized:
             <strong>{item.channel === "wix" ? "Wix" : "sevDesk"}</strong>
             <span className={isChannelConfirmed(item.state) ? "job-confirmed" : ""}>
               {isChannelConfirmed(item.state) ? "Bestätigt" : item.state === "queued" ? "Bestätigung ausstehend"
-                : item.state === "blocked" && item.channel === "sevdesk" ? "Wartet auf Wix" : "Prüfung ausstehend"}
+                : item.state === "blocked" && item.channel === "sevdesk" && !job.channels.some(channel=>channel.channel==="wix"&&isChannelConfirmed(channel.state)) ? "Wartet auf Wix" : "Prüfung ausstehend"}
             </span>
+            {!!item.review_fields?.length && <small className="job-state">Zu prüfen: {item.review_fields.map(field=>fieldLabel[field]??field).join(", ")}</small>}
           </div>)}
         </div>
         <p className="hint">{!job.complete && job.hub_state !== "needs_review" ? "Letzter Stand wird automatisch aktualisiert." : "Gespeicherter Auftragsstatus."}</p>
         <button className="job-action job-secondary" type="button" onClick={() => void refresh()}>Status aktualisieren</button>
         <Link className="primary-button job-action" to={`/products/${job.product_id}`}>Produkt im Hub öffnen</Link>
+        {job.channels.some(item=>item.channel==="sevdesk"&&item.review_fields?.length) && <Link className="job-action job-secondary" to={`/products/${job.product_id}?tab=channels`}>Zum sevDesk-Artikelabgleich</Link>}
       </article>
       {job.hub_state === "needs_review" && <article className="job-card">
         <h2 className="job-state">Auftrag prüfen</h2>

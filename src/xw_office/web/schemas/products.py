@@ -267,6 +267,7 @@ class ChannelOnboardingResultOut(BaseModel):
     state: str
     external_id: str = ""
     message: str = ""
+    review_fields: list[str] = Field(default_factory=list)
 
 
 class ProductOnboardingResultOut(BaseModel):

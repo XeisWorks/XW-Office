@@ -105,7 +105,10 @@ def main(argv: list[str] | None = None) -> int:
         return wix_enabled() and sevdesk_enabled() and _flag("XW_PRODUCT_HUB_ONBOARDING_ENABLED")
     if onboarding_enabled():
         onboarding = ProductOnboardingService(factory, sevdesk_parts=PartClient(build_sevdesk_connection(config)),
-            wix_catalog=catalog, wix_details=wix, sevdesk_configured=bool(config.sevdesk.api_token.strip()))
+            wix_catalog=catalog, wix_details=wix, sevdesk_configured=bool(config.sevdesk.api_token.strip()),
+            sevdesk_tenant_id=tenant, sevdesk_unity_id=os.getenv("XW_PRODUCT_HUB_SEVDESK_UNITY_ID", ""),
+            sevdesk_gross_verified=lambda: _flag("XW_PRODUCT_HUB_SEVDESK_GROSS_PRICE_VERIFIED"),
+            sevdesk_receipt_text_verified=lambda: _flag("XW_PRODUCT_HUB_SEVDESK_RECEIPT_TEXT_VERIFIED"))
         worker.register_handler(ONBOARDING_EVENT, OnboardingQueue(factory, service=onboarding,
             write_enabled=onboarding_enabled).dispatch)
     if args.render_assets:

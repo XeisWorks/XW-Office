@@ -454,3 +454,7 @@
 ## Persisted draft handoff (2026-12-09)
 
 - Migration 040 immutable draft submission association; atomic draft-to-parent/selected variants/jobs, versioned private OneDrive source, editorial metadata retained as unconfirmed draft. SKU and late asset failures rollback everything; dependency waits for confirmed Wix parent. Shared draft list, stable URL, sale matrix, default choice, explicit saved-version review and read-only final handoff. Figma 44:863/933, visual local and real Windows/Android checks. 40 Python/API regression and 20 final targeted tests, type/lint, 11 Vitest, actual BrowserStack 2/2. No production writes. T13/T14 remain open for provider option, media and Part field contracts.
+
+## sevDesk article field confirmation (2026-12-09)
+
+- Read official Part API contract; configured tenant/unit witnessed by complete fresh inventory plus category lookup, verified gross contract. Exact part/SKU/tenant + seven fields required to confirm onboarding; mismatch candidate mapping conflict, no duplicate CREATE after timeout. Reviewed accounting correction only, retain gross when tax changes, full desired-field readback catches side effects; periodic scan refreshes field contract / readiness. Figma 45:959/984, actual Windows/Android screenshots checked, 64 Python/API regression and final 56 targeted, Ruff/mypy, build/lint, 11 Vitest, 28 local E2E, actual BrowserStack 6/6. No production writes. T14 remains open for legacy assignment and tenant acceptance.

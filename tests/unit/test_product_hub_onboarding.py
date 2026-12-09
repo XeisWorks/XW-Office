@@ -20,6 +20,22 @@ class FakeParts:
     def __init__(self) -> None:
         self.parts: dict[str, SevdeskPart] = {}
         self.fail_create = False
+        self.raw: dict[str, dict] = {}
+        self.tenant_ok = True
+        self.mismatch_field = ""
+        self.fail_after_create = False
+
+    def verify_onboarding_scope(self, *, expected_tenant, unity_id, category_id):
+        assert expected_tenant == "42" and unity_id == "9" and category_id == "7"
+        if not self.tenant_ok:
+            raise ValueError("Wrong tenant")
+        return "Noten"
+
+    def get_part_raw_strict(self, part_id):
+        raw = dict(self.raw[part_id])
+        if self.mismatch_field:
+            raw[self.mismatch_field] = None
+        return raw
 
     def list_part_categories(self) -> list[dict[str, str]]:
         return [{"id": "7", "name": "Noten"}]
@@ -36,6 +52,9 @@ class FakeParts:
         sku = str(payload["partNumber"])
         part = SevdeskPart(id=f"sev-{len(self.parts) + 1}", sku=sku, name=str(payload["name"]))
         self.parts[sku] = part
+        self.raw[part.id] = {**payload, "id": part.id, "sevClient": {"id": "42"}}
+        if self.fail_after_create:
+            raise RuntimeError("Timeout after sevDesk creation")
         return part
 
 
@@ -111,7 +130,8 @@ def _service(tmp_path: Path):
         sevdesk_parts=parts,  # type: ignore[arg-type]
         wix_catalog=wix_catalog,  # type: ignore[arg-type]
         wix_details=wix_details,  # type: ignore[arg-type]
-        sevdesk_configured=True,
+        sevdesk_configured=True, sevdesk_tenant_id="42", sevdesk_unity_id="9",
+        sevdesk_gross_verified=lambda: True,
     )
     return service, factory, parts, wix_catalog, wix_details
 
@@ -452,3 +472,39 @@ def test_draft_submission_rolls_back_parent_if_late_asset_validation_fails(tmp_p
     with factory() as session:
         assert session.query(OutboxEvent).count()==0
     assert not catalog.products and not parts.parts
+
+def test_sevdesk_field_readback_mismatch_is_not_success_and_retry_does_not_create(tmp_path):
+    service, factory, parts, catalog, details = _service(tmp_path)
+    parts.mismatch_field = "priceGross"
+    first = _onboard(service)
+    assert not first.complete and first.channels[1].state == "blocked"
+    assert first.channels[1].review_fields == ("priceGross",)
+    repo = ProductHubRepository(factory)
+    mapping = repo.list_channel_mappings(entity_type="variant", internal_entity_id=first.variant_id)
+    assert len(mapping)==1 and mapping[0].sync_status=="conflict"
+    contract = repo.get_variant(first.variant_id).attributes["sevdesk_onboarding_contract"]
+    assert contract["desired_fields"]["priceGross"]=="19.9"
+    assert "priceGross" not in contract["confirmed_fields"]
+    parts.mismatch_field = ""
+    resumed = _onboard(service,resume_product_id=first.product_id)
+    assert resumed.complete and details.create_calls==1 and len(parts.parts)==1
+    assert repo.list_channel_mappings(entity_type="variant",internal_entity_id=first.variant_id)[0].sync_status=="synced"
+
+
+def test_sevdesk_tenant_mismatch_prevents_part_creation(tmp_path):
+    service, _factory, parts, catalog, _details = _service(tmp_path)
+    parts.tenant_ok=False
+    first=_onboard(service)
+    assert first.channels[0].state=="created" and first.channels[1].state=="error"
+    assert not parts.parts and len(catalog.products)==1
+
+
+def test_sevdesk_remote_timeout_reconciles_exact_part_without_duplicate(tmp_path):
+    service, factory, parts, _catalog, details = _service(tmp_path)
+    parts.fail_after_create=True
+    first=_onboard(service)
+    assert not first.complete and len(parts.parts)==1
+    assert ProductHubRepository(factory).get_variant(first.variant_id).attributes["sevdesk_create_pending"]
+    parts.fail_after_create=False
+    resumed=_onboard(service,resume_product_id=first.product_id)
+    assert resumed.complete and len(parts.parts)==1 and details.create_calls==1

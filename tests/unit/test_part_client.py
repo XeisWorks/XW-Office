@@ -245,3 +245,23 @@ def test_document_position_inventory_requires_complete_reference_coverage() -> N
     client = PartClient(_ConnStub([{"objects": [{"id": "1"}]}]))  # type: ignore[arg-type]
     with pytest.raises(RuntimeError, match="missing part reference"):
         client.fetch_part_usage_positions("InvoicePos")
+
+def test_verified_part_scope_uses_complete_tenant_unit_and_category_evidence():
+    rows=[{"id":"10","sevClient":{"id":"42"},"unity":{"id":"9"}}]
+    class ScopeConn(_ConnStub):
+        def get(self, path, **kwargs):
+            if path == "/Category":
+                self.calls.append((path, kwargs.get("params", {})))
+                return _ResponseStub({"objects":[{"id":"7","name":"Noten"}]})
+            return super().get(path, **kwargs)
+    conn=ScopeConn([{"objects":rows}])
+    client=PartClient(conn)
+    assert client.verify_onboarding_scope(expected_tenant="42",unity_id="9",category_id="7")=="Noten"
+    assert conn.calls[0][0]=="/Part" and conn.calls[1][0]=="/Category"
+    for witness, match in [
+        ([], "tenant"),
+        ([{"id":"10","sevClient":{"id":"99"},"unity":{"id":"9"}}], "tenant"),
+        ([{"id":"10","sevClient":{"id":"42"},"unity":{"id":"1"}}], "unit"),
+    ]:
+        with pytest.raises(ValueError,match=match):
+            PartClient(_ConnStub([{"objects":witness}])).verify_onboarding_scope(expected_tenant="42",unity_id="9",category_id="7")

@@ -7,10 +7,12 @@ blind retries of ambiguous Wix creates; read-only reconciliation can resume them
 from __future__ import annotations
 
 import uuid
+import datetime
 from contextlib import nullcontext
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Protocol
+from collections.abc import Callable
 
 from sqlalchemy import update
 from sqlalchemy.orm import Session, sessionmaker
@@ -39,6 +41,7 @@ class ChannelOnboardingResult:
     state: str
     external_id: str = ""
     message: str = ""
+    review_fields: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -78,12 +81,20 @@ class ProductOnboardingService:
         wix_catalog: WixProductsClient,
         wix_details: WixProductDetailsClient,
         sevdesk_configured: bool,
+        sevdesk_tenant_id: str = '',
+        sevdesk_unity_id: str = '',
+        sevdesk_gross_verified: Callable[[], bool] = lambda: False,
+        sevdesk_receipt_text_verified: Callable[[], bool] = lambda: False,
     ) -> None:
         self._session_factory = session_factory
         self._sevdesk = sevdesk_parts
         self._wix_catalog = wix_catalog
         self._wix_details = wix_details
         self._sevdesk_configured = sevdesk_configured
+        self._sevdesk_tenant_id = sevdesk_tenant_id.strip()
+        self._sevdesk_unity_id = sevdesk_unity_id.strip()
+        self._sevdesk_gross_verified = sevdesk_gross_verified
+        self._sevdesk_receipt_text_verified = sevdesk_receipt_text_verified
 
     def list_sevdesk_categories(self) -> list[dict[str, str]]:
         if not self._sevdesk_configured:
@@ -445,7 +456,34 @@ class ProductOnboardingService:
             return ChannelOnboardingResult(
                 "sevdesk", "blocked", message="sevDesk-Kategorie für Artikelprojektion erforderlich."
             )
+        if not self._sevdesk_tenant_id or not self._sevdesk_unity_id or not self._sevdesk_gross_verified():
+            return ChannelOnboardingResult("sevdesk", "blocked", message="Mandant, Einheit und Bruttopreisvertrag müssen bestätigt sein.")
         try:
+            # Check fresh tenant evidence before any create. A configured ID is
+            # not proof that the current credential belongs to that tenant.
+            confirmed_category_name = self._sevdesk.verify_onboarding_scope(
+                expected_tenant=self._sevdesk_tenant_id, unity_id=self._sevdesk_unity_id,
+                category_id=category_id)
+            if category_name and confirmed_category_name != category_name:
+                raise ValueError("sevDesk category changed; review the approved category")
+            if not price_gross.is_finite() or price_gross < 0 or price_gross != price_gross.quantize(Decimal("0.01")):
+                raise ValueError("Unsupported gross price precision")
+            if not tax_rate.is_finite() or not 0 <= tax_rate <= 100:
+                raise ValueError("Invalid tax rate")
+            # Receipt text is an explicit short category marker for new parts;
+            # the separate reviewed master projection can replace it with Wix
+            # receipt text after that tenant's text contract has been enabled.
+            text = f"[{confirmed_category_name}]"
+            if self._sevdesk_receipt_text_verified():
+                parent_mapping = self._existing_mapping(channel="wix", entity_type="product", internal_id=product_id)
+                raw_source = self._wix_details.get_product_raw(parent_mapping.external_id) if parent_mapping else None
+                if raw_source is None:
+                    raise RuntimeError("Wix receipt text source unavailable")
+                text = part_receipt_text(raw_source, fallback=text)
+            desired = {"name": name, "partNumber": sku, "text": text,
+                       "priceGross": format(price_gross.normalize(), "f"),
+                       "taxRate": format(tax_rate.normalize(), "f"),
+                       "category": category_id, "unity": self._sevdesk_unity_id}
             part = self._sevdesk.find_unique_part_by_sku(sku)
             state = "reused"
             if mapping is not None:
@@ -459,34 +497,49 @@ class ProductOnboardingService:
                         message="Ausgang der letzten Anlage ungeklärt. Artikel in sevDesk prüfen.",
                     )
                 payload: dict[str, object] = {
-                    "name": name,
-                    "partNumber": sku,
-                    "text": f"[{category_name}]" if category_name else "",
+                    "name": name, "partNumber": sku, "text": text,
                     "internalComment": "Angelegt im XW Product Hub",
-                    "priceGross": float(price_gross),
-                    "taxRate": float(tax_rate),
-                    "unity": {"id": 1, "objectName": "Unity"},
+                    "priceGross": float(price_gross), "taxRate": float(tax_rate),
+                    "unity": {"id": self._sevdesk_unity_id, "objectName": "Unity"},
                     "category": {"id": category_id, "objectName": "Category"},
-                    "stockEnabled": product_type != "digital",
-                    "stock": 0,
-                    "status": 100,
+                    "stockEnabled": product_type != "digital", "stock": 0, "status": 100,
                 }
                 part = self._sevdesk.create_part(payload)
                 state = "created"
             confirmed = self._sevdesk.find_unique_part_by_sku(sku)
             if confirmed is None or confirmed.id != part.id:
                 raise RuntimeError("sevDesk-Artikelidentitaet nicht bestaetigt.")
+            actual = self._sevdesk.get_part_raw_strict(confirmed.id)
+            if str(actual.get("id")) != confirmed.id or _reference_id(actual.get("sevClient")) != self._sevdesk_tenant_id:
+                raise RuntimeError("sevDesk article or tenant identity mismatch")
+            if not isinstance(actual.get("partNumber"), str) or actual["partNumber"].casefold() != sku.casefold():
+                raise RuntimeError("sevDesk article SKU mismatch")
+            mismatches = _part_field_mismatches(desired, actual)
             with session_scope(self._session_factory) as session:
                 repo = ProductHubRepository(session)
-                repo.assign_sevdesk_part_to_variant(
+                part_mapping = repo.assign_sevdesk_part_to_variant(
                     product_id=product_id, variant_id=variant_id, part_id=confirmed.id
                 )
+                part_mapping.sync_status = "conflict" if mismatches else "synced"
+                part_mapping.last_pulled_at = datetime.datetime.now(datetime.UTC)
+                if not mismatches:
+                    part_mapping.last_success_at = part_mapping.last_pulled_at
                 variant = repo.get_variant(variant_id)
                 if variant is not None:
                     attributes = dict(variant.attributes)
                     attributes.pop("sevdesk_create_pending", None)
+                    attributes["sevdesk_onboarding_contract"] = {
+                        "tenant": self._sevdesk_tenant_id, "part_id": confirmed.id,
+                        "category": category_id, "unity": self._sevdesk_unity_id,
+                        "taxRate": desired["taxRate"], "desired_fields": desired,
+                        "confirmed_fields": {k: v for k, v in desired.items() if k not in mismatches},
+                        "review_fields": mismatches,
+                    }
                     variant.attributes = attributes
                     variant.row_version += 1
+            if mismatches:
+                return ChannelOnboardingResult("sevdesk", "blocked", confirmed.id,
+                    "Feldabweichungen", tuple(mismatches))
             return ChannelOnboardingResult("sevdesk", state, part.id)
         except Exception as exc:  # noqa: BLE001 - provider boundary; Hub draft remains resumable
             return ChannelOnboardingResult("sevdesk", "error", message=str(exc))
@@ -623,6 +676,38 @@ class ProductOnboardingService:
         except Exception as exc:  # noqa: BLE001 - provider boundary
             return ChannelOnboardingResult("wix", "error", message=str(exc))
 
+
+
+
+def part_receipt_text(raw: dict[str, Any], *, fallback: str) -> str:
+    from xw_office.services.product_hub.wix_catalog_edit import plain_description
+    description = plain_description(raw)
+    text = next((line.strip() for line in (description or "").splitlines() if line.strip()), "")
+    return text if text and len(text) <= 200 else fallback
+
+def _reference_id(value: object) -> str:
+    return str(value.get("id") or "") if isinstance(value, dict) else ""
+
+
+def _part_field_mismatches(desired: dict[str, str], actual: dict[str, Any]) -> list[str]:
+    result = []
+    for field, expected in desired.items():
+        value = actual.get(field)
+        if field in {"category", "unity"}:
+            equal = _reference_id(value) == expected
+        elif field in {"priceGross", "taxRate"}:
+            try:
+                number = Decimal(str(value))
+                equal = number.is_finite() and number == Decimal(expected)
+            except ArithmeticError:
+                equal = False
+        elif field == "partNumber":
+            equal = isinstance(value, str) and value.casefold() == expected.casefold()
+        else:
+            equal = isinstance(value, str) and value == expected
+        if not equal:
+            result.append(field)
+    return result
 
 def _raw_variants(raw: dict[str, Any]) -> list[dict[str, Any]]:
     rows = raw.get("variants")

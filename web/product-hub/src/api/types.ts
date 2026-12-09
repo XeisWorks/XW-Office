@@ -77,6 +77,7 @@ export interface ChannelOnboardingResult {
   state: "created" | "reused" | "synced" | "error" | "queued" | "blocked";
   external_id: string;
   message: string;
+  review_fields?: string[];
 }
 
 export interface ProductOnboardingResult {

@@ -1049,3 +1049,14 @@ a {
 .draft-wizard > .wizard-card > label input { box-sizing: border-box; width: 100%; padding: 10px; min-width: 0; border: 1px solid #79818d; border-radius: 6px; color: #eef0f3; background: #181a1d; }
 .draft-optional summary { cursor: pointer; color: #eef0f3; font-weight: 600; padding: 4px 0; overflow-wrap: anywhere; }
 .draft-optional summary span { color: #aeb7c4; font-weight: 400; }
+
+.accounting-review { background: #272b32; border: 1px solid #d7b36e; color: #efc478; border-radius: 6px; padding: 12px; margin: 12px 0; }
+.accounting-review p { margin: 0 0 8px; }
+.accounting-review label { color: #eef0f3; }
+.content-draft-panel .accounting-review label.job-review { display: flex; align-items: center; gap: 10px; }
+.content-draft-panel .accounting-review input[type="checkbox"] { flex: 0 0 20px; width: 20px; height: 20px; }
+@media (max-width: 640px) {
+  .sevdesk-compare { gap: 0; border-radius: 6px; background: #272b32; }
+  .sevdesk-compare > div { padding: 10px 12px; }
+  .sevdesk-compare > div + div { border-top: 1px solid #363c45; border-radius: 0 0 6px 6px; }
+}

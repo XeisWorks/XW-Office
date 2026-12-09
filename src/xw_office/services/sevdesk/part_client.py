@@ -302,10 +302,11 @@ class PartClient:
     def update_reviewed_master_fields(self, part_id: str, fields: dict[str, Any]) -> None:
         """One exact PUT, exclusively for reviewed article master fields.
 
-        Stock, status, cost, internal comments and VAT/unit/category assignment
-        are deliberately outside this operation. Caller verifies fresh readback.
+        Stock, status, cost and internal comments remain outside this
+        operation. Tax/unit/category require an explicit reviewed contract in
+        the caller and are never inferred by this client.
         """
-        if not part_id.isdecimal() or not fields or not set(fields) <= {"name", "text", "priceGross"}:
+        if not part_id.isdecimal() or not fields or not set(fields) <= {"name", "text", "priceGross", "taxRate", "category", "unity"}:
             raise ValueError("Invalid sevDesk master field update")
         self._conn.put(f"/Part/{part_id}", json=fields)
 
@@ -411,6 +412,43 @@ class PartClient:
                 self._parts_cache_updated_at = datetime.now(timezone.utc)
         logger.info("PartClient: created part %s for SKU %s", created.id, created.sku)
         return created
+
+    def verify_onboarding_scope(self, *, expected_tenant: str, unity_id: str, category_id: str) -> str:
+        """Verify configured tenant and unit using fresh article evidence.
+
+        The Part contract documents category lookup but does not establish a
+        universal Unity ID. Require an existing article in this tenant with the
+        configured unit before creating another. Empty inventory fails closed.
+        Return the current category name only after complete category lookup.
+        """
+        if not all(value.isdecimal() for value in (expected_tenant, unity_id, category_id)):
+            raise ValueError("Invalid sevDesk tenant, unit or category identity")
+        rows = self.fetch_parts_complete()
+        if not rows or any(
+            not isinstance(row.get("sevClient"), dict)
+            or str(row["sevClient"].get("id")) != expected_tenant for row in rows
+        ):
+            raise ValueError("sevDesk tenant not confirmed by article inventory")
+        if not any(isinstance(row.get("unity"), dict) and str(row["unity"].get("id")) == unity_id for row in rows):
+            raise ValueError("Configured sevDesk unit not confirmed by article inventory")
+        categories: dict[str, str] = {}
+        for page in range(100):
+            payload = self._conn.get("/Category", params={"objectType": "Part", "limit": _PAGE_SIZE,
+                "offset": page * _PAGE_SIZE}).json()
+            items = payload.get("objects") if isinstance(payload, dict) else None
+            if not isinstance(items, list) or len(items) > _PAGE_SIZE:
+                raise RuntimeError("Incomplete sevDesk category inventory")
+            for item in items:
+                identity = str(item.get("id") or "") if isinstance(item, dict) else ""
+                name = str(item.get("name") or item.get("displayName") or item.get("categoryName") or "").strip() if isinstance(item, dict) else ""
+                if not identity or not name or identity in categories:
+                    raise RuntimeError("Invalid sevDesk category inventory")
+                categories[identity] = name
+            if len(items) < _PAGE_SIZE:
+                if category_id not in categories:
+                    raise ValueError("Configured sevDesk category not found")
+                return categories[category_id]
+        raise RuntimeError("sevDesk category inventory page limit reached")
 
     def list_part_categories(self) -> list[dict[str, str]]:
         """Return sevDesk part categories for ``/Category?objectType=Part``."""

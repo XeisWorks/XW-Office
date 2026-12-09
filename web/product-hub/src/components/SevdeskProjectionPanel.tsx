@@ -4,13 +4,14 @@ import type { SevdeskProjectionOperation, SevdeskProjectionPreview, SevdeskUsage
 
 import { usageCoverageLabels, usageReasonLabels, usageStateLabels, usageCsv } from "../utils/sevdeskUsage";
 
-const fieldLabels: Record<string, string> = { name: "Name", text: "Belegtext", priceGross: "Bruttopreis" };
+const fieldLabels: Record<string, string> = { name: "Name", text: "Belegtext", priceGross: "Bruttopreis", taxRate: "Umsatzsteuer", category: "Kategorie", unity: "Einheit" };
+const accountingFields = new Set(["taxRate", "category", "unity"]);
 const stateLabels: Record<string, string> = {
   queued: "Auftrag gespeichert", dispatching: "Antwort ausstehend", confirmed: "sevDesk bestätigt",
   conflict: "Stand geändert – bitte neu vergleichen", needs_review: "Ausgang nicht bestätigt – nur Rücklesen",
 };
 const valueLabel = (field: string, value: string) => field === "priceGross" ?
-  new Intl.NumberFormat("de-AT", { style: "currency", currency: "EUR" }).format(Number(value)) : value || "—";
+  new Intl.NumberFormat("de-AT", { style: "currency", currency: "EUR" }).format(Number(value)) : field === "taxRate" && value ? `${value} %` : accountingFields.has(field) && value ? `ID ${value}` : value || "—";
 
 export function SevdeskProjectionPanel({ variantId, onUnauthorized }: { variantId: string; onUnauthorized: () => void }) {
   const [preview, setPreview] = useState<SevdeskProjectionPreview | null>(null);
@@ -18,12 +19,13 @@ export function SevdeskProjectionPanel({ variantId, onUnauthorized }: { variantI
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [needsReload, setNeedsReload] = useState(false);
+  const [accountingReviewed, setAccountingReviewed] = useState(false);
   function handleError(reason: unknown) {
     if (reason instanceof ApiError && reason.status === 401) onUnauthorized();
     setError(reason instanceof Error ? reason.message : String(reason));
   }
   async function reload() {
-    setBusy(true); setError(""); setNeedsReload(true);
+    setBusy(true); setError(""); setNeedsReload(true); setAccountingReviewed(false);
     try {
       const next = await api.getSevdeskProjection(variantId);
       setPreview(next); setOperation(next.operation); setNeedsReload(false);
@@ -31,7 +33,7 @@ export function SevdeskProjectionPanel({ variantId, onUnauthorized }: { variantI
     finally { setBusy(false); }
   }
   async function submit() {
-    if (!preview || busy || needsReload) return;
+    if (!preview || busy || needsReload || (Object.keys(preview.changes).some(field=>accountingFields.has(field)) && !accountingReviewed)) return;
     setBusy(true); setError(""); setNeedsReload(true);
     try {
       const next = await api.submitSevdeskProjection(variantId, { source_token: preview.source_token, changes: preview.changes });
@@ -51,26 +53,31 @@ export function SevdeskProjectionPanel({ variantId, onUnauthorized }: { variantI
   }
   const pending = !!operation && ["queued", "dispatching", "needs_review"].includes(operation.state);
   const changed = Object.keys(preview?.changes ?? {});
+  const accountingChanged = changed.some(field => accountingFields.has(field));
   return <section className="content-draft-panel sevdesk-projection" aria-label="sevDesk Artikelabgleich">
     <h3>sevDesk · Artikelabgleich</h3>
-    <p>Wix führt die Artikelstammdaten. Lager und Belege bleiben unverändert.</p>
+    <p>Wix führt Shopname und Preis. Steuer, Einheit und Kategorie folgen der geprüften Buchhaltungszuordnung. Lager und Belege bleiben unverändert.</p>
     {preview && <>
       <p className="draft-source">{preview.sku} · Artikel {preview.part_id}</p>
       {Object.keys(preview.desired).map(field => <div className="sevdesk-compare" key={field}>
         <div><small>sevDesk aktuell · {fieldLabels[field] ?? field}</small><strong>{valueLabel(field, preview.actual[field] ?? "")}</strong></div>
-        <div><small>Wix Soll · {fieldLabels[field] ?? field}</small><strong>{valueLabel(field, preview.desired[field])}</strong>{field in preview.changes && <small className="projection-difference">Abweichung</small>}</div>
+        <div><small>{accountingFields.has(field) ? "Geprüfte Zuordnung" : "Wix Soll"} · {fieldLabels[field] ?? field}</small><strong>{valueLabel(field, preview.desired[field])}</strong>{field in preview.changes && <small className="projection-difference">{preview.actual[field] === preview.desired[field] ? "Bleibt erhalten" : "Abweichung"}</small>}</div>
       </div>)}
       {!changed.length && <p role="status" className="projection-success">Alle geprüften Felder stimmen überein.</p>}
       {!preview.can_write && <p>Schreibzugriff nicht freigegeben. Die Vorschau bleibt lesend.</p>}
-      {changed.length > 0 && <p>Nur die angezeigten Abweichungen werden korrigiert. Der Zielartikel wird anschließend erneut gelesen.</p>}
+      {changed.length > 0 && <p>Nur angezeigte Änderungen werden gesendet. Der Zielartikel wird anschließend erneut gelesen.</p>}
     </>}
     {operation && <div className={`wix-operation ${operation.state === "confirmed" ? "wix-operation-confirmed" : ""}`} role="status">
       {stateLabels[operation.state] ?? operation.state}
       {pending && <button type="button" onClick={recheck} disabled={busy}>Auftrag prüfen</button>}
     </div>}
     {error && <p role="alert" className="hint-error">{error}</p>}
+    {accountingChanged && <div className="accounting-review">
+      <p>Buchhaltungsfelder werden nie automatisch überschrieben. Bei Steueränderung bleibt der geprüfte Bruttopreis erhalten.</p>
+      <label className="job-review"><input type="checkbox" checked={accountingReviewed} onChange={e=>setAccountingReviewed(e.target.checked)} disabled={pending||busy}/> Buchhaltungszuordnung geprüft</label>
+    </div>}
     <div className="edit-form-actions">
-      {preview && changed.length > 0 && <button className="primary-button" type="button" disabled={busy || needsReload || pending || !preview.can_write} onClick={submit}>Geprüfte Korrektur ausführen</button>}
+      {preview && changed.length > 0 && <button className="primary-button" type="button" disabled={busy || needsReload || pending || !preview.can_write || (accountingChanged && !accountingReviewed)} onClick={submit}>Geprüfte Korrektur ausführen</button>}
       <button type="button" className={preview ? "projection-secondary" : "primary-button"} disabled={busy} onClick={reload}>{busy ? "Abgleich läuft …" : preview ? "Aktuellen Stand neu laden" : "Artikel vergleichen"}</button>
     </div>
   </section>;

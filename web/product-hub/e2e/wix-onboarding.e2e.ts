@@ -9,8 +9,8 @@ test("Wix-first wizard queues an immutable job, restores it and retries only aft
     event_id: "test-job", product_id: "test-product", variant_id: "test-variant",
     sku: "XW-TEST", title: "Cabernet", hub_state: phase, complete: phase === "complete",
     channels: [
-      { channel: "wix", state: phase === "complete" ? "synced" : phase === "needs_review" ? "error" : "queued" },
-      { channel: "sevdesk", state: phase === "complete" ? "created" : "blocked" },
+      { channel: "wix", state: phase === "complete" || phase === "needs_review" ? "synced" : "queued" },
+      { channel: "sevdesk", state: phase === "complete" ? "created" : "blocked", review_fields: phase==="needs_review"?["priceGross","taxRate"]:[] },
     ],
   });
   await page.route("**/api/**", async (route) => {
@@ -52,6 +52,9 @@ test("Wix-first wizard queues an immutable job, restores it and retries only aft
   await page.reload();
   await expect(page.getByRole("status").filter({ hasText: "Prüfung erforderlich" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Geprüften Auftrag fortsetzen" })).toBeDisabled();
+  await expect(page.getByText("Zu prüfen: Bruttopreis, Umsatzsteuer")).toBeVisible();
+  await expect(page.getByText("Prüfung ausstehend")).toBeVisible();
+  await expect(page.getByRole("link",{name:"Zum sevDesk-Artikelabgleich"})).toHaveAttribute("href",/tab=channels/);
   await page.getByLabel("Ich habe den externen Stand geprüft.").check();
   await page.getByRole("button", { name: "Geprüften Auftrag fortsetzen" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Anlage bestätigt" })).toBeVisible();

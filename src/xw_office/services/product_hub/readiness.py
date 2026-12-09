@@ -113,11 +113,32 @@ def evaluate_product_readiness(product_repo: ProductHubRepository, product: Prod
             ("Druckprofil/-plan", has_print_profile),
         ]
     )
+    variants = product_repo.list_variants(product.id)
+    variant_mappings = product_repo.list_channel_mappings_for_entities([v.id for v in variants], entity_type="variant")
+    part_by_variant = {m.internal_entity_id: m for m in variant_mappings if m.channel == "sevdesk"}
+    onboarding_variants = [v for v in variants if isinstance(v.attributes.get("onboarding"), dict)]
+    uses_variant_projection = bool(part_by_variant or onboarding_variants or "wix" in channels)
+    if uses_variant_projection:
+        eligible = [v for v in variants if v.active or v in onboarding_variants]
+        sevdesk_confirmed = bool(eligible) and all(
+            (mapping := part_by_variant.get(v.id)) is not None
+            and mapping.sync_status == "synced"
+            and isinstance((contract := v.attributes.get("sevdesk_onboarding_contract")), dict)
+            and contract.get("part_id") == mapping.external_id
+            and not contract.get("review_fields")
+            and isinstance((confirmed := contract.get("confirmed_fields")), dict)
+            and {"name", "partNumber", "text", "priceGross", "taxRate", "category", "unity"} <= set(confirmed)
+            for v in eligible
+        )
+    else:
+        # Legacy non-Wix records retain the previous minimum setup check.
+        sevdesk_confirmed = "sevdesk" in channels
+
     sevdesk_missing = _missing(
         [
             ("SKU", has_sku),
             ("Name", has_name),
-            ("sevdesk-Kategorie-Mapping", "sevdesk" in channels),
+            ("sevDesk-Artikel-Fachfelder bestätigt" if uses_variant_projection else "sevdesk-Kategorie-Mapping", sevdesk_confirmed),
         ]
     )
 
