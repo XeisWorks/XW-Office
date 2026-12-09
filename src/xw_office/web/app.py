@@ -58,6 +58,8 @@ from xw_office.services.product_hub.outbox_worker import OutboxWorker
 from xw_office.services.product_hub.sharing import SharingService
 from xw_office.services.product_hub.wix_push import WixPushService, wix_push_handler
 from xw_office.services.product_hub.wix_catalog_edit import EVENT_TYPE, WixCatalogEditService
+from xw_office.services.product_hub.sevdesk_master_projection import EVENT_TYPE as SEVDESK_PROJECTION_EVENT, SevdeskMasterProjection
+from xw_office.web.routers.sevdesk_projection import build_sevdesk_projection_router
 from xw_office.web.routers.wix_catalog_edit import build_wix_catalog_edit_router
 from xw_office.services.product_hub.wix_snapshot import WixSnapshotService
 from xw_office.services.sevdesk.part_client import PartClient
@@ -434,6 +436,19 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
     if _outbox_worker is not None and _catalog_edit is not None:
         _outbox_worker.register_handler(EVENT_TYPE, _catalog_edit.dispatch)
 
+    _sevdesk_projection = (
+        SevdeskMasterProjection(
+            _session_factory, wix=_wix_client, parts=_sevdesk_parts,
+            write_enabled=lambda: (os.getenv("XW_PRODUCT_HUB_SEVDESK_PROJECTION_ENABLED", "").lower() == "true"
+                                   and bool(os.getenv("XW_PRODUCT_HUB_SEVDESK_TENANT_ID", "").strip())),
+            gross_price_enabled=lambda: os.getenv("XW_PRODUCT_HUB_SEVDESK_GROSS_PRICE_VERIFIED", "").lower() == "true",
+            receipt_text_enabled=lambda: os.getenv("XW_PRODUCT_HUB_SEVDESK_RECEIPT_TEXT_VERIFIED", "").lower() == "true",
+            expected_tenant=os.getenv("XW_PRODUCT_HUB_SEVDESK_TENANT_ID", "").strip(),
+        ) if _session_factory is not None else None
+    )
+    if _outbox_worker is not None and _sevdesk_projection is not None:
+        _outbox_worker.register_handler(SEVDESK_PROJECTION_EVENT, _sevdesk_projection.dispatch)
+
     if _outbox_worker is not None and _wix_push_service is not None:
         assert _session_factory is not None  # both constructed only when this holds
         _handler_repo = ProductHubRepository(_session_factory)
@@ -566,6 +581,16 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
 
     app.include_router(
         build_wix_catalog_edit_router(get_catalog_edit_service, get_outbox_worker),
+        dependencies=[Depends(require_bootstrap_token), Depends(require_product_hub_enabled),
+                      Depends(require_product_hub_edit_enabled)],
+    )
+
+    def get_sevdesk_projection_service() -> SevdeskMasterProjection:
+        assert _sevdesk_projection is not None
+        return _sevdesk_projection
+
+    app.include_router(
+        build_sevdesk_projection_router(get_sevdesk_projection_service, get_outbox_worker),
         dependencies=[Depends(require_bootstrap_token), Depends(require_product_hub_enabled),
                       Depends(require_product_hub_edit_enabled)],
     )

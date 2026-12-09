@@ -261,3 +261,22 @@
 - 16 isolated Python tests passed, Ruff and mypy passed. No live requests.
 - Next: durable reviewed correction, confirmed price/text/tenant contract,
   API/UI and conflict integration, reference-aware cleanup review.
+
+### Reviewed sevDesk corrections (T14/T16)
+
+- Explicit preview and correction API under authenticated Hub edit gate. Exact
+  desired values and source token persisted with outbox event; fresh Wix and
+  sevDesk identities compared again before one PUT. Provider readback confirms
+  the operation; ambiguous responses require read-only verification without
+  blind repeated PUT. Variant metadata and audit trail track the operation, no
+  reverse update of Wix or local catalog title, stock or invoices.
+- Separate opt-in flags for write, tenant ID, EUR gross price contract and short
+  receipt-text contract. All flags off by default; the tenant must match the
+  Part sevClient ID before writes. Gross price zero preserved; tax not invented.
+  Receipt text takes the first nonblank public Wix line <= 200 characters only.
+  No automatic changes to tax/unit/category, stock, internal comments or cost.
+- 23 isolated projection/Part/API tests passed after final changes; earlier
+  52 targeted API/worker regressions passed. Ruff and mypy passed. No provider
+  writes or live tenant claim. UI, automatic approved field-contract execution,
+  durable recovery of exhausted/ambiguous operations and cleanup reference
+  checks remain pending. T14/T16 not complete.

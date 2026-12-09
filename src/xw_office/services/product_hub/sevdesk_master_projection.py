@@ -8,16 +8,28 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
+from xw_office.core.database import session_scope
+from xw_office.models.product_hub import ProductVariant
+from xw_office.models.product_hub_sync import OutboxEvent
 from xw_office.repositories.product_hub import ProductHubRepository
+from xw_office.repositories.product_hub_sync import SyncRepository, append_outbox_event
+from xw_office.services.product_hub.outbox_worker import DEFAULT_MAX_ATTEMPTS
+from xw_office.services.product_hub.wix_catalog_edit import plain_description
+from xw_office.services.product_hub.wix_catalog_import import _decimal, _price
 from xw_office.services.product_hub.wix_import import _inline_variants, variant_choices, variant_sku
 from xw_office.services.sevdesk.part_client import PartClient
 from xw_office.services.wix.identifiers import canonical_wix_id
 from xw_office.services.wix.product_details_client import CatalogVersion, WixProductDetailsClient
+
+EVENT_TYPE = "sevdesk.master_projection_requested"
 
 
 @dataclass(frozen=True)
@@ -32,10 +44,24 @@ class ArticlePreview:
 
 
 class SevdeskMasterProjection:
-    def __init__(self, factory: sessionmaker[Session], *, wix: WixProductDetailsClient, parts: PartClient) -> None:
+    def __init__(self, factory: sessionmaker[Session], *, wix: WixProductDetailsClient, parts: PartClient,
+                 write_enabled: Callable[[], bool] = lambda: False,
+                 gross_price_enabled: Callable[[], bool] = lambda: False,
+                 receipt_text_enabled: Callable[[], bool] = lambda: False,
+                 expected_tenant: str = "") -> None:
+        self._factory = factory
         self._repo = ProductHubRepository(factory)
+        self._sync = SyncRepository(factory)
         self._wix = wix
         self._parts = parts
+        self._write_enabled = write_enabled
+        self._gross_price_enabled = gross_price_enabled
+        self._receipt_text_enabled = receipt_text_enabled
+        self._expected_tenant = expected_tenant
+
+    @property
+    def can_write(self) -> bool:
+        return self._write_enabled()
 
     def preview(self, variant_id: uuid.UUID) -> ArticlePreview:
         variant = self._repo.get_variant(variant_id)
@@ -88,18 +114,150 @@ class SevdeskMasterProjection:
         if unique is None or unique.id != part_id:
             raise ValueError("sevDesk SKU and explicit mapping disagree")
         part = self._parts.get_part_raw_strict(part_id)
+        tenant = part.get("sevClient")
+        if self._expected_tenant and (not isinstance(tenant, dict) or str(tenant.get("id")) != self._expected_tenant):
+            raise ValueError("sevDesk tenant identity does not match configured tenant")
         if str(part.get("partNumber") or "").casefold() != sku.casefold():
             raise ValueError("sevDesk article changed during lookup")
         if not isinstance(part.get("name"), str):
             raise ValueError("sevDesk title unavailable")
         actual = {"name": part["name"]}
         desired = {"name": name}
+        if self._receipt_text_enabled():
+            description = plain_description(raw)
+            text = next((line.strip() for line in (description or "").splitlines() if line.strip()), "")
+            # A short receipt line, not an arbitrary full shop description.
+            if text and len(text) <= 200 and "text" in part:
+                actual["text"] = str(part["text"] or "")
+                desired["text"] = text
+        # Enable only after the tenant's gross EUR price contract is verified.
+        if self._gross_price_enabled():
+            amount, currency = _price(row, raw)
+            current = _decimal(part.get("priceGross"))
+            tax = _decimal(part.get("taxRate"))
+            if amount is None or currency.upper() != "EUR" or current is None or tax is None:
+                raise ValueError("Gross EUR price or sevDesk tax unavailable")
+            if amount > Decimal("99999999.99") or amount != amount.quantize(Decimal("0.01")):
+                raise ValueError("Wix price has unsupported decimal precision")
+            actual["priceGross"] = format(current.normalize(), "f")
+            desired["priceGross"] = format(amount.normalize(), "f")
         token = hashlib.sha256(json.dumps({
             "parent": parent_id, "version": version.value, "revision": raw.get("revision"),
-            "variant": row, "title": title, "part": part, "sku": sku,
+            "variant": row, "title": title, "part_id": part_id, "actual": actual, "sku": sku,
+            "tax": part.get("taxRate") if "priceGross" in desired else None,
+            "tenant": tenant,
         }, sort_keys=True, default=str).encode()).hexdigest()
         return ArticlePreview(variant_id, part_id, sku, token, actual, desired,
                               {key: value for key, value in desired.items() if actual[key] != value})
+
+    def operation(self, variant_id: uuid.UUID) -> dict[str, Any] | None:
+        variant = self._repo.get_variant(variant_id)
+        value = variant.attributes.get("sevdesk_projection") if variant else None
+        if not isinstance(value, dict):
+            return None
+        state = dict(value)
+        if state.get("state") in {"queued", "dispatching"}:
+            event = self._sync.get_outbox_event(uuid.UUID(str(state["event_id"])))
+            if event is not None and event.attempts >= DEFAULT_MAX_ATTEMPTS:
+                state["state"] = "needs_review"
+        return state
+
+    def submit(self, variant_id: uuid.UUID, *, source_token: str, changes: dict[str, str]) -> uuid.UUID:
+        if not self._write_enabled():
+            raise RuntimeError("sevDesk master projection disabled")
+        preview = self.preview(variant_id)
+        if preview.source_token != source_token or not changes or changes != preview.changes:
+            raise ValueError("sevDesk preview changed; review again")
+        with session_scope(self._factory) as session:
+            variant = session.scalar(select(ProductVariant).where(ProductVariant.id == variant_id).with_for_update())
+            if variant is None:
+                raise KeyError("Unknown Hub variant")
+            pending = variant.attributes.get("sevdesk_projection")
+            if isinstance(pending, dict) and pending.get("state") in {"queued", "dispatching", "needs_review"}:
+                raise ValueError("Previous sevDesk operation requires verification")
+            event = append_outbox_event(session, aggregate_type="variant", aggregate_id=variant_id,
+                                        event_type=EVENT_TYPE, payload={"source_token": source_token,
+                                        "part_id": preview.part_id, "changes": changes, "dispatch_started": False})
+            claimed = session.scalar(update(ProductVariant).where(
+                ProductVariant.id == variant_id, ProductVariant.row_version == variant.row_version,
+            ).values(attributes={**variant.attributes, "sevdesk_projection": {
+                "event_id": str(event.id), "state": "queued", "changes": changes,
+            }}, row_version=variant.row_version + 1).returning(ProductVariant.id))
+            if claimed is None:
+                raise ValueError("Variant changed; review again")
+            return event.id
+
+    def _state(self, event: OutboxEvent, state: str) -> None:
+        with session_scope(self._factory) as session:
+            variant = session.scalar(select(ProductVariant).where(ProductVariant.id == event.aggregate_id).with_for_update())
+            if variant is None:
+                raise KeyError("Unknown Hub variant")
+            pending = variant.attributes.get("sevdesk_projection")
+            if not isinstance(pending, dict) or pending.get("event_id") != str(event.id):
+                return
+            repo = ProductHubRepository(session)
+            repo.update_variant(variant.id, expected_row_version=variant.row_version,
+                                attributes={**variant.attributes, "sevdesk_projection": {**pending, "state": state}})
+            repo.record_audit(actor_type="system", actor_id="sevdesk-projection", entity_type="variant",
+                              entity_id=variant.id, action=f"sevdesk_projection.{state}", changed_fields=[],
+                              after_data={"event_id": str(event.id), "part_id": event.payload.get("part_id"),
+                                          "changes": event.payload.get("changes")})
+
+    def dispatch(self, event: OutboxEvent) -> None:
+        if event.event_type != EVENT_TYPE or not self._write_enabled():
+            raise RuntimeError("sevDesk master projection disabled or invalid")
+        operation = self.operation(event.aggregate_id)
+        if not operation or operation.get("event_id") != str(event.id) or operation["state"] == "confirmed":
+            return
+        preview = self.preview(event.aggregate_id)
+        changes = event.payload.get("changes")
+        if not isinstance(changes, dict) or not changes or not set(changes) <= {"name", "priceGross", "text"}:
+            raise ValueError("Invalid sevDesk projection payload")
+        if preview.part_id != event.payload.get("part_id") or any(preview.desired.get(k) != v for k, v in changes.items()):
+            self._state(event, "conflict")
+            return
+        if all(preview.actual.get(k) == v for k, v in changes.items()):
+            self._state(event, "confirmed")
+            return
+        if preview.source_token != event.payload.get("source_token"):
+            self._state(event, "conflict")
+            return
+        with session_scope(self._factory) as session:
+            persisted = session.scalar(select(OutboxEvent).where(OutboxEvent.id == event.id).with_for_update())
+            if persisted is None:
+                raise KeyError("Missing projection event")
+            started = bool(persisted.payload.get("dispatch_started"))
+            if not started:
+                persisted.payload = {**persisted.payload, "dispatch_started": True}
+        if started:
+            self._state(event, "needs_review")
+            return
+        self._state(event, "dispatching")
+        try:
+            fields = {key: float(value) if key == "priceGross" else value for key, value in changes.items()}
+            self._parts.update_reviewed_master_fields(preview.part_id, fields)
+        except Exception:
+            pass  # Response loss does not prove non-application.
+        self.recheck(event.aggregate_id)
+
+    def recheck(self, variant_id: uuid.UUID) -> dict[str, Any] | None:
+        operation = self.operation(variant_id)
+        if not operation or operation.get("state") not in {"dispatching", "needs_review"}:
+            return operation
+        event = self._sync.get_outbox_event(uuid.UUID(str(operation["event_id"])))
+        if event is None:
+            return operation
+        try:
+            preview = self.preview(variant_id)
+        except Exception:
+            self._state(event, "needs_review")
+        else:
+            changes = event.payload.get("changes")
+            if isinstance(changes, dict) and changes and preview.part_id == event.payload["part_id"] and all(preview.actual.get(k) == v for k, v in changes.items()):
+                self._state(event, "confirmed")
+            else:
+                self._state(event, "needs_review")
+        return self.operation(variant_id)
 
     def review_unmapped_articles(self) -> list[dict[str, Any]]:
         """Complete read-only comparison; unlinked does NOT imply unused."""
