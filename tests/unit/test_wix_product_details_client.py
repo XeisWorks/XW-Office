@@ -1271,3 +1271,72 @@ def test_reviewed_media_rejects_unexpected_host_without_upload(monkeypatch):
         client.upload_reviewed_media(content=b"pdf", filename="score.pdf", mime_type="application/pdf",
             private=False, correlation_id="review")
     assert len(calls) == 1
+
+
+def test_reviewed_large_private_pdf_resumes_same_tus_session(monkeypatch):
+    import base64
+    import json
+    content = b"pdf" * (4 * 1024 * 1024)
+    calls = []
+    received = bytearray()
+    failed = False
+
+    def handler(request):
+        nonlocal failed
+        calls.append((request.method, request.url.host))
+        if request.url.path.endswith("generate-resumable-upload-url"):
+            body = json.loads(request.content)
+            assert body == {"mimeType": "application/pdf", "fileName": "score.pdf",
+                "sizeInBytes": str(len(content)), "private": True, "uploadProtocol": "TUS"}
+            return httpx.Response(200, json={"uploadProtocol": "TUS", "uploadUrl": "https://upload.wixmp.com/upload/tus", "uploadToken": "test-token"})
+        assert request.url.host == "upload.wixmp.com"
+        assert "Authorization" not in request.headers and "wix-site-id" not in request.headers
+        if request.method == "POST":
+            metadata = dict(pair.split(" ", 1) for pair in request.headers["Upload-Metadata"].split(","))
+            assert base64.b64decode(metadata["token"]) == b"test-token"
+            assert request.headers["Upload-Length"] == str(len(content))
+            return httpx.Response(201, headers={"Location": "/upload/tus/session"})
+        if request.method == "PATCH":
+            assert int(request.headers["Upload-Offset"]) == len(received)
+            if not failed:
+                failed = True
+                received.extend(request.content[:1024])
+                raise httpx.ReadTimeout("partial chunk", request=request)
+            received.extend(request.content)
+            return httpx.Response(204, headers={"Upload-Offset": str(len(received))})
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"Upload-Offset": str(len(received)), "Upload-Length": str(len(content))})
+        assert request.method == "PUT" and request.url.path == "/upload/tus/test-token"
+        assert bytes(received) == content
+        return httpx.Response(200, json={"file": {"id": "private-large"}})
+
+    monkeypatch.setattr(httpx, "Client", _with_transport(httpx.MockTransport(handler)))
+    client = _client()
+    assert client.upload_reviewed_media(content=content, filename="score.pdf", mime_type="application/pdf",
+        private=True, correlation_id="review") == "private-large"
+    assert [method for method, _ in calls].count("POST") == 2
+    assert [method for method, _ in calls].count("HEAD") == 1
+    assert [method for method, _ in calls].count("PUT") == 1
+
+
+@pytest.mark.parametrize("failure", ["foreign_location", "invalid_offset", "final_timeout"])
+def test_tus_never_recreates_or_repeats_finalization(failure):
+    from xw_office.services.wix.resumable_upload import upload_tus
+    calls = []
+    def handler(request):
+        calls.append(request.method)
+        assert request.url.host == "upload.wixmp.com"
+        if request.method == "POST":
+            location = "https://example.invalid/session" if failure == "foreign_location" else "/upload/tus/session"
+            return httpx.Response(201, headers={"Location": location})
+        if request.method == "PATCH":
+            return httpx.Response(204, headers={"Upload-Offset": "99" if failure == "invalid_offset" else "3"})
+        if request.method == "PUT":
+            raise httpx.ReadTimeout("unknown", request=request)
+        raise AssertionError("unexpected request")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises((ValueError, RuntimeError, httpx.ReadTimeout)):
+            upload_tus(client, endpoint="https://upload.wixmp.com/upload/tus", token="test",
+                content=b"pdf", filename="score.pdf", mime_type="application/pdf")
+    assert calls == {"foreign_location": ["POST"], "invalid_offset": ["POST", "PATCH"],
+                     "final_timeout": ["POST", "PATCH", "PUT"]}[failure]

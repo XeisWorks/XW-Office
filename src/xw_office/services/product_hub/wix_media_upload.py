@@ -9,7 +9,7 @@ from xw_office.models.product_hub import ProductAsset
 from xw_office.services.product_hub.catalog_export import marketing_asset_eligible, _image_suffix
 from xw_office.services.product_hub.r2_storage import R2Storage
 
-MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+from xw_office.services.wix.resumable_upload import SINGLE_UPLOAD_BYTES as MAX_UPLOAD_BYTES, MAX_SALES_UPLOAD_BYTES
 
 
 def approved_image_witness(asset: ProductAsset) -> dict[str, Any]:
@@ -42,7 +42,7 @@ def sales_pdf_witness(asset: ProductAsset, *, variant_id: uuid.UUID | None) -> d
             or asset.source_channel != "onedrive" or asset.variant_id != variant_id
             or asset.public_share_allowed or not asset.source_version
             or not asset.original_filename or not asset.original_filename.lower().endswith(".pdf")
-            or not asset.size_bytes or asset.size_bytes > MAX_UPLOAD_BYTES):
+            or not asset.size_bytes or asset.size_bytes > MAX_SALES_UPLOAD_BYTES):
         raise ValueError("Explicit private versioned variant sales PDF required")
     return {"asset_id": str(asset.id), "row_version": asset.row_version,
             "size": asset.size_bytes, "source_version": asset.source_version,
@@ -58,7 +58,7 @@ def load_sales_pdf(asset: ProductAsset, witness: dict[str, Any]) -> bytes:
         raise ValueError("Reviewed sales PDF changed")
     drive_id, item_id = _private_source_ids(asset)
     content = ProductAssetJobService._read_pinned_source(OneDriveAssetClient.from_environment(),
-        drive_id, item_id, witness["source_version"], max_bytes=MAX_UPLOAD_BYTES)
+        drive_id, item_id, witness["source_version"], max_bytes=MAX_SALES_UPLOAD_BYTES)
     if len(content) != witness["size"]:
         raise ValueError("Reviewed sales PDF size changed")
     with fitz.open(stream=content, filetype="pdf") as document:

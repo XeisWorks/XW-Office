@@ -7,11 +7,11 @@ test("digital sales PDF is pinned, privately uploaded and separately assigned",a
   let operation:WixEditOperation|null=null,attached=false,uploaded=false,assigned=false,uploads=0,assignments=0;
   await page.route("**/api/**",async route=>{
     const path=new URL(route.request().url()).pathname;
-    if(path.endsWith("/onedrive/children")) await route.fulfill({json:[{drive_id:"drive",item_id:"item",name:"Partitur.pdf",etag:"etag-1",size:839680,is_folder:false}]});
+    if(path.endsWith("/onedrive/children")) await route.fulfill({json:[{drive_id:"drive",item_id:"item",name:"Partitur.pdf",etag:"etag-1",size:12582912,is_folder:false},{drive_id:"drive",item_id:"oversize",name:"Zu gross.pdf",etag:"etag-2",size:84934656,is_folder:false}]});
     else if(path.endsWith("/assets/onedrive")){
       expect(route.request().postDataJSON()).toEqual({role:"SALES_PDF",drive_id:"drive",item_id:"item",variant_id:"v1",expected_etag:"etag-1"});
       attached=true;await route.fulfill({status:201,json:{id:"asset-1"}});
-    } else if(path.endsWith("/wix-digital")) await route.fulfill({json:{candidates:attached&&!uploaded?[{asset_id:"asset-1",name:"Partitur.pdf",size:839680}]:[],uploaded:uploaded&&!assigned?[{id:"private-file",name:"Partitur.pdf"}]:[],has_file:assigned,row_version:uploaded?5:4,base_token:uploaded?"assign":"upload",can_write:true,pending:operation}});
+    } else if(path.endsWith("/wix-digital")) await route.fulfill({json:{candidates:attached&&!uploaded?[{asset_id:"asset-1",name:"Partitur.pdf",size:12582912}]:[],uploaded:uploaded&&!assigned?[{id:"private-file",name:"Partitur.pdf"}]:[],has_file:assigned,row_version:uploaded?5:4,base_token:uploaded?"assign":"upload",can_write:true,pending:operation}});
     else if(path.endsWith("/wix-digital/upload")){
       uploads++;expect(route.request().postDataJSON()).toEqual({expected_row_version:4,base_token:"upload",asset_id:"asset-1"});
       operation={event_id:"upload",variant_id:"v1",digital_upload:true,media_upload:true,state:"queued"};await route.fulfill({status:202,json:operation});
@@ -35,6 +35,7 @@ test("digital sales PDF is pinned, privately uploaded and separately assigned",a
   await variantEditor.getByRole("button",{name:"Digitale Verkaufsdatei verwalten"}).click();
   const editor=page.getByRole("region",{name:"Digitale Verkaufsdatei"});
   await editor.getByRole("button",{name:"OneDrive öffnen"}).click();
+  await expect(editor.getByRole("button",{name:"Auswählen: Zu gross.pdf"})).toBeDisabled();
   await editor.getByRole("button",{name:"Auswählen: Partitur.pdf"}).click();
   const upload=editor.getByRole("button",{name:"Private PDF hochladen"});
   await expect(upload).toBeDisabled();

@@ -31,6 +31,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict
 
 from xw_office.services.wix.identifiers import canonical_wix_id
+from xw_office.services.wix.resumable_upload import SINGLE_UPLOAD_BYTES, MAX_SALES_UPLOAD_BYTES, upload_tus
 from xw_office.services.wix.catalog_reads import V3_DETAIL_FIELDS, query_cursor_rows, variant_identity
 
 if TYPE_CHECKING:
@@ -928,11 +929,20 @@ class WixProductDetailsClient:
         """One bounded binary upload. Never log signed URLs or forward API credentials."""
         types = {"image/jpeg", "image/png", "image/webp", "application/pdf"}
         if (not self.has_credentials() or mime_type not in types or not content
-                or len(content) > 10 * 1024 * 1024 or not filename or len(filename) > 255
+                or len(content) > (MAX_SALES_UPLOAD_BYTES if mime_type == "application/pdf" else SINGLE_UPLOAD_BYTES) or not filename or len(filename) > 255
                 or "/" in filename or "\\" in filename or not correlation_id
                 or (mime_type == "application/pdf" and not private)):
             raise ValueError("Invalid reviewed media upload")
         try:
+            if len(content) > SINGLE_UPLOAD_BYTES:
+                result = self._do_request("POST", "https://www.wixapis.com/site-media/v1/files/generate-resumable-upload-url",
+                    headers=self._headers(), json_body={"mimeType": mime_type, "fileName": filename,
+                        "sizeInBytes": str(len(content)), "private": True, "uploadProtocol": "TUS"}, retry=False)
+                if result.get("uploadProtocol") != "TUS" or not isinstance(result.get("uploadToken"), str):
+                    raise ValueError("Wix TUS session unavailable")
+                with httpx.Client(timeout=60, follow_redirects=False, trust_env=False) as client:
+                    return upload_tus(client, endpoint=str(result.get("uploadUrl") or ""), token=result["uploadToken"],
+                                      content=content, filename=filename, mime_type=mime_type)
             result = self._do_request("POST", "https://www.wixapis.com/site-media/v1/files/generate-upload-url",
                 headers=self._headers(), json_body={"mimeType": mime_type, "fileName": filename,
                     "sizeInBytes": str(len(content)), "private": private,
