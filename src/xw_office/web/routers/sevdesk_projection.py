@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from xw_office.services.product_hub.outbox_worker import OutboxWorker
+from xw_office.services.product_hub.sevdesk_article_review import SevdeskArticleReview
 from xw_office.services.product_hub.sevdesk_master_projection import SevdeskMasterProjection
 
 
@@ -20,7 +21,8 @@ class ProjectionRequest(BaseModel):
 
 def build_sevdesk_projection_router(get_service: Callable[[], SevdeskMasterProjection],
                                     get_worker: Callable[[], OutboxWorker],
-                                    refresh_conflicts: Callable[[], object] | None = None) -> APIRouter:
+                                    refresh_conflicts: Callable[[], object] | None = None,
+                                    get_article_review: Callable[[], SevdeskArticleReview] | None = None) -> APIRouter:
     router = APIRouter(prefix="/api/v1/sevdesk-projection", tags=["sevdesk-projection"])
 
     @router.get("/unmapped")
@@ -36,6 +38,15 @@ def build_sevdesk_projection_router(get_service: Callable[[], SevdeskMasterProje
         if refresh_conflicts is not None:
             refresh_conflicts()
         return result
+
+    @router.get("/usage-review")
+    def usage_review() -> dict[str, Any]:
+        if get_article_review is None:
+            raise HTTPException(503, "Article usage review unavailable")
+        try:
+            return get_article_review().run()
+        except Exception as exc:
+            raise HTTPException(502, "Complete article inventory or local references unavailable") from exc
 
     @router.get("/{variant_id}")
     def preview(variant_id: uuid.UUID) -> dict[str, Any]:

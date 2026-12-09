@@ -59,6 +59,7 @@ from xw_office.services.product_hub.sharing import SharingService
 from xw_office.services.product_hub.wix_push import WixPushService, wix_push_handler
 from xw_office.services.product_hub.wix_catalog_edit import EVENT_TYPE, WixCatalogEditService
 from xw_office.services.product_hub.sevdesk_master_projection import EVENT_TYPE as SEVDESK_PROJECTION_EVENT, SevdeskMasterProjection
+from xw_office.services.product_hub.sevdesk_article_review import SevdeskArticleReview
 from xw_office.web.routers.sevdesk_projection import build_sevdesk_projection_router
 from xw_office.web.routers.wix_catalog_edit import build_wix_catalog_edit_router
 from xw_office.services.product_hub.wix_snapshot import WixSnapshotService
@@ -590,9 +591,15 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
         assert _sevdesk_projection is not None
         return _sevdesk_projection
 
+    def get_sevdesk_article_review() -> SevdeskArticleReview:
+        assert _session_factory is not None
+        return SevdeskArticleReview(_session_factory, parts=_sevdesk_parts, wix=_wix_catalog_client,
+                                    expected_tenant=os.getenv("XW_PRODUCT_HUB_SEVDESK_TENANT_ID", "").strip())
+
     app.include_router(
         build_sevdesk_projection_router(get_sevdesk_projection_service, get_outbox_worker,
-                                        _conflict_service.scan_low_level_conflicts if _conflict_service else None),
+                                        _conflict_service.scan_low_level_conflicts if _conflict_service else None,
+                                        get_sevdesk_article_review),
         dependencies=[Depends(require_bootstrap_token), Depends(require_product_hub_enabled),
                       Depends(require_product_hub_edit_enabled)],
     )

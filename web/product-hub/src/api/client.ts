@@ -14,7 +14,7 @@ import type {
   Edition,
   GeneratedContent,
   WixEditOperation, WixEditPreview,
-  SevdeskProjectionOperation, SevdeskProjectionPreview, SevdeskReviewCandidate,
+  SevdeskProjectionOperation, SevdeskProjectionPreview, SevdeskReviewCandidate, SevdeskUsageReport,
   ContentProvider,
   ImprovementCreateRequest,
   ImprovementUpdateRequest,
@@ -198,6 +198,7 @@ export const api = {
     request<SevdeskProjectionOperation>(`/api/v1/sevdesk-projection/${id}`, {method: "POST", body}),
   recheckSevdeskProjection: (id: string) => request<SevdeskProjectionOperation | null>(`/api/v1/sevdesk-projection/${id}/recheck`, {method: "POST"}),
   getSevdeskReviewCandidates: () => request<SevdeskReviewCandidate[]>("/api/v1/sevdesk-projection/unmapped"),
+  getSevdeskUsageReview: () => request<SevdeskUsageReport>("/api/v1/sevdesk-projection/usage-review"),
   scanSevdeskProjection: () => request<{variants_checked: number; differences_found: number; errors: {variant_id: string; reason: string}[]}>("/api/v1/sevdesk-projection/scan", {method: "POST"}),
   assignVariantSevdeskPart: (productId: string, variantId: string, body: SevdeskPartMappingRequest) =>
     request<ChannelMapping>(`/api/v1/products/${productId}/variants/${variantId}/channels/sevdesk`, {

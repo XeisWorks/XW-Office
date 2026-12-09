@@ -234,3 +234,14 @@ def test_reviewed_master_fields_are_exact_and_readback_checks_identity() -> None
         with pytest.raises(ValueError):
             client.update_reviewed_master_fields("10", {field: 1})
     assert len(conn.put_calls) == 1
+
+
+def test_document_position_inventory_requires_complete_reference_coverage() -> None:
+    conn = _ConnStub([{"objects": [{"id": "1", "part": {"id": "10"}}, {"id": "2", "part": None}]}])
+    client = PartClient(conn)  # type: ignore[arg-type]
+    assert len(client.fetch_part_usage_positions("OrderPos")) == 2
+    assert conn.calls[0][0] == "/OrderPos"
+    assert conn.calls[0][1] == {"limit": 100, "offset": 0, "embed": "part"}
+    client = PartClient(_ConnStub([{"objects": [{"id": "1"}]}]))  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="missing part reference"):
+        client.fetch_part_usage_positions("InvoicePos")

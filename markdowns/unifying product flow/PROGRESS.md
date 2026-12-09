@@ -323,3 +323,25 @@
   flags or Railway worker deployment. Dedicated worker startup documented;
   live read-only mandate checks, production activation, durable reference-aware
   article cleanup, and other requested workflows remain open.
+
+### Reference-aware sevDesk article review (T14)
+
+- Strict, unbounded-in-date position inventory for InvoicePos, CreditNotePos
+  and OrderPos (including draft positions, subject to provider permissions).
+  Missing part references, duplicate IDs or incomplete pages fail coverage.
+- Unmapped articles classified as used (document/nonzero stock), protected
+  (Wix SKU or local catalog/alias/legacy print/inventory/aftercare reference),
+  unknown (missing scope/tenant/stock/duplicate SKU), or review candidate
+  (no reference in checked scope). Mapped articles are excluded. Historical
+  stock movement and deleted-document coverage cannot be certified; no
+  deactivation/delete adapter or permission is exposed.
+- Figma-first coverage, search, status filter and CSV export:
+  https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=31-524
+  https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=31-554
+  CSV contains exact displayed selection, evidence counts or unknown marker,
+  coverage and no deletion authorization; provider text is formula-escaped.
+- 56 Python/API tests passed, Ruff/mypy passed; 9 Vitest, Vite build, ESLint,
+  2 local Windows/Android Playwright tests (including CSV) passed. Figma and
+  rendered screenshots visually checked. No live provider access or writes.
+  Live usage coverage/mandate validation and any productive cleanup remain
+  part of the final approval; no claim of verified unused productive articles.

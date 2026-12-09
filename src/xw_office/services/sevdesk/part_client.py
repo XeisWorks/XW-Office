@@ -269,6 +269,36 @@ class PartClient:
             raise RuntimeError("sevDesk article identity mismatch")
         return rows[0]
 
+    def fetch_part_usage_positions(self, resource: str, *, max_pages: int = 1000) -> list[dict[str, Any]]:
+        """All document positions, including drafts; no time/status filter.
+
+        Require a complete paginated response and explicit part references (or
+        null for free-text positions). Do not infer non-use from truncated data.
+        """
+        if resource not in {"InvoicePos", "CreditNotePos", "OrderPos"}:
+            raise ValueError("Unsupported document position resource")
+        rows: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for page in range(max_pages):
+            payload = self._conn.get(f"/{resource}", params={
+                "limit": _PAGE_SIZE, "offset": page * _PAGE_SIZE, "embed": "part",
+            }).json()
+            objects = payload.get("objects") if isinstance(payload, dict) else None
+            if not isinstance(objects, list) or len(objects) > _PAGE_SIZE:
+                raise RuntimeError("Incomplete document position inventory")
+            for raw in objects:
+                identity = str(raw.get("id") or "") if isinstance(raw, dict) else ""
+                if not identity or identity in seen or "part" not in raw:
+                    raise RuntimeError("Invalid document position identity or missing part reference")
+                part = raw["part"]
+                if part is not None and (not isinstance(part, dict) or not str(part.get("id") or "").isdecimal()):
+                    raise RuntimeError("Invalid document part reference")
+                seen.add(identity)
+                rows.append(raw)
+            if len(objects) < _PAGE_SIZE:
+                return rows
+        raise RuntimeError("Document position inventory page limit reached")
+
     def update_reviewed_master_fields(self, part_id: str, fields: dict[str, Any]) -> None:
         """One exact PUT, exclusively for reviewed article master fields.
 

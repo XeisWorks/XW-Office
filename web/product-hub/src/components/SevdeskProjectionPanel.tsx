@@ -1,6 +1,8 @@
-﻿import { useState } from "react";
+import { useState } from "react";
 import { api, ApiError } from "../api/client";
-import type { SevdeskProjectionOperation, SevdeskProjectionPreview, SevdeskReviewCandidate } from "../api/types";
+import type { SevdeskProjectionOperation, SevdeskProjectionPreview, SevdeskUsageReport } from "../api/types";
+
+import { usageCoverageLabels, usageReasonLabels, usageStateLabels, usageCsv } from "../utils/sevdeskUsage";
 
 const fieldLabels: Record<string, string> = { name: "Name", text: "Belegtext", priceGross: "Bruttopreis" };
 const stateLabels: Record<string, string> = {
@@ -75,24 +77,47 @@ export function SevdeskProjectionPanel({ variantId, onUnauthorized }: { variantI
 }
 
 export function SevdeskCandidateReview({ onUnauthorized }: { onUnauthorized: () => void }) {
-  const [items, setItems] = useState<SevdeskReviewCandidate[] | null>(null);
+  const [report, setReport] = useState<SevdeskUsageReport | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [filter, setFilter] = useState("");
+  const [query, setQuery] = useState("");
   async function load() {
-    setBusy(true); setError(""); setItems(null);
-    try { setItems(await api.getSevdeskReviewCandidates()); }
+    setBusy(true); setError(""); setReport(null);
+    try { setReport(await api.getSevdeskUsageReview()); }
     catch (reason) {
       if (reason instanceof ApiError && reason.status === 401) onUnauthorized();
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally { setBusy(false); }
   }
-  return <section className="content-draft-panel sevdesk-projection" aria-label="Artikel zur Prüfung">
-    <h3>Artikel zur Prüfung</h3>
-    <p>Nicht zugeordnet bedeutet nicht unbenutzt. Verwendungsprüfung erforderlich; keine automatische Löschung.</p>
-    <button className="projection-secondary" type="button" onClick={load} disabled={busy}>{busy ? "Prüfliste wird geladen …" : "Prüfliste laden"}</button>
+  const items = (report?.items ?? []).filter(item => (!filter || item.state === filter) &&
+    `${item.sku} ${item.name} ${item.part_id}`.toLocaleLowerCase("de-AT").includes(query.trim().toLocaleLowerCase("de-AT")));
+  function exportList() {
+    if (!report) return;
+    const url = URL.createObjectURL(new Blob([usageCsv(report, items)], {type: "text/csv;charset=utf-8"}));
+    const link = document.createElement("a"); link.href = url; link.download = "sevdesk-pruefliste.csv"; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  return <section className="content-draft-panel sevdesk-projection" aria-label="Artikel zur Verwendungsprüfung">
+    <h3>Artikel zur Verwendungsprüfung</h3>
+    <p>Keine automatische Löschung. Fehlende Referenzen sind nur ein Prüfkandidat.</p>
+    <button className="primary-button" type="button" onClick={load} disabled={busy}>{busy ? "Verwendung wird geprüft …" : "Verwendung prüfen"}</button>
     {error && <p role="alert" className="hint-error">{error}</p>}
-    {items && <><p role="status">{items.length} nicht zugeordnete Artikel</p><ul className="projection-candidates">
-      {items.map(item => <li key={item.part_id}><strong>{item.sku || "Ohne SKU"} · {item.name || "Ohne Titel"}</strong><small>Artikel {item.part_id} · Verwendung unbekannt</small></li>)}
-    </ul></>}
+    {report && <>
+      <div className="projection-coverage"><strong>Datenabdeckung</strong><ul>{Object.entries(report.coverage).map(([key, complete]) => <li key={key} className={complete ? "coverage-ok" : "coverage-warning"}>{usageCoverageLabels[key] ?? key}: {complete ? "gelesen" : "nicht vollständig"}</li>)}</ul></div>
+      {!!report.limitations?.length && <p>Historische Lagerbewegungen und gelöschte externe Belege sind nicht vollständig nachgewiesen. Keine Löschfreigabe.</p>}
+      <p role="status">{Object.entries(usageStateLabels).map(([state, label]) => `${report.counts[state] ?? 0} ${label}`).join(" · ")} · {report.mapped_excluded} zugeordnete Artikel ausgenommen</p>
+      <div className="projection-filters"><label>Prüfstatus<select value={filter} onChange={event => setFilter(event.target.value)}><option value="">Alle Artikel</option>{Object.entries(usageStateLabels).map(([state, label]) => <option value={state} key={state}>{label}</option>)}</select></label>
+        <label>Suche nach SKU oder Titel<input value={query} onChange={event => setQuery(event.target.value)} placeholder="SKU, Titel, Part-ID"/></label></div>
+      <p>{items.length} angezeigte Artikel</p>
+      <ul className="projection-candidates">{items.map(item => <li key={item.part_id}>
+        <strong>{item.sku || "Ohne SKU"} · {item.name || "Ohne Titel"}</strong>
+        <small className={item.state === "used" || item.state === "protected" ? "coverage-ok" : "coverage-warning"}>{usageStateLabels[item.state]}</small>
+        <p>Artikel {item.part_id} · Rechnungen: {report.coverage.InvoicePos ? item.references.InvoicePos : "?"} · Gutschriften: {report.coverage.CreditNotePos ? item.references.CreditNotePos : "?"} · Aufträge: {report.coverage.OrderPos ? item.references.OrderPos : "?"}</p>
+        <p>Letzte Positionsanlage: {item.last_position_date ? new Date(`${item.last_position_date}T00:00:00`).toLocaleDateString("de-AT") : "unbekannt"} · Bestand: {item.stock ?? "unbekannt"}</p>
+        <small>{item.reasons.map(reason => usageReasonLabels[reason] ?? reason).join(" · ")}</small>
+      </li>)}</ul>
+      <button type="button" className="projection-secondary" onClick={exportList} disabled={!items.length}>Prüfliste als CSV exportieren</button>
+    </>}
   </section>;
 }

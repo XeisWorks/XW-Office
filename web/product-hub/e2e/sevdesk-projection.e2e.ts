@@ -18,7 +18,10 @@ test("sevDesk projection compares and corrects only the reviewed fields", async 
       } else await route.fulfill({ json: { variant_id: variant.id, part_id: "104", sku: variant.sku,
         source_token: "a".repeat(64), actual: current, desired, changes: writes ? {} : desired,
         can_write: true, operation: writes ? { event_id: "job", state: "confirmed", changes: desired } : null } });
-    } else if (path.endsWith("/unmapped")) await route.fulfill({ json: [{ part_id: "105", sku: "HIST-001", name: "Historischer Artikel", reason: "unmapped_usage_unknown" }] });
+    } else if (path.endsWith("/usage-review")) await route.fulfill({ json: { coverage: { parts: true, wix_catalog: true, local_references: true, InvoicePos: true, CreditNotePos: true, OrderPos: false }, mapped_excluded: 1, counts: { used: 1, unknown: 1 }, deactivation_allowed: false, limitations: ["stock_movement_history_not_verified"], items: [
+      { part_id: "105", sku: "HIST-001", name: "Historischer Artikel", state: "used", reasons: ["document_reference"], references: { InvoicePos: 2, CreditNotePos: 0, OrderPos: 0 }, last_position_date: "2020-01-02", stock: "0", tenant_verified: true },
+      { part_id: "106", sku: "ALT-002", name: "Einzelausgabe", state: "unknown", reasons: ["coverage_incomplete"], references: { InvoicePos: 0, CreditNotePos: 0, OrderPos: 0 }, last_position_date: null, stock: "0", tenant_verified: true },
+    ] } });
     else if (path.endsWith("/test-product")) await route.fulfill({ json: product });
     else if (path.endsWith("/variants")) await route.fulfill({ json: [variant] });
     else if (path.endsWith("/channels")) await route.fulfill({ json: [{ id: "wix", channel: "wix", entity_type: "product", external_id: "wix-1", sync_status: "synced" }, { id: "sev", channel: "sevdesk", entity_type: "variant", internal_entity_id: variant.id, external_id: "104", sync_status: "synced" }] });
@@ -41,9 +44,16 @@ test("sevDesk projection compares and corrects only the reviewed fields", async 
   expect(writes).toBe(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await page.goto("./conflicts");
-  const candidates = page.getByRole("region", { name: "Artikel zur Prüfung" });
-  await candidates.getByRole("button", { name: "Prüfliste laden" }).click();
+  const candidates = page.getByRole("region", { name: "Artikel zur Verwendungsprüfung" });
+  await candidates.getByRole("button", { name: "Verwendung prüfen" }).click();
   await expect(candidates.getByText("HIST-001 · Historischer Artikel")).toBeVisible();
-  await expect(candidates.getByText(/Verwendung unbekannt/)).toBeVisible();
+  await expect(candidates.getByText("Aufträge: nicht vollständig")).toBeVisible();
+  await expect(candidates.getByText(/Historische Lagerbewegungen/)).toBeVisible();
+  await expect(candidates.locator("small").getByText("Verwendung ungeklärt", {exact: true})).toBeVisible();
   await candidates.screenshot({ path: info.outputPath("sevdesk-candidates.png") });
+  await candidates.getByLabel("Prüfstatus").selectOption("unknown");
+  await expect(candidates.getByText("HIST-001 · Historischer Artikel")).toHaveCount(0);
+  const download = page.waitForEvent("download");
+  await candidates.getByRole("button", { name: "Prüfliste als CSV exportieren" }).click();
+  expect((await download).suggestedFilename()).toBe("sevdesk-pruefliste.csv");
 });

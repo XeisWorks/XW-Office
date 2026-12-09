@@ -593,6 +593,22 @@ export interface SevdeskReviewCandidate {
   status: string | number | null;
   reason: string;
 }
+export interface SevdeskUsageCandidate extends Omit<SevdeskReviewCandidate, "reason"> {
+  state: "used" | "protected" | "unknown" | "review_candidate";
+  reasons: string[];
+  references: Record<string, number>;
+  last_position_date: string | null;
+  stock: string | null;
+  tenant_verified: boolean;
+}
+export interface SevdeskUsageReport {
+  coverage: Record<string, boolean>;
+  items: SevdeskUsageCandidate[];
+  mapped_excluded: number;
+  counts: Record<string, number>;
+  deactivation_allowed: false;
+  limitations?: string[];
+}
 export interface WixEditPreview {
   external_id: string;
   row_version: number;

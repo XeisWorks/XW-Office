@@ -915,3 +915,12 @@ a {
   .tag-add-form select { max-width: 100%; }
   .sevdesk-projection .edit-form-actions { width: 100%; }
 }
+
+.projection-coverage, .projection-filters { width: 100%; padding: 12px; border-radius: 6px; background: #272b32; display: grid; gap: 8px; }
+.projection-coverage ul { margin: 0; padding-left: 1.2rem; display: grid; gap: 4px; }
+.projection-coverage .coverage-ok, .projection-candidates .coverage-ok { color: #79d6aa; }
+.projection-coverage .coverage-warning, .projection-candidates .coverage-warning { color: #efc478; }
+.projection-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.projection-filters input { width: 100%; background: #272b32; color: #eef0f3; border: 1px solid #727b88; border-radius: 6px; padding: 12px; font: inherit; }
+.projection-candidates li p { font-size: .85rem; }
+@media (max-width: 640px) { .projection-filters { grid-template-columns: minmax(0, 1fr); } }
