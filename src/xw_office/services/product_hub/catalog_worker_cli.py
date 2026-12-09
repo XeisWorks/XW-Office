@@ -19,6 +19,8 @@ from xw_office.services.http_client import build_sevdesk_connection
 from xw_office.services.product_hub.conflicts.service import ConflictWizardService
 from xw_office.services.product_hub.asset_jobs import ProductAssetJobService
 from xw_office.services.product_hub.outbox_worker import OutboxWorker
+from xw_office.services.product_hub.onboarding import ProductOnboardingService
+from xw_office.services.product_hub.onboarding_queue import EVENT_TYPE as ONBOARDING_EVENT, OnboardingQueue
 from xw_office.services.product_hub.sevdesk_master_projection import EVENT_TYPE as SEVDESK_EVENT, SevdeskMasterProjection
 from xw_office.services.product_hub.wix_catalog_edit import EVENT_TYPE as WIX_EVENT, WixCatalogEditService
 from xw_office.services.product_hub.wix_snapshot import WixSnapshotService
@@ -99,6 +101,13 @@ def main(argv: list[str] | None = None) -> int:
         worker.register_handler(WIX_EVENT, WixCatalogEditService(factory, wix=wix, write_enabled=wix_enabled).dispatch)
     if sevdesk_enabled():
         worker.register_handler(SEVDESK_EVENT, sevdesk.dispatch)
+    def onboarding_enabled() -> bool:
+        return wix_enabled() and sevdesk_enabled() and _flag("XW_PRODUCT_HUB_ONBOARDING_ENABLED")
+    if onboarding_enabled():
+        onboarding = ProductOnboardingService(factory, sevdesk_parts=PartClient(build_sevdesk_connection(config)),
+            wix_catalog=catalog, wix_details=wix, sevdesk_configured=bool(config.sevdesk.api_token.strip()))
+        worker.register_handler(ONBOARDING_EVENT, OnboardingQueue(factory, service=onboarding,
+            write_enabled=onboarding_enabled).dispatch)
     if args.render_assets:
         worker.register_handler("product.asset_render_requested", ProductAssetJobService(factory).run)
     conflicts = ConflictWizardService(factory)

@@ -50,6 +50,7 @@ from xw_office.services.product_hub.inventory_count import InventoryCountService
 from xw_office.services.product_hub.inventory_alert_tasks import InventoryAlertTaskService
 from xw_office.services.mailing.service import MailDeliveryService
 from xw_office.services.product_hub.onboarding import ProductOnboardingService
+from xw_office.services.product_hub.onboarding_queue import OnboardingQueue
 from xw_office.services.product_hub.onedrive import OneDriveAssetClient
 from xw_office.services.product_hub.onedrive_assets import OneDriveAssetService
 from xw_office.services.product_hub.asset_jobs import ProductAssetJobService
@@ -398,6 +399,14 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
         assert _onboarding_service is not None
         return _onboarding_service
 
+    def get_onboarding_queue() -> OnboardingQueue:
+        assert _session_factory is not None and _onboarding_service is not None
+        return OnboardingQueue(_session_factory, service=_onboarding_service,
+            write_enabled=lambda: resolved.sync_push_enabled
+            and os.getenv("XW_PRODUCT_HUB_ONBOARDING_ENABLED", "").lower() == "true"
+            and os.getenv("XW_PRODUCT_HUB_SEVDESK_PROJECTION_ENABLED", "").lower() == "true"
+            and bool(os.getenv("XW_PRODUCT_HUB_SEVDESK_TENANT_ID", "").strip()))
+
     app.include_router(
         build_products_router(
             get_product_repo,
@@ -408,6 +417,7 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
             get_product_draft_repo,
             get_onedrive_assets,
             get_asset_jobs,
+            get_onboarding_queue,
         ),
         dependencies=[Depends(require_bootstrap_token), Depends(require_product_hub_enabled)],
     )

@@ -442,3 +442,7 @@
 ## Composite Wix variant identity (2026-12-09)
 
 - Migration 039 preserves existing mappings; scoped unique index for Wix variants with parent, global uniqueness elsewhere, guarded downgrade. Full import persists explicit single variants and supports reused variant IDs across parents. Conflict owner/transfer exact pair, ambiguous legacy ownership blocked; inventory projection refuses cross-parent or wrong-variant matches and subset fallback. SQLite migration tests and 105 Python/API regressions, final 18 targeted cases, Ruff/mypy passed. No productive migration; T20 remains open for PostgreSQL/live read-only tenant acceptance.
+
+## Durable onboarding backend (2026-12-09)
+
+- New gated 202 product/variant job APIs, status by event ID, exact payload + inactive draft in the same transaction, idempotent request replay; catalog worker handler with parent advisory lock and readback-first retry. Legacy routes blocked while the new write gate is active. 39 Python/API/worker tests and final 11 onboarding cases, Ruff/mypy passed. Feature flags not changed; UI integration, explicit dead-job review/retry, robust variant choice and sevDesk field readback remain in T12/T13/T14.

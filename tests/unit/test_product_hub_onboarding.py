@@ -261,3 +261,56 @@ def test_resume_cannot_change_approved_price(tmp_path):
     with pytest.raises(ValueError, match="Preis"):
         _onboard(service, resume_product_id=first.product_id, price_gross=Decimal("99.99"))
     assert not parts.parts
+
+def test_durable_onboarding_queue_reconciles_after_remote_timeout(tmp_path):
+    import datetime
+    from xw_office.services.product_hub.onboarding_queue import OnboardingQueue, EVENT_TYPE
+    from xw_office.services.product_hub.outbox_worker import OutboxWorker
+    from xw_office.models.product_hub_sync import OutboxEvent
+    service, factory, parts, catalog, details = _service(tmp_path)
+    queue = OnboardingQueue(factory, service=service, write_enabled=lambda: True)
+    values = dict(sku="XW-QUEUE", name="Queued", product_type="physical", price_gross=Decimal("19.90"),
+                  tax_rate=Decimal(10), sevdesk_category_id="7", sevdesk_category_name="Noten")
+    submitted = queue.submit(**values)
+    event_id = uuid.UUID(submitted["event_id"])
+    assert submitted["hub_state"] == "queued"
+    assert queue.submit(**values)["event_id"] == str(event_id)
+    assert not catalog.products and not parts.parts
+    assert not ProductHubRepository(factory).get_product(uuid.UUID(submitted["product_id"])).active
+    with factory() as session:
+        assert session.query(OutboxEvent).filter_by(event_type=EVENT_TYPE).count() == 1
+    details.fail_after_create = True
+    worker = OutboxWorker(factory, base_delay=datetime.timedelta(0))
+    worker.register_handler(EVENT_TYPE, queue.dispatch)
+    assert worker.process_once(registered_only=True).failed == 1
+    assert queue.status(event_id)["hub_state"] == "retrying"
+    assert len(catalog.products) == 1 and not parts.parts
+    details.fail_after_create = False
+    restarted = OnboardingQueue(factory, service=service, write_enabled=lambda: True)
+    worker = OutboxWorker(factory, base_delay=datetime.timedelta(0))
+    worker.register_handler(EVENT_TYPE, restarted.dispatch)
+    assert worker.process_once(registered_only=True).processed == 1
+    assert restarted.status(event_id)["complete"]
+    assert details.create_calls == 1 and len(parts.parts) == 1
+
+def test_durable_variant_queue_does_not_dispatch_before_worker(tmp_path):
+    from xw_office.services.product_hub.onboarding_queue import OnboardingQueue, EVENT_TYPE
+    from xw_office.services.product_hub.outbox_worker import OutboxWorker
+    import pytest
+    service, factory, parts, catalog, details = _service(tmp_path)
+    parent = _onboard(service)
+    queue = OnboardingQueue(factory, service=service, write_enabled=lambda: True)
+    values = dict(product_id=parent.product_id, sku="XW-QUEUE-V", name="Small arrangement",
+                  option_name="Besetzung", option_value="Klein", existing_default_option_value="Gross",
+                  price_gross=Decimal("12.90"), tax_rate=Decimal(10), sevdesk_category_id="7",
+                  sevdesk_category_name="Noten")
+    job = queue.submit(**values)
+    assert len(catalog.products[0].all_skus) == 1 and len(parts.parts) == 1
+    assert queue.submit(**values)["event_id"] == job["event_id"]
+    with pytest.raises(ValueError, match="different onboarding"):
+        queue.submit(**{**values, "price_gross": Decimal("14.90")})
+    worker = OutboxWorker(factory)
+    worker.register_handler(EVENT_TYPE, queue.dispatch)
+    assert worker.process_once(registered_only=True).processed == 1
+    assert queue.status(uuid.UUID(job["event_id"]))["complete"]
+    assert len(catalog.products[0].all_skus) == 2 and len(parts.parts) == 2

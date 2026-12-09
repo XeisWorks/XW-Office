@@ -181,7 +181,7 @@ phases:
     - T11
     - T20
     implementation:
-    - Direkte onboarding-Writes durch transaktionale Jobs ersetzen
+    - Transaktionale Anlagejobs, Status-API und Katalogworker implementiert; UI-Umstellung, sichere Wiederaufnahme ersch?pfter Jobs und endg?ltige Entfernung der direkten Writes offen
     - 'Remote-Erfolg/lokaler Fehler: Reconcile vor erneutem Create; operation key/Lock/Backoff'
     acceptance:
     - Timeout nach Remote-Create erzeugt kein Duplikat; Restart setzt fehlende Jobs fort

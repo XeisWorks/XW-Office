@@ -34,6 +34,7 @@ from xw_office.services.product_hub.content_generation import (
 )
 from xw_office.services.product_hub.editing import EditingService, UnknownFieldError
 from xw_office.services.product_hub.onboarding import ProductOnboardingService
+from xw_office.services.product_hub.onboarding_queue import OnboardingQueue
 from xw_office.services.product_hub.onedrive_assets import OneDriveAssetService
 from xw_office.services.product_hub.asset_jobs import ProductAssetJobService
 from xw_office.services.product_hub.readiness import (
@@ -79,6 +80,7 @@ from xw_office.web.schemas.products import (
     ProductOnboardingOptionsOut,
     ProductOnboardingRequest,
     ProductOnboardingResultOut,
+    QueuedOnboardingResultOut,
     OneDriveAssetAttachRequest,
     OneDriveBrowseItemOut,
     SamplePageJobRequest,
@@ -122,6 +124,7 @@ def build_products_router(
     get_drafts: DraftDependency,
     get_onedrive_assets: OneDriveAssetDependency,
     get_asset_jobs: AssetJobDependency,
+    get_onboarding_queue: Callable[[], OnboardingQueue],
 ) -> APIRouter:
     """Build the products router, parameterized by a repo + editing-service dependency.
 
@@ -319,6 +322,35 @@ def build_products_router(
             sevdesk_categories=[SevdeskCategoryOut(**item) for item in categories]
         )
 
+    @write_router.post("/onboarding-jobs", response_model=QueuedOnboardingResultOut, status_code=202)
+    def enqueue_product_onboarding(body: ProductOnboardingRequest,
+                                   queue: OnboardingQueue = Depends(get_onboarding_queue)) -> QueuedOnboardingResultOut:
+        try:
+            return QueuedOnboardingResultOut.model_validate(queue.submit(**body.model_dump()))
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @write_router.post("/products/{product_id}/variant-onboarding-jobs",
+                       response_model=QueuedOnboardingResultOut, status_code=202)
+    def enqueue_variant_onboarding(product_id: uuid.UUID, body: VariantOnboardingRequest,
+                                   queue: OnboardingQueue = Depends(get_onboarding_queue)) -> QueuedOnboardingResultOut:
+        try:
+            return QueuedOnboardingResultOut.model_validate(queue.submit(product_id=product_id, **body.model_dump()))
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @router.get("/onboarding-jobs/{event_id}", response_model=QueuedOnboardingResultOut)
+    def onboarding_job_status(event_id: uuid.UUID,
+                              queue: OnboardingQueue = Depends(get_onboarding_queue)) -> QueuedOnboardingResultOut:
+        try:
+            return QueuedOnboardingResultOut.model_validate(queue.status(event_id))
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Onboarding operation not found") from exc
+
     @write_router.post(
         "/product-onboarding", response_model=ProductOnboardingResultOut,
         status_code=status.HTTP_201_CREATED,
@@ -326,7 +358,10 @@ def build_products_router(
     def onboard_product(
         body: ProductOnboardingRequest,
         onboarding: ProductOnboardingService = Depends(get_onboarding),
+        queue: OnboardingQueue = Depends(get_onboarding_queue),
     ) -> ProductOnboardingResultOut:
+        if queue.enabled:
+            raise HTTPException(status_code=409, detail="Use durable onboarding jobs")
         try:
             result = onboarding.onboard(**body.model_dump())
         except ValueError as exc:
@@ -361,7 +396,10 @@ def build_products_router(
         product_id: uuid.UUID,
         body: VariantOnboardingRequest,
         onboarding: ProductOnboardingService = Depends(get_onboarding),
+        queue: OnboardingQueue = Depends(get_onboarding_queue),
     ) -> VariantOnboardingResultOut:
+        if queue.enabled:
+            raise HTTPException(status_code=409, detail="Use durable onboarding jobs")
         try:
             result = onboarding.onboard_variant(product_id=product_id, **body.model_dump())
         except ValueError as exc:

@@ -325,3 +325,30 @@ def test_list_products_search_filter(db_path: str) -> None:
     payload = response.json()
     assert payload["total"] == 1
     assert payload["items"][0]["display_sku"] == "XW-M1"
+
+def test_onboarding_job_api_is_gated_and_queues_without_provider_calls(db_path, monkeypatch):
+    from xw_office.models.product_hub_sync import OutboxEvent
+    for flag in ("XW_PRODUCT_HUB_ONBOARDING_ENABLED", "XW_PRODUCT_HUB_SEVDESK_PROJECTION_ENABLED"):
+        monkeypatch.setenv(flag, "true")
+    monkeypatch.setenv("XW_PRODUCT_HUB_SEVDESK_TENANT_ID", "isolated")
+    factory = sessionmaker(bind=create_engine(db_path), autoflush=False, expire_on_commit=False)
+    with factory.begin() as session:
+        session.add(PriceList(code="RETAIL_EUR", name="Retail"))
+    payload = {"sku": "XW-QUEUE-API", "name": "Queue API", "product_type": "physical",
+               "price_gross": "19.90", "tax_rate": "10", "sevdesk_category_id": "7"}
+    client = TestClient(create_app(ContentWebSettings(bootstrap_token="secret-token", database_url=db_path,
+        product_hub_edit_enabled=True, sync_push_enabled=True)))
+    assert client.post("/api/v1/onboarding-jobs", json=payload).status_code == 401
+    monkeypatch.setenv("XW_PRODUCT_HUB_ONBOARDING_ENABLED", "false")
+    assert client.post("/api/v1/onboarding-jobs", json=payload, headers=_auth_headers()).status_code == 503
+    monkeypatch.setenv("XW_PRODUCT_HUB_ONBOARDING_ENABLED", "true")
+    response = client.post("/api/v1/onboarding-jobs", json=payload, headers=_auth_headers())
+    assert response.status_code == 202, response.text
+    job = response.json()
+    assert job["complete"] is False and job["hub_state"] == "queued"
+    assert client.post("/api/v1/product-onboarding", json=payload, headers=_auth_headers()).status_code == 409
+    assert client.get("/api/v1/onboarding-jobs/" + job["event_id"], headers=_auth_headers()).json() == job
+    assert client.post("/api/v1/onboarding-jobs", json=payload, headers=_auth_headers()).json() == job
+    with factory() as session:
+        assert session.query(OutboxEvent).filter_by(event_type="product.onboarding_requested").count() == 1
+        assert not session.get(Product, uuid.UUID(job["product_id"])).active

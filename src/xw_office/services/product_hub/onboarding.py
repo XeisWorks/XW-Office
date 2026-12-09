@@ -7,6 +7,7 @@ blind retries of ambiguous Wix creates; read-only reconciliation can resume them
 from __future__ import annotations
 
 import uuid
+from contextlib import nullcontext
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Protocol
@@ -224,8 +225,9 @@ class ProductOnboardingService:
         tax_rate: Decimal,
         weight_grams: Decimal | None,
         resume_variant_id: uuid.UUID | None,
+        session: Session | None = None,
     ) -> tuple[Product, ProductVariant, str]:
-        with session_scope(self._session_factory) as session:
+        with (nullcontext(session) if session is not None else session_scope(self._session_factory)) as session:
             repo = ProductHubRepository(session)
             product = repo.get_product(product_id)
             if product is None:
@@ -328,8 +330,9 @@ class ProductOnboardingService:
         category: str,
         weight_grams: Decimal | None,
         resume_product_id: uuid.UUID | None,
+        session: Session | None = None,
     ) -> tuple[Product, ProductVariant, str]:
-        with session_scope(self._session_factory) as session:
+        with (nullcontext(session) if session is not None else session_scope(self._session_factory)) as session:
             repo = ProductHubRepository(session)
             existing = repo.get_product_by_sku(sku)
             if resume_product_id is not None:

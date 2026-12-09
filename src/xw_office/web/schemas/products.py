@@ -278,6 +278,10 @@ class ProductOnboardingResultOut(BaseModel):
     channels: list[ChannelOnboardingResultOut]
 
 
+class QueuedOnboardingResultOut(ProductOnboardingResultOut):
+    event_id: uuid.UUID
+
+
 class VariantOnboardingRequest(BaseModel):
     sku: str = Field(min_length=1, max_length=80)
     name: str = Field(min_length=1, max_length=300)
