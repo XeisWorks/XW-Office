@@ -430,6 +430,7 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
             get_asset_jobs,
             get_onboarding_queue,
             get_draft_submission,
+            wix_read=lambda external_id: _wix_client.get_product_raw(external_id),
         ),
         dependencies=[Depends(require_bootstrap_token), Depends(require_product_hub_enabled)],
     )

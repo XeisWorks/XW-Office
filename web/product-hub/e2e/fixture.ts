@@ -87,3 +87,10 @@ export async function expectDownload(page: Page, info: TestInfo, click: () => Pr
     await downloads.dispose();
   }
 }
+
+export function providerLinksFixture(articles: {sku:string;part_id:string;variant_id:string}[] = [], shopStatus="not_checked") {
+  const overview="https://manage.wix.com/dashboard/00000000-0000-0000-0000-000000000001/wix-stores/products";
+  return {wix_identity:"mapped",wix_editor_url:overview+"/product/00000000-0000-0000-0000-000000000002",wix_overview_url:overview,
+    shop_url:shopStatus==="confirmed_visible"?"https://shop.example/product-page/test":null,shop_status:shopStatus,
+    sevdesk_app_url:articles.length?"https://my.sevdesk.de/":null,sevdesk_articles:articles};
+}

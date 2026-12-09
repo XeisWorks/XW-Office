@@ -1,4 +1,4 @@
-﻿import { expect, expectDownload, selectProductTab, test } from "./fixture";
+﻿import { expect, expectDownload, providerLinksFixture, selectProductTab, test } from "./fixture";
 
 test("sevDesk projection compares and corrects only the reviewed fields", async ({ page }, info) => {
   await page.addInitScript(() => localStorage.setItem("xw_product_hub_token", "synthetic"));
@@ -24,6 +24,7 @@ test("sevDesk projection compares and corrects only the reviewed fields", async 
     ] } });
     else if (path.endsWith("/test-product")) await route.fulfill({ json: product });
     else if (path.endsWith("/variants")) await route.fulfill({ json: [variant] });
+    else if (path.endsWith("/provider-links")) await route.fulfill({json:providerLinksFixture([{sku:variant.sku,part_id:"104",variant_id:variant.id}],new URL(route.request().url()).searchParams.get("verify_storefront")==="true"?"confirmed_visible":"not_checked")});
     else if (path.endsWith("/channels")) await route.fulfill({ json: [{ id: "wix", channel: "wix", entity_type: "product", external_id: "wix-1", sync_status: "synced" }, { id: "sev", channel: "sevdesk", entity_type: "variant", internal_entity_id: variant.id, external_id: "104", sync_status: "synced" }] });
     else if (path.endsWith("/conflicts")) await route.fulfill({ json: { total: 0, items: [] } });
     else if (path.endsWith("/readiness")) await route.fulfill({ json: { wix_ready: true, sevdesk_ready: true } });
@@ -32,6 +33,10 @@ test("sevDesk projection compares and corrects only the reviewed fields", async 
   await page.goto("./products/test-product");
   await expect(page.getByRole("button", { name: "Wix-Shop bearbeiten" })).toBeVisible();
   await selectProductTab(page, "channels", /Sync \/ Kan/);
+  const links=page.getByRole("region",{name:"Externe Artikel öffnen"});
+  await links.getByRole("button",{name:"Shop-Link prüfen"}).click();
+  await expect(links.getByRole("link",{name:"Im Shop öffnen"})).toHaveAttribute("href","https://shop.example/product-page/test");
+  await expect(links.getByRole("link",{name:"Im Shop öffnen"})).toHaveAttribute("rel","noopener noreferrer");
   await page.getByLabel("Verknüpfte Variante").selectOption(variant.id);
   const panel = page.getByRole("region", { name: "sevDesk Artikelabgleich" });
   await panel.getByRole("button", { name: "Artikel vergleichen" }).click();
@@ -81,6 +86,7 @@ test("existing article accounting approval is explicit and local only", async ({
       await route.fulfill({json:preview()});
     } else if(path.endsWith("/test-product")) await route.fulfill({json:product});
     else if(path.endsWith("/variants")) await route.fulfill({json:[variant]});
+    else if(path.endsWith("/provider-links")) await route.fulfill({json:providerLinksFixture([{sku:variant.sku,part_id:"104",variant_id:variant.id}])});
     else if(path.endsWith("/channels")) await route.fulfill({json:[{id:"wix",channel:"wix",entity_type:"product",external_id:"wix-1",sync_status:"synced"},{id:"sev",channel:"sevdesk",entity_type:"variant",internal_entity_id:variant.id,external_id:"104",sync_status:"synced"}]});
     else if(path.endsWith("/conflicts")) await route.fulfill({json:{total:0,items:[]}});
     else await route.fulfill({json:[]});

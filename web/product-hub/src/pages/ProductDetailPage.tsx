@@ -6,6 +6,7 @@ import WixEditorWorkspace from "../components/WixEditorWorkspace";
 import WixVariantEditor from "../components/WixVariantEditor";
 import MarketingApprovalPanel from "../components/MarketingApprovalPanel";
 import ProductLayoutPanel from "../components/ProductLayoutPanel";
+import ProviderLinksPanel from "../components/ProviderLinksPanel";
 import { SevdeskProjectionPanel } from "../components/SevdeskProjectionPanel";
 import StatusBadge from "../components/StatusBadge";
 import { healthTone, readinessTone, syncTone } from "../components/tone";
@@ -619,6 +620,7 @@ function ProductDetailWorkspace({ id, onUnauthorized }: ProductDetailPageProps &
 
           {tab === "channels" && (
             <>
+              {(wixMapped || channels.data?.some(mapping=>mapping.channel === "sevdesk")) && <ProviderLinksPanel key={`${id}:${refreshKey}`} productId={id} onUnauthorized={onUnauthorized}/>}
               {wixMapped && <section className="content-draft-panel sevdesk-projection" aria-label="sevDesk Variante auswählen">
                 <h3>Artikelstammdaten abgleichen</h3>
                 <label>Verknüpfte Variante<select value={projectionVariant} onChange={event => setProjectionVariant(event.target.value)}>

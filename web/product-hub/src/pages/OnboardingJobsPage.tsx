@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import type { ProductOnboardingResult } from "../api/types";
 import { isChannelConfirmed } from "../utils/onboardingStatus";
+import ProviderLinksPanel from "../components/ProviderLinksPanel";
 
 const fieldLabel: Record<string,string> = { name:"Name", partNumber:"SKU", text:"Belegtext", priceGross:"Bruttopreis", taxRate:"Umsatzsteuer",category:"Kategorie",unity:"Einheit" };
 const statusLabel = (job: ProductOnboardingResult) => job.complete ? "Anlage bestätigt"
@@ -93,6 +94,7 @@ export default function OnboardingJobsPage({ onUnauthorized }: { onUnauthorized:
         {job.digital_file_pending && <div className="publish-note"><strong>Digitale Verkaufsdatei ausstehend</strong><p>Die Anlage ist keine Verkaufsfreigabe. Private Verkaufs-PDF und Sichtbarkeit separat prüfen.</p><Link className="job-action job-secondary" to={`/products/${job.product_id}?tab=layout`}>Zu LAYOUT</Link></div>}
         {job.channels.some(item=>item.channel==="sevdesk"&&item.review_fields?.length) && <Link className="job-action job-secondary" to={`/products/${job.product_id}?tab=channels`}>Zum sevDesk-Artikelabgleich</Link>}
       </article>
+      {job.channels.some(channel=>isChannelConfirmed(channel.state)) && <ProviderLinksPanel key={`${job.product_id}:${job.variant_id}:${job.complete}`} productId={job.product_id} variantId={job.variant_id} onUnauthorized={onUnauthorized}/>}
       {job.hub_state === "needs_review" && <article className="job-card">
         <h2 className="job-state">Auftrag prüfen</h2>
         <p className="hint">Wix und sevDesk auf die SKU prüfen. Nur derselbe gespeicherte Auftrag wird fortgesetzt. Unklare Anlage-Claims bleiben gesperrt.</p>

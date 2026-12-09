@@ -138,3 +138,66 @@ abschluss:
 
 # Zusatzgate: Unbekannte Wix-Medien bleiben als unbekannt klassifiziert;
 # Video wird nie automatisch zur Notenprobe. Keine implizite Publikation.
+
+# Evidence for the actual current implementation; never equate a fixture with live acceptance.
+nachweisstand_2026_12_09:
+  basis_commit: bede7430
+  betriebsprotokoll: docs/product_workflow/WIX_KATALOG_BETRIEBSABNAHME.md
+  K01:
+    status: teilabnahme
+    belege: [tests/unit/test_wix_catalog_import.py, tests/unit/test_wix_products_client.py, tests/unit/test_product_hub_wix_snapshot.py, web/product-hub/e2e/wix-catalog.e2e.ts]
+    live: 409 Eltern, 464 Varianten, 13 Hidden separat bestätigt, alle EUR; drei Detailproben. Kein produktiver Hub-Import.
+    offen: Vollständigen Hub-Import und Abgleich nach Freigabe; 8 SKU-Duplikatgruppen fachlich auflösen.
+  K02:
+    status: automatisiert_geprueft
+    belege: [tests/unit/test_wix_products_client.py, tests/unit/test_wix_catalog_import.py, tests/unit/test_product_hub_wix_snapshot.py]
+    offen: Produktive Rechte des API-Keys, nicht mit OAuth-Nachweis verwechseln.
+  K03:
+    status: teilabnahme
+    belege: [tests/unit/test_wix_variant_identity_migration.py, tests/unit/test_product_hub_repository.py, tests/unit/test_product_hub_migration_preview.py, tests/unit/test_product_hub_web_api.py, web/product-hub/e2e/catalog-scope.e2e.ts]
+    offen: Produktiver Altbestand und dauerhaft bestätigter Katalogentfall getrennt vom internen Bestand; Backup/Restore und Konfliktfreigaben.
+  K04:
+    status: automatisiert_geprueft
+    belege: [tests/unit/test_product_hub_onboarding.py, tests/unit/test_product_hub_drafts.py, web/product-hub/e2e/draft-submission.e2e.ts, web/product-hub/e2e/wix-onboarding.e2e.ts]
+    offen: Isolierter realer Provider-Mandant, produktiver Worker.
+  K05:
+    status: automatisiert_geprueft
+    belege: [tests/unit/test_wix_variant_matrix.py, tests/unit/test_wix_catalog_edit.py, tests/unit/test_wix_media_upload.py, tests/unit/test_product_hub_onedrive_assets.py, web/product-hub/e2e/wix-digital.e2e.ts]
+    offen: Privater autorisierter Käuferdownload; V1 manuelle Strukturänderung; keine automatischen Live-Käufe.
+  K06:
+    status: automatisiert_geprueft
+    belege: [tests/unit/test_wix_catalog_edit.py, tests/unit/test_product_hub_conflict_wizard.py, web/product-hub/e2e/wix-edit.e2e.ts, web/product-hub/e2e/conflict-review.e2e.ts]
+    offen: Realer Wix-Mandant mit bestätigtem Schreibvertrag.
+  K07:
+    status: automatisiert_geprueft
+    belege: [tests/unit/test_product_hub_onboarding.py, tests/unit/test_product_hub_outbox_worker.py, tests/unit/test_product_hub_catalog_worker.py, tests/unit/test_sevdesk_master_projection.py]
+    offen: Railway-Katalogworker mit derselben produktiven DB; PostgreSQL-Restore und Neustartabnahme.
+  K08:
+    status: automatisiert_geprueft
+    belege: [tests/unit/test_sevdesk_master_projection.py, tests/unit/test_part_client.py, web/product-hub/e2e/sevdesk-projection.e2e.ts]
+    offen: Echte Mandanten-/Unity-/Kategorie-/Brutto-Zuordnung; getrennte Freigabe der Automatik.
+  K09:
+    status: teilabnahme
+    belege: [tests/unit/test_sevdesk_article_review.py, web/product-hub/e2e/sevdesk-projection.e2e.ts]
+    offen: Historienabdeckung im realen Mandanten, keine Deaktivierung oder Löschung ohne nachgewiesene Nutzungsfreiheit und Freigabe.
+  K10:
+    status: automatisiert_geprueft
+    belege: [tests/unit/test_content_generation_service.py, tests/unit/test_product_hub_edit_api.py, tests/unit/test_product_hub_conflict_advisor.py, web/product-hub/e2e/content-draft.e2e.ts]
+    offen: Echte OpenAI- und Gemini-Verbindung; keine Provider-Schlüssel in Testfixtures.
+  K11:
+    status: teilabnahme
+    belege: [tests/ui/test_product_hub_launcher.py, tests/unit/test_product_hub_desktop_client.py, tests/unit/test_product_layout.py, tests/unit/test_cover_templates.py, tests/unit/test_product_hub_asset_jobs.py, web/product-hub/e2e/product-layout.e2e.ts]
+    offen: Private Fonts und Original-Cabernet-Referenz, Büro-PC aus, drei Windows-Profile und Druckvorschau.
+  K12:
+    status: automatisiert_geprueft
+    belege: [tests/unit/test_catalog_export.py, tests/unit/test_product_hub_sharing_api.py, tests/unit/test_product_hub_sharing_service.py, web/product-hub/e2e/catalog-export.e2e.ts, web/product-hub/e2e/marketing-approval.e2e.ts]
+    offen: Android-Betriebssystemdatei nach realem Download und produktive Exportprofilfreigabe.
+  K13:
+    status: teilabnahme
+    belege: [tests/unit/test_product_hub_wix_push.py, tests/unit/test_product_hub_sync_api.py, tests/unit/test_product_hub_catalog_worker.py]
+    offen: DB-only Outbox-Audit produktiv, Backup/Restore und Cutover nach Freigabe.
+  K14:
+    status: teilabnahme
+    belege: [tests/unit/test_product_hub_catalog_worker.py, tests/unit/test_content_web.py, web/product-hub/e2e/operations.e2e.ts, web/product-hub/e2e/graphite-shell.e2e.ts, tests/ui/test_product_hub_launcher.py]
+    regressionslauf: 1256 Python, 158 native Qt bei 125 Prozent, 19 Vitest, 50 lokale Playwright; Cloud Windows 11 und Android 14 je Feature in PROGRESS.md.
+    offen: Produktive Providerkonfiguration, Workerbereitstellung, echte Windows-Profile und Android-Dateiverwaltung.

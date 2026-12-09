@@ -1,4 +1,4 @@
-import { expect, test } from "./fixture";
+import { expect, providerLinksFixture, test } from "./fixture";
 
 test("Wix-first wizard queues an immutable job, restores it and retries only after review", async ({ page }, info) => {
   await page.addInitScript(() => localStorage.setItem("xw_product_hub_token", "synthetic"));
@@ -27,6 +27,9 @@ test("Wix-first wizard queues an immutable job, restores it and retries only aft
       expect(route.request().postDataJSON()).toEqual({ reviewed: true });
       retries += 1; phase = "complete";
       await route.fulfill({ status: 202, json: job() });
+    } else if (url.pathname.endsWith("/provider-links")) {
+      expect(url.searchParams.get("variant_id")).toBe("test-variant");
+      await route.fulfill({json:providerLinksFixture(phase==="complete"?[{sku:"XW-TEST",part_id:"104",variant_id:"test-variant"}]:[], url.searchParams.get("verify_storefront")==="true"?"hidden":"not_checked")});
     } else if (url.pathname.endsWith("/onboarding-jobs/test-job")) {
       await route.fulfill({ json: job() });
     } else if (url.pathname.endsWith("/onboarding-jobs")) {
@@ -58,6 +61,13 @@ test("Wix-first wizard queues an immutable job, restores it and retries only aft
   await page.getByLabel("Ich habe den externen Stand geprüft.").check();
   await page.getByRole("button", { name: "Geprüften Auftrag fortsetzen" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Anlage bestätigt" })).toBeVisible();
+  const links=page.getByRole("region",{name:"Externe Artikel öffnen"});
+  await expect(links.getByRole("link",{name:"Wix-Produkteditor öffnen"})).toHaveAttribute("href",/wix-stores\/products\/product\/00000000-0000-0000-0000-000000000002$/);
+  await expect(links.getByRole("link",{name:"sevDesk öffnen"})).toHaveAttribute("href","https://my.sevdesk.de/");
+  await links.getByRole("button",{name:"Shop-Link prüfen"}).click();
+  await expect(links.getByText("Wix bestätigt: Produkt verborgen.")).toBeVisible();
+  await expect(links.getByRole("link",{name:"Im Shop öffnen"})).toHaveCount(0);
+  await links.screenshot({path:info.outputPath("provider-links.png")});
   expect(submissions).toBe(1); expect(retries).toBe(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });

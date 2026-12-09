@@ -26,6 +26,7 @@ import type {
   LegacyInventoryShadowConflict,
   Page,
   ParentProductListItem,
+  ProviderLinks,
   ProductAsset,
   ProductDetail,
   ProductImprovement,
@@ -226,6 +227,12 @@ export const api = {
     request<WixEditOperation>(`/api/v1/products/${id}/variants/${variantId}/wix-edit`, { method: "POST", body }),
   recheckWixEdit: (id: string) =>
     request<WixEditOperation | null>(`/api/v1/products/${id}/wix-edit/recheck`, { method: "POST" }),
+  getProviderLinks: (id: string, variantId?: string, verify = false) => {
+    const params = new URLSearchParams();
+    if (variantId) params.set("variant_id", variantId);
+    if (verify) params.set("verify_storefront", "true");
+    return request<ProviderLinks>(`/api/v1/products/${id}/provider-links?${params}`);
+  },
   getChannels: (id: string) => request<ChannelMapping[]>(`/api/v1/products/${id}/channels`),
   getSevdeskProjection: (id: string) => request<SevdeskProjectionPreview>(`/api/v1/sevdesk-projection/${id}`),
   approveSevdeskAccounting: (id: string, body: {source_token: string; fields: Record<string, string>}) =>

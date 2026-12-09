@@ -356,3 +356,56 @@ def test_onboarding_job_api_is_gated_and_queues_without_provider_calls(db_path, 
     with factory() as session:
         assert session.query(OutboxEvent).filter_by(event_type="product.onboarding_requested").count() == 1
         assert not session.get(Product, uuid.UUID(job["product_id"])).active
+
+
+@pytest.mark.parametrize("state", ["visible", "hidden", "unavailable", "wrong_id", "invalid_url", "ambiguous"])
+def test_provider_links_use_exact_parent_and_never_guess_shop_or_part_route(db_path, seeded_product, monkeypatch, state):
+    from xw_office.services.wix.product_details_client import WixProductDetailsClient
+    engine = create_engine(db_path, future=True)
+    repo = ProductHubRepository(sessionmaker(bind=engine, expire_on_commit=False))
+    product_id = seeded_product.id
+    variant = repo.get_default_variant(product_id)
+    parent = str(uuid.uuid4())
+    site = str(uuid.uuid4())
+    monkeypatch.setenv("WIX_SITE_ID", site)
+    monkeypatch.setenv("WIX_API_KEY", "synthetic-not-for-output")
+    repo.create_channel_mapping(channel="wix", entity_type="product", internal_entity_id=product_id, external_id="product_"+parent)
+    repo.create_channel_mapping(channel="wix", entity_type="variant", internal_entity_id=variant.id,
+        external_id=str(uuid.uuid4()), external_parent_id=str(uuid.uuid4()) if state == "ambiguous" else parent)
+    repo.create_channel_mapping(channel="sevdesk", entity_type="variant", internal_entity_id=variant.id, external_id="104")
+    calls = []
+    def read(_self, identity):
+        calls.append(identity)
+        if state == "unavailable":
+            raise RuntimeError("private-provider-detail")
+        return {"id": str(uuid.uuid4()) if state == "wrong_id" else parent, "visible": state != "hidden", "url": {
+            "url": "https://shop.example/product-page/test" if state != "invalid_url" else "https://user:secret@shop.example/product-page/test?token=private",
+            "relativePath": "/product-page/test"}, "digitalProperties": {"digitalFile": {"url": "private-pdf"}}}
+    monkeypatch.setattr(WixProductDetailsClient, "get_product_raw", read)
+    client = _client(db_path)
+    path = f"/api/v1/products/{product_id}/provider-links"
+    assert client.get(path).status_code == 401
+    assert client.get(path+f"?variant_id={uuid.uuid4()}", headers=_auth_headers()).status_code == 404
+    response = client.get(path, headers=_auth_headers())
+    assert response.status_code == 200 and not calls
+    body = response.json()
+    assert body["wix_overview_url"] == f"https://manage.wix.com/dashboard/{site}/wix-stores/products"
+    assert body["wix_editor_url"] == (None if state == "ambiguous" else body["wix_overview_url"]+f"/product/{parent}")
+    assert body["sevdesk_articles"] == [{"sku":"XW-1", "part_id":"104", "variant_id":str(variant.id)}]
+    assert body["sevdesk_app_url"] == "https://my.sevdesk.de/"
+    response = client.get(path+f"?variant_id={variant.id}&verify_storefront=true", headers=_auth_headers())
+    result=response.json()
+    assert calls == ([] if state == "ambiguous" else [parent])
+    assert result["shop_status"] == {"visible":"confirmed_visible", "hidden":"hidden", "unavailable":"unavailable", "wrong_id":"unavailable", "invalid_url":"invalid_url", "ambiguous":"not_mapped"}[state]
+    assert result["shop_url"] == ("https://shop.example/product-page/test" if state == "visible" else None)
+    assert all(secret not in response.text for secret in ("synthetic-not-for-output", "private-provider-detail", "private-pdf", "token=private"))
+
+
+def test_provider_links_without_site_configuration_does_not_construct_editor(db_path, seeded_product, monkeypatch):
+    monkeypatch.setenv("WIX_SITE_ID", "https://not-a-site-id.example")
+    repo = ProductHubRepository(sessionmaker(bind=create_engine(db_path), expire_on_commit=False))
+    repo.create_channel_mapping(channel="wix", entity_type="product", internal_entity_id=seeded_product.id, external_id=str(uuid.uuid4()))
+    response = _client(db_path).get(f"/api/v1/products/{seeded_product.id}/provider-links?verify_storefront=true", headers=_auth_headers())
+    assert response.status_code == 200
+    assert response.json() == {"wix_identity":"unconfigured", "wix_editor_url":None, "wix_overview_url":None,
+        "shop_url":None, "shop_status":"not_mapped", "sevdesk_app_url":None, "sevdesk_articles":[]}

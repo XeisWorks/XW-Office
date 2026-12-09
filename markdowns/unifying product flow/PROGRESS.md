@@ -576,3 +576,10 @@
 - Direct authorized Wix OAuth read-only: 409 parents / 464 variants, 13 hidden, 8 duplicate SKU groups / 3 missing SKU, 12 zero prices; consistent composite identities and per-parent counts. V3 actual shop. No writes. Railway API and inventory worker previously deployed 9644e18b; public health matched, anonymous API rejected.
 - Separate worker image and DB-only outbox preflight, verified with isolated SQLite and real CLI control flow. Full operating and rollback checklist in `docs/product_workflow/WIX_KATALOG_BETRIEBSABNAHME.md`; service setup and productive activation remain manual.
 - Broad Python 1256 passed, additional worker suite 3 passed, 158 native Qt at 125% after fixing post-style address-height regression, 19 Vitest, 50 local Playwright, lint/build. No production test mutations.
+
+
+## Channel navigation and acceptance evidence (2026-12-09)
+- Shared Wix editor/overview, freshly verified visible storefront, and honest sevDesk login + SKU/Part-ID fallback in channel tab and durable onboarding results. Actual public Wix product URL Scent of Summer was read via authorized OAuth and verified HTTP 200 with title. No productive authentication or writes. Figma 59:1123/59:1145; rendered desktop/mobile inspected. 81 Python, 19 Vitest, 10 local Playwright, lint/build, Ruff/mypy.
+- K01–K14 concrete evidence and remaining manual gaps entered into WIX_KATALOG_ABNAHME.yaml, all test paths validated; K03 confirmed absence vs historical internal inventory still requires dedicated code distinction.
+
+- Final BrowserStack rerun: 4/4 passed on Windows 11 Chrome 151 and Galaxy S24 Android 14, build 84bf3979c8fbf028ad709e861f1869eda318310c. First 3/4 run had fixture bundle replaced during execution; rerun used unchanged built bundle.

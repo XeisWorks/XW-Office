@@ -217,7 +217,7 @@ phases:
     - T14
     implementation:
     - Bestehenden ContentGenerationService mit OpenAI und Gemini sowie bestätigten Musikdaten nutzen; keine üblichen Fakten erfinden
-    - Wix-/sevDesk-Editorlinks anhand echter IDs verifizieren; Übersichts-Fallback
+    - Wix-Editor anhand konfigurierter Site/Parent-GUID und dokumentierter Route, echte öffentliche URL lesend bestätigt; sevDesk Login-/SKU-Fallback, authentifizierter Editorlink bleibt manuelle Abnahme
     acceptance:
     - KI-Fehler verliert keine Eingaben; Übernahme separat; Editor öffnet richtiges Produkt; kein Social-Autopost
     rollback: Disable new path via feature flag; retain data and read-only legacy snapshot; never restore dual writes.

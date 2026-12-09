@@ -241,6 +241,16 @@ export interface ChannelMapping {
   last_error: string | null;
 }
 
+export interface ProviderLinks {
+  wix_identity: "mapped" | "ambiguous" | "unmapped" | "unconfigured";
+  wix_editor_url: string | null;
+  wix_overview_url: string | null;
+  shop_url: string | null;
+  shop_status: "not_checked" | "not_mapped" | "hidden" | "confirmed_visible" | "unavailable" | "invalid_url";
+  sevdesk_app_url: string | null;
+  sevdesk_articles: {sku: string; part_id: string; variant_id: string}[];
+}
+
 export interface SevdeskPartMappingRequest {
   part_id: string;
 }

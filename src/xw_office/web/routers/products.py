@@ -8,9 +8,10 @@ wiring, matching this project's existing ``create_app(settings)`` factory style.
 
 from __future__ import annotations
 
+import os
 import uuid
 from collections.abc import Callable, Generator
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.encoders import jsonable_encoder
@@ -26,6 +27,7 @@ from xw_office.repositories.product_hub import (
 )
 from xw_office.repositories.product_hub_drafts import ProductDraftRepository
 from xw_office.services.product_hub.catalog_list import build_parent_product_summaries
+from xw_office.services.product_hub.provider_links import provider_links
 from xw_office.services.product_hub.content_generation import (
     ContentGenerationError,
     ContentGenerationService,
@@ -47,6 +49,7 @@ from xw_office.web.schemas.products import (
     AuditLogOut,
     BulletPointsUpdateRequest,
     ChannelMappingOut,
+    ProviderLinksOut,
     ContentDraftApplyRequest,
     ContentGenerateResponse,
     DesktopProductSnapshotV1,
@@ -126,6 +129,7 @@ def build_products_router(
     get_asset_jobs: AssetJobDependency,
     get_onboarding_queue: Callable[[], OnboardingQueue],
     get_draft_submission: Callable[[], DraftSubmissionService],
+    wix_read: Callable[[str], dict[str, Any] | None] | None = None,
 ) -> APIRouter:
     """Build the products router, parameterized by a repo + editing-service dependency.
 
@@ -1042,6 +1046,17 @@ def build_products_router(
             ),
         ]
         return [ChannelMappingOut.model_validate(m) for m in mappings]
+
+    @router.get("/products/{product_id}/provider-links", response_model=ProviderLinksOut)
+    def get_provider_links(product_id: uuid.UUID, variant_id: uuid.UUID | None = None,
+                           verify_storefront: bool = False, repo: ProductHubRepository = Depends(get_repo)) -> ProviderLinksOut:
+        _get_product_or_404(repo, product_id)
+        try:
+            return ProviderLinksOut.model_validate(provider_links(repo, product_id,
+                site_id=os.getenv("WIX_SITE_ID", ""), variant_id=variant_id,
+                read_storefront=wix_read if verify_storefront else None))
+        except KeyError as exc:
+            raise HTTPException(404, "Variant not found in this product") from exc
 
     @router.get("/products/{product_id}/audit", response_model=list[AuditLogOut])
     def get_product_audit(

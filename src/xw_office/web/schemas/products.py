@@ -199,6 +199,22 @@ class ChannelMappingOut(BaseModel):
     last_error: str | None = None
 
 
+class ProviderArticleOut(BaseModel):
+    sku: str
+    part_id: str
+    variant_id: uuid.UUID
+
+
+class ProviderLinksOut(BaseModel):
+    wix_identity: str
+    wix_editor_url: str | None = None
+    wix_overview_url: str | None = None
+    shop_url: str | None = None
+    shop_status: str
+    sevdesk_app_url: str | None = None
+    sevdesk_articles: list[ProviderArticleOut]
+
+
 class AuditLogOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
