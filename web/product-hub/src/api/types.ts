@@ -732,3 +732,11 @@ export interface WixUploadPreview {
 }
 
 export interface WixDigitalPreview { candidates: {asset_id: string; name: string; size: number}[]; uploaded: {id: string; name: string}[]; has_file: boolean; row_version: number; base_token: string; can_write: boolean; pending: WixEditOperation | null; }
+
+export interface ProductHubOperations {
+  build_sha: string;
+  database_revisions: string[];
+  catalog_worker: {state: "missing" | "online" | "degraded" | "stale" | "invalid"; at?: string; last_scan_at?: string; last_scan_success?: boolean; build_sha?: string; apply?: boolean; auto_correct?: boolean; render_assets?: boolean};
+  features: Record<string, boolean>;
+  configured: Record<string, boolean>;
+}

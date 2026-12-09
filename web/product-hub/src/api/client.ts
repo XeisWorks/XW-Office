@@ -42,7 +42,7 @@ import type {
   ProductSkuRenameRequest,
   ProductUpdateRequest,
   ProductVariant,
-  ReadinessSummary,
+  ReadinessSummary, ProductHubOperations,
   SevdeskPartMappingRequest,
   Tag,
 } from "./types";
@@ -252,6 +252,7 @@ export const api = {
     }),
   getAudit: (id: string) => request<AuditLogEntry[]>(`/api/v1/products/${id}/audit`),
   getReadiness: (id: string) => request<ProductReadiness>(`/api/v1/products/${id}/readiness`),
+  getOperations: () => request<ProductHubOperations>("/api/v1/product-hub/operations"),
   getReadinessSummary: () => request<ReadinessSummary>(`/api/v1/catalog/readiness-summary`),
   getProductOnboardingOptions: () =>
     request<ProductOnboardingOptions>("/api/v1/product-onboarding/options"),

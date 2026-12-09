@@ -57,6 +57,7 @@ from xw_office.services.product_hub.onedrive_assets import OneDriveAssetService
 from xw_office.services.product_hub.asset_jobs import ProductAssetJobService
 from xw_office.services.product_hub.cover_templates import CoverTemplateService
 from xw_office.services.product_hub.outbox_worker import OutboxWorker
+from xw_office.services.product_hub.operation_status import build_sha, operation_status
 from xw_office.services.product_hub.sharing import SharingService
 from xw_office.services.product_hub.wix_push import WixPushService, wix_push_handler
 from xw_office.services.product_hub.wix_catalog_edit import EVENT_TYPE, WixCatalogEditService
@@ -733,7 +734,15 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
             "status": "ok",
             "service": "xw-content-web",
             "version": __version__,
+            "build_sha": build_sha(),
         }
+
+    @app.get("/api/v1/product-hub/operations", dependencies=[Depends(require_bootstrap_token), Depends(require_product_hub_enabled)])
+    def product_hub_operations() -> dict[str, object]:
+        try:
+            return operation_status(get_database_session_factory())
+        except Exception:
+            raise HTTPException(503, "Product Hub operation status unavailable") from None
 
     @app.get(
         "/api/v1/content/brands",

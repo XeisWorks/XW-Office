@@ -19,6 +19,8 @@ from xw_office.services.http_client import build_sevdesk_connection
 from xw_office.services.product_hub.conflicts.service import ConflictWizardService
 from xw_office.services.product_hub.asset_jobs import ProductAssetJobService
 from xw_office.services.product_hub.outbox_worker import OutboxWorker
+from xw_office.services.product_hub.operation_status import worker_heartbeat
+from xw_office.repositories.settings_kv import SettingKvRepository
 from xw_office.services.product_hub.onboarding import ProductOnboardingService
 from xw_office.services.product_hub.onboarding_queue import EVENT_TYPE as ONBOARDING_EVENT, OnboardingQueue
 from xw_office.services.product_hub.sevdesk_master_projection import EVENT_TYPE as SEVDESK_EVENT, SevdeskMasterProjection
@@ -119,18 +121,23 @@ def main(argv: list[str] | None = None) -> int:
     next_scan = 0.0
     while True:
         scan = time.monotonic() >= next_scan
+        success = False
         try:
             result = run_cycle(wix_scan=lambda: snapshot.run().as_dict(), sevdesk=sevdesk, worker=worker,
                                conflicts=conflicts, apply=args.apply, auto_correct=args.auto_correct, scan=scan)
+            success = not any(isinstance(value, dict) and (value.get("error") or value.get("errors") or value.get("failed") or value.get("lost_claim")) for value in result.values())
             # Log counts only; no provider response or product/tenant details.
             logger.info("Catalog cycle %s", json.dumps({key: {k: len(v) if k == "errors" and isinstance(v, list) else v for k, v in value.items() if isinstance(v, (int, bool)) or k in {"error", "errors"}}
                 for key, value in result.items() if isinstance(value, dict)}, default=str))
         except Exception:
             logger.error("Catalog cycle failed; retry on next poll")
-            if args.once:
-                return 1
         if args.once:
-            return int(any(isinstance(value, dict) and (value.get("error") or value.get("errors") or value.get("failed") or value.get("lost_claim")) for value in result.values()))
+            return int(not success)
+        try:
+            worker_heartbeat(SettingKvRepository(factory), apply=args.apply, auto_correct=args.auto_correct,
+                             render_assets=args.render_assets, poll_interval=args.poll_interval, success=success, scanned=scan)
+        except Exception:
+            logger.error("Catalog heartbeat unavailable")
         if scan:
             next_scan = time.monotonic() + max(60, args.scan_interval)
         time.sleep(max(10, args.poll_interval))

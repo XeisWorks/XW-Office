@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
+import OperationsStatus from "../components/OperationsStatus";
 import AsyncState from "../components/AsyncState";
 import { useApi } from "../hooks/useApi";
 
@@ -53,6 +54,7 @@ export default function DashboardPage({ onUnauthorized }: DashboardPageProps) {
           </Link>
         </div>
       )}
+      <OperationsStatus onUnauthorized={onUnauthorized}/>
     </section>
   );
 }

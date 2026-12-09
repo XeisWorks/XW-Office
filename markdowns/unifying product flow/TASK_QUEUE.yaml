@@ -255,6 +255,7 @@ phases:
     - T16
     implementation:
     - Worker/API-Konfiguration, Build-SHA, Health und Backup-Restore dokumentieren
+    - Railway OAuth-Live-Inventar und API-/Worker-Deployment-SHA geprüft; authentifizierter Betriebsstatus mit Heartbeat umgesetzt; eigener Katalog-Worker und Freigabevertrag stehen aus
     - Büro-PC-aus-, Browserrefresh-, Workerrestart- und drei-Profil-Druck-Szenario ausführen
     - BrowserStack Windows 11/Android 14 mit synthetischen Fixtures, ohne Öffnung des Büronetzes; native Android-Dateisystemabnahme separat
     acceptance:
