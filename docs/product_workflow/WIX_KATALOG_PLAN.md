@@ -334,3 +334,7 @@ contract tests pass; no production deployment or cutover has been performed.
 - Figma [desktop 60:1123](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=60-1123), [mobile 60:1139](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=60-1139). Both screenshots inspected; historical internal active flag labeled neutrally, not as shop visibility. Build/lint, 19 Vitest, 6 local Playwright passed. No productive scan or data change.
 
 - Final regression: 187 Python/API tests including stock projection, readiness, snapshot, catalog scope and export; Ruff/mypy. 2 BrowserStack Windows 11 Chrome 151 and Galaxy S24 Android 14 passed, build 525586b88e70161727cd1007dd0b1950050e3414.
+
+### Additive Varianten?bernahme ? Backend
+
+Der explizite Katalogimport erg?nzt fehlende Wix-Varianten bei eindeutig verkn?pften Hub-Eltern atomar. Bestehende Varianten, Preise, Texte und Snapshot-Baseline bleiben unver?ndert; SKU-Kollisionen, unklare Zuordnungen und laufende Wix-Bearbeitungen blockieren die ?bernahme. Index und Detail werden je Varianten-ID/SKU verglichen. Test: 34 Python-Tests (Import und Snapshot). Die UI-Freigabe folgt getrennt.

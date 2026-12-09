@@ -96,11 +96,11 @@ def import_wix_parent(
     with session_scope(factory) as session:
         repo = ProductHubRepository(session)
         mappings = repo.list_channel_mappings_by_channel(channel="wix", entity_type="product")
-        already = next((m for m in mappings if canonical_wix_id(m.external_id).casefold() == parent_id.casefold()), None)
-        if already is not None:
-            existing = repo.get_product(already.internal_entity_id)
-            if existing is not None:
-                return existing
+        matching = [m for m in mappings if canonical_wix_id(m.external_id).casefold() == parent_id.casefold()]
+        if len(matching) > 1:
+            raise ValueError("Existing Wix parent mapping is ambiguous.")
+        existing = repo.get_product(matching[0].internal_entity_id) if matching else None
+        if matching and existing is None:
             raise ValueError("Existing Wix mapping has no Hub parent.")
         decisions = session.scalars(select(WixReconciliationDisposition).where(
             func.lower(WixReconciliationDisposition.external_id) == parent_id.casefold()
@@ -115,6 +115,8 @@ def import_wix_parent(
             ):
                 raise ValueError("Wix parent or variant was deferred or ignored; reopen before import.")
         variant_mappings = repo.list_channel_mappings_by_channel(channel="wix", entity_type="variant")
+        if existing is not None:
+            return _extend_parent(repo, existing, parent_id, raw, rows, variant_mappings, mappings)
         if any(canonical_wix_id(m.external_parent_id).casefold() == parent_id.casefold() for m in variant_mappings):
             raise ValueError("Wix parent already has legacy variant mappings; review before import.")
         identities: list[tuple[str, str, str, dict[str, Any]]] = []
@@ -206,3 +208,85 @@ def import_wix_parent(
             entity_id=product.id, action="wix_catalog_import", changed_fields=["product", "variants", "media"],
         )
         return product
+
+
+def _extend_parent(repo, product, parent_id, raw, rows, mappings, parent_mappings):
+    """Add only new exact identities; never rewrite historical variants or baseline."""
+    if product.status == "archived" or product.archived_at or product.product_type != str(raw["productType"]).casefold():
+        raise ValueError("Existing Hub parent is archived or has a different type.")
+    key = parent_id.casefold()
+    if sum(m.internal_entity_id == product.id for m in parent_mappings) != 1:
+        raise ValueError("Hub parent has ambiguous Wix mapping.")
+    local = {v.id: v for v in repo.list_variants(product.id)}
+    same = [m for m in mappings if canonical_wix_id(m.external_parent_id).casefold() == key]
+    by_id = {canonical_wix_id(m.external_id).casefold(): m for m in same}
+    if len(by_id) != len(same) or any(m.internal_entity_id not in local for m in same):
+        raise ValueError("Existing variant mapping is ambiguous.")
+    if any(m.internal_entity_id in local and m not in same for m in mappings):
+        raise ValueError("Existing variant belongs to another or unresolved Wix parent.")
+    mapped_local = {m.internal_entity_id for m in same}
+    if len(mapped_local) != len(same):
+        raise ValueError("Existing variant mapping is ambiguous.")
+    # V1 implicit variant: an already imported parent remains idempotent.
+    if rows == [raw] and not same and len(local) == 1:
+        if normalize_sku(variant_sku(raw)) == normalize_sku(next(iter(local.values())).sku):
+            return product
+    pending = product.attributes.get("wix_edit")
+    if isinstance(pending, dict) and pending.get("state") in {"queued", "dispatching", "needs_review"}:
+        raise ValueError("Resolve pending Wix edit before variant import.")
+    if any(v.attributes.get("wix_variant_add") for v in local.values()):
+        raise ValueError("Resolve pending variant creation before import.")
+    unused = set(local) - mapped_local
+    planned = []
+    seen_ids, seen_skus = set(), set()
+    legacy = None
+    if unused:
+        if len(local) != 1 or same:
+            raise ValueError("Unmapped existing Hub variants require explicit reconciliation.")
+        legacy = local[next(iter(unused))]
+    matched_legacy = False
+    for row in rows:
+        vid = canonical_wix_id(row.get("variantId") or row.get("id")) if row is not raw else ""
+        source = normalize_sku(variant_sku(row))
+        sku = source or _storage_sku(parent_id, vid)
+        if not vid or vid.casefold() in seen_ids or sku in seen_skus or len(sku) > 64:
+            raise ValueError("Wix variant identities or SKUs require explicit reconciliation.")
+        seen_ids.add(vid.casefold())
+        seen_skus.add(sku)
+        if any(ambiguous_wix_variant_mapping(m.entity_type, m.external_id, m.external_parent_id, variant_id=vid) for m in mappings):
+            raise ValueError("Wix variant has an unresolved legacy parent; review required.")
+        mapped = by_id.get(vid.casefold())
+        if mapped:
+            v = local[mapped.internal_entity_id]
+            if sku != normalize_sku(v.sku):
+                raise ValueError("Existing Wix variant SKU changed; review before import.")
+            continue
+        if legacy is not None and source and source == normalize_sku(legacy.sku):
+            matched_legacy = True
+            planned.append((sku, source, vid, row, legacy))
+            continue
+        if repo.resolve_sku(sku) is not None:
+            raise ValueError(f"SKU {sku} requires explicit reconciliation.")
+        planned.append((sku, source, vid, row, None))
+    if legacy is not None and not matched_legacy:
+        raise ValueError("Existing default variant requires explicit reconciliation.")
+    price_list = repo.get_price_list_by_code("RETAIL_EUR")
+    for sku, source, vid, row, variant in planned:
+        if variant is None:
+            choices = variant_choices(row)
+            variant = repo.create_variant(product_id=product.id, sku=sku,
+                name=" / ".join(choices.values()) or raw["name"], option_values=dict(choices), stock_enabled=False)
+            variant.active = bool(source and row.get("visible", raw["visible"]))
+            variant.attributes = {"wix_sku": source, "wix_variant_id": vid,
+                "wix_sku_missing": not bool(source), "wix_projection_review": True,
+                **(digital_variant_evidence(row) if product.product_type == "digital" else {})}
+            price, currency = _price(row, raw)
+            if price_list and price is not None and currency.upper() == "EUR":
+                repo.set_price(variant.id, price_list_id=price_list.id, currency="EUR",
+                    gross_amount=price, source="wix_catalog_import")
+        repo.create_channel_mapping(channel="wix", entity_type="variant", internal_entity_id=variant.id,
+            external_id=vid, external_parent_id=parent_id, sync_status="synced")
+    if planned:
+        repo.record_audit(actor_type="user", actor_id="wix-catalog-import", entity_type="product",
+            entity_id=product.id, action="wix_catalog_extend", changed_fields=["variants"])
+    return product

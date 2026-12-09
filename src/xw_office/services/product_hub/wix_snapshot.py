@@ -207,13 +207,18 @@ class WixSnapshotService:
                 raise RuntimeError("Wix V3 variant coverage incomplete.")
         indexed_variants = _sequence_values(_index_value(candidates[0], "variants"))
         if indexed_variants:
-            indexed_ids = {_canonical_wix_id(_index_value(row, "id")) for row in indexed_variants}
-            detailed_ids = {_canonical_wix_id(row.get("variantId") or row.get("id")) for row in variants}
-            if indexed_ids != detailed_ids or len(indexed_variants) != len(variants):
+            indexed_ids = {_canonical_wix_id(_index_value(row, "id")): str(_index_value(row, "sku") or "").strip().casefold() for row in indexed_variants}
+            detailed_ids = {_canonical_wix_id(row.get("variantId") or row.get("id")): variant_sku(row).casefold() for row in variants}
+            if indexed_ids != detailed_ids or len(indexed_variants) != len(variants) or len(indexed_ids) != len(variants):
                 raise ValueError("Wix variant index and detail disagree; reload before import.")
         detailed_skus = {variant_sku(row).casefold() for row in (variants or [raw]) if variant_sku(row)}
         if detailed_skus != skus:
             raise ValueError("Wix SKU index and detail disagree; reload before import.")
+        existing = [m for m in self._products.list_channel_mappings_by_channel(channel="wix", entity_type="product")
+                    if _canonical_wix_id(m.external_id) == target]
+        if len(existing) == 1:
+            with SettingKvRepository(self._factory).advisory_lock(f"product-onboarding:{existing[0].internal_entity_id}"):
+                return import_wix_parent(self._factory, external_id=target, raw=raw, variants=variants)
         return import_wix_parent(self._factory, external_id=target, raw=raw, variants=variants)
 
     def run(self, *, force: bool = False) -> WixSnapshotReport:

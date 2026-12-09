@@ -118,3 +118,48 @@ def test_same_variant_ids_under_distinct_parents(factory):
         assert mapping.internal_entity_id == repo.get_default_variant(product.id).id
     with pytest.raises(ValueError, match="parent ID"):
         repo.get_channel_mapping(channel="wix", entity_type="variant", external_id="v1")
+
+
+def test_extend_existing_parent_preserves_existing_rows_and_snapshot(factory):
+    initial = raw_product()
+    initial["variantsInfo"]["variants"] = initial["variantsInfo"]["variants"][:1]
+    product = import_wix_parent(factory, external_id="p1", raw=initial, variants=[])
+    repo = ProductHubRepository(factory)
+    original = repo.get_default_variant(product.id)
+    full = raw_product()
+    full["name"] = "Externally edited"
+    full["variantsInfo"]["variants"][0]["price"]["actualPrice"]["amount"] = "90"
+    assert import_wix_parent(factory, external_id="p1", raw=full, variants=[]).id == product.id
+    variants = repo.list_variants(product.id)
+    assert len(variants) == 2
+    assert repo.get_default_variant(product.id).id == original.id
+    assert repo.list_prices(original.id)[0].gross_amount == Decimal("0")
+    assert repo.get_product(product.id).name == "Cabernet"
+    assert not variants[1].stock_enabled
+    assert repo.list_prices(variants[1].id)[0].gross_amount == Decimal("19.90")
+    payload = SyncRepository(factory).get_latest_external_payload(channel="wix", entity_type="product", external_id="p1")
+    assert payload.payload["product"]["name"] == "Cabernet"
+    import_wix_parent(factory, external_id="p1", raw=full, variants=[])
+    assert len(repo.list_variants(product.id)) == 2
+
+
+def test_extend_collision_is_atomic(factory):
+    initial = raw_product()
+    initial["variantsInfo"]["variants"] = initial["variantsInfo"]["variants"][:1]
+    product = import_wix_parent(factory, external_id="p1", raw=initial, variants=[])
+    repo = ProductHubRepository(factory)
+    repo.create_product(sku="XW-002", name="Unrelated")
+    with pytest.raises(ValueError, match="reconciliation"):
+        import_wix_parent(factory, external_id="p1", raw=raw_product(), variants=[])
+    assert len(repo.list_variants(product.id)) == 1
+
+
+def test_extend_legacy_default_exact_sku(factory):
+    repo = ProductHubRepository(factory)
+    product, variant = repo.create_product(sku="XW-001", name="Legacy")
+    repo.create_channel_mapping(channel="wix", entity_type="product", internal_entity_id=product.id,
+        external_id="p1", sync_status="synced")
+    import_wix_parent(factory, external_id="p1", raw=raw_product(), variants=[])
+    assert repo.get_channel_mapping(channel="wix", entity_type="variant", external_id="v1",
+        external_parent_id="p1").internal_entity_id == variant.id
+    assert len(repo.list_variants(product.id)) == 2
