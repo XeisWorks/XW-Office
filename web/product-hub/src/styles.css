@@ -782,3 +782,41 @@ a {
   .form-grid, .review-grid { grid-template-columns: 1fr; }
   .channel-result { align-items: flex-start; flex-direction: column; }
 }
+
+/* Product Hub text workbench - Graphite and Brass tokens from Figma. */
+.content-draft-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  background: #1e2126;
+  color: #eef0f3;
+  border: 1px solid #363c45;
+  max-width: 60rem;
+  padding: 20px;
+}
+.content-draft-panel h3 { font-size: 1.25rem; color: #eef0f3; margin: 0; }
+.content-draft-panel p { margin: 0; color: #aeb7c4; }
+.content-draft-panel .draft-source { color: #e1bf76; }
+.content-draft-panel label { display: grid; gap: 6px; width: 100%; font-size: .85rem; }
+.content-draft-panel textarea, .content-draft-panel select {
+  background: #272b32; color: #eef0f3; border: 1px solid #363c45;
+  border-radius: 6px; padding: 12px; width: 100%; font: inherit;
+}
+.content-draft-panel button:not(.link-button) {
+  background: #e1bf76; color: #17191d; border: 1px solid #e1bf76; min-height: 44px;
+}
+.content-draft-panel button:disabled { opacity: .55; }
+.content-draft-panel .link-button { color: #eef0f3; min-height: 44px; }
+.content-draft-panel .hint-error { color: #f39a9a; }
+.content-draft-panel .edit-form-actions { flex-wrap: wrap; }
+.content-draft-panel :focus-visible { outline: 2px solid #e1bf76; outline-offset: 3px; }
+.content-draft-panel button:not(.link-button) { border-radius: 6px; padding: 10px 16px; font-weight: 600; }
+.content-draft-panel textarea { resize: vertical; }
+@media (max-width: 640px) {
+  .tab-bar { flex-wrap: wrap; gap: 4px; }
+  .tab-bar button { flex: 0 1 auto; min-height: 44px; }
+  .detail-header-row { flex-wrap: wrap; }
+  .detail-header-actions { flex-wrap: wrap; }
+  .content-draft-panel { padding: 16px; }
+}

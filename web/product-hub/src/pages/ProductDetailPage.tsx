@@ -5,7 +5,7 @@ import AsyncState from "../components/AsyncState";
 import StatusBadge from "../components/StatusBadge";
 import { healthTone, readinessTone, syncTone } from "../components/tone";
 import { useApi } from "../hooks/useApi";
-import type { GeneratedContent, ProductDetail } from "../api/types";
+import type { ContentProvider, GeneratedContent, ProductDetail } from "../api/types";
 
 function existingBulletPoints(product: ProductDetail): string[] {
   const raw = product.attributes?.bullet_points;
@@ -129,6 +129,8 @@ export default function ProductDetailPage({ onUnauthorized }: ProductDetailPageP
   }
 
   // -- OpenAI description/bullet-point generator ----------------------------------
+  const [provider, setProvider] = useState<ContentProvider>("openai");
+  const [bulletText, setBulletText] = useState("");
   const [draft, setDraft] = useState<GeneratedContent | null>(null);
   const [generating, setGenerating] = useState(false);
   const [applyingDraft, setApplyingDraft] = useState(false);
@@ -138,7 +140,9 @@ export default function ProductDetailPage({ onUnauthorized }: ProductDetailPageP
     setGenerating(true);
     setGenerateError(null);
     try {
-      setDraft(await api.generateContent(id));
+      const generated = await api.generateContent(id, provider);
+      setDraft(generated);
+      setBulletText(generated.bullet_points.join("\n"));
     } catch (err) {
       setGenerateError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -151,16 +155,15 @@ export default function ProductDetailPage({ onUnauthorized }: ProductDetailPageP
     setApplyingDraft(true);
     setGenerateError(null);
     try {
-      const updated = await api.updateProduct(id, {
-        expected_row_version: current.row_version,
-        description: draft.description,
-      });
-      if (draft.bullet_points.length > 0) {
-        await api.setBulletPoints(id, {
-          expected_row_version: updated.row_version,
-          bullet_points: draft.bullet_points,
-        });
+      if (draft.base_row_version !== current.row_version) {
+        setGenerateError("Produktstand geändert. Bitte neuen Entwurf erzeugen.");
+        return;
       }
+      await api.applyContentDraft(id, {
+        expected_row_version: draft.base_row_version,
+        description: draft.description,
+        bullet_points: bulletText.split("\n").map((line) => line.trim()).filter(Boolean),
+      });
       setDraft(null);
       refresh();
     } catch (err) {
@@ -303,9 +306,6 @@ export default function ProductDetailPage({ onUnauthorized }: ProductDetailPageP
                         Konflikte ({conflicts.data.total})
                       </Link>
                     )}
-                    <button type="button" onClick={handleGenerateContent} disabled={generating}>
-                      {generating ? "Generiere…" : "Beschreibung generieren (KI)"}
-                    </button>
                     <button type="button" onClick={() => startEditingProduct(product.data!)}>
                       Bearbeiten
                     </button>
@@ -324,38 +324,38 @@ export default function ProductDetailPage({ onUnauthorized }: ProductDetailPageP
                     ))}
                   </ul>
                 )}
-                {generateError && !draft && <p className="hint hint-error">{generateError}</p>}
-                {draft && (
-                  <div className="content-draft-panel">
-                    <h3>KI-Entwurf (noch nicht gespeichert)</h3>
-                    <p>{draft.description}</p>
-                    {draft.bullet_points.length > 0 && (
-                      <ul className="bullet-points-list">
-                        {draft.bullet_points.map((point, index) => (
-                          <li key={index}>{point}</li>
-                        ))}
-                      </ul>
-                    )}
-                    {generateError && <p className="hint hint-error">{generateError}</p>}
+                <section className="content-draft-panel" aria-label="KI-Textentwurf">
+                  <h3>KI-Textentwurf</h3>
+                  <p>Nur bekannte Produktdaten verwenden. Kein automatisches Speichern.</p>
+                  <label>KI-Anbieter
+                    <select value={provider} onChange={(event) => setProvider(event.target.value as ContentProvider)} disabled={generating || applyingDraft}>
+                      <option value="openai">OpenAI</option>
+                      <option value="gemini">Google Gemini</option>
+                    </select>
+                  </label>
+                  <button type="button" onClick={handleGenerateContent} disabled={generating || applyingDraft || Boolean(draft)}>
+                    {generating ? "Generiere..." : "Vorschlag erzeugen"}
+                  </button>
+                  {generateError && <p role="alert" className="hint hint-error">{generateError}</p>}
+                  {draft && <>
+                    <p className="draft-source">Entwurf · {draft.model} · Basisversion {draft.base_row_version}</p>
+                    <label>Beschreibung
+                      <textarea rows={5} value={draft.description} disabled={applyingDraft} onChange={(event) => setDraft({ ...draft, description: event.target.value })} />
+                    </label>
+                    <label>Stichpunkte (ein Punkt je Zeile)
+                      <textarea rows={4} value={bulletText} disabled={applyingDraft} onChange={(event) => setBulletText(event.target.value)} />
+                    </label>
+                    <p>Vor dem Speichern mit den Werkdaten vergleichen. Fehlende Angaben nicht erfinden.</p>
+                    {draft.base_row_version !== product.data.row_version && <p role="alert">Produktstand aktualisiert. Bitte Entwurf verwerfen und erneut erzeugen.</p>}
                     <div className="edit-form-actions">
-                      <button
-                        type="button"
-                        onClick={() => handleApplyDraft(product.data!)}
-                        disabled={applyingDraft}
-                      >
-                        Übernehmen
+                      <button type="button" onClick={() => handleApplyDraft(product.data!)}
+                        disabled={applyingDraft || !draft.description.trim() || bulletText.split("\n").filter((line) => line.trim()).length > 5 || draft.base_row_version !== product.data.row_version}>
+                        Geprüften Text übernehmen
                       </button>
-                      <button
-                        type="button"
-                        className="link-button"
-                        onClick={() => setDraft(null)}
-                        disabled={applyingDraft}
-                      >
-                        Verwerfen
-                      </button>
+                      <button type="button" className="link-button" onClick={() => setDraft(null)} disabled={applyingDraft}>Entwurf verwerfen</button>
                     </div>
-                  </div>
-                )}
+                  </>}
+                </section>
               </>
             ) : (
               productForm && (

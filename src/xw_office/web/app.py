@@ -360,7 +360,10 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
             )
 
     _content_generation_service = ContentGenerationService(
-        api_key=_EnvSecretSource().get_secret("OPENAI_API_KEY")
+        api_key=_EnvSecretSource().get_secret("OPENAI_API_KEY"),
+        gemini_api_key=_EnvSecretSource().get_secret("GEMINI_API_KEY"),
+        openai_model=_EnvSecretSource().get_secret("PRODUCT_HUB_OPENAI_MODEL"),
+        gemini_model=_EnvSecretSource().get_secret("PRODUCT_HUB_GEMINI_MODEL"),
     )
 
     def get_content_generation_service() -> ContentGenerationService:

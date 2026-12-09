@@ -29,6 +29,7 @@ from xw_office.services.product_hub.catalog_list import build_parent_product_sum
 from xw_office.services.product_hub.content_generation import (
     ContentGenerationError,
     ContentGenerationService,
+    ContentProvider,
     ProductContentContext,
 )
 from xw_office.services.product_hub.editing import EditingService, UnknownFieldError
@@ -45,6 +46,7 @@ from xw_office.web.schemas.products import (
     BulletPointsUpdateRequest,
     ChannelMappingOut,
     ChannelOnboardingResultOut,
+    ContentDraftApplyRequest,
     ContentGenerateResponse,
     DesktopProductSnapshotV1,
     DesktopProductSnapshotsRequest,
@@ -418,6 +420,7 @@ def build_products_router(
         product_id: uuid.UUID,
         repo: ProductHubRepository = Depends(get_repo),
         content_generation: ContentGenerationService = Depends(get_content_generation),
+        provider: ContentProvider = "openai",
     ) -> ContentGenerateResponse:
         product = _get_product_or_404(repo, product_id)
         raw_music_attributes = (
@@ -437,14 +440,34 @@ def build_products_router(
             music_attributes=music_attributes,
         )
         try:
-            generated = content_generation.generate(context)
+            generated = content_generation.generate(context, provider=provider)
         except ContentGenerationError as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
             ) from exc
         return ContentGenerateResponse(
-            description=generated.description, bullet_points=generated.bullet_points
+            description=generated.description, bullet_points=generated.bullet_points,
+            provider=generated.provider, model=generated.model, base_row_version=product.row_version
         )
+
+    @write_router.put("/products/{product_id}/content-draft", response_model=ProductDetail)
+    def apply_product_content(
+        product_id: uuid.UUID,
+        body: ContentDraftApplyRequest,
+        repo: ProductHubRepository = Depends(get_repo),
+        editing: EditingService = Depends(get_editing),
+    ) -> ProductDetail:
+        _get_product_or_404(repo, product_id)
+        try:
+            updated = editing.apply_content_draft(
+                product_id, expected_row_version=body.expected_row_version,
+                description=body.description, bullet_points=body.bullet_points,
+            )
+        except OptimisticLockError:
+            raise _conflict(_get_product_or_404(repo, product_id), ProductDetail) from None
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return ProductDetail.model_validate(updated)
 
     @write_router.put("/products/{product_id}/bullet-points", response_model=ProductDetail)
     def put_product_bullet_points(

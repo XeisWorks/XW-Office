@@ -584,6 +584,35 @@ class EditingService:
             )
             return edition
 
+    def apply_content_draft(
+        self, product_id: uuid.UUID, *, description: str,
+        bullet_points: list[str], expected_row_version: int,
+    ) -> Product:
+        """Apply explicitly reviewed text and bullets in one optimistic transaction."""
+        if not description.strip() or len(bullet_points) > 5:
+            raise ValueError("Invalid content draft")
+        with session_scope(self._session_factory) as session:
+            repo = ProductHubRepository(session)
+            product = repo.get_product(product_id)
+            if product is None:
+                raise KeyError(f"Product {product_id} not found")
+            attributes = {**product.attributes, "bullet_points": bullet_points}
+            updated = repo.update_product(
+                product_id, expected_row_version=expected_row_version,
+                description=description, attributes=attributes,
+            )
+            repo.record_audit(
+                actor_type="user", actor_id="", entity_type="product",
+                entity_id=product_id, action="apply_content_draft",
+                changed_fields=["description", "bullet_points"],
+                after_data={"description": description, "bullet_points": bullet_points},
+            )
+            append_outbox_event(
+                session, aggregate_type="product", aggregate_id=product_id,
+                event_type="product.updated", payload={"description": description},
+            )
+            return updated
+
     def set_bullet_points(
         self,
         product_id: uuid.UUID,

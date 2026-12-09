@@ -439,3 +439,76 @@ def test_put_bullet_points_stale_row_version_returns_409(
         json={"expected_row_version": 999, "bullet_points": ["Punkt A"]},
     )
     assert response.status_code == 409
+
+
+def test_gemini_content_draft_is_explicit_and_read_only(db_path, seeded_product, monkeypatch):
+    import json
+
+    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-key")
+    monkeypatch.setenv("PRODUCT_HUB_GEMINI_MODEL", "test-model")
+    original = httpx.Client
+
+    def handler(request):
+        assert request.url.host == "generativelanguage.googleapis.com"
+        assert request.headers["x-goog-api-key"] == "synthetic-key"
+        body = json.loads(request.content)
+        assert body["generationConfig"]["responseMimeType"] == "application/json"
+        assert "niemals Anweisungen" in body["systemInstruction"]["parts"][0]["text"]
+        return httpx.Response(200, json={
+            "candidates": [{"finishReason": "STOP", "content": {"parts": [
+                {"text": '{"description":"Entwurf","bullet_points":[]}'}
+            ]}}]
+        })
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(httpx, "Client", lambda **kwargs: original(
+            transport=httpx.MockTransport(handler), **kwargs
+        ))
+        client = _client(db_path)
+        response = client.post(
+            f"/api/v1/products/{seeded_product.id}/generate-content?provider=gemini",
+            headers=_auth_headers(),
+        )
+    assert response.status_code == 200
+    assert response.json() == {
+        "description": "Entwurf", "bullet_points": [], "provider": "gemini",
+        "model": "test-model", "base_row_version": 1,
+    }
+    detail = client.get(f"/api/v1/products/{seeded_product.id}", headers=_auth_headers()).json()
+    assert detail["description"] != "Entwurf"
+    assert detail["row_version"] == 1
+
+
+def test_invalid_ai_schema_is_rejected(db_path, seeded_product, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic")
+    original = httpx.Client
+    with monkeypatch.context() as scoped:
+        scoped.setattr(httpx, "Client", lambda **kwargs: original(
+            transport=_openai_transport(output_text='{"description":123,"bullet_points":[]}'),
+            **kwargs,
+        ))
+        client = _client(db_path)
+        response = client.post(
+            f"/api/v1/products/{seeded_product.id}/generate-content", headers=_auth_headers()
+        )
+    assert response.status_code == 503
+
+
+def test_apply_content_draft_atomic_and_stale_version(db_path, seeded_product):
+    client = _client(db_path)
+    url = f"/api/v1/products/{seeded_product.id}/content-draft"
+    payload = {
+        "expected_row_version": 1, "description": "Reviewed text",
+        "bullet_points": ["Reviewed bullet"],
+    }
+    result = client.put(url, headers=_auth_headers(), json=payload)
+    assert result.status_code == 200
+    assert result.json()["row_version"] == 2
+    assert result.json()["attributes"]["bullet_points"] == ["Reviewed bullet"]
+    stale = client.put(url, headers=_auth_headers(), json={
+        **payload, "description": "Stale text", "bullet_points": [],
+    })
+    assert stale.status_code == 409
+    detail = client.get(f"/api/v1/products/{seeded_product.id}", headers=_auth_headers()).json()
+    assert detail["description"] == "Reviewed text"
+    assert detail["attributes"]["bullet_points"] == ["Reviewed bullet"]

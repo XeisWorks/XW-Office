@@ -13,6 +13,7 @@ import type {
   ChannelMapping,
   Edition,
   GeneratedContent,
+  ContentProvider,
   ImprovementCreateRequest,
   ImprovementUpdateRequest,
   InventoryCutoverReadiness,
@@ -237,10 +238,12 @@ export const api = {
     }),
 
   // -- OpenAI description/bullet-point generator ---------------------------------
-  generateContent: (productId: string) =>
-    request<GeneratedContent>(`/api/v1/products/${productId}/generate-content`, {
+  generateContent: (productId: string, provider: ContentProvider = "openai") =>
+    request<GeneratedContent>(`/api/v1/products/${productId}/generate-content?provider=${provider}`, {
       method: "POST",
     }),
+  applyContentDraft: (productId: string, body: { expected_row_version: number; description: string; bullet_points: string[] }) =>
+    request<ProductDetail>(`/api/v1/products/${productId}/content-draft`, { method: "PUT", body }),
   setBulletPoints: (productId: string, body: BulletPointsUpdateRequest) =>
     request<ProductDetail>(`/api/v1/products/${productId}/bullet-points`, {
       method: "PUT",

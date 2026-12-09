@@ -609,6 +609,15 @@ class ContentGenerateResponse(BaseModel):
 
     description: str
     bullet_points: list[str]
+    provider: str
+    model: str
+    base_row_version: int
+
+
+class ContentDraftApplyRequest(BaseModel):
+    expected_row_version: int
+    description: str
+    bullet_points: list[str]
 
 
 class BulletPointsUpdateRequest(BaseModel):

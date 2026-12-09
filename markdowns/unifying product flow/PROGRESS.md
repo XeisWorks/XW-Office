@@ -121,3 +121,34 @@
   onboarding); Ruff and targeted mypy passed. No external writes.
 - K01/K02 not fully accepted: version-specific detail completeness, live
   permissions, variant/media readback and full catalog reconciliation remain open.
+
+## 2026-12-09 - T15 text workbench
+
+- Figma existing Graphite & Brass template inspected (local color and spacing
+  variables, Roboto, desktop actions); editable component and desktop/mobile
+  frames created before UI work:
+  https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=25-499
+  and https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=25-532.
+  Action instances corrected to 44px and rendered again.
+- OpenAI Responses and Google Gemini GenerateContent use a shared structured
+  schema, server-side validation, provider-specific credentials and configurable
+  models. No fallback to a second provider and no automatic writes. Prompt
+  disallows assumptions about typical sheet music products.
+- Draft carries provider/model/base row version. Editable text and bullets are
+  applied in one optimistic transaction with one audit/outbox event; stale
+  versions fail without partial application. Existing Wix sync still applies
+  under the existing configuration; Wix-led approval is a later phase.
+- Configuration: GEMINI_API_KEY, PRODUCT_HUB_GEMINI_MODEL,
+  PRODUCT_HUB_OPENAI_MODEL via server environment/Doppler. Never send keys to UI.
+  Real provider availability and final Wix readback remain open.
+- 24 API pytest cases, targeted mypy/Ruff, 7 Vitest cases, Vite build and ESLint
+  passed. Four isolated Playwright tests on Windows Chromium and Android Chrome
+  emulation. Rendered screenshots in web/product-hub/test-results, visual
+  comparison revealed mobile tab overflow and broken separators; both fixed
+  and all four tests rerun successfully. BrowserStack real devices pending an
+  isolated browser-accessible environment.
+- API contract references:
+  https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses
+  https://ai.google.dev/api/generate-content
+- T15 remains in_progress: provider live acceptance, missing-fact review,
+  Wix-confirmed readback and editor links not yet complete.

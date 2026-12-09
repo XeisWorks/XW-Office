@@ -323,9 +323,13 @@ export interface ImprovementUpdateRequest {
 
 /** A draft - never auto-saved. Apply description via the normal PATCH, bullets via
  * setBulletPoints(). Mirrors ContentGenerateResponse in schemas/products.py. */
+export type ContentProvider = "openai" | "gemini";
 export interface GeneratedContent {
   description: string;
   bullet_points: string[];
+  provider: ContentProvider;
+  model: string;
+  base_row_version: number;
 }
 
 export interface BulletPointsUpdateRequest {
