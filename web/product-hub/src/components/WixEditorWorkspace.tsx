@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import WixShopEditor from "./WixShopEditor";
 import WixMetadataEditor from "./WixMetadataEditor";
 
-type Mode = "text" | "metadata";
+import WixCategoryEditor from "./WixCategoryEditor";
+
+type Mode = "text" | "metadata" | "categories";
 interface Props {
   productId: string;
   proposal: {description: string; bulletPoints: string[]} | null;
@@ -20,7 +22,7 @@ export default function WixEditorWorkspace({productId, proposal, onTextConfirmed
   useEffect(() => {
     if (lastProposal.current === proposal) return;
     lastProposal.current = proposal;
-    if (proposal && mode === "metadata") {
+    if (proposal && mode !== "text") {
       if (dirty) setTarget("text");
       else setMode("text");
     }
@@ -35,6 +37,7 @@ export default function WixEditorWorkspace({productId, proposal, onTextConfirmed
     <nav className="wix-editor-tabs" aria-label="Wix Bearbeitungsbereich">
       <button type="button" aria-pressed={mode === "text"} onClick={() => choose("text")}>Shoptext &amp; Sichtbarkeit</button>
       <button type="button" aria-pressed={mode === "metadata"} onClick={() => choose("metadata")}>Marke, Kategorie &amp; Infos</button>
+      <button type="button" aria-pressed={mode === "categories"} onClick={() => choose("categories")}>Kategorien</button>
     </nav>
     {target && <div className="wix-operation" role="alert">
       <strong>Nicht gespeicherte Änderungen verwerfen?</strong>
@@ -46,6 +49,6 @@ export default function WixEditorWorkspace({productId, proposal, onTextConfirmed
     </div>}
     {mode === "text" ? <WixShopEditor productId={productId} proposal={proposal} onConfirmed={onTextConfirmed}
       onUnauthorized={onUnauthorized} onDirtyChange={setDirty}/> :
-      <WixMetadataEditor productId={productId} onConfirmed={onMetadataConfirmed} onUnauthorized={onUnauthorized} onDirtyChange={setDirty}/>}
+      mode === "metadata" ? <WixMetadataEditor productId={productId} onConfirmed={onMetadataConfirmed} onUnauthorized={onUnauthorized} onDirtyChange={setDirty}/> : <WixCategoryEditor productId={productId} onConfirmed={onMetadataConfirmed} onUnauthorized={onUnauthorized} onDirtyChange={setDirty}/>}
   </div>;
 }

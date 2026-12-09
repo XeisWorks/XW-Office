@@ -636,3 +636,52 @@ def test_wix_metadata_api_reviewed_brand_and_main_category(db_path, seeded_produ
     assert recheck["state"] == "confirmed" and recheck["metadata_edit"] is True
     assert calls == [{"brand": {"id": "b"}, "mainCategoryId": "c2"}]
     assert repo.get_product(seeded_product.id).brand_name == "New"
+
+
+def test_wix_category_api_protects_membership_and_queues_exact_change(db_path, seeded_product, monkeypatch):
+    from xw_office.services.wix.product_details_client import CatalogVersion, WixProductDetailsClient
+
+    repo = ProductHubRepository(sessionmaker(bind=create_engine(db_path), expire_on_commit=False))
+    repo.create_channel_mapping(channel="wix", entity_type="product",
+                                internal_entity_id=seeded_product.id, external_id="wix-1")
+    raw = {"id": "wix-1", "revision": "1", "name": "Editable Book", "visible": False,
+           "mainCategoryId": "primary"}
+    members = ["system", "primary", "old"]
+    categories = [{"id": id_, "name": id_, "visible": True} for id_ in ("primary", "old", "new")]
+    calls = []
+
+    def patch(_self, product_id, category_id, *, add, system_category_id):
+        assert product_id == "wix-1" and system_category_id == "system"
+        calls.append((category_id, add))
+        if add:
+            members.append(category_id)
+        else:
+            members.remove(category_id)
+
+    monkeypatch.setattr(WixProductDetailsClient, "detect_catalog_version", lambda self: CatalogVersion.V3)
+    monkeypatch.setattr(WixProductDetailsClient, "get_product_raw", lambda self, pid: dict(raw))
+    monkeypatch.setattr(WixProductDetailsClient, "get_all_products_category_id", lambda self: "system")
+    monkeypatch.setattr(WixProductDetailsClient, "get_direct_category_ids", lambda self, pid: sorted(members))
+    monkeypatch.setattr(WixProductDetailsClient, "query_store_categories_strict", lambda self: categories)
+    monkeypatch.setattr(WixProductDetailsClient, "patch_reviewed_category_membership", patch)
+    client = TestClient(create_app(ContentWebSettings(
+        bootstrap_token="secret-token", database_url=db_path,
+        product_hub_catalog_read_enabled=True, product_hub_edit_enabled=True, sync_push_enabled=True)))
+    root = f"/api/v1/products/{seeded_product.id}"
+    url = root + "/wix-categories"
+    assert client.get(url).status_code == 401
+    preview = client.get(url, headers=_auth_headers()).json()
+    assert set(preview["direct_category_ids"]) == set(members)
+    body = {"expected_row_version": preview["row_version"], "base_token": preview["base_token"]}
+    for protected in ("system", "primary"):
+        assert client.post(url, headers=_auth_headers(), json={
+            **body, "category_id": protected, "add": False}).status_code == 400
+    request = {**body, "category_id": "new", "add": True}
+    result = client.post(url, headers=_auth_headers(), json=request)
+    assert result.status_code == 202 and result.json()["category_edit"] is True
+    assert calls == []
+    assert client.post(url, headers=_auth_headers(), json=request).status_code == 409
+    confirmed = client.post(root + "/wix-edit/recheck", headers=_auth_headers()).json()
+    assert confirmed["state"] == "confirmed" and confirmed["category_id"] == "new"
+    assert calls == [("new", True)]
+    assert "new" in client.get(url, headers=_auth_headers()).json()["direct_category_ids"]

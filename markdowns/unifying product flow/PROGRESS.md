@@ -507,3 +507,8 @@
 
 ## Reviewed category membership jobs (2026-12-09)
 - GET/202 POST /api/v1/products/{id}/wix-categories, exact single membership action, protected system and primary category, durable shared outbox claim, full direct membership readback, no repeat on ambiguity. 94 tests passed; Ruff/mypy passed. UI integration and productive acceptance remain open.
+
+## Reviewed Wix category membership editor (2026-12-09)
+- Figma Graphite Brass: [desktop 49:1030](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=49-1030), [mobile 49:1061](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=49-1061), shared membership row, review field and action. Mobile Figma context and local desktop/mobile screenshots inspected.
+- Category search by name/path/ID, hidden category indication, protected system and primary membership, one exact add/remove with explicit review. Stale rejection requires reload and fresh confirmation; unsaved selection protected when changing editor section. Durable queued status is restored after reload and confirmed by fresh provider readback.
+- Build, lint, 19 Vitest, 34 local Playwright, 2 BrowserStack (Windows 11 Chrome and real Galaxy S24 Android 14), 45 Python/API tests passed. BrowserStack build 18ea3a65c71e85afd4835decb20933774c4a11a4; no live provider writes. Productive acceptance remains open.

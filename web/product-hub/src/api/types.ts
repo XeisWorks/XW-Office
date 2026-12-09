@@ -592,6 +592,9 @@ export interface ConflictError<T> {
 interface WixEditOperationBase {
   event_id: string;
   variant_id?: string;
+  category_edit?: boolean;
+  category_id?: string;
+  add?: boolean;
   state: "queued" | "dispatching" | "confirmed" | "conflict" | "needs_review";
   message?: string;
 }
@@ -700,4 +703,10 @@ export interface WixMetadataPreview {
   categories: WixMetadataCategory[] | null;
   can_write: boolean;
   pending: WixEditOperation | null;
+}
+
+export interface WixCategoryPreview {
+  external_id: string; system_category_id: string; direct_category_ids: string[];
+  main_category_id: string | null; categories: WixMetadataCategory[];
+  row_version: number; base_token: string; can_write: boolean; pending: WixEditOperation | null;
 }
