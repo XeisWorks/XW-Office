@@ -224,7 +224,7 @@ phases:
   tasks:
   - id: T16
     title: Feldzuständigkeit und Konflikte
-    status: pending
+    status: in_progress
     depends_on_tasks:
     - T15
     implementation:

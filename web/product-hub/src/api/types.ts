@@ -561,3 +561,21 @@ export interface ConflictError<T> {
   kind: "conflict";
   current: T;
 }
+
+
+export interface WixEditOperation {
+  event_id: string;
+  state: "queued" | "dispatching" | "confirmed" | "conflict" | "needs_review";
+  changes?: Record<string, string | boolean>;
+  message?: string;
+}
+export interface WixEditPreview {
+  external_id: string;
+  row_version: number;
+  base_token: string;
+  revision: string;
+  catalog_version: "v1" | "v3";
+  values: Record<string, string | boolean>;
+  can_write: boolean;
+  pending: WixEditOperation | null;
+}

@@ -27,6 +27,7 @@ from xw_office.models.product_hub import ChannelMapping, Product
 from xw_office.services.product_hub.conflicts.normalizer import equivalent
 from xw_office.services.product_hub.wix_import import _inline_variants, gallery_assets, variant_sku
 from xw_office.services.product_hub.wix_catalog_import import import_wix_parent
+from xw_office.services.product_hub.wix_catalog_edit import catalog_values
 from xw_office.services.wix.identifiers import canonical_wix_id
 
 logger = logging.getLogger(__name__)
@@ -60,6 +61,7 @@ class WixSnapshotReport:
     images_created: int = 0
     images_updated: int = 0
     images_marked_stale: int = 0
+    fields_adopted: int = 0
     conflicts_created: int = 0
     conflicts_updated: int = 0
     conflicts_resolved: int = 0
@@ -91,6 +93,7 @@ class WixSnapshotReport:
             "images_created": self.images_created,
             "images_updated": self.images_updated,
             "images_marked_stale": self.images_marked_stale,
+            "fields_adopted": self.fields_adopted,
             "conflicts_created": self.conflicts_created,
             "conflicts_updated": self.conflicts_updated,
             "conflicts_resolved": self.conflicts_resolved,
@@ -398,6 +401,11 @@ class WixSnapshotService:
         ):
             raise RuntimeError("Wix-Variante unter der gespeicherten ID nicht gefunden")
         self._record_mapping_healthy(mapping=mapping, report=report)
+        previous = self._sync.get_latest_external_payload(
+            channel="wix", entity_type="product", external_id=external_product_id,
+        )
+        previous_raw = previous.payload.get("product") if previous else None
+        baseline_values = catalog_values(previous_raw) if isinstance(previous_raw, dict) else {}
         payload: dict[str, object] = {
             "product": raw,
             "variants": variants,
@@ -406,21 +414,22 @@ class WixSnapshotService:
         payload_hash = hashlib.sha256(
             json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
         ).hexdigest()
-        _, archived = self._sync.archive_external_payload_if_changed(
-            channel="wix",
-            entity_type="product",
-            external_id=external_product_id,
-            payload=payload,
-            payload_hash=payload_hash,
-        )
-        report.payloads_archived += int(archived)
-        report.payloads_unchanged += int(not archived)
-        self._products.record_channel_pull(
-            mapping.id,
-            external_revision=str(raw.get("revision") or raw.get("_revision") or "") or None,
-            payload_hash=payload_hash,
-            external_updated_at=_updated_at(raw),
-        )
+        def archive_confirmed_read() -> None:
+            _, archived = self._sync.archive_external_payload_if_changed(
+                channel="wix",
+                entity_type="product",
+                external_id=external_product_id,
+                payload=payload,
+                payload_hash=payload_hash,
+            )
+            report.payloads_archived += int(archived)
+            report.payloads_unchanged += int(not archived)
+            self._products.record_channel_pull(
+                mapping.id,
+                external_revision=str(raw.get("revision") or raw.get("_revision") or "") or None,
+                payload_hash=payload_hash,
+                external_updated_at=_updated_at(raw),
+            )
         gallery, media_complete = gallery_assets(raw)
         all_parent_ids = {
             _mapping_external_product_id(item)
@@ -445,19 +454,44 @@ class WixSnapshotService:
         if product is None:
             raise RuntimeError(f"mapped Product Hub product {product_id} is missing")
         if mapping.entity_type != "product":
+            archive_confirmed_read()
             report.products_fetched += 1
             return
-        for field_name, hub_value, wix_value in _comparable_fields(product, raw):
-            if equivalent(field_name, hub_value, wix_value):
-                # The normalizer, not string equality, defines semantic convergence.
+        pending = product.attributes.get("wix_edit")
+        pending_fields = (
+            pending.get("changes", {}) if isinstance(pending, dict)
+            and pending.get("state") in {"queued", "dispatching", "needs_review", "conflict"}
+            else {}
+        )
+        pending_state = pending.get("state") if isinstance(pending, dict) else None
+        if not isinstance(pending_fields, dict):
+            pending_fields = {}
+        for key, hub_value, wix_value in _comparable_fields(product, raw):
+            if key in pending_fields:
+                if pending_state in {"queued", "dispatching"}:
+                    continue
+                hub_value = str(pending_fields[key]).lower() if key == "visible" else str(pending_fields[key])
+            elif key in baseline_values and len(all_parent_ids) <= 1:
+                baseline = baseline_values[key]
+                baseline_text = str(baseline).lower() if key == "visible" else str(baseline)
+                if hub_value == baseline_text and hub_value != wix_value:
+                    local_key = "active" if key == "visible" else key
+                    local_value: object = wix_value == "true" if key == "visible" else wix_value
+                    product = self._products.update_product(
+                        product_id, expected_row_version=product.row_version, **{local_key: local_value}
+                    )
+                    self._products.record_audit(
+                        actor_type="system", actor_id="wix-snapshot", entity_type="product",
+                        entity_id=product_id, action="wix_readback_adopted", changed_fields=[local_key],
+                        before_data={local_key: hub_value}, after_data={local_key: local_value},
+                    )
+                    report.fields_adopted += 1
+                    hub_value = wix_value
+            if equivalent(key, hub_value, wix_value):
                 wix_value = hub_value
             _, outcome = self._sync.upsert_scanned_conflict(
-                channel="wix",
-                entity_type="product",
-                internal_entity_id=product_id,
-                field_name=field_name,
-                hub_value=hub_value,
-                external_value=wix_value,
+                channel="wix", entity_type="product", internal_entity_id=product_id,
+                field_name=key, hub_value=hub_value, external_value=wix_value,
                 external_updated_at=_updated_at(raw),
             )
             if outcome == "created":
@@ -466,6 +500,7 @@ class WixSnapshotService:
                 report.conflicts_updated += 1
             elif outcome == "resolved":
                 report.conflicts_resolved += 1
+        archive_confirmed_read()
         report.products_fetched += 1
 
     def _record_mapping_failure(
@@ -634,19 +669,14 @@ def _mapping_is_current(mapping: ChannelMapping, index_entry: object) -> bool:
 
 
 def _comparable_fields(product: Any, raw: dict[str, Any]) -> list[tuple[str, str, str]]:
-    """Only explicitly present scalar values may generate field conflicts."""
-    fields: list[tuple[str, str, str]] = []
-    if isinstance(raw.get("name"), str):
-        fields.append(("name", str(product.name or ""), raw["name"]))
-    description = raw.get("description")
-    if not isinstance(description, str):
-        description = raw.get("plainDescription")
-    if isinstance(description, str):
-        fields.append(("description", str(product.description or ""), description))
-    if isinstance(raw.get("visible"), bool):
-        fields.append(("visible", "true" if product.active else "false",
-                       "true" if raw["visible"] else "false"))
-    return fields
+    local = {
+        "name": str(product.name or ""), "description": str(product.description or ""),
+        "visible": "true" if product.active else "false",
+    }
+    return [
+        (key, local[key], str(value).lower() if isinstance(value, bool) else value)
+        for key, value in catalog_values(raw).items()
+    ]
 
 
 def _updated_at(raw: dict[str, Any]) -> datetime.datetime | None:

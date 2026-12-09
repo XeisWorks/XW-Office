@@ -126,3 +126,15 @@ def test_list_dead_events_after_exhausting_attempts(session_factory: sessionmake
 
     dead = worker.list_dead_events()
     assert [e.id for e in dead] == [event_id]
+
+
+def test_expired_claim_recovers_and_exhausted_attempt_is_not_reclaimed(session_factory):
+    event_id = _write_event(session_factory)
+    repo = SyncRepository(session_factory)
+    moment = datetime.datetime.now(datetime.timezone.utc)
+    assert repo.claim_outbox_events(event_id=event_id, now=moment)
+    assert not repo.claim_outbox_events(event_id=event_id, now=moment + datetime.timedelta(minutes=1))
+    claimed = repo.claim_outbox_events(event_id=event_id, now=moment + datetime.timedelta(minutes=16))
+    assert len(claimed) == 1
+    repo.mark_outbox_event_failed(event_id, error="failed", next_available_at=moment)
+    assert not repo.claim_outbox_events(event_id=event_id, now=moment, max_attempts=1)

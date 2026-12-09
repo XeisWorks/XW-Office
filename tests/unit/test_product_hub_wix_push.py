@@ -14,7 +14,7 @@ from xw_office.repositories.product_hub import ProductHubRepository
 from xw_office.repositories.product_hub_sync import SyncRepository
 from xw_office.services.product_hub.outbox_worker import OutboxWorker
 from xw_office.services.product_hub.wix_push import WixPushService, wix_push_handler
-from xw_office.services.wix.product_details_client import WixProductDetail
+from xw_office.services.wix.product_details_client import WixProductDetail, CatalogVersion
 
 
 class _FakeWixClient:
@@ -29,11 +29,25 @@ class _FakeWixClient:
     def get_product(self, product_id: str) -> WixProductDetail | None:
         return self.live
 
-    def patch_product_field_with_conflict_detection(
-        self, product_id: str, *, field: str, value: object
-    ) -> tuple[bool, str, int | None]:
-        self.patch_calls.append((product_id, field, value))
-        return self.patch_results.get(field, (True, "", None))
+    def detect_catalog_version(self):
+        return CatalogVersion.V3
+
+    def get_product_raw(self, product_id):
+        if self.live is None:
+            return None
+        return {
+            "id": product_id, "revision": self.live.revision,
+            "name": self.live.name, "plainDescription": self.live.description,
+            "visible": self.live.visible,
+        }
+
+    def patch_reviewed_catalog_fields(self, product_id, *, version, revision, fields):
+        assert self.live is not None
+        assert revision == self.live.revision
+        for field, value in fields.items():
+            self.patch_calls.append((product_id, field, value))
+            setattr(self.live, field, value)
+        self.live.revision = "r2"
 
 
 @pytest.fixture
@@ -115,7 +129,7 @@ def test_push_no_changes_when_already_in_sync(
     assert wix.patch_calls == []
 
 
-def test_push_first_time_pushes_diverging_fields(
+def test_generic_push_reviews_diverging_fields_without_writes(
     session_factory: sessionmaker[Session], repo: ProductHubRepository
 ) -> None:
     product, _variant = _seed_mapped_product(repo)
@@ -124,10 +138,9 @@ def test_push_first_time_pushes_diverging_fields(
 
     outcome = service.push_product(product.id)
 
-    assert outcome.status == "pushed"
-    assert set(outcome.pushed_fields) == {"name", "visible"}
-    pushed_field_names = {call[1] for call in wix.patch_calls}
-    assert pushed_field_names == {"name", "visible"}
+    assert outcome.status == "conflict"
+    assert {c.field for c in outcome.conflicts} == {"name", "visible"}
+    assert wix.patch_calls == []
 
 
 def test_push_is_idempotent_second_call_is_no_changes(
@@ -138,14 +151,14 @@ def test_push_is_idempotent_second_call_is_no_changes(
     service = _push_service(session_factory, wix)
 
     first = service.push_product(product.id)
-    assert first.status == "pushed"
+    assert first.status == "conflict"
 
-    # Simulate Wix now reflecting the pushed value (as it would after a real PATCH).
+    # External state converges without a write from the generic handler.
     wix.live = _wix_detail(name="Hub Name")
     second = service.push_product(product.id)
 
     assert second.status == "no_changes"
-    assert len(wix.patch_calls) == 1  # only the first call actually pushed
+    assert len(wix.patch_calls) == 0
 
 
 def test_push_detects_drift_and_creates_conflict_without_overwriting(
@@ -185,7 +198,7 @@ def test_push_revision_conflict_409_from_wix_creates_sync_conflict(
 ) -> None:
     product, _variant = _seed_mapped_product(repo)
     wix = _FakeWixClient(live=_wix_detail(name="Old Wix Name"))
-    wix.patch_results["name"] = (False, "revision mismatch", 409)
+    # Generic event must never attempt a PATCH, regardless of potential provider errors.
     service = _push_service(session_factory, wix)
 
     outcome = service.push_product(product.id)
@@ -203,14 +216,11 @@ def test_push_generic_wix_error_returns_error_status(
     session_factory: sessionmaker[Session], repo: ProductHubRepository
 ) -> None:
     product, _variant = _seed_mapped_product(repo)
-    wix = _FakeWixClient(live=_wix_detail(name="Old Wix Name"))
-    wix.patch_results["name"] = (False, "network blip", None)
+    wix = _FakeWixClient(live=None)
     service = _push_service(session_factory, wix)
-
     outcome = service.push_product(product.id)
-
     assert outcome.status == "error"
-    assert "network blip" in (outcome.error or "")
+    assert "could not read" in (outcome.error or "")
 
 
 def test_resolve_conflict_keep_hub_and_push_forces_write(
@@ -358,7 +368,7 @@ def test_wix_push_handler_resolves_product_updated_event(
 
     handler(event_obj)
 
-    assert wix.patch_calls  # pushed
+    assert not wix.patch_calls
 
 
 def test_wix_push_handler_resolves_price_changed_event_via_variant(
@@ -384,15 +394,14 @@ def test_wix_push_handler_resolves_price_changed_event_via_variant(
 
     handler(event_obj)
 
-    assert ("wix-1", "price", 19.99) in wix.patch_calls
+    assert not wix.patch_calls
 
 
 def test_outbox_worker_retries_wix_push_failure(
     session_factory: sessionmaker[Session], repo: ProductHubRepository
 ) -> None:
     product, _variant = _seed_mapped_product(repo)
-    wix = _FakeWixClient(live=_wix_detail(name="Old Wix Name"))
-    wix.patch_results["name"] = (False, "network blip", None)
+    wix = _FakeWixClient(live=None)
     service = _push_service(session_factory, wix)
     handler = wix_push_handler(service, repo)
 
@@ -414,4 +423,4 @@ def test_outbox_worker_retries_wix_push_failure(
     summary = worker.process_once()
 
     assert summary.failed == 1
-    assert any("network blip" in err for err in summary.errors)
+    assert any("could not read" in err for err in summary.errors)

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, ConflictApiError } from "../api/client";
 import AsyncState from "../components/AsyncState";
+import WixShopEditor from "../components/WixShopEditor";
 import StatusBadge from "../components/StatusBadge";
 import { healthTone, readinessTone, syncTone } from "../components/tone";
 import { useApi } from "../hooks/useApi";
@@ -41,8 +42,12 @@ function formatDate(value: string | null): string {
   return value ? new Date(value).toLocaleString("de-DE") : "—";
 }
 
-export default function ProductDetailPage({ onUnauthorized }: ProductDetailPageProps) {
+export default function ProductDetailPage(props: ProductDetailPageProps) {
   const { id = "" } = useParams<{ id: string }>();
+  return <ProductDetailWorkspace key={id} id={id} {...props}/>;
+}
+
+function ProductDetailWorkspace({ id, onUnauthorized }: ProductDetailPageProps & { id: string }) {
   const [tab, setTab] = useState<TabKey>("variants");
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = () => setRefreshKey((key) => key + 1);
@@ -60,6 +65,10 @@ export default function ProductDetailPage({ onUnauthorized }: ProductDetailPageP
     [id, refreshKey],
     onUnauthorized,
   );
+
+  const wixMapped = Boolean(channels.data?.some((mapping) => mapping.channel === "wix"));
+  const [showWixEditor, setShowWixEditor] = useState(false);
+  const [wixProposal, setWixProposal] = useState<{ description: string; bulletPoints: string[] } | null>(null);
 
   // -- product Stammdaten edit form -----------------------------------------------
   const [editingProduct, setEditingProduct] = useState(false);
@@ -95,13 +104,12 @@ export default function ProductDetailPage({ onUnauthorized }: ProductDetailPageP
     try {
       await api.updateProduct(id, {
         expected_row_version: current.row_version,
-        name: productForm.name,
+        ...(!wixMapped ? { name: productForm.name, description: productForm.description } : {}),
         status: productForm.status,
         category: productForm.category,
         short_description: productForm.short_description,
-        description: productForm.description,
       });
-      if (productForm.sku.trim().toUpperCase() !== current.sku) {
+      if (!wixMapped && productForm.sku.trim().toUpperCase() !== current.sku) {
         await api.renameProductSku(id, {
           expected_row_version: current.row_version + 1,
           sku: productForm.sku,
@@ -152,6 +160,11 @@ export default function ProductDetailPage({ onUnauthorized }: ProductDetailPageP
     try {
       if (draft.base_row_version !== current.row_version) {
         setGenerateError("Produktstand geändert. Bitte neuen Entwurf erzeugen.");
+        return;
+      }
+      if (wixMapped) {
+        setWixProposal({ description: draft.description, bulletPoints: bulletText.split("\n").map((line) => line.trim()).filter(Boolean) });
+        setShowWixEditor(true);
         return;
       }
       await api.applyContentDraft(id, {
@@ -301,8 +314,9 @@ export default function ProductDetailPage({ onUnauthorized }: ProductDetailPageP
                         Konflikte ({conflicts.data.total})
                       </Link>
                     )}
-                    <button type="button" onClick={() => startEditingProduct(product.data!)}>
-                      Bearbeiten
+                    {wixMapped && <button type="button" className="primary-button" onClick={() => { setWixProposal(null); setShowWixEditor(true); }}>Wix-Shop bearbeiten</button>}
+                    <button type="button" disabled={channels.loading || Boolean(channels.error)} onClick={() => startEditingProduct(product.data!)}>
+                      {wixMapped ? "Interne Angaben bearbeiten" : "Bearbeiten"}
                     </button>
                   </div>
                 </div>
@@ -344,13 +358,15 @@ export default function ProductDetailPage({ onUnauthorized }: ProductDetailPageP
                     {draft.base_row_version !== product.data.row_version && <p role="alert">Produktstand aktualisiert. Bitte Entwurf verwerfen und erneut erzeugen.</p>}
                     <div className="edit-form-actions">
                       <button type="button" onClick={() => handleApplyDraft(product.data!)}
-                        disabled={applyingDraft || !draft.description.trim() || bulletText.split("\n").filter((line) => line.trim()).length > 5 || draft.base_row_version !== product.data.row_version}>
-                        Geprüften Text übernehmen
+                        disabled={channels.loading || Boolean(channels.error) || applyingDraft || !draft.description.trim() || bulletText.split("\n").filter((line) => line.trim()).length > 5 || draft.base_row_version !== product.data.row_version}>
+                        {wixMapped ? "Text im Wix-Editor prüfen" : "Geprüften Text übernehmen"}
                       </button>
                       <button type="button" className="link-button" onClick={() => setDraft(null)} disabled={applyingDraft}>Entwurf verwerfen</button>
                     </div>
                   </>}
                 </section>
+                {wixMapped && showWixEditor && <WixShopEditor productId={id} proposal={wixProposal}
+                  onConfirmed={() => { setDraft(null); refresh(); }} onUnauthorized={onUnauthorized}/>}
               </>
             ) : (
               productForm && (
@@ -361,6 +377,7 @@ export default function ProductDetailPage({ onUnauthorized }: ProductDetailPageP
                   <label>
                     Name
                     <input
+                      disabled={wixMapped}
                       value={productForm.name}
                       onChange={(e) => setProductForm({ ...productForm, name: e.target.value })}
                     />
@@ -368,6 +385,7 @@ export default function ProductDetailPage({ onUnauthorized }: ProductDetailPageP
                   <label>
                     SKU
                     <input
+                      disabled={wixMapped}
                       value={productForm.sku}
                       onChange={(e) => setProductForm({ ...productForm, sku: e.target.value })}
                     />
@@ -398,6 +416,7 @@ export default function ProductDetailPage({ onUnauthorized }: ProductDetailPageP
                   <label>
                     Beschreibung
                     <textarea
+                      disabled={wixMapped}
                       value={productForm.description}
                       onChange={(e) =>
                         setProductForm({ ...productForm, description: e.target.value })

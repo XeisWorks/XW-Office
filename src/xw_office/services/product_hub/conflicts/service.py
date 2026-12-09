@@ -987,9 +987,14 @@ class ConflictWizardService:
             if not actions:
                 raise ValueError("No selected dry-run actions exist")
             queued = False
+            wix_fields = {a.field_path for a in actions if a.channel == "wix"}
             for action in actions:
                 action.attempted_at = _now()
                 if action.channel == "hub":
+                    if action.field_path in wix_fields:
+                        # Confirm local shop field only with the Wix readback.
+                        action.status = "QUEUED"
+                        continue
                     if action.field_path not in _PRODUCT_FIELDS:
                         raise UnsupportedConflictAction(str(action.field_path))
                     before = getattr(product, str(action.field_path))
@@ -1025,6 +1030,8 @@ class ConflictWizardService:
                             "case_id": str(case.id),
                             "action_id": str(action.id),
                             "sync_conflict_id": str(case.origin_sync_conflict_id),
+                            "approved_before": action.before_value,
+                            "approved_after": action.after_value,
                         },
                     )
                     action.outbox_event_id = event.id
@@ -1047,6 +1054,13 @@ class ConflictWizardService:
                 return
             action.status = "VERIFIED"
             action.verified_at = _now()
+            for sibling in session.scalars(select(ConflictAction).where(
+                ConflictAction.conflict_case_id == action.conflict_case_id,
+                ConflictAction.status == "QUEUED", ConflictAction.channel == "hub",
+                ConflictAction.field_path == action.field_path,
+            )):
+                sibling.status = "VERIFIED"
+                sibling.verified_at = _now()
             low = session.get(SyncConflict, sync_id)
             if low is not None and low.resolved_at is None:
                 low.resolution = "keep_hub_and_push"

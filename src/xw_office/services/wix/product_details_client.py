@@ -1081,6 +1081,33 @@ class WixProductDetailsClient:
         matched = next((row for row in returned if isinstance(row, dict) and self._variant_sku(row) == values["sku"]), None)
         return str((matched or {}).get("id") or ""), CatalogVersion.V3, "created"
 
+    def patch_reviewed_catalog_fields(
+        self, product_id: str, *, version: CatalogVersion, revision: str,
+        fields: dict[str, Any],
+    ) -> None:
+        """Send only explicitly reviewed fields; never refresh the approved revision.
+
+        V3 caller provides rich-content object when replacing description. V1
+        has no optimistic token, so the service performs immediate preflight
+        and post-write readback. No blind HTTP retry after an ambiguous PATCH.
+        """
+        pid = _api_product_id(product_id)
+        if not pid or not self.has_credentials():
+            raise RuntimeError("Wix identity or credentials missing")
+        if not fields or not set(fields) <= {"name", "description", "visible"}:
+            raise ValueError("Unsupported reviewed Wix fields")
+        if version == CatalogVersion.V3:
+            if not revision:
+                raise ValueError("Wix revision missing")
+            body = {"product": {"id": pid, "revision": revision, **fields}}
+            url = f"{self._V3_BASE}/products/{pid}"
+        elif version == CatalogVersion.V1:
+            body = {"product": fields}
+            url = f"{self._V1_BASE}/products/{pid}"
+        else:
+            raise RuntimeError("Unknown Wix catalog version")
+        self._do_request("PATCH", url, headers=self._headers(), json_body=body, retry=False)
+
     def patch_product_field_with_conflict_detection(
         self, product_id: str, *, field: str, value: Any
     ) -> tuple[bool, str, int | None]:

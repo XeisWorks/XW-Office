@@ -224,3 +224,25 @@
 - Remaining T20: complete automatic migration/batch import, membership
   filter and historical states, composite variant identity, full rich-text
   writeback, missing field/permission reporting and live read-only acceptance.
+
+### Reviewed Wix shop editing (T12/T16)
+
+- Wix-led name, description and visibility editor uses a reviewed exact payload,
+  source fingerprint/revision and local optimistic lock. Durable outbox intent
+  precedes PATCH; local shop fields change only after provider readback. Lost
+  responses require read-only verification; no blind repeated PATCH. V1 has
+  no equivalent provider revision guard and remains subject to a race.
+- Legacy generic Wix events compare only. Mapped shop fields cannot be edited
+  through generic local routes; ordinary Wix changes are adopted when the local
+  value still equals the prior snapshot, otherwise reviewed conflicts remain.
+  Conflict approvals retain exact before/after values. Internal metadata remains local.
+- AI drafts can enter the reviewed Wix description workflow; replacing rich
+  formatting with plain text requires confirmation. Multi-parent mappings blocked.
+- Figma desktop/mobile: https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=29-504
+  and https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=29-536.
+- Verification: 99 Python/API tests passed; 8 Vitest, ESLint and Vite build passed;
+  12 local Playwright tests passed on Windows Chromium and Android emulation;
+  desktop/mobile rendered screenshots reviewed. No live provider writes.
+- Remaining: dedicated price/variant/media workflows, publication prerequisites,
+  exhausted outbox operation recovery, complete sevDesk projection and real
+  BrowserStack/credentialed read-only acceptance. T16 remains in progress.

@@ -142,6 +142,20 @@ def build_products_router(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
         return product
 
+    def _has_wix_mapping(repo: ProductHubRepository, product_id: uuid.UUID) -> bool:
+        if any(m.channel == "wix" for m in repo.list_channel_mappings(
+            entity_type="product", internal_entity_id=product_id
+        )):
+            return True
+        return any(
+            m.channel == "wix" for variant in repo.list_variants(product_id)
+            for m in repo.list_channel_mappings(entity_type="variant", internal_entity_id=variant.id)
+        )
+
+    def _require_internal_edit(repo: ProductHubRepository, product_id: uuid.UUID) -> None:
+        if _has_wix_mapping(repo, product_id):
+            raise HTTPException(status_code=409, detail="Wix-Shopfelder bitte im Wix-Editor mit Vorschau bearbeiten.")
+
     def _conflict(current: object, out_schema: type[BaseModel]) -> HTTPException:
         """409 body carries the current server state, per the build plan's
         "Konflikt -> HTTP 409 mit aktuellem Serverstand" — the client can show a diff
@@ -385,6 +399,8 @@ def build_products_router(
     ) -> ProductDetail:
         _get_product_or_404(repo, product_id)
         changes = body.model_dump(exclude={"expected_row_version"}, exclude_unset=True)
+        if set(changes) & {"name", "description", "active", "product_type", "brand_name"}:
+            _require_internal_edit(repo, product_id)
         try:
             updated = editing.update_product(
                 product_id, expected_row_version=body.expected_row_version, changes=changes
@@ -403,6 +419,7 @@ def build_products_router(
         editing: EditingService = Depends(get_editing),
     ) -> ProductDetail:
         _get_product_or_404(repo, product_id)
+        _require_internal_edit(repo, product_id)
         try:
             updated = editing.rename_product_sku(
                 product_id, expected_row_version=body.expected_row_version, sku=body.sku
@@ -458,6 +475,7 @@ def build_products_router(
         editing: EditingService = Depends(get_editing),
     ) -> ProductDetail:
         _get_product_or_404(repo, product_id)
+        _require_internal_edit(repo, product_id)
         try:
             updated = editing.apply_content_draft(
                 product_id, expected_row_version=body.expected_row_version,
@@ -580,6 +598,8 @@ def build_products_router(
     ) -> ProductVariantOut:
         _get_product_or_404(repo, product_id)
         changes = body.model_dump(exclude={"expected_row_version"}, exclude_unset=True)
+        if set(changes) & {"name", "active", "weight_grams"}:
+            _require_internal_edit(repo, product_id)
         try:
             updated = editing.update_variant(
                 variant_id, expected_row_version=body.expected_row_version, changes=changes
@@ -655,6 +675,8 @@ def build_products_router(
         editing: EditingService = Depends(get_editing),
     ) -> PriceOut:
         _get_product_or_404(repo, product_id)
+        if body.price_list_code == "RETAIL_EUR":
+            _require_internal_edit(repo, product_id)
         try:
             price = editing.set_price(
                 variant_id,

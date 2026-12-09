@@ -57,6 +57,8 @@ from xw_office.services.product_hub.cover_templates import CoverTemplateService
 from xw_office.services.product_hub.outbox_worker import OutboxWorker
 from xw_office.services.product_hub.sharing import SharingService
 from xw_office.services.product_hub.wix_push import WixPushService, wix_push_handler
+from xw_office.services.product_hub.wix_catalog_edit import EVENT_TYPE, WixCatalogEditService
+from xw_office.web.routers.wix_catalog_edit import build_wix_catalog_edit_router
 from xw_office.services.product_hub.wix_snapshot import WixSnapshotService
 from xw_office.services.sevdesk.part_client import PartClient
 from xw_office.services.sevdesk.invoice_client import InvoiceClient
@@ -425,6 +427,13 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
         else None
     )
     _outbox_worker = OutboxWorker(_session_factory) if _session_factory is not None else None
+    _catalog_edit = (
+        WixCatalogEditService(_session_factory, wix=_wix_client, write_enabled=lambda: resolved.sync_push_enabled)
+        if _session_factory is not None else None
+    )
+    if _outbox_worker is not None and _catalog_edit is not None:
+        _outbox_worker.register_handler(EVENT_TYPE, _catalog_edit.dispatch)
+
     if _outbox_worker is not None and _wix_push_service is not None:
         assert _session_factory is not None  # both constructed only when this holds
         _handler_repo = ProductHubRepository(_session_factory)
@@ -461,10 +470,14 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
         def _handle_wizard_wix(event: OutboxEvent) -> None:
             sync_conflict_id = uuid.UUID(str(event.payload["sync_conflict_id"]))
             try:
+                if "approved_before" not in event.payload or "approved_after" not in event.payload:
+                    raise RuntimeError("Legacy Wix action requires renewed review")
                 _wix_push_service.resolve_conflict(
                     sync_conflict_id,
                     resolution="keep_hub_and_push",
                     resolved_by="conflict-wizard",
+                    approved_before=event.payload["approved_before"],
+                    approved_after=event.payload["approved_after"],
                 )
             except Exception as exc:
                 _conflict_service.fail_wix_action(event, str(exc))
@@ -545,6 +558,16 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
             Depends(require_product_hub_enabled),
             Depends(require_product_hub_edit_enabled),
         ],
+    )
+
+    def get_catalog_edit_service() -> WixCatalogEditService:
+        assert _catalog_edit is not None
+        return _catalog_edit
+
+    app.include_router(
+        build_wix_catalog_edit_router(get_catalog_edit_service, get_outbox_worker),
+        dependencies=[Depends(require_bootstrap_token), Depends(require_product_hub_enabled),
+                      Depends(require_product_hub_edit_enabled)],
     )
 
     # -- Product Hub (PR12): dealer sharing -------------------------------------------

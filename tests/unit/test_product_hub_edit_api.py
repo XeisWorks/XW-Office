@@ -512,3 +512,42 @@ def test_apply_content_draft_atomic_and_stale_version(db_path, seeded_product):
     detail = client.get(f"/api/v1/products/{seeded_product.id}", headers=_auth_headers()).json()
     assert detail["description"] == "Reviewed text"
     assert detail["attributes"]["bullet_points"] == ["Reviewed bullet"]
+
+
+def test_wix_editor_api_requires_reviewed_base_and_blocks_legacy_shop_patch(db_path, seeded_product, monkeypatch):
+    from xw_office.services.wix.product_details_client import CatalogVersion, WixProductDetailsClient
+
+    repo = ProductHubRepository(sessionmaker(bind=create_engine(db_path), expire_on_commit=False))
+    repo.create_channel_mapping(channel="wix", entity_type="product",
+                                internal_entity_id=seeded_product.id, external_id="wix-1")
+    raw = {"id": "wix-1", "revision": "1", "name": "Editable Book",
+           "plainDescription": "Old text", "visible": False}
+    calls = []
+
+    def patch(_self, product_id, *, version, revision, fields):
+        assert product_id == "wix-1" and revision == "1"
+        calls.append(fields)
+        raw.update(fields, revision="2")
+
+    monkeypatch.setattr(WixProductDetailsClient, "detect_catalog_version", lambda self: CatalogVersion.V3)
+    monkeypatch.setattr(WixProductDetailsClient, "get_product_raw", lambda self, pid: dict(raw))
+    monkeypatch.setattr(WixProductDetailsClient, "patch_reviewed_catalog_fields", patch)
+    client = TestClient(create_app(ContentWebSettings(
+        bootstrap_token="secret-token", database_url=db_path,
+        product_hub_catalog_read_enabled=True, product_hub_edit_enabled=True, sync_push_enabled=True,
+    )))
+    url = f"/api/v1/products/{seeded_product.id}"
+    assert client.patch(url, headers=_auth_headers(), json={
+        "expected_row_version": 1, "name": "Unsafe legacy edit",
+    }).status_code == 409
+    assert client.get(url + "/wix-edit").status_code == 401
+    preview = client.get(url + "/wix-edit", headers=_auth_headers()).json()
+    assert preview["values"]["name"] == "Editable Book"
+    response = client.post(url + "/wix-edit", headers=_auth_headers(), json={
+        "expected_row_version": preview["row_version"], "base_token": preview["base_token"],
+        "changes": {"name": "Reviewed name"},
+    })
+    assert response.status_code == 200
+    assert response.json()["state"] == "confirmed"
+    assert calls == [{"name": "Reviewed name"}]
+    assert client.get(url, headers=_auth_headers()).json()["name"] == "Reviewed name"

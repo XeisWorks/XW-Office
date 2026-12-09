@@ -422,3 +422,18 @@ def test_full_variant_index_imports_parent_with_multiple_variants(factory):
     service = WixSnapshotService(factory, wix_client=Details({}), wix_catalog_client=Catalog())
     product = service.import_catalog_parent("p1")
     assert len(ProductHubRepository(factory).list_variants(product.id)) == 2
+
+
+def test_confirmed_baseline_adopts_normal_external_change_without_push(factory):
+    products = ProductHubRepository(factory)
+    product, _ = products.create_product(sku="XW-EDITED", name="Old title", description="Text")
+    products.create_channel_mapping(channel="wix", entity_type="product",
+                                    internal_entity_id=product.id, external_id="wix-1")
+    wix = _FakeWix({"id": "wix-1", "name": "Old title", "description": "Text", "visible": True})
+    service = WixSnapshotService(factory, wix_client=wix)
+    service.run()
+    wix.raw["name"] = "New Wix title"
+    result = service.run()
+    assert result.fields_adopted == 1
+    assert products.get_product(product.id).name == "New Wix title"
+    assert not SyncRepository(factory).list_open_sync_conflicts(channel="wix")

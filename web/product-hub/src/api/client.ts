@@ -13,6 +13,7 @@ import type {
   ChannelMapping,
   Edition,
   GeneratedContent,
+  WixEditOperation, WixEditPreview,
   ContentProvider,
   ImprovementCreateRequest,
   ImprovementUpdateRequest,
@@ -185,6 +186,11 @@ export const api = {
   getAssets: (id: string) => request<ProductAsset[]>(`/api/v1/products/${id}/assets`),
   getImprovements: (id: string) =>
     request<ProductImprovement[]>(`/api/v1/products/${id}/improvements`),
+  getWixEditPreview: (id: string) => request<WixEditPreview>(`/api/v1/products/${id}/wix-edit`),
+  submitWixEdit: (id: string, body: { expected_row_version: number; base_token: string; changes: Record<string, string | boolean>; bullet_points?: string[] }) =>
+    request<WixEditOperation>(`/api/v1/products/${id}/wix-edit`, { method: "POST", body }),
+  recheckWixEdit: (id: string) =>
+    request<WixEditOperation | null>(`/api/v1/products/${id}/wix-edit/recheck`, { method: "POST" }),
   getChannels: (id: string) => request<ChannelMapping[]>(`/api/v1/products/${id}/channels`),
   assignVariantSevdeskPart: (productId: string, variantId: string, body: SevdeskPartMappingRequest) =>
     request<ChannelMapping>(`/api/v1/products/${productId}/variants/${variantId}/channels/sevdesk`, {
@@ -364,6 +370,7 @@ export const api = {
         full_refresh: boolean;
         images_created: number;
         images_updated: number;
+        fields_adopted: number;
         errors: string[];
       };
     }>(`/api/v1/conflicts/scan/wix${force ? "?force=true" : ""}`, { method: "POST" }),

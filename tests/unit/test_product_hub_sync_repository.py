@@ -65,7 +65,7 @@ def test_claim_outbox_events_marks_claimed_and_respects_available_at(
 
     claimed = repo.claim_outbox_events(limit=10, now=now)
     assert len(claimed) == 1
-    assert claimed[0].claimed_at == now
+    assert claimed[0].claimed_at.replace(tzinfo=datetime.timezone.utc) == now
 
     # already claimed -> not claimed again
     assert repo.claim_outbox_events(limit=10, now=now) == []

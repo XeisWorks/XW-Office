@@ -16,6 +16,7 @@ command. Wiring an actual Railway cron/worker service is not part of this PR.
 from __future__ import annotations
 
 import datetime
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -68,10 +69,12 @@ class OutboxWorker:
         delay: datetime.timedelta = self._base_delay * (2**attempts)
         return delay if delay < self._max_delay else self._max_delay
 
-    def process_once(self, *, limit: int = 50) -> OutboxRunSummary:
+    def process_once(self, *, limit: int = 50, event_id: uuid.UUID | None = None) -> OutboxRunSummary:
         summary = OutboxRunSummary()
         now = datetime.datetime.now(datetime.timezone.utc)
-        for event in self._repo.claim_outbox_events(limit=limit, now=now):
+        for event in self._repo.claim_outbox_events(
+            limit=limit, now=now, event_id=event_id, max_attempts=self._max_attempts,
+        ):
             handler = self._handlers.get(event.event_type)
             if handler is None:
                 # No consumer registered yet for this event type (expected until

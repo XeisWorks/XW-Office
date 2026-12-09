@@ -1,0 +1,71 @@
+﻿"""Explicit Wix catalog edits. Authentication and edit gate are app-level."""
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable
+from dataclasses import asdict
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from xw_office.repositories.product_hub import OptimisticLockError
+from xw_office.services.product_hub.outbox_worker import OutboxWorker
+from xw_office.services.product_hub.wix_catalog_edit import WixCatalogEditService, WixEditConflict
+
+
+class WixEditRequest(BaseModel):
+    expected_row_version: int = Field(ge=1)
+    base_token: str = Field(min_length=64, max_length=64)
+    changes: dict[str, object]
+    bullet_points: list[str] | None = None
+
+
+def build_wix_catalog_edit_router(
+    get_service: Callable[[], WixCatalogEditService], get_worker: Callable[[], OutboxWorker],
+) -> APIRouter:
+    router = APIRouter(prefix="/api/v1/products", tags=["wix-catalog-edit"])
+
+    @router.get("/{product_id}/wix-edit")
+    def preview(product_id: uuid.UUID) -> dict[str, object]:
+        try:
+            return asdict(get_service().preview(product_id))
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @router.post("/{product_id}/wix-edit")
+    def submit(product_id: uuid.UUID, body: WixEditRequest) -> dict[str, object]:
+        service = get_service()
+        try:
+            event_id = service.submit(product_id, **body.model_dump())
+        except (OptimisticLockError, WixEditConflict) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        get_worker().process_once(event_id=event_id, limit=1)
+        return service.operation(product_id) or {"event_id": str(event_id), "state": "queued"}
+
+    @router.get("/{product_id}/wix-edit/operation")
+    def operation(product_id: uuid.UUID) -> dict[str, object] | None:
+        return get_service().operation(product_id)
+
+    @router.post("/{product_id}/wix-edit/recheck")
+    def recheck(product_id: uuid.UUID) -> dict[str, object] | None:
+        service = get_service()
+        pending = service.operation(product_id)
+        if pending and pending.get("state") == "queued":
+            get_worker().process_once(event_id=uuid.UUID(str(pending["event_id"])), limit=1)
+            return service.operation(product_id)
+        try:
+            return service.recheck(product_id)
+        except (KeyError, ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    return router

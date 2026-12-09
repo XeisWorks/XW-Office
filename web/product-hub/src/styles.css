@@ -884,3 +884,16 @@ a {
   .wix-catalog-workspace .mapping-candidate > div:first-child { flex: 0 1 auto; }
   .wix-catalog-workspace button { width: 100%; }
 }
+
+.wix-shop-editor input:not([type="checkbox"]) {
+  width: 100%; background: #272b32; color: #eef0f3; border: 1px solid #363c45;
+  border-radius: 6px; padding: 12px; font: inherit;
+}
+.wix-shop-editor .wix-current-text { max-height: 8rem; overflow: auto; white-space: pre-wrap; }
+.wix-shop-editor small { color: #aeb7c4; overflow-wrap: anywhere; }
+.wix-shop-editor .wix-confirm-format { display: flex; align-items: center; color: #efc478; gap: 10px; }
+.wix-shop-editor input[type="checkbox"] { width: 20px; height: 20px; accent-color: #e1bf76; flex-shrink: 0; }
+.wix-operation { width: 100%; border: 1px solid #efc478; border-radius: 6px; padding: 12px; color: #efc478; display: grid; gap: 8px; }
+.wix-operation-confirmed { color: #79d6aa; border-color: #79d6aa; }
+.wix-operation button { justify-self: start; }
+@media (max-width: 640px) { .wix-shop-editor .edit-form-actions button { width: 100%; } }

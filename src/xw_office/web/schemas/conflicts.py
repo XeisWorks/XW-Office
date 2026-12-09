@@ -249,6 +249,7 @@ class WixSourceSnapshotOut(BaseModel):
     images_created: int
     images_updated: int
     images_marked_stale: int
+    fields_adopted: int = 0
     conflicts_created: int
     conflicts_updated: int
     conflicts_resolved: int

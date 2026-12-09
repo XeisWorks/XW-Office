@@ -13,7 +13,7 @@ import datetime
 import uuid
 from collections.abc import Generator, Mapping
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
@@ -68,33 +68,35 @@ class SyncRepository:
             return session.get(OutboxEvent, event_id)
 
     def claim_outbox_events(
-        self, *, limit: int = 50, now: datetime.datetime | None = None
+        self, *, limit: int = 50, now: datetime.datetime | None = None,
+        event_id: uuid.UUID | None = None, max_attempts: int = 8,
+        lease: datetime.timedelta = datetime.timedelta(minutes=15),
     ) -> list[OutboxEvent]:
-        """Mark up to ``limit`` available, unprocessed events as claimed and return them.
+        """Atomically claim due work and recover expired claims.
 
-        Single-consumer assumption (one worker instance, per the build plan's "separate
-        Railway worker or periodic worker" — not a replica-scaled pool), so this uses a
-        plain select+update rather than ``FOR UPDATE SKIP LOCKED``, which also keeps the
-        SQLite test suite working (Postgres-only locking clauses aren't portable, same
-        reasoning as the "one default variant" note in models/product_hub.py).
+        Conditional UPDATE prevents two workers from claiming one event, even
+        when they selected the same candidate. A lease is deliberately longer
+        than ordinary provider timeouts; handlers must reconcile after redelivery.
         """
         moment = now or datetime.datetime.now(datetime.timezone.utc)
+        eligible = (
+            OutboxEvent.processed_at.is_(None),
+            or_(OutboxEvent.claimed_at.is_(None), OutboxEvent.claimed_at <= moment - lease),
+            OutboxEvent.available_at <= moment,
+            OutboxEvent.attempts < max_attempts,
+        )
         with self._scope() as session:
-            stmt = (
-                select(OutboxEvent)
-                .where(
-                    OutboxEvent.processed_at.is_(None),
-                    OutboxEvent.claimed_at.is_(None),
-                    OutboxEvent.available_at <= moment,
-                )
-                .order_by(OutboxEvent.available_at)
-                .limit(limit)
-            )
-            events = list(session.scalars(stmt).all())
-            for event in events:
-                event.claimed_at = moment
-            session.flush()
-            return events
+            stmt = select(OutboxEvent.id).where(*eligible)
+            if event_id is not None:
+                stmt = stmt.where(OutboxEvent.id == event_id)
+            candidate_ids = list(session.scalars(stmt.order_by(OutboxEvent.available_at).limit(limit)))
+            if not candidate_ids:
+                return []
+            claimed = list(session.scalars(
+                update(OutboxEvent).where(OutboxEvent.id.in_(candidate_ids), *eligible)
+                .values(claimed_at=moment).returning(OutboxEvent)
+            ))
+            return claimed
 
     def mark_outbox_event_processed(self, event_id: uuid.UUID) -> OutboxEvent:
         with self._scope() as session:
@@ -102,6 +104,7 @@ class SyncRepository:
             if event is None:
                 raise KeyError(f"Outbox event {event_id} not found")
             event.processed_at = datetime.datetime.now(datetime.timezone.utc)
+            event.claimed_at = None
             session.flush()
             return event
 

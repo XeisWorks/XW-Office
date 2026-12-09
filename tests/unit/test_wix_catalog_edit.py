@@ -1,0 +1,129 @@
+﻿"""Isolated verified Wix edit operation tests."""
+from __future__ import annotations
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from xw_office.models.base import Base
+from xw_office.repositories.product_hub import ProductHubRepository
+from xw_office.repositories.product_hub_sync import SyncRepository
+from xw_office.services.product_hub.outbox_worker import OutboxWorker
+from xw_office.services.product_hub.wix_catalog_edit import EVENT_TYPE, WixCatalogEditService, WixEditConflict
+from xw_office.services.wix.product_details_client import CatalogVersion
+
+
+class Wix:
+    def __init__(self):
+        self.raw = {"id": "wix-1", "revision": "1", "name": "Original",
+                    "plainDescription": "Text", "description": {"nodes": []}, "visible": False}
+        self.calls = []
+        self.fail_before = False
+        self.fail_after = False
+
+    def detect_catalog_version(self):
+        return CatalogVersion.V3
+
+    def get_product_raw(self, product_id):
+        assert product_id == "wix-1"
+        return dict(self.raw)
+
+    def patch_reviewed_catalog_fields(self, product_id, *, version, revision, fields):
+        assert revision == self.raw["revision"]
+        self.calls.append(fields)
+        if self.fail_before:
+            raise TimeoutError("unknown")
+        self.raw.update(fields)
+        self.raw["revision"] = str(int(revision) + 1)
+        if "description" in fields:
+            self.raw["plainDescription"] = "\n".join(
+                p["nodes"][0]["textData"]["text"] for p in fields["description"]["nodes"]
+            )
+        if self.fail_after:
+            raise TimeoutError("response lost")
+
+
+@pytest.fixture
+def setup():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    repo = ProductHubRepository(factory)
+    product, _ = repo.create_product(sku="XW-TEST", name="Original", description="Text")
+    repo.create_channel_mapping(channel="wix", entity_type="product", internal_entity_id=product.id, external_id="wix-1")
+    wix = Wix()
+    service = WixCatalogEditService(factory, wix=wix, write_enabled=lambda: True)
+    worker = OutboxWorker(factory)
+    worker.register_handler(EVENT_TYPE, service.dispatch)
+    return product.id, repo, factory, wix, service, worker
+
+
+def queue(setup, changes, bullets=None):
+    product_id, _repo, _factory, _wix, service, _worker = setup
+    preview = service.preview(product_id)
+    return service.submit(product_id, expected_row_version=preview.row_version,
+                          base_token=preview.base_token, changes=changes, bullet_points=bullets)
+
+
+def test_reviewed_edit_persists_request_then_confirms_only_after_readback(setup):
+    product_id, repo, factory, wix, service, worker = setup
+    event = queue(setup, {"name": "Reviewed name"})
+    assert repo.get_product(product_id).name == "Original"
+    assert service.operation(product_id)["state"] == "queued"
+    assert SyncRepository(factory).get_outbox_event(event).payload["changes"] == {"name": "Reviewed name"}
+    assert worker.process_once(event_id=event).processed == 1
+    assert wix.calls == [{"name": "Reviewed name"}]
+    assert repo.get_product(product_id).name == "Reviewed name"
+    assert service.operation(product_id)["state"] == "confirmed"
+    assert worker.process_once(event_id=event).processed == 0
+
+
+def test_external_revision_drift_after_queue_never_writes(setup):
+    product_id, repo, factory, wix, service, worker = setup
+    event = queue(setup, {"name": "Reviewed name"})
+    wix.raw.update(name="New Wix name", revision="2")
+    worker.process_once(event_id=event)
+    assert wix.calls == []
+    assert repo.get_product(product_id).name == "Original"
+    assert service.operation(product_id)["state"] == "conflict"
+    assert service.operation(product_id)["changes"] == {"name": "Reviewed name"}
+    conflict = SyncRepository(factory).list_open_sync_conflicts(channel="wix")[0]
+    assert conflict.external_value == "New Wix name"
+
+
+def test_stale_preview_cannot_queue(setup):
+    product_id, _repo, _factory, wix, service, _worker = setup
+    preview = service.preview(product_id)
+    wix.raw["revision"] = "2"
+    with pytest.raises(WixEditConflict):
+        service.submit(product_id, expected_row_version=preview.row_version,
+                       base_token=preview.base_token, changes={"visible": True})
+    assert wix.calls == []
+
+
+def test_timeout_after_success_uses_readback_without_duplicate(setup):
+    product_id, repo, _factory, wix, service, worker = setup
+    event = queue(setup, {"description": "First\nSecond"}, ["Bullet"])
+    wix.fail_after = True
+    worker.process_once(event_id=event)
+    assert len(wix.calls) == 1
+    assert service.operation(product_id)["state"] == "confirmed"
+    assert repo.get_product(product_id).description == "First\nSecond"
+    assert repo.get_product(product_id).attributes["bullet_points"] == ["Bullet"]
+    assert wix.calls[0]["description"]["nodes"][0]["type"] == "PARAGRAPH"
+
+
+def test_unknown_patch_outcome_is_read_only_on_recheck(setup):
+    product_id, repo, factory, wix, service, worker = setup
+    event = queue(setup, {"name": "Reviewed name"})
+    wix.fail_before = True
+    worker.process_once(event_id=event)
+    assert service.operation(product_id)["state"] == "needs_review"
+    assert repo.get_product(product_id).name == "Original"
+    assert SyncRepository(factory).get_outbox_event(event).payload["dispatch_started"] is True
+    service.recheck(product_id)
+    assert len(wix.calls) == 1
+    wix.raw.update(name="Reviewed name", revision="2")
+    service.recheck(product_id)
+    assert service.operation(product_id)["state"] == "confirmed"
+    assert len(wix.calls) == 1
