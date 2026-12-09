@@ -229,6 +229,56 @@ class PartClient:
         logger.info("PartClient: fetched %s raw parts", len(rows))
         return rows
 
+    def fetch_parts_complete(self, *, max_pages: int = 100) -> list[dict[str, Any]]:
+        """Fresh, complete inventory for projection and candidate review.
+
+        Unlike legacy list/cache methods, incomplete responses are errors, never
+        evidence that an article disappeared. Does not alter the stock cache.
+        """
+        rows: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for page in range(max_pages):
+            payload = self._conn.get("/Part", params={
+                "limit": _PAGE_SIZE, "offset": page * _PAGE_SIZE,
+                "embed": "category,unity",
+            }).json()
+            objects = payload.get("objects") if isinstance(payload, dict) else None
+            if not isinstance(objects, list) or len(objects) > _PAGE_SIZE:
+                raise RuntimeError("Incomplete sevDesk article inventory")
+            for raw in objects:
+                identity = str(raw.get("id") or "") if isinstance(raw, dict) else ""
+                if not identity or identity in seen:
+                    raise RuntimeError("Invalid or duplicate sevDesk article identity")
+                seen.add(identity)
+                rows.append(raw)
+            if len(objects) < _PAGE_SIZE:
+                return rows
+        raise RuntimeError("sevDesk article inventory page limit reached")
+
+    def get_part_raw_strict(self, part_id: str) -> dict[str, Any]:
+        """Read exactly the addressed article or fail; never return cached data."""
+        if not part_id.isdecimal():
+            raise ValueError("Invalid sevDesk article ID")
+        payload = self._conn.get(f"/Part/{part_id}", params={"embed": "category,unity"}).json()
+        rows = payload.get("objects") if isinstance(payload, dict) else None
+        if isinstance(rows, dict):
+            rows = [rows]
+        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+            raise RuntimeError("sevDesk article readback unavailable")
+        if str(rows[0].get("id")) != part_id:
+            raise RuntimeError("sevDesk article identity mismatch")
+        return rows[0]
+
+    def update_reviewed_master_fields(self, part_id: str, fields: dict[str, Any]) -> None:
+        """One exact PUT, exclusively for reviewed article master fields.
+
+        Stock, status, cost, internal comments and VAT/unit/category assignment
+        are deliberately outside this operation. Caller verifies fresh readback.
+        """
+        if not part_id.isdecimal() or not fields or not set(fields) <= {"name", "text", "priceGross"}:
+            raise ValueError("Invalid sevDesk master field update")
+        self._conn.put(f"/Part/{part_id}", json=fields)
+
     def find_part_by_sku(self, sku: str, *, strict: bool = False) -> SevdeskPart | None:
         """Look up a single Part by its partNumber/SKU via GET /Part?partNumber=…."""
         cached = self.get_cached_part_by_sku(sku)

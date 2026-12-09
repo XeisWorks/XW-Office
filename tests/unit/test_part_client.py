@@ -208,3 +208,29 @@ def test_unique_part_lookup_requires_valid_complete_response():
     client = PartClient(conn)
     with pytest.raises(RuntimeError, match="unvollstaendig"):
         client.find_unique_part_by_sku("XW-TEST")
+
+
+def test_complete_inventory_rejects_truncation_and_duplicate_identity() -> None:
+    page = {"objects": [{"id": str(i + 1)} for i in range(100)]}
+    client = PartClient(_ConnStub([page]))  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="page limit"):
+        client.fetch_parts_complete(max_pages=1)
+    client = PartClient(_ConnStub([page, {"objects": [{"id": "1"}]}]))  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="duplicate"):
+        client.fetch_parts_complete()
+    client = PartClient(_ConnStub([page, {"objects": [{"id": "101"}]}]))  # type: ignore[arg-type]
+    assert len(client.fetch_parts_complete()) == 101
+
+
+def test_reviewed_master_fields_are_exact_and_readback_checks_identity() -> None:
+    conn = _ConnStub([{"objects": [{"id": "10", "name": "Reviewed"}]}])
+    client = PartClient(conn)  # type: ignore[arg-type]
+    client.update_reviewed_master_fields("10", {"name": "Reviewed", "priceGross": 0})
+    assert conn.put_calls == [("/Part/10", {"name": "Reviewed", "priceGross": 0})]
+    assert client.get_part_raw_strict("10")["name"] == "Reviewed"
+    with pytest.raises(RuntimeError, match="identity mismatch"):
+        client.get_part_raw_strict("11")
+    for field in ("stock", "status", "internalComment", "priceNet", "partNumber"):
+        with pytest.raises(ValueError):
+            client.update_reviewed_master_fields("10", {field: 1})
+    assert len(conn.put_calls) == 1

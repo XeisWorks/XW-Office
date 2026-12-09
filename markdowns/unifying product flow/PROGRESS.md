@@ -246,3 +246,18 @@
 - Remaining: dedicated price/variant/media workflows, publication prerequisites,
   exhausted outbox operation recovery, complete sevDesk projection and real
   BrowserStack/credentialed read-only acceptance. T16 remains in progress.
+
+### sevDesk master projection groundwork (T16)
+
+- Added a strict, fresh Part inventory reader: malformed/duplicate IDs, failed
+  pages, and exhausted paging limits fail closed. Legacy stock cache unchanged.
+- Added exact Part readback and allowlisted master-field PUT (name, text,
+  priceGross only). No stock, tax, status, cost, internal comment or SKU writes.
+- Projection preview resolves the explicitly mapped Wix parent/variant, requires
+  fresh catalog identity and SKU agreement plus a unique sevDesk SKU and exact
+  Part readback. Title differences come from Wix, not stale Hub metadata.
+- Unmapped Part candidates are labeled usage unknown, not unused; historical
+  invoice/stock/print references and complete Wix membership still need review.
+- 16 isolated Python tests passed, Ruff and mypy passed. No live requests.
+- Next: durable reviewed correction, confirmed price/text/tenant contract,
+  API/UI and conflict integration, reference-aware cleanup review.
