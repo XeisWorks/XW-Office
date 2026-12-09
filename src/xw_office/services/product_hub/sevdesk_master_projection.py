@@ -1,7 +1,7 @@
-﻿"""One-way, identity-bound sevDesk master data projection from the Wix catalog.
+"""One-way, identity-bound sevDesk master data projection from the Wix catalog.
 
 Unmapped parts are review candidates, never deletion candidates. No inventory,
-invoice, tax, cost or internal comment mutation is performed here.
+invoice, cost or internal comment mutation is performed here; accounting corrections require explicit review.
 """
 from __future__ import annotations
 
@@ -46,6 +46,7 @@ class ArticlePreview:
     actual: dict[str, str]
     desired: dict[str, str]
     changes: dict[str, str]
+    accounting_candidate: dict[str, str] | None = None
 
 
 class SevdeskMasterProjection:
@@ -186,7 +187,17 @@ class SevdeskMasterProjection:
                 raise ValueError("Article receipt text unavailable")
             actual["text"] = part["text"]
             desired["text"] = part_receipt_text(raw, fallback=fallback) if self._receipt_text_enabled() else fallback
+        candidate = None
+        if contract is None and self._expected_tenant.isdecimal() and self._gross_price_enabled():
+            category, unity = part.get("category"), part.get("unity")
+            tax = _decimal(part.get("taxRate"))
+            if (isinstance(category, dict) and str(category.get("id", "")).isdecimal()
+                    and isinstance(unity, dict) and str(unity.get("id", "")).isdecimal()
+                    and tax is not None and 0 <= tax <= 100 and isinstance(part.get("text"), str)):
+                candidate = {"category": str(category["id"]), "unity": str(unity["id"]),
+                             "taxRate": format(tax.normalize(), "f"), "text": part["text"]}
         token = hashlib.sha256(json.dumps({
+            **({"accounting_candidate": candidate} if candidate is not None else {}),
             "parent": parent_id, "version": version.value, "revision": raw.get("revision"),
             "variant": row, "title": title, "part_id": part_id, "actual": actual, "desired": desired, "sku": sku,
             "tax": part.get("taxRate") if "priceGross" in desired else None,
@@ -196,7 +207,41 @@ class SevdeskMasterProjection:
         # Tax changes must preserve the reviewed gross amount even where equal.
         if "taxRate" in changes:
             changes["priceGross"] = desired["priceGross"]
-        return ArticlePreview(variant_id, part_id, sku, token, actual, desired, changes)
+        return ArticlePreview(variant_id, part_id, sku, token, actual, desired, changes, candidate)
+
+    def approve_existing_accounting(self, variant_id: uuid.UUID, *, source_token: str,
+                                    fields: dict[str, str]) -> ArticlePreview:
+        """Bind a reviewed existing accounting assignment locally; never PUT a Part."""
+        with session_scope(self._factory) as session:
+            variant = session.scalar(select(ProductVariant).where(ProductVariant.id == variant_id).with_for_update())
+            if variant is None:
+                raise KeyError("Unknown Hub variant")
+            pending = variant.attributes.get("sevdesk_projection")
+            if isinstance(pending, dict) and pending.get("state") in {"queued", "dispatching", "needs_review"}:
+                raise ValueError("Previous sevDesk operation requires verification")
+            if variant.attributes.get("sevdesk_onboarding_contract") is not None:
+                raise ValueError("Accounting assignment already reviewed")
+            preview = self.preview(variant_id)
+            if preview.source_token != source_token or not preview.accounting_candidate or fields != preview.accounting_candidate:
+                raise ValueError("Accounting preview changed or incomplete; review again")
+            self._parts.verify_onboarding_scope(expected_tenant=self._expected_tenant,
+                                                unity_id=fields["unity"], category_id=fields["category"])
+            # Verify the exact article again after the inventory lookup.
+            fresh = self.preview(variant_id)
+            if fresh.source_token != source_token:
+                raise ValueError("Accounting preview changed; review again")
+            contract: dict[str, object] = {"tenant": self._expected_tenant, "part_id": fresh.part_id,
+                        **{key: fields[key] for key in EXPLICIT_ACCOUNTING_FIELDS},
+                        "desired_fields": {**fresh.desired, **fields},
+                        "confirmed_fields": {**fields, "partNumber": fresh.sku},
+                        "review_fields": list(fresh.changes)}
+            repo = ProductHubRepository(session)
+            repo.update_variant(variant.id, expected_row_version=variant.row_version,
+                                attributes={**variant.attributes, "sevdesk_onboarding_contract": contract})
+            repo.record_audit(actor_type="user", actor_id="product-hub", entity_type="variant",
+                              entity_id=variant.id, action="sevdesk_projection.accounting_approved",
+                              changed_fields=["sevdesk_onboarding_contract"], after_data=contract)
+        return self.preview(variant_id)
 
     def operation(self, variant_id: uuid.UUID) -> dict[str, Any] | None:
         variant = self._repo.get_variant(variant_id)

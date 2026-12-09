@@ -327,3 +327,43 @@ def test_full_reviewed_readback_detects_side_effect_on_unchanged_field(setup):
     assert worker.process_once(event_id=event).processed==1
     assert service.operation(variant.id)["state"]=="needs_review"
     assert len(parts.calls)==1
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_existing_accounting_approval_binds_only_exact_reviewed_article(setup, stale):
+    variant, parts, service = setup
+    service._expected_tenant = "42"
+    service._gross_price_enabled = lambda: True
+    service._wix.query_variants = lambda *args, **kw: [{"variantId": "var-1", "sku": "XW-TEST",
+        "choices": {"Edition": "Print"}, "price": {"actualPrice": {"amount": "19.90", "currency": "EUR"}}}]
+    parts.rows[0].update(priceGross="19.90", taxRate="20", category={"id": "8"},
+                         unity={"id": "1"}, text="[Noten]", sevClient={"id": "42"})
+    parts.verify_onboarding_scope = lambda **kwargs: "Noten"
+    preview = service.preview(variant.id)
+    fields = {"category": "8", "unity": "1", "taxRate": "20", "text": "[Noten]"}
+    assert preview.accounting_candidate == fields
+    if stale:
+        parts.rows[0]["taxRate"] = "10"
+        with pytest.raises(ValueError, match="preview changed"):
+            service.approve_existing_accounting(variant.id, source_token=preview.source_token, fields=fields)
+        assert "sevdesk_onboarding_contract" not in service._repo.get_variant(variant.id).attributes
+    else:
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from xw_office.web.routers.sevdesk_projection import build_sevdesk_projection_router
+        app = FastAPI()
+        app.include_router(build_sevdesk_projection_router(lambda: service, lambda: OutboxWorker(service._factory)))
+        client = TestClient(app)
+        path = f"/api/v1/sevdesk-projection/{variant.id}/accounting-approval"
+        assert client.post(path, json={"source_token": preview.source_token, "fields": {**fields, "taxRate": "10"}}).status_code == 409
+        response = client.post(path, json={"source_token": preview.source_token, "fields": fields})
+        assert response.status_code == 200
+        assert response.json()["accounting_candidate"] is None
+        assert client.post(path, json={"source_token": preview.source_token, "fields": fields}).status_code == 409
+        approved = service.preview(variant.id)
+        assert approved.accounting_candidate is None
+        assert approved.desired["taxRate"] == "20"
+        assert approved.changes == {"name": "Wix title - Print"}
+        parts.rows[0]["taxRate"] = "10"
+        assert service.preview(variant.id).changes["taxRate"] == "20"
+    assert not parts.calls

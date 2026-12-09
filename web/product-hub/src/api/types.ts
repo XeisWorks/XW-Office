@@ -622,6 +622,7 @@ export interface SevdeskProjectionPreview {
   actual: Record<string, string>;
   desired: Record<string, string>;
   changes: Record<string, string>;
+  accounting_candidate?: Record<string, string> | null;
   can_write: boolean;
   operation: SevdeskProjectionOperation | null;
 }

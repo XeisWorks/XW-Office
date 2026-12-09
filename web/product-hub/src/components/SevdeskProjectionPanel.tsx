@@ -20,14 +20,24 @@ export function SevdeskProjectionPanel({ variantId, onUnauthorized }: { variantI
   const [error, setError] = useState("");
   const [needsReload, setNeedsReload] = useState(false);
   const [accountingReviewed, setAccountingReviewed] = useState(false);
+  const [candidateReviewed, setCandidateReviewed] = useState(false);
   function handleError(reason: unknown) {
     if (reason instanceof ApiError && reason.status === 401) onUnauthorized();
     setError(reason instanceof Error ? reason.message : String(reason));
   }
   async function reload() {
-    setBusy(true); setError(""); setNeedsReload(true); setAccountingReviewed(false);
+    setBusy(true); setError(""); setNeedsReload(true); setAccountingReviewed(false); setCandidateReviewed(false);
     try {
       const next = await api.getSevdeskProjection(variantId);
+      setPreview(next); setOperation(next.operation); setNeedsReload(false);
+    } catch (reason) { handleError(reason); }
+    finally { setBusy(false); }
+  }
+  async function approveAccounting() {
+    if (!preview?.accounting_candidate || !candidateReviewed || busy || needsReload || pending) return;
+    setBusy(true); setError(""); setNeedsReload(true); setCandidateReviewed(false);
+    try {
+      const next = await api.approveSevdeskAccounting(variantId, { source_token: preview.source_token, fields: preview.accounting_candidate });
       setPreview(next); setOperation(next.operation); setNeedsReload(false);
     } catch (reason) { handleError(reason); }
     finally { setBusy(false); }
@@ -59,6 +69,14 @@ export function SevdeskProjectionPanel({ variantId, onUnauthorized }: { variantI
     <p>Wix führt Shopname und Preis. Steuer, Einheit und Kategorie folgen der geprüften Buchhaltungszuordnung. Lager und Belege bleiben unverändert.</p>
     {preview && <>
       <p className="draft-source">{preview.sku} · Artikel {preview.part_id}</p>
+      {preview.accounting_candidate && <div className="accounting-review existing-accounting-review">
+        <h4>Bestehende Buchhaltungszuordnung prüfen</h4>
+        <p>Nur die Zuordnung im Hub speichern. Es wird kein sevDesk-Artikel geändert.</p>
+        <dl className="accounting-grid">{["taxRate", "category", "unity", "text"].map(field => <div key={field}><dt>{fieldLabels[field]}</dt><dd>{valueLabel(field, preview.accounting_candidate?.[field] ?? "")}</dd></div>)}</dl>
+        <label className="job-review"><input type="checkbox" checked={candidateReviewed} onChange={event=>setCandidateReviewed(event.target.checked)} disabled={busy || pending || needsReload}/> Ich bestätige die angezeigten Buchhaltungsdaten.</label>
+        <button type="button" className="primary-button" disabled={!candidateReviewed || busy || pending || needsReload} onClick={approveAccounting}>Zuordnung im Hub speichern</button>
+        <p>Nach dem Speichern: separater Vergleich und Freigabe von Korrekturen.</p>
+      </div>}
       {Object.keys(preview.desired).map(field => <div className="sevdesk-compare" key={field}>
         <div><small>sevDesk aktuell · {fieldLabels[field] ?? field}</small><strong>{valueLabel(field, preview.actual[field] ?? "")}</strong></div>
         <div><small>{accountingFields.has(field) ? "Geprüfte Zuordnung" : "Wix Soll"} · {fieldLabels[field] ?? field}</small><strong>{valueLabel(field, preview.desired[field])}</strong>{field in preview.changes && <small className="projection-difference">{preview.actual[field] === preview.desired[field] ? "Bleibt erhalten" : "Abweichung"}</small>}</div>

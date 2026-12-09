@@ -1,4 +1,4 @@
-﻿"""Reviewed sevDesk projection operations, behind the Product Hub edit gate."""
+"""Reviewed sevDesk projection operations, behind the Product Hub edit gate."""
 from __future__ import annotations
 
 import uuid
@@ -17,6 +17,11 @@ from xw_office.services.product_hub.sevdesk_master_projection import SevdeskMast
 class ProjectionRequest(BaseModel):
     source_token: str = Field(min_length=64, max_length=64)
     changes: dict[str, str]
+
+
+class AccountingApproval(BaseModel):
+    source_token: str = Field(min_length=64, max_length=64)
+    fields: dict[str, str]
 
 
 def build_sevdesk_projection_router(get_service: Callable[[], SevdeskMasterProjection],
@@ -60,6 +65,19 @@ def build_sevdesk_projection_router(get_service: Callable[[], SevdeskMasterProje
             raise HTTPException(409, str(exc)) from exc
         except Exception as exc:
             raise HTTPException(502, "Article source unavailable") from exc
+
+    @router.post("/{variant_id}/accounting-approval")
+    def approve_accounting(variant_id: uuid.UUID, body: AccountingApproval) -> dict[str, Any]:
+        service = get_service()
+        try:
+            return {**asdict(service.approve_existing_accounting(variant_id, **body.model_dump())),
+                    "operation": service.operation(variant_id), "can_write": service.can_write}
+        except KeyError as exc:
+            raise HTTPException(404, "Variant not found") from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(502, "Accounting source unavailable") from exc
 
     @router.post("/{variant_id}")
     def submit(variant_id: uuid.UUID, body: ProjectionRequest) -> dict[str, Any]:

@@ -206,7 +206,7 @@ phases:
     - T13
     implementation:
     - Part je SKU mit geprüfter Tenant-/Kategorie-/Unity-Identität, Decimal und vollständigem Readback implementiert
-    - Geprüfte Fachfeldkorrektur und konfliktbehaftete eindeutige Verknüpfung implementiert; verbleibend: Buchhaltungsvertrag für importierte Altvarianten und produktive Mandantenabnahme
+    - Geprüfte Fachfeldkorrektur und konfliktbehaftete eindeutige Verknüpfung implementiert; Buchhaltungsvertrag für importierte Altvarianten mit expliziter lokaler Freigabe implementiert; verbleibend: produktive Mandantenabnahme
     acceptance:
     - Zwei Varianten ergeben zwei richtige Parts; Mapping allein ergibt keinen Erfolgsstatus
     rollback: Disable new path via feature flag; retain data and read-only legacy snapshot; never restore dual writes.

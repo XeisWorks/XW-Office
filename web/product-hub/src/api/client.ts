@@ -228,6 +228,8 @@ export const api = {
     request<WixEditOperation | null>(`/api/v1/products/${id}/wix-edit/recheck`, { method: "POST" }),
   getChannels: (id: string) => request<ChannelMapping[]>(`/api/v1/products/${id}/channels`),
   getSevdeskProjection: (id: string) => request<SevdeskProjectionPreview>(`/api/v1/sevdesk-projection/${id}`),
+  approveSevdeskAccounting: (id: string, body: {source_token: string; fields: Record<string, string>}) =>
+    request<SevdeskProjectionPreview>(`/api/v1/sevdesk-projection/${id}/accounting-approval`, {method: "POST", body}),
   submitSevdeskProjection: (id: string, body: {source_token: string; changes: Record<string, string>}) =>
     request<SevdeskProjectionOperation>(`/api/v1/sevdesk-projection/${id}`, {method: "POST", body}),
   recheckSevdeskProjection: (id: string) => request<SevdeskProjectionOperation | null>(`/api/v1/sevdesk-projection/${id}/recheck`, {method: "POST"}),
