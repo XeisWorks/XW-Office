@@ -234,11 +234,15 @@ export const api = {
   getProductOnboardingOptions: () =>
     request<ProductOnboardingOptions>("/api/v1/product-onboarding/options"),
   onboardProduct: (body: ProductOnboardingRequest) =>
-    request<ProductOnboardingResult>("/api/v1/product-onboarding", { method: "POST", body }),
+    request<ProductOnboardingResult>("/api/v1/onboarding-jobs", { method: "POST", body }),
   onboardVariant: (productId: string, body: VariantOnboardingRequest) =>
-    request<ProductOnboardingResult>(`/api/v1/products/${productId}/variant-onboarding`, {
+    request<ProductOnboardingResult>(`/api/v1/products/${productId}/variant-onboarding-jobs`, {
       method: "POST", body,
     }),
+
+  getOnboardingJob: (id: string) => request<ProductOnboardingResult>(`/api/v1/onboarding-jobs/${id}`),
+  listOnboardingJobs: () => request<ProductOnboardingResult[]>("/api/v1/onboarding-jobs"),
+  retryOnboardingJob: (id: string) => request<ProductOnboardingResult>(`/api/v1/onboarding-jobs/${id}/retry`, { method: "POST", body: { reviewed: true } }),
 
   // -- PR09: edit API -----------------------------------------------------------
   updateProduct: (id: string, body: ProductUpdateRequest) =>

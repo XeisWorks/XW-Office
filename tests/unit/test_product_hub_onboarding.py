@@ -314,3 +314,36 @@ def test_durable_variant_queue_does_not_dispatch_before_worker(tmp_path):
     assert worker.process_once(registered_only=True).processed == 1
     assert queue.status(uuid.UUID(job["event_id"]))["complete"]
     assert len(catalog.products[0].all_skus) == 2 and len(parts.parts) == 2
+
+def test_retry_exhausted_onboarding_keeps_provider_claim_and_exact_payload(tmp_path):
+    import datetime
+    import pytest
+    from xw_office.models.product_hub_sync import OutboxEvent
+    from xw_office.services.product_hub.onboarding_queue import OnboardingQueue, EVENT_TYPE
+    from xw_office.services.product_hub.outbox_worker import OutboxWorker, DEFAULT_MAX_ATTEMPTS
+    service, factory, parts, catalog, details = _service(tmp_path)
+    queue = OnboardingQueue(factory, service=service, write_enabled=lambda: True)
+    job = queue.submit(sku="XW-REVIEW", name="Review", product_type="physical",
+        price_gross=Decimal("19.90"), tax_rate=Decimal(10), sevdesk_category_id="7")
+    event_id = uuid.UUID(job["event_id"])
+    with pytest.raises(ValueError, match="not awaiting review"):
+        queue.retry_reviewed(event_id)
+    details.fail_after_create = True
+    worker = OutboxWorker(factory, base_delay=datetime.timedelta(0))
+    worker.register_handler(EVENT_TYPE, queue.dispatch)
+    assert worker.process_once(registered_only=True).failed == 1
+    with factory.begin() as session:
+        event = session.get(OutboxEvent, event_id)
+        original_payload = dict(event.payload)
+        event.attempts = DEFAULT_MAX_ATTEMPTS
+    assert queue.recent()[0]["hub_state"] == "needs_review"
+    product_id = uuid.UUID(job["product_id"])
+    assert ProductHubRepository(factory).get_product(product_id).attributes["wix_create_pending"]
+    assert queue.retry_reviewed(event_id)["event_id"] == str(event_id)
+    assert ProductHubRepository(factory).get_product(product_id).attributes["wix_create_pending"]
+    with factory() as session:
+        assert session.get(OutboxEvent, event_id).payload == original_payload
+    details.fail_after_create = False
+    assert worker.process_once(registered_only=True).processed == 1
+    assert queue.status(event_id)["complete"]
+    assert details.create_calls == 1 and len(catalog.products) == 1 and len(parts.parts) == 1

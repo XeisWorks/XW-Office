@@ -334,6 +334,7 @@ export default function ProductListPage({ onUnauthorized }: ProductListPageProps
           <button type="button" className="primary-button" onClick={() => navigate("/products/wizard")}>
             Neues Produkt
           </button>
+          <button className="projection-secondary" type="button" onClick={() => navigate("/onboarding-jobs")}>Anlageaufträge</button>
           <button className="projection-secondary" type="button" disabled={loading || Boolean(error)} onClick={() => navigate("/products/export", {state: {search, status, scope, selectedIds: [...selectedIds], total}})}>Exportieren{selectedIds.size ? ` (${selectedIds.size})` : ""}</button>
           {!compact && <div className="column-picker" ref={columnPickerRef}>
           <button

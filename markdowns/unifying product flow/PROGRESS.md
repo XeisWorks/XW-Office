@@ -446,3 +446,7 @@
 ## Durable onboarding backend (2026-12-09)
 
 - New gated 202 product/variant job APIs, status by event ID, exact payload + inactive draft in the same transaction, idempotent request replay; catalog worker handler with parent advisory lock and readback-first retry. Legacy routes blocked while the new write gate is active. 39 Python/API/worker tests and final 11 onboarding cases, Ruff/mypy passed. Feature flags not changed; UI integration, explicit dead-job review/retry, robust variant choice and sevDesk field readback remain in T12/T13/T14.
+
+## Durable onboarding UI and reviewed retry (2026-12-09)
+
+- Product and variant forms now enqueue immutable jobs; direct provider-write HTTP routes retired with 409. Job history across devices, stable URL, status polling, explicit reviewed retry of exhausted unclaimed event preserving payload and provider claims. Figma 42:803/830 and 43:823/844, actual Windows/Android screenshots checked. 41 Python/API regressions plus final review API test, build/lint/Ruff/mypy, 11 Vitest, 24 full local E2E + 4 final targeted, actual BrowserStack 4/4. No production writes/flags. T12 remains open for complete draft-to-job workflow and channel field readback.

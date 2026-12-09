@@ -6,13 +6,14 @@ write implementation. An incomplete operation remains retryable after restart.
 """
 from __future__ import annotations
 
+import datetime
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
@@ -118,8 +119,10 @@ class OnboardingQueue:
         state = dict(stored) if isinstance(stored, dict) else {}
         if event.attempts >= DEFAULT_MAX_ATTEMPTS and state.get("state") != "complete":
             state["state"] = "needs_review"
+        values = event.payload.get("values")
+        title = str(values.get("name", "")) if isinstance(values, dict) else ""
         return {"event_id": str(event.id), "product_id": str(variant.product_id), "variant_id": str(variant.id),
-                "sku": variant.sku, "hub_state": state.get("state", "queued"),
+                "sku": variant.sku, "title": title, "hub_state": state.get("state", "queued"),
                 "complete": state.get("state") == "complete", "channels": state.get("channels", [])}
 
     def status(self, event_id: uuid.UUID) -> dict[str, object]:
@@ -131,6 +134,55 @@ class OnboardingQueue:
             stored = variant.attributes.get("onboarding") if variant is not None else None
             if variant is None or not isinstance(stored, dict) or stored.get("event_id") != str(event.id):
                 raise KeyError("Onboarding operation not found")
+            return self._result(event, variant)
+
+    def recent(self, limit: int = 50) -> list[dict[str, object]]:
+        with session_scope(self._factory) as session:
+            rows = session.execute(select(OutboxEvent, ProductVariant).join(
+                ProductVariant, ProductVariant.id == OutboxEvent.aggregate_id,
+            ).where(OutboxEvent.event_type == EVENT_TYPE).order_by(
+                OutboxEvent.created_at.desc(), OutboxEvent.id.desc(),
+            ).limit(min(max(limit, 1), 100)))
+            results = []
+            for event, variant in rows:
+                stored = variant.attributes.get("onboarding")
+                if isinstance(stored, dict) and stored.get("event_id") == str(event.id):
+                    results.append(self._result(event, variant))
+            return results
+
+    def retry_reviewed(self, event_id: uuid.UUID) -> dict[str, object]:
+        """Reopen only an exhausted, unclaimed job. Never clear provider claims."""
+        if not self._enabled():
+            raise RuntimeError("Product onboarding disabled")
+        with session_scope(self._factory) as session:
+            event = session.scalar(select(OutboxEvent).where(
+                OutboxEvent.id == event_id, OutboxEvent.event_type == EVENT_TYPE,
+            ).with_for_update())
+            if event is None:
+                raise KeyError("Onboarding operation not found")
+            variant = session.get(ProductVariant, event.aggregate_id)
+            stored = variant.attributes.get("onboarding") if variant else None
+            if variant is None or not isinstance(stored, dict) or stored.get("event_id") != str(event.id):
+                raise KeyError("Onboarding operation not found")
+            if (event.processed_at is not None or event.claimed_at is not None
+                or event.attempts < DEFAULT_MAX_ATTEMPTS or stored.get("state") == "complete"):
+                raise ValueError("Operation is not awaiting review")
+            previous_attempts = event.attempts
+            changed = session.scalar(update(OutboxEvent).where(
+                OutboxEvent.id == event.id, OutboxEvent.processed_at.is_(None),
+                OutboxEvent.claimed_at.is_(None), OutboxEvent.attempts == previous_attempts,
+            ).values(attempts=0, available_at=datetime.datetime.now(datetime.UTC),
+                     last_error=None).returning(OutboxEvent.id))
+            if changed is None:
+                raise ValueError("Operation changed")
+            variant.attributes = {**variant.attributes, "onboarding": {**stored, "state": "queued"}}
+            variant.row_version += 1
+            ProductHubRepository(session).record_audit(actor_type="user", actor_id="product-onboarding-wizard",
+                source="product_hub_web", entity_type="product_variant", entity_id=variant.id,
+                action="onboarding_retry_reviewed", changed_fields=["onboarding"],
+                after_data={"event_id": str(event.id), "previous_attempts": previous_attempts})
+            session.flush()
+            session.refresh(event)
             return self._result(event, variant)
 
     def dispatch(self, event: OutboxEvent) -> None:

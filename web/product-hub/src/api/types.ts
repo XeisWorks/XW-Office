@@ -72,7 +72,7 @@ export interface CoverRenderInput { template_id: string; title: string; composer
 
 export interface ChannelOnboardingResult {
   channel: "wix" | "sevdesk";
-  state: "created" | "reused" | "synced" | "error";
+  state: "created" | "reused" | "synced" | "error" | "queued" | "blocked";
   external_id: string;
   message: string;
 }
@@ -81,7 +81,9 @@ export interface ProductOnboardingResult {
   product_id: string;
   variant_id: string;
   sku: string;
-  hub_state: "created" | "reused";
+  hub_state: "created" | "reused" | "queued" | "retrying" | "needs_review" | "complete";
+  event_id: string;
+  title: string;
   complete: boolean;
   channels: ChannelOnboardingResult[];
 }

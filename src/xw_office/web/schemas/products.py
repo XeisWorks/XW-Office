@@ -13,7 +13,7 @@ from __future__ import annotations
 import datetime
 import uuid
 from decimal import Decimal
-from typing import Generic, TypeVar
+from typing import Generic, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -280,6 +280,11 @@ class ProductOnboardingResultOut(BaseModel):
 
 class QueuedOnboardingResultOut(ProductOnboardingResultOut):
     event_id: uuid.UUID
+    title: str = ''
+
+
+class OnboardingRetryRequest(BaseModel):
+    reviewed: Literal[True]
 
 
 class VariantOnboardingRequest(BaseModel):

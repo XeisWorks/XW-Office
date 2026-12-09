@@ -170,7 +170,7 @@ phases:
     - Vollständigkeit, Varianten, Medienrollen und Herkunft nachweisen
     - Unbekannte Medien nicht als Notenproben freigeben
     - Explizite Mehrfachübernahme bis 50 vollständige Wix-Eltern mit einem strikten Indexlesevorgang, lokalen Einzeltransaktionen und nachvollziehbaren Teilergebnissen
-    - Wix-geführte Standard-Katalogansicht mit getrenntem internem Bestand und Scope-Export umgesetzt; verbleibend: zusammengesetzte Variantenidentität und Mandantenabnahme
+    - Wix-geführte Standard-Katalogansicht mit getrenntem internem Bestand und Scope-Export umgesetzt; zusammengesetzte Variantenidentität (Migration 039) umgesetzt; verbleibend: PostgreSQL- und Mandantenabnahme
     acceptance:
     - K01 bis K03 aus WIX_KATALOG_ABNAHME.yaml
     rollback: Keine produktiven Schreiboperationen im Import.
@@ -181,7 +181,7 @@ phases:
     - T11
     - T20
     implementation:
-    - Transaktionale Anlagejobs, Status-API und Katalogworker implementiert; UI-Umstellung, sichere Wiederaufnahme ersch?pfter Jobs und endg?ltige Entfernung der direkten Writes offen
+    - Transaktionale Anlagejobs, Status-API, Verlauf, explizite Wiederaufnahme und ausschließlicher Worker-Pfad umgesetzt; vollständigen Entwurfsabschluss und Kanal-Readback ergänzen.
     - 'Remote-Erfolg/lokaler Fehler: Reconcile vor erneutem Create; operation key/Lock/Backoff'
     acceptance:
     - Timeout nach Remote-Create erzeugt kein Duplikat; Restart setzt fehlende Jobs fort

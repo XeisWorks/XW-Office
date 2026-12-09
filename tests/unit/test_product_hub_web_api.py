@@ -348,6 +348,10 @@ def test_onboarding_job_api_is_gated_and_queues_without_provider_calls(db_path, 
     assert job["complete"] is False and job["hub_state"] == "queued"
     assert client.post("/api/v1/product-onboarding", json=payload, headers=_auth_headers()).status_code == 409
     assert client.get("/api/v1/onboarding-jobs/" + job["event_id"], headers=_auth_headers()).json() == job
+    assert client.get("/api/v1/onboarding-jobs", headers=_auth_headers()).json() == [job]
+    retry_path = "/api/v1/onboarding-jobs/" + job["event_id"] + "/retry"
+    assert client.post(retry_path, json={"reviewed": False}, headers=_auth_headers()).status_code == 422
+    assert client.post(retry_path, json={"reviewed": True}, headers=_auth_headers()).status_code == 409
     assert client.post("/api/v1/onboarding-jobs", json=payload, headers=_auth_headers()).json() == job
     with factory() as session:
         assert session.query(OutboxEvent).filter_by(event_type="product.onboarding_requested").count() == 1

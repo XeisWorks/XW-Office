@@ -46,7 +46,6 @@ from xw_office.web.schemas.products import (
     AuditLogOut,
     BulletPointsUpdateRequest,
     ChannelMappingOut,
-    ChannelOnboardingResultOut,
     ContentDraftApplyRequest,
     ContentGenerateResponse,
     DesktopProductSnapshotV1,
@@ -79,8 +78,8 @@ from xw_office.web.schemas.products import (
     ProductImprovementOut,
     ProductOnboardingOptionsOut,
     ProductOnboardingRequest,
-    ProductOnboardingResultOut,
     QueuedOnboardingResultOut,
+    OnboardingRetryRequest,
     OneDriveAssetAttachRequest,
     OneDriveBrowseItemOut,
     SamplePageJobRequest,
@@ -95,7 +94,6 @@ from xw_office.web.schemas.products import (
     TagAddRequest,
     TagOut,
     VariantOnboardingRequest,
-    VariantOnboardingResultOut,
     VariantUpdateRequest,
 )
 
@@ -351,69 +349,29 @@ def build_products_router(
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Onboarding operation not found") from exc
 
-    @write_router.post(
-        "/product-onboarding", response_model=ProductOnboardingResultOut,
-        status_code=status.HTTP_201_CREATED,
-    )
-    def onboard_product(
-        body: ProductOnboardingRequest,
-        onboarding: ProductOnboardingService = Depends(get_onboarding),
-        queue: OnboardingQueue = Depends(get_onboarding_queue),
-    ) -> ProductOnboardingResultOut:
-        if queue.enabled:
-            raise HTTPException(status_code=409, detail="Use durable onboarding jobs")
-        try:
-            result = onboarding.onboard(**body.model_dump())
-        except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-        except RuntimeError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
-            ) from exc
-        return ProductOnboardingResultOut(
-            product_id=result.product_id,
-            variant_id=result.variant_id,
-            sku=result.sku,
-            hub_state=result.hub_state,
-            complete=result.complete,
-            channels=[
-                ChannelOnboardingResultOut(
-                    channel=item.channel,
-                    state=item.state,
-                    external_id=item.external_id,
-                    message=item.message,
-                )
-                for item in result.channels
-            ],
-        )
+    @router.get("/onboarding-jobs", response_model=list[QueuedOnboardingResultOut])
+    def recent_onboarding_jobs(queue: OnboardingQueue = Depends(get_onboarding_queue)) -> list[QueuedOnboardingResultOut]:
+        return [QueuedOnboardingResultOut.model_validate(item) for item in queue.recent()]
 
-    @write_router.post(
-        "/products/{product_id}/variant-onboarding",
-        response_model=VariantOnboardingResultOut,
-        status_code=status.HTTP_201_CREATED,
-    )
-    def onboard_product_variant(
-        product_id: uuid.UUID,
-        body: VariantOnboardingRequest,
-        onboarding: ProductOnboardingService = Depends(get_onboarding),
-        queue: OnboardingQueue = Depends(get_onboarding_queue),
-    ) -> VariantOnboardingResultOut:
-        if queue.enabled:
-            raise HTTPException(status_code=409, detail="Use durable onboarding jobs")
+    @write_router.post("/onboarding-jobs/{event_id}/retry", response_model=QueuedOnboardingResultOut, status_code=202)
+    def retry_onboarding_job(event_id: uuid.UUID, body: OnboardingRetryRequest, queue: OnboardingQueue = Depends(get_onboarding_queue)) -> QueuedOnboardingResultOut:
         try:
-            result = onboarding.onboard_variant(product_id=product_id, **body.model_dump())
+            return QueuedOnboardingResultOut.model_validate(queue.retry_reviewed(event_id))
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Onboarding operation not found") from exc
         except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except RuntimeError as exc:
-            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
-        return VariantOnboardingResultOut(
-            product_id=result.product_id, variant_id=result.variant_id, sku=result.sku,
-            hub_state=result.hub_state, complete=result.complete,
-            channels=[ChannelOnboardingResultOut(
-                channel=item.channel, state=item.state, external_id=item.external_id,
-                message=item.message,
-            ) for item in result.channels],
-        )
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    # Keep explicit retirement responses for cached older PWA bundles.
+    @write_router.post("/product-onboarding")
+    def retired_product_onboarding() -> None:
+        raise HTTPException(status_code=409, detail="Bitte Product Hub aktualisieren: Anlage erfolgt nur noch über dauerhafte Aufträge.")
+
+    @write_router.post("/products/{product_id}/variant-onboarding")
+    def retired_variant_onboarding(product_id: uuid.UUID) -> None:
+        raise HTTPException(status_code=409, detail="Bitte Product Hub aktualisieren: Anlage erfolgt nur noch über dauerhafte Aufträge.")
 
     @router.get("/products/by-sku/{sku}", response_model=ProductDetail)
     def get_product_by_sku(
