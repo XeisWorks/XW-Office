@@ -7,7 +7,7 @@ from sqlalchemy.orm import sessionmaker
 from xw_office.models.base import Base
 from xw_office.models.product_hub import PriceList
 from xw_office.repositories.product_hub import ProductHubRepository
-from xw_office.services.product_hub.wix_existing_reconciliation import link_reviewed_playalong, playalong_title_matches
+from xw_office.services.product_hub.wix_existing_reconciliation import link_reviewed_playalong, playalong_title_matches, link_reviewed_sevdesk_part
 
 
 @pytest.fixture
@@ -69,3 +69,32 @@ def test_ambiguity_never_creates_mapping(factory,error):
             raw=raw,variants=rows,index_sku_counts=counts)
     assert repo.get_channel_mapping(channel="wix",entity_type="product",external_id="p1") is None
     assert repo.get_channel_mapping(channel="wix",entity_type="variant",external_id="v1",external_parent_id="p1") is None
+
+@pytest.mark.parametrize("error",["none","tenant","duplicate","title","wrong_parent","already_mapped"])
+def test_sevdesk_triple_mapping_is_local_and_fail_closed(factory,error):
+    repo,p,v,raw,rows=setup(factory)
+    repo.create_channel_mapping(channel="wix",entity_type="product",internal_entity_id=p.id,external_id="p1")
+    part={"id":"123","partNumber":"XW-001","name":"Playalongs Umpa #1 Horn","status":"100","sevClient":{"id":"42"}}
+    entry={"sku":"XW-001","name":"Playalongs Umpa #1 Horn","variant_name":"","external_id":"p1","variant_external_id":"v1"}
+    counts=Counter({"XW-001":1})
+    if error=="tenant":
+        part["sevClient"]={"id":"77"}
+    if error=="duplicate":
+        counts["XW-001"]=2
+    if error=="title":
+        part["name"]="Wrong title"
+    if error=="wrong_parent":
+        entry["external_id"]="other"
+    if error=="already_mapped":
+        repo.create_channel_mapping(channel="sevdesk",entity_type="variant",internal_entity_id=v.id,external_id="456")
+    def apply():
+        link_reviewed_sevdesk_part(factory,local_product_id=p.id,variant_id=v.id,sku="XW-001",part=part,
+            expected_tenant="42",wix_entry=entry,wix_variant_count=1,wix_sku_counts=counts,part_sku_counts=Counter({"XW-001":1}))
+    if error=="none":
+        apply()
+        mapping=repo.get_channel_mapping(channel="sevdesk",entity_type="variant",external_id="123")
+        assert mapping.internal_entity_id==v.id and mapping.sync_status=="never"
+    else:
+        with pytest.raises(ValueError):
+            apply()
+        assert repo.get_channel_mapping(channel="sevdesk",entity_type="variant",external_id="123") is None

@@ -89,3 +89,66 @@ def link_reviewed_playalong(
             repo.record_audit(actor_type="user", actor_id="reviewed-playalong-reconciliation",
                 entity_type="product", entity_id=p.id, action="wix_catalog_link_existing",
                 changed_fields=["channel_mappings"])
+
+
+def link_reviewed_sevdesk_part(
+    factory: sessionmaker[Session], *, local_product_id: uuid.UUID, variant_id: uuid.UUID,
+    sku: str, part: dict[str, Any], expected_tenant: str, wix_entry: dict[str, str],
+    wix_variant_count: int, wix_sku_counts: Counter[str], part_sku_counts: Counter[str],
+) -> None:
+    """Add an exact three-way mapping, without touching either external provider."""
+    sku = normalize_sku(sku)
+    part_id = str(part.get("id") or "")
+    tenant = part.get("sevClient")
+    if (not sku or not part_id.isdecimal() or not expected_tenant.isdecimal()
+            or wix_sku_counts[sku] != 1 or part_sku_counts[sku] != 1
+            or normalize_sku(wix_entry.get("sku", "")) != sku
+            or normalize_sku(part.get("partNumber", "")) != sku
+            or not isinstance(tenant, dict) or str(tenant.get("id")) != expected_tenant
+            or str(part.get("status")) != "100"):
+        raise ValueError("Unique active same-tenant article identity not confirmed")
+    def title_tokens(value: str) -> tuple[str, ...]:
+        return tuple(re.findall(r"[^\W_]+", value.casefold()))
+    with SettingKvRepository(factory).advisory_lock(f"product-onboarding:{local_product_id}"):
+        with session_scope(factory) as session:
+            repo = ProductHubRepository(session)
+            match = repo.resolve_sku(sku)
+            if (not match or match.matched_via != "sku" or match.product.id != local_product_id
+                    or match.variant.id != variant_id):
+                raise ValueError("Exact Hub SKU no longer matches")
+            p, v = match.product, match.variant
+            if (p.archived_at or p.status == "archived" or len(repo.list_variants(p.id)) != 1
+                    or (p.sevdesk_part_id and p.sevdesk_part_id != part_id)):
+                raise ValueError("Existing Hub identity needs review")
+            labels = [p.name, wix_entry["name"], wix_entry["name"] + " " + wix_entry["variant_name"]]
+            if not isinstance(part.get("name"), str) or not any(
+                title_tokens(part["name"]) == title_tokens(label) or playalong_title_matches(part["name"], label)
+                for label in labels
+            ):
+                raise ValueError("Article and Wix/Hub title disagree")
+            pm = repo.list_channel_mappings(entity_type="product", internal_entity_id=p.id)
+            vm = repo.list_channel_mappings(entity_type="variant", internal_entity_id=v.id)
+            if any(m.channel == "sevdesk" for m in pm + vm):
+                raise ValueError("Local article mapping already exists")
+            parents = [m for m in pm if m.channel == "wix"]
+            variants = [m for m in vm if m.channel == "wix"]
+            remote_parent = canonical_wix_id(wix_entry["external_id"])
+            if (len(parents) != 1 or parents[0].sync_status == "catalog_missing"
+                    or canonical_wix_id(parents[0].external_id) != remote_parent):
+                raise ValueError("Wix parent identity unconfirmed")
+            if variants:
+                if (len(variants) != 1 or variants[0].sync_status == "catalog_missing"
+                        or canonical_wix_id(variants[0].external_parent_id) != remote_parent
+                        or canonical_wix_id(variants[0].external_id) != canonical_wix_id(wix_entry["variant_external_id"])):
+                    raise ValueError("Wix variant identity unconfirmed")
+            elif wix_variant_count != 1:
+                raise ValueError("Wix variant matrix requires review")
+            existing = repo.list_channel_mappings_by_channel(channel="sevdesk", entity_type="variant")
+            existing += repo.list_channel_mappings_by_channel(channel="sevdesk", entity_type="product")
+            if any(m.external_id == part_id for m in existing):
+                raise ValueError("Article already assigned elsewhere")
+            repo.create_channel_mapping(channel="sevdesk", entity_type="variant", internal_entity_id=v.id,
+                external_id=part_id, sync_status="never")
+            repo.record_audit(actor_type="user", actor_id="reviewed-sevdesk-reconciliation",
+                entity_type="variant", entity_id=v.id, action="sevdesk_catalog_link_existing",
+                changed_fields=["channel_mappings"])
