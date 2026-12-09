@@ -85,7 +85,7 @@ Wix-V1/V3-Adapter strikt nach erkannter Site-Version wählen. V1 digitale Neuanl
 
 sevDesk: ein Part je verkaufbarer SKU; Kategorien und Unity-IDs echt auflösen statt unity=1 ungeprüft übernehmen. Nach Create/Patch zurücklesen und Preise/Steuer/Kategorie/Einheit prüfen. Keine historische Rechnungsänderung. Bestandsführung aus vorhandener Hub-Inventory-Architektur übernehmen; nicht im Wizard neue Bestandslogik duplizieren.
 
-Feldregeln: Hub führt gemeinsame Stammdaten, SKU und Standardpreis; explizite Kanalüberschreibungen für Text/Preis möglich. Wix ist Quelle für Kanalstatus/URLs; sevDesk für Part-ID. Externe Änderungen via Drei-Wege-Vergleich: letzter bestätigter Snapshot / Hub-Wunsch / aktueller Provider. Gleichzeitige Änderungen -> vorhandener Konfliktwizard. Entscheidungen „extern übernehmen“, „Hub senden“, „bewusste Kanalabweichung“. Ein Mapping oder HTTP 200 allein ist kein vollständiger Syncnachweis.
+Feldregeln (revidiert 09.12.2026): Wix leads catalog membership, identity, shop text, SKU, variants and sale prices. Hub stores drafts, confirmed read models and internal production data. sevDesk receives a one-way projection of confirmed Wix data. The detailed ownership and three-way conflict contract in docs/product_workflow/WIX_KATALOG_PLAN.md takes precedence over this historical plan.
 
 Editor-Links aus getesteter konfigurierbarer Site-/Produkt-ID-Strategie, keine erfundenen Deep Links. Aktuelle Wix-/sevDesk-Links einmal mit realem Produkt prüfen; Fallback auf Übersicht + SKU kopieren. Wix selbst übernimmt „Produkt bewerben“; der Hub postet nicht eigenmächtig.
 

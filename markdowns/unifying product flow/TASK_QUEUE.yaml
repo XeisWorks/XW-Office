@@ -161,11 +161,23 @@ phases:
   depends_on:
   - P04
   tasks:
+  - id: T20
+    title: Wix-Katalogvertrag und sichere Bestandsaufnahme
+    status: in_progress
+    depends_on_tasks:
+    - T04
+    implementation:
+    - Vollständigkeit, Varianten, Medienrollen und Herkunft nachweisen
+    - Unbekannte Medien nicht als Notenproben freigeben
+    acceptance:
+    - K01 bis K03 aus WIX_KATALOG_ABNAHME.yaml
+    rollback: Keine produktiven Schreiboperationen im Import.
   - id: T12
     title: Outbox-Neuanlage absichern
     status: pending
     depends_on_tasks:
     - T11
+    - T20
     implementation:
     - Direkte onboarding-Writes durch transaktionale Jobs ersetzen
     - 'Remote-Erfolg/lokaler Fehler: Reconcile vor erneutem Create; operation key/Lock/Backoff'
@@ -200,7 +212,7 @@ phases:
     depends_on_tasks:
     - T14
     implementation:
-    - Bestehenden ContentGenerationService mit bestätigten Musikdaten nutzen; keine üblichen Fakten erfinden
+    - Bestehenden ContentGenerationService mit OpenAI und Gemini sowie bestätigten Musikdaten nutzen; keine üblichen Fakten erfinden
     - Wix-/sevDesk-Editorlinks anhand echter IDs verifizieren; Übersichts-Fallback
     acceptance:
     - KI-Fehler verliert keine Eingaben; Übernahme separat; Editor öffnet richtiges Produkt; kein Social-Autopost
@@ -219,7 +231,7 @@ phases:
     - Bestehenden Konfliktwizard auf relevante sevDesk-/Wix-Felder erweitern
     - Snapshots und bewusste Kanalüberschreibungen; Preise über Price-Service
     acceptance:
-    - Externe Korrektur wird angeboten; gleichzeitige Bearbeitung nicht überschrieben; keine Sync-Schleife
+    - Externe sevDesk-Abweichung wird ausschließlich als Korrektur der Projektion angeboten; gleichzeitige Bearbeitung nicht überschrieben; keine Sync-Schleife
     rollback: Disable new path via feature flag; retain data and read-only legacy snapshot; never restore dual writes.
   - id: T17
     title: Durchgängigen Betrieb prüfen

@@ -89,3 +89,10 @@ Arbeite als Senior-Entwickler für Python/FastAPI, React, PySide6 und Produktdat
 
 Aktualisiere bei Abweichungen gezielt diesen Fachplan, seine YAML-Abnahmen und die eine bestehende Task-Queue. Halte pro Änderung Fundstelle, erwartetes Nutzerverhalten, Rückfall und testbare Akzeptanz fest. Erhalte erledigte Arbeit und dokumentiere die verbleibenden Schritte für Sol Medium in sinnvoller Reihenfolge. Diese Hoch-Phase endet mit geprüften Planungsdateien und einem direkt kopierbaren Umsetzungs-Goal im Chat. Produktivdaten und Anwendungscode gehören erst zur nachfolgenden Umsetzung bzw. ausdrücklich freigegebenen Betriebsaktion.
 ```
+
+## 9. Umsetzung: sichere inkrementelle Freigaben
+
+- Katalogvollständigkeit ist ein eigener Nachweis, nicht aus einer leeren Liste ableitbar. Unbekannte Werte bleiben unbekannt; keine implizite Löschung.
+- Arbeitskorb priorisiert überprüfbare Aufgaben (fehlende Medien, offene Entwürfe, blockierte Projektion) statt einer weiteren unabhängigen Produktdatenbank.
+- Backend-Verträge vor UI-Umbau prüfen; Figma-Komponenten vor sichtbarer Implementierung. Produktive Umschaltung bleibt von den isolierten Tests getrennt.
+- Bestehende Railway-Installation besitzt nur production; eine Cloud-Abnahme darf deshalb nicht auf unisolierte Live-Schreibwege zugreifen.

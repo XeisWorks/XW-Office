@@ -135,3 +135,6 @@ abschluss:
   - In der Analysephase nur Planungsdateien ändern. In der Umsetzungsphase eigenständig mit Fixtures oder isoliertem Testmandanten entwickeln.
   - Reale Bereinigungen ausschließlich per gesonderter Nutzerfreigabe. Produktionsumschaltung als ausgewiesenen Betriebsentscheid behandeln.
   - Fertige, geprüfte Schritte nach AGENTS.md mit origin/main integrieren. Offene Betriebsprüfung und fertiges Feature getrennt ausweisen.
+
+# Zusatzgate: Unbekannte Wix-Medien bleiben als unbekannt klassifiziert;
+# Video wird nie automatisch zur Notenprobe. Keine implizite Publikation.
