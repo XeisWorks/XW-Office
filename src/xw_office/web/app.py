@@ -501,7 +501,7 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
     # -- Conflict Wizard (CW00-CW07): durable workflow over low-level drift --------
 
     _conflict_service = (
-        ConflictWizardService(_session_factory) if _session_factory is not None else None
+        ConflictWizardService(_session_factory, wix_preview=_catalog_edit.preview if _catalog_edit else None) if _session_factory is not None else None
     )
     _conflict_advice_service = ConflictAdviceService(
         api_key=_EnvSecretSource().get_secret("OPENAI_API_KEY"),
@@ -523,21 +523,9 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
     ):
 
         def _handle_wizard_wix(event: OutboxEvent) -> None:
-            sync_conflict_id = uuid.UUID(str(event.payload["sync_conflict_id"]))
-            try:
-                if "approved_before" not in event.payload or "approved_after" not in event.payload:
-                    raise RuntimeError("Legacy Wix action requires renewed review")
-                _wix_push_service.resolve_conflict(
-                    sync_conflict_id,
-                    resolution="keep_hub_and_push",
-                    resolved_by="conflict-wizard",
-                    approved_before=event.payload["approved_before"],
-                    approved_after=event.payload["approved_after"],
-                )
-            except Exception as exc:
-                _conflict_service.fail_wix_action(event, str(exc))
-                raise
-            _conflict_service.finish_wix_action(event)
+            # Legacy events lack the immutable revision-bound catalog job.
+            # Classify them for fresh human review; never replay their writes.
+            _conflict_service.fail_wix_action(event, "Legacy Wix action requires renewed review")
 
         _outbox_worker.register_handler("conflict.wix_apply", _handle_wizard_wix)
 

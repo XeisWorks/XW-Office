@@ -57,6 +57,9 @@ export default function ConflictWizardPage({ onUnauthorized }: { onUnauthorized:
   const [updatingWixSku, setUpdatingWixSku] = useState(false);
   const [destructiveAction, setDestructiveAction] = useState<"create-wix" | "archive-hub" | null>(null);
   const [custom, setCustom] = useState("");
+  const [decisionBusy,setDecisionBusy]=useState(false);
+  const [reviewed,setReviewed]=useState(false);
+  const [staleReview,setStaleReview]=useState(false);
   const [message, setMessage] = useState("");
   const [messageTone, setMessageTone] = useState<"neutral" | "success" | "error">("neutral");
   const adviceRequestFor = useRef<string | null>(null);
@@ -70,7 +73,7 @@ export default function ConflictWizardPage({ onUnauthorized }: { onUnauthorized:
     }
     const detail = await api.getConflict(id);
     setItem(detail);
-    setActions(detail.actions);
+    setActions(detail.actions); setReviewed(false); setStaleReview(false);
     setAdvice(null);
     setMessage("");
     setMessageTone("neutral");
@@ -92,7 +95,8 @@ export default function ConflictWizardPage({ onUnauthorized }: { onUnauthorized:
   }
 
   async function decide(resolutionType: string, source?: string) {
-    if (!item || !id) return;
+    if (!item || !id || decisionBusy || staleReview) return;
+    setDecisionBusy(true); setReviewed(false); setMessageTone("neutral");
     try {
       const updated = await api.decideConflict(id, {
         expected_row_version: item.row_version,
@@ -105,19 +109,36 @@ export default function ConflictWizardPage({ onUnauthorized }: { onUnauthorized:
       }
       const preview = await api.previewConflict(id);
       setActions(preview); setItem({ ...item, ...updated }); setMessage("Entscheidung gespeichert. Bitte Vorschau prüfen.");
-    } catch (error) { handleError(error); }
+    } catch (error) { handleError(error); if(error instanceof ApiError && error.status===409)setStaleReview(true); }
+    finally {setDecisionBusy(false);}
   }
 
   async function apply() {
-    if (!item || !id) return;
+    if (!item || !id || decisionBusy || staleReview) return;
+    setDecisionBusy(true); setReviewed(false); setMessageTone("neutral");
     try {
       const updated = await api.applyConflict(id, item.row_version);
       // The apply response contains the case, but not the updated action rows.
       // Reload them so the confirmation state cannot leave a stale executable button.
       await load();
       setMessage(updated.status === "RESOLVED" ? "Änderung erfolgreich verifiziert und abgeschlossen." : "Änderung erfolgreich angestoßen und sicher in die Wix-Outbox gestellt.");
-      setMessageTone("success");
-    } catch (error) { handleError(error); }
+      setMessageTone(updated.status==="RESOLVED"?"success":"neutral");
+    } catch (error) { handleError(error); if(error instanceof ApiError && error.status===409)setStaleReview(true); }
+    finally {setDecisionBusy(false);}
+  }
+
+  async function checkConflictStatus(){
+    if(!item||decisionBusy)return;
+    setDecisionBusy(true);
+    try{
+      const source=await api.getWixEditPreview(item.product_id);
+      if(source.pending && actions.some(action=>action.outbox_event_id===source.pending?.event_id && ["QUEUED","FAILED"].includes(action.status)) &&
+         ["queued","dispatching","needs_review"].includes(source.pending.state)){
+        await api.recheckWixEdit(item.product_id);
+      }
+      await load();
+    }catch(error){handleError(error);}
+    finally{setDecisionBusy(false);}
   }
 
   async function later() {
@@ -312,7 +333,7 @@ export default function ConflictWizardPage({ onUnauthorized }: { onUnauthorized:
   const hasPlannedActions = selectedActions.some((action) => action.status === "PLANNED");
   const executionFailed = selectedActions.some((action) => action.status === "FAILED");
   const executionPending = selectedActions.some((action) => action.status === "QUEUED");
-  const executionComplete = selectedActions.length > 0 && selectedActions.every((action) => ["VERIFIED", "SKIPPED"].includes(action.status));
+  const executionComplete = item.status === "RESOLVED" && selectedActions.some(action=>action.status==="VERIFIED");
   const executionButtonLabel = executionPending
     ? "Ausführung angestoßen – wartet auf Wix"
     : executionFailed
@@ -328,6 +349,9 @@ export default function ConflictWizardPage({ onUnauthorized }: { onUnauthorized:
   ));
 
   const isSevdeskConflict = item.fields.some(field => field.observations.some(obs => obs.source === "sevdesk"));
+  const wixFieldConflict = !isMappingConflict&&!isDuplicateSkuConflict&&!isSevdeskConflict&&sources.includes("wix");
+  const wixShopField = wixFieldConflict&&!item.variant_id&&item.fields.every(field=>["name","description","active","visible"].includes(field.field_path));
+  const decisionBlocked = decisionBusy||executionPending||executionComplete||staleReview;
   return (
     <section>
       <Link to="/conflicts">← Zur Konfliktliste</Link>
@@ -453,7 +477,11 @@ export default function ConflictWizardPage({ onUnauthorized }: { onUnauthorized:
             <p>{guidance.recommendation}</p>
             <details><summary>Mögliche Ursachen</summary><ul>{guidance.possibleCauses.map((cause) => <li key={cause}>{cause}</li>)}</ul></details>
           </article>
-          <div className="comparison-scroll">
+          {wixFieldConflict?<div className="wix-conflict-comparison" aria-label="Wix und Hub Vergleich">
+            {item.fields.map(field=><section key={field.id} className="wix-category-panel"><h3>{conflictFieldLabel(field.field_path)}</h3>
+              <dl className="wix-conflict-value-grid">{["hub","wix"].map(source=><div key={source}><dt>{source==="hub"?"Hub-Lesekopie":"Wix · führende Quelle"}</dt><dd className={source==="wix"?"ops-good":""}>{displayConflictValue(field.field_path,[...field.observations].reverse().find(obs=>obs.source===source)?.raw_value)}</dd></div>)}</dl>
+            </section>)}
+          </div>:<div className="comparison-scroll">
             <table className="comparison-table">
               <thead><tr><th scope="col">Verglichenes Feld</th>{sources.map((source) => <th scope="col" key={source}>{source === "hub" ? "Product Hub" : source}</th>)}</tr></thead>
               <tbody>{item.fields.map((field) => <tr key={field.id}>
@@ -461,14 +489,25 @@ export default function ConflictWizardPage({ onUnauthorized }: { onUnauthorized:
                 {sources.map((source) => <td key={source}>{displayConflictValue(field.field_path, [...field.observations].reverse().find((obs) => obs.source === source)?.raw_value)}</td>)}
               </tr>)}</tbody>
             </table>
-          </div>
+          </div>}
           <div className="decision-panel">
-            <h2>Welcher Wert ist fachlich richtig?</h2>
-            <div className="decision-buttons">
-              {sources.map((source) => <button type="button" key={source} onClick={() => decide(`USE_${source.toUpperCase()}`, source)}>{source === "hub" ? "Product Hub" : source} übernehmen</button>)}
-            </div>
-            <div className="custom-decision"><input value={custom} onChange={(event) => setCustom(event.target.value)} placeholder="Eigener Wert" /><button type="button" onClick={() => decide("CUSTOM_VALUE")}>Eigenen Wert verwenden</button></div>
-            <div className="secondary-actions"><button type="button" onClick={() => decide("INTENTIONAL_DIFFERENCE")}>Unterschied ist beabsichtigt</button><button type="button" onClick={later}>Eine Woche später</button><button type="button" onClick={() => decide("IGNORE")}>Ignorieren</button></div>
+            <h2>{wixFieldConflict?"Fachlich entscheiden":"Welcher Wert ist fachlich richtig?"}</h2>
+            {wixFieldConflict?<div className="wix-conflict-decision">
+              <strong>Wix führt den Produktkatalog.</strong><p>KI-Empfehlungen sind Vorschläge, keine Freigaben.</p>
+              {wixShopField&&<>
+                <button type="button" className="primary-button" disabled={decisionBlocked} onClick={()=>void decide("USE_WIX","wix")}>Wix-Wert in Hub übernehmen</button>
+                <p>Kein Wix-Schreibvorgang. Frischer Wix-Abgleich vor Übernahme.</p>
+                <button type="button" className="wix-refresh-button" disabled={decisionBlocked} onClick={()=>void decide("USE_HUB","hub")}>Hub-Wert als Wix-Korrektur prüfen</button>
+                <p>Nur nach Vorschau und Bestätigung. Geprüfter Katalogauftrag.</p>
+              </>}
+              {!wixShopField&&<p>Dieses Feld wird im zugehörigen Wix-Editor geprüft.</p>}
+              <Link to={`/products/${item.product_id}${item.variant_id?"?tab=variants":""}`}>Produkteditor öffnen</Link>
+              {staleReview&&<button type="button" className="wix-refresh-button" disabled={decisionBusy} onClick={()=>void retryWix()}>Wix-Stand neu prüfen</button>}
+            </div>:<>
+              <div className="decision-buttons">{sources.map((source)=><button type="button" key={source} disabled={decisionBlocked} onClick={()=>void decide(`USE_${source.toUpperCase()}`,source)}>{source==="hub"?"Product Hub":source} übernehmen</button>)}</div>
+              <div className="custom-decision"><input value={custom} onChange={event=>setCustom(event.target.value)} placeholder="Eigener Wert"/><button type="button" disabled={decisionBlocked} onClick={()=>void decide("CUSTOM_VALUE")}>Eigenen Wert verwenden</button></div>
+            </>}
+            <div className="secondary-actions"><button type="button" disabled={decisionBlocked} onClick={()=>void decide("INTENTIONAL_DIFFERENCE")}>Unterschied ist beabsichtigt</button><button type="button" disabled={decisionBusy||executionPending} onClick={later}>Eine Woche später</button><button type="button" disabled={decisionBlocked} onClick={()=>void decide("IGNORE")}>Ignorieren</button></div>
           </div>
         </>
       )}
@@ -481,7 +520,9 @@ export default function ConflictWizardPage({ onUnauthorized }: { onUnauthorized:
 
       {!isSevdeskConflict && actions.length > 0 && <div className="impact-panel"><h2>Vorschau der Änderungen</h2>{actionRows}
         {executionComplete && <div className="execution-confirmation" role="status"><span className="execution-check" aria-hidden="true">✓</span>Ausgewählte Änderungen erfolgreich ausgeführt</div>}
-        {!executionComplete && <button className={`primary-button ${executionPending ? "execution-pending" : ""}`} type="button" onClick={apply} disabled={!hasPlannedActions || executionPending}>{executionButtonLabel}</button>}
+        {!executionComplete&&wixFieldConflict&&hasPlannedActions&&!executionPending&&<label className="wix-variant-confirm"><input type="checkbox" checked={reviewed} disabled={decisionBlocked} onChange={event=>setReviewed(event.target.checked)}/>Ich bestätige die geprüfte Änderung.</label>}
+        {!executionComplete && <button className={`primary-button ${executionPending ? "execution-pending" : ""}`} type="button" onClick={apply} disabled={!hasPlannedActions || executionPending || decisionBusy || staleReview || (wixFieldConflict&&!reviewed)}>{executionButtonLabel}</button>}
+        {!executionComplete&&wixFieldConflict&&(executionPending||executionFailed)&&<div className="wix-conflict-decision"><p>Keine automatische Wiederholung eines ungeklärten Schreibvorgangs.</p><button type="button" className="wix-refresh-button" disabled={decisionBusy} onClick={()=>void checkConflictStatus()}>Status prüfen</button></div>}
       </div>}
 
       <details className="technical-details"><summary>Technische Details anzeigen</summary>

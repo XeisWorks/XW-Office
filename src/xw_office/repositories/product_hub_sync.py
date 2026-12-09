@@ -223,7 +223,7 @@ class SyncRepository:
 
     def get_sync_conflict(self, conflict_id: uuid.UUID) -> SyncConflict | None:
         with self._scope() as session:
-            return session.get(SyncConflict, conflict_id)
+            return session.get(SyncConflict, conflict_id, populate_existing=True)
 
     def upsert_scanned_conflict(
         self,

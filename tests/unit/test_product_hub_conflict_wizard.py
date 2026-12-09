@@ -20,6 +20,7 @@ from xw_office.services.product_hub.conflicts.service import (
     StaleConflictError,
 )
 from xw_office.web import ContentWebSettings, create_app
+from xw_office.services.product_hub.wix_catalog_edit import WixEditPreview
 
 
 @pytest.fixture
@@ -41,7 +42,9 @@ def _seed(
         hub_value=hub,
         external_value=external,
     )
-    return product, ConflictWizardService(factory)
+    return product, ConflictWizardService(factory, wix_preview=lambda pid: WixEditPreview(
+        "wix-1", ProductHubRepository(factory).get_product(pid).row_version, "a"*64, "1", "v3",
+        {"name": external}, False, None))
 
 
 def test_normalizer_suppresses_non_semantic_differences() -> None:
@@ -109,7 +112,9 @@ def test_use_wix_visible_value_is_stored_as_boolean(factory: sessionmaker[Sessio
         hub_value=True,
         external_value="false",
     )
-    service = ConflictWizardService(factory)
+    service = ConflictWizardService(factory, wix_preview=lambda pid: WixEditPreview(
+        "wix-1", ProductHubRepository(factory).get_product(pid).row_version, "a"*64, "1", "v3",
+        {"visible": False}, False, None))
     service.scan_low_level_conflicts()
     case = service.repository.list_cases()[0][0]
 
@@ -158,29 +163,62 @@ def test_stale_product_blocks_apply(factory: sessionmaker[Session]) -> None:
         )
 
 
-def test_wix_apply_is_queued_and_only_readback_completion_resolves(
-    factory: sessionmaker[Session],
-) -> None:
-    _, service = _seed(factory)
+@pytest.mark.parametrize("outcome", ["confirmed", "unknown", "drift"])
+def test_wix_apply_is_queued_and_only_readback_completion_resolves(factory, outcome):
+    from xw_office.services.product_hub.wix_catalog_edit import WixCatalogEditService, EVENT_TYPE
+    from xw_office.services.product_hub.outbox_worker import OutboxWorker
+    from xw_office.services.wix.product_details_client import CatalogVersion
+    product, _ = _seed(factory)
+    ProductHubRepository(factory).create_channel_mapping(channel="wix", entity_type="product",
+        internal_entity_id=product.id, external_id="wix-1")
+    class Wix:
+        raw = {"id":"wix-1", "revision":"1", "name":"Wix title", "visible":True}
+        calls = 0
+        def detect_catalog_version(self): return CatalogVersion.V3
+        def get_product_raw(self, product_id): return dict(self.raw)
+        def patch_reviewed_catalog_fields(self, product_id, *, version, revision, fields):
+            assert revision == "1" and fields == {"name":"Hub title"}
+            self.calls += 1
+            if outcome == "unknown":
+                raise TimeoutError("ambiguous")
+            self.raw.update(fields, revision="2")
+    wix = Wix()
+    catalog = WixCatalogEditService(factory, wix=wix, write_enabled=lambda:True)
+    service = ConflictWizardService(factory, wix_preview=catalog.preview)
     service.scan_low_level_conflicts()
     case = service.repository.list_cases()[0][0]
-    decided = service.decide(
-        case.id, expected_row_version=case.row_version, resolution_type="USE_HUB"
-    )
+    decided = service.decide(case.id, expected_row_version=case.row_version, resolution_type="USE_HUB")
     actions = service.preview(case.id)
     assert len(actions) == 1 and actions[0].channel == "wix"
-    queued = service.apply(
-        case.id,
-        expected_row_version=decided.row_version,
-        channel_apply_enabled=True,
-    )
+    queued = service.apply(case.id, expected_row_version=decided.row_version, channel_apply_enabled=True)
     assert queued.status == "PARTIALLY_RESOLVED"
     with factory() as session:
-        event = session.query(OutboxEvent).filter_by(event_type="conflict.wix_apply").one()
+        event = session.query(OutboxEvent).filter_by(event_type=EVENT_TYPE).one()
         action = session.get(ConflictAction, actions[0].id)
-        assert action is not None and action.status == "QUEUED"
-    service.finish_wix_action(event)
-    assert service.repository.get_case(case.id).status == "RESOLVED"  # type: ignore[union-attr]
+        assert action is not None and action.status == "QUEUED" and action.outbox_event_id == event.id
+        assert event.payload["changes"] == {"name":"Hub title"}
+    assert wix.calls == 0
+    worker = OutboxWorker(factory)
+    worker.register_handler(EVENT_TYPE, catalog.dispatch)
+    if outcome == "drift":
+        wix.raw.update(name="Concurrent Wix title", revision="2")
+    assert worker.process_once(event_id=event.id).processed == 1
+    if outcome == "drift":
+        assert wix.calls == 0
+        assert service.repository.get_case(case.id).status == "PARTIALLY_RESOLVED"
+        assert service.repository.actions(case.id)[0].status == "FAILED"
+        assert catalog.operation(product.id)["state"] == "conflict"
+        return
+    if outcome == "unknown":
+        assert service.repository.get_case(case.id).status == "PARTIALLY_RESOLVED"
+        assert catalog.operation(product.id)["state"] == "needs_review"
+        assert service.repository.actions(case.id)[0].status == "FAILED"
+        wix.raw.update(name="Hub title", revision="2")
+        assert catalog.recheck(product.id)["state"] == "confirmed"
+    assert service.repository.get_case(case.id).status == "RESOLVED"
+    assert wix.calls == 1
+    assert not SyncRepository(factory).list_open_sync_conflicts(channel="wix")
+    assert worker.process_once(event_id=event.id).processed == 0
 
 
 def test_mapping_candidate_can_be_applied_with_audited_remap(factory: sessionmaker[Session]) -> None:
@@ -490,3 +528,20 @@ def test_wix_variant_owner_is_parent_scoped_and_legacy_parentless_is_not_claimed
     assert service.wix_mapping_owner(external_id="p3", variant_external_id="unscoped") is None
     with pytest.raises(ValueError, match="bereits"):
         service.link_wix_reconciliation_item(product_id=b.id, external_id="p3", variant_external_id="unscoped")
+
+
+def test_wix_accept_external_rejects_stale_provider_and_resolves_low_level_case(factory):
+    product, service = _seed(factory)
+    service.scan_low_level_conflicts()
+    case = service.repository.list_cases()[0][0]
+    decided = service.decide(case.id, expected_row_version=case.row_version, resolution_type="USE_WIX")
+    service.preview(case.id)
+    service._wix_preview = lambda pid: WixEditPreview("wix-1", product.row_version, "a"*64, "2", "v3",
+                                                        {"name":"New Wix title"}, False, None)
+    with pytest.raises(StaleConflictError, match="Wix changed"):
+        service.apply(case.id, expected_row_version=decided.row_version, channel_apply_enabled=False)
+    assert ProductHubRepository(factory).get_product(product.id).name == "Hub title"
+    service._wix_preview = lambda pid: WixEditPreview("wix-1", product.row_version, "a"*64, "1", "v3",
+                                                        {"name":"Wix title"}, False, None)
+    assert service.apply(case.id, expected_row_version=decided.row_version, channel_apply_enabled=False).status == "RESOLVED"
+    assert not SyncRepository(factory).list_open_sync_conflicts(channel="wix")

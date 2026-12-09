@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import uuid
 from typing import Any, TypedDict
+from collections.abc import Callable
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -25,6 +26,8 @@ from xw_office.repositories.product_hub_conflicts import (
     ConflictRepository,
 )
 from xw_office.repositories.product_hub_sync import append_outbox_event
+from xw_office.repositories.settings_kv import SettingKvRepository
+from xw_office.services.product_hub.wix_catalog_edit import WixEditPreview, SHOP_FIELDS, _same, EVENT_TYPE as WIX_EVENT
 from xw_office.services.product_hub.conflicts.classifier import classify
 from xw_office.services.product_hub.conflicts.normalizer import equivalent, normalize_value
 from xw_office.services.wix.identifiers import canonical_wix_id, matches_wix_mapping, ambiguous_wix_variant_mapping
@@ -63,7 +66,8 @@ class StaleConflictError(RuntimeError):
 
 
 class ConflictWizardService:
-    def __init__(self, factory: sessionmaker[Session]) -> None:
+    def __init__(self, factory: sessionmaker[Session], *, wix_preview: Callable[[uuid.UUID], WixEditPreview] | None = None) -> None:
+        self._wix_preview = wix_preview
         self._factory = factory
         self._repo = ConflictRepository(factory)
         self._products = ProductHubRepository(factory)
@@ -226,6 +230,8 @@ class ConflictWizardService:
         }
         if resolution_type not in allowed:
             raise ValueError(f"Unsupported resolution_type {resolution_type}")
+        if any(action.status in {"QUEUED", "RUNNING"} for action in self._repo.actions(case_id)):
+            raise ValueError("Wait for the reviewed Wix operation before deciding again")
         field = self._repo.fields(case_id)[0]
         observations = self._repo.observations(field.id)
         if any(o.source == "sevdesk" for o in observations) and resolution_type not in _TERMINAL_INTENTIONAL:
@@ -905,6 +911,8 @@ class ConflictWizardService:
     ) -> list[ConflictAction]:
         detail = self.detail(case_id)
         case = detail["case"]
+        if any(action.status in {"QUEUED", "RUNNING"} for action in detail["actions"]):
+            raise ValueError("Wait for the reviewed Wix operation")
         if case.resolution_type is None or case.resolution_type in _TERMINAL_INTENTIONAL:
             raise ValueError("The case has no actionable decision")
         field_bundle = detail["fields"][0]
@@ -932,7 +940,7 @@ class ConflictWizardService:
         actions: list[dict[str, Any]] = []
         hub_field = field.field_path
         if not equivalent(hub_field, hub, desired):
-            supported = hub_field in _PRODUCT_FIELDS
+            supported = hub_field in _PRODUCT_FIELDS and case.variant_id is None
             actions.append(
                 {
                     "channel": "hub",
@@ -947,7 +955,8 @@ class ConflictWizardService:
                     else "Dieses Hub-Feld hat noch keinen sicheren Schreibadapter.",
                 }
             )
-        for observation in observations:
+        latest = {observation.source: observation for observation in observations}
+        for observation in latest.values():
             if (
                 not isinstance(observation, ConflictObservation)
                 or observation.source == "hub"
@@ -955,7 +964,8 @@ class ConflictWizardService:
                 or equivalent(hub_field, observation.raw_value, desired)
             ):
                 continue
-            supported = observation.source == "wix" and case.origin_sync_conflict_id is not None
+            supported = (observation.source == "wix" and case.origin_sync_conflict_id is not None
+                         and case.variant_id is None and ("visible" if hub_field == "active" else hub_field) in SHOP_FIELDS)
             actions.append(
                 {
                     "channel": observation.source,
@@ -980,15 +990,24 @@ class ConflictWizardService:
         channel_apply_enabled: bool,
         actor: str = "conflict-wizard",
     ) -> ConflictCase:
+        case = self._repo.get_case(case_id)
+        if case is None:
+            raise KeyError("Conflict case not found")
+        with SettingKvRepository(self._factory).advisory_lock(f"product-onboarding:{case.product_id}"):
+            return self._apply_locked(case_id, expected_row_version=expected_row_version,
+                                      channel_apply_enabled=channel_apply_enabled, actor=actor)
+
+    def _apply_locked(self, case_id: uuid.UUID, *, expected_row_version: int,
+                      channel_apply_enabled: bool, actor: str) -> ConflictCase:
         if any(o.source == "sevdesk" for field in self._repo.fields(case_id) for o in self._repo.observations(field.id)):
             raise ValueError("sevDesk master data must be corrected through the reviewed projection")
         with session_scope(self._factory) as session:
-            case = session.get(ConflictCase, case_id)
+            case = session.scalar(select(ConflictCase).where(ConflictCase.id == case_id).with_for_update())
             if case is None:
                 raise KeyError(f"Conflict case {case_id} not found")
             if case.row_version != expected_row_version:
                 raise ConflictOptimisticLockError("Conflict case changed after preview")
-            product = session.get(Product, case.product_id)
+            product = session.scalar(select(Product).where(Product.id == case.product_id).with_for_update())
             if product is None:
                 raise KeyError(f"Product {case.product_id} not found")
             if product.row_version != case.hub_row_version:
@@ -1006,6 +1025,33 @@ class ConflictWizardService:
             )
             if not actions:
                 raise ValueError("No selected dry-run actions exist")
+            low = session.get(SyncConflict, case.origin_sync_conflict_id) if case.origin_sync_conflict_id else None
+            source: WixEditPreview | None = None
+            if low is not None and low.channel == "wix":
+                if low.resolved_at is not None:
+                    raise StaleConflictError("Conflict already resolved; refresh the case")
+                if case.variant_id is not None or low.entity_type != "product" or low.field_name not in SHOP_FIELDS:
+                    raise UnsupportedConflictAction("Use the dedicated reviewed Wix editor for this field")
+                if self._wix_preview is None:
+                    raise StaleConflictError("Fresh Wix readback required")
+                try:
+                    source = self._wix_preview(product.id)
+                except (ValueError, KeyError, RuntimeError) as exc:
+                    raise StaleConflictError("Fresh Wix readback unavailable; refresh the case") from exc
+                if (source.row_version != product.row_version or low.field_name not in source.values
+                        or source.pending and source.pending.get("state") in {"queued", "dispatching", "needs_review"}):
+                    raise StaleConflictError("Wix or Hub changed; review again")
+                actual = source.values[low.field_name]
+                expected = _coerce_selected_value("active" if low.field_name == "visible" else low.field_name, low.external_value)
+                if not _same(low.field_name, expected, actual):
+                    raise StaleConflictError("Wix changed since conflict review; refresh and decide again")
+                for action in actions:
+                    if action.channel == "wix" and not _same(low.field_name,
+                            _coerce_selected_value("active" if low.field_name == "visible" else low.field_name, action.before_value), actual):
+                        raise StaleConflictError("Wix changed since conflict preview")
+                    if action.channel == "hub" and not any(a.channel == "wix" for a in actions):
+                        if not _same(low.field_name, action.after_value, actual):
+                            raise UnsupportedConflictAction("Accept only the confirmed Wix value; use the Wix editor for other values")
             queued = False
             wix_fields = {a.field_path for a in actions if a.channel == "wix"}
             for action in actions:
@@ -1039,26 +1085,37 @@ class ConflictWizardService:
                         )
                     )
                 elif action.channel == "wix":
-                    if not channel_apply_enabled:
+                    if not channel_apply_enabled or source is None or not source.can_write:
                         raise UnsupportedConflictAction("Channel apply is disabled")
+                    if source is None or low is None or queued:
+                        raise UnsupportedConflictAction("One exact reviewed Wix field is required")
+                    field_name = low.field_name
+                    desired = action.after_value
+                    if (field_name == "visible" and not isinstance(desired, bool)
+                         or field_name != "visible" and not isinstance(desired, str)
+                         or field_name == "name" and not str(desired).strip()):
+                        raise ValueError("Invalid reviewed Wix value")
                     event = append_outbox_event(
-                        session,
-                        aggregate_type="product",
-                        aggregate_id=product.id,
-                        event_type="conflict.wix_apply",
-                        payload={
-                            "case_id": str(case.id),
-                            "action_id": str(action.id),
-                            "sync_conflict_id": str(case.origin_sync_conflict_id),
-                            "approved_before": action.before_value,
-                            "approved_after": action.after_value,
-                        },
+                        session, aggregate_type="product", aggregate_id=product.id, event_type=WIX_EVENT,
+                        payload={"external_id": source.external_id, "base_token": source.base_token,
+                            "base_values": source.values, "changes": {field_name: desired}, "dispatch_started": False,
+                            "bullet_points": None, "conflict_case_id": str(case.id), "conflict_action_id": str(action.id),
+                            "sync_conflict_id": str(low.id)},
                     )
+                    product.attributes = {**product.attributes, "wix_edit": {
+                        "event_id": str(event.id), "state": "queued", "changes": {field_name: desired},
+                    }}
+                    product.row_version += 1
+                    case.hub_row_version = product.row_version
                     action.outbox_event_id = event.id
                     action.status = "QUEUED"
                     queued = True
                 else:
                     raise UnsupportedConflictAction(f"Channel {action.channel} is not supported")
+            if not queued and low is not None and low.channel == "wix":
+                low.resolution = "accept_external"
+                low.resolved_by = actor
+                low.resolved_at = _now()
             case.status = "PARTIALLY_RESOLVED" if queued else "RESOLVED"
             case.resolved_at = None if queued else _now()
             case.row_version += 1

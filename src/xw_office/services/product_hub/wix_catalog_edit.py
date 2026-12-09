@@ -6,6 +6,7 @@ carries the exact approved payload, never a generic 'sync this product' signal.
 from __future__ import annotations
 
 import hashlib
+import datetime
 import html
 import json
 import uuid
@@ -22,7 +23,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
 from xw_office.models.product_hub import Product, ProductVariant
-from xw_office.models.product_hub_sync import OutboxEvent
+from xw_office.models.product_hub_sync import OutboxEvent, SyncConflict
+from xw_office.models.product_hub_conflicts import ConflictAction, ConflictCase
 from xw_office.repositories.product_hub import OptimisticLockError, ProductHubRepository
 from xw_office.repositories.settings_kv import SettingKvRepository
 from xw_office.repositories.product_hub_sync import SyncRepository, append_outbox_event
@@ -311,6 +313,40 @@ class WixCatalogEditService:
             self._confirm(event, external_id, raw)
         return self.operation(product_id)
 
+    @staticmethod
+    def _conflict_readback(session: Session, event: OutboxEvent, state: str, message: str = "") -> None:
+        if not event.payload.get("conflict_action_id"):
+            return
+        action = session.get(ConflictAction, uuid.UUID(str(event.payload["conflict_action_id"])))
+        case = session.get(ConflictCase, uuid.UUID(str(event.payload["conflict_case_id"])))
+        if action is None or case is None or action.conflict_case_id != case.id or action.outbox_event_id != event.id:
+            return
+        if action.status == "VERIFIED":
+            return
+        if state == "confirmed":
+            action.status = "VERIFIED"
+            action.verified_at = datetime.datetime.now(datetime.UTC)
+            action.error = None
+            for sibling in session.scalars(select(ConflictAction).where(ConflictAction.conflict_case_id == case.id,
+                    ConflictAction.status == "QUEUED", ConflictAction.channel == "hub", ConflictAction.field_path == action.field_path)):
+                sibling.status = "VERIFIED"
+                sibling.verified_at = action.verified_at
+            low = session.get(SyncConflict, uuid.UUID(str(event.payload["sync_conflict_id"])))
+            if low is not None and low.resolved_at is None:
+                low.resolution = "keep_hub_and_push"
+                low.resolved_by = "conflict-wizard"
+                low.resolved_at = action.verified_at
+            case.status = "RESOLVED"
+            case.resolved_at = action.verified_at
+        elif state in {"needs_review", "conflict"}:
+            action.status = "FAILED"
+            action.error = message
+            case.status = "PARTIALLY_RESOLVED"
+            case.resolved_at = None
+        else:
+            return
+        case.row_version += 1
+
     def _state(self, event: OutboxEvent, state: str, message: str = "") -> None:
         with session_scope(self._factory) as session:
             product = session.scalar(select(Product).where(Product.id == event.aggregate_id).with_for_update())
@@ -331,6 +367,7 @@ class WixCatalogEditService:
                 entity_id=product.id, action=f"wix_edit.{state}", changed_fields=[],
                 after_data={"event_id": str(event.id), "message": message},
             )
+            self._conflict_readback(session, event, state, message)
 
     def dispatch(self, event: OutboxEvent) -> None:
         with SettingKvRepository(self._factory).advisory_lock(f"product-onboarding:{event.aggregate_id}"):
@@ -478,6 +515,7 @@ class WixCatalogEditService:
                 action="wix_edit.confirmed", changed_fields=list(local),
                 after_data={"event_id": str(event.id), **local},
             )
+            self._conflict_readback(session, event, "confirmed")
 
 
     def _variant_source(self, product_id: uuid.UUID, variant_id: uuid.UUID) -> tuple[Product, ProductVariant, str, str, dict[str, Any], dict[str, Any], str]:

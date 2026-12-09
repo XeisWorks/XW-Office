@@ -136,3 +136,11 @@ def test_dead_events_endpoint_empty_by_default(db_path: str) -> None:
     response = client.get("/api/v1/sync/worker/dead-events", headers=_auth_headers())
     assert response.status_code == 200
     assert response.json() == []
+
+
+@pytest.mark.parametrize("resolution", ["accept_external", "keep_hub_and_push"])
+def test_legacy_wix_resolution_requires_reviewed_wizard(db_path, resolution):
+    conflict_id = _seed_conflict(db_path)
+    response = _client(db_path).post(f"/api/v1/sync/conflicts/{conflict_id}/resolve",
+        headers=_auth_headers(), json={"resolution":resolution})
+    assert response.status_code == 409

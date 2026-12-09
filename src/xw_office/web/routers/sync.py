@@ -50,6 +50,11 @@ def build_sync_router(
         body: ConflictResolveRequest,
         repo: SyncRepository = Depends(get_sync_repo),
     ) -> SyncConflictOut:
+        current = repo.get_sync_conflict(conflict_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="Conflict not found")
+        if current.channel == "wix" and body.resolution in {"keep_hub_and_push", "accept_external"}:
+            raise HTTPException(status_code=409, detail="Use the reviewed Conflict Wizard or Wix editor")
         try:
             resolve_conflict(conflict_id, body.resolution)
         except KeyError as exc:

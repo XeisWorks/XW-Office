@@ -1210,3 +1210,14 @@ a {
   .app-main { padding: 20px 16px; }
   .tile-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
+.wix-conflict-decision { display: grid; gap: 12px; min-width: 0; }
+.wix-conflict-decision p { margin: 0; color: var(--color-muted); font-size: 14px; }
+.wix-conflict-decision button { justify-self: start; min-height: 44px; text-align: left; }
+@media(max-width:640px){.wix-conflict-decision button{width:100%;}}
+.wix-conflict-comparison { display: grid; gap: 12px; margin: 16px 0; min-width: 0; }
+.wix-conflict-comparison h3 { margin: 0; font-size: 16px; }
+.wix-conflict-value-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin: 0; }
+.wix-conflict-value-grid > div { background: var(--color-raised); border-radius: 5px; padding: 12px; min-width: 0; }
+.wix-conflict-value-grid dt { font-size: 12px; color: var(--color-muted); }
+.wix-conflict-value-grid dd { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media(max-width:640px){.wix-conflict-value-grid{grid-template-columns:minmax(0,1fr);}}
