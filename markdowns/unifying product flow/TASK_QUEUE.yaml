@@ -172,6 +172,7 @@ phases:
     - Explizite Mehrfachübernahme bis 50 vollständige Wix-Eltern mit einem strikten Indexlesevorgang, lokalen Einzeltransaktionen und nachvollziehbaren Teilergebnissen
     - Wix-geführte Standard-Katalogansicht mit getrenntem internem Bestand und Scope-Export umgesetzt; zusammengesetzte Variantenidentität (Migration 039) umgesetzt; OAuth-Livekatalog 409 Eltern/464 Varianten einschließlich 13 verborgener Produkte bestätigt; verbleibend: produktiver Hub-DB-Import und Konfliktfreigaben
     - Bestätigter Wix-Katalogentfall mit separater Historienansicht und internem Export; keine Löschung oder Änderung der Lager-/Beleg-/Druckdaten
+    - Additive Variantenübernahme bei eindeutig verknüpften Eltern, mit unverändertem Bestand und Snapshot; UI/API/BrowserStack geprüft
     acceptance:
     - K01 bis K03 aus WIX_KATALOG_ABNAHME.yaml
     rollback: Keine produktiven Schreiboperationen im Import.

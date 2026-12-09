@@ -335,6 +335,6 @@ contract tests pass; no production deployment or cutover has been performed.
 
 - Final regression: 187 Python/API tests including stock projection, readiness, snapshot, catalog scope and export; Ruff/mypy. 2 BrowserStack Windows 11 Chrome 151 and Galaxy S24 Android 14 passed, build 525586b88e70161727cd1007dd0b1950050e3414.
 
-### Additive Varianten?bernahme ? Backend
+### Additive Variantenübernahme
 
-Der explizite Katalogimport erg?nzt fehlende Wix-Varianten bei eindeutig verkn?pften Hub-Eltern atomar. Bestehende Varianten, Preise, Texte und Snapshot-Baseline bleiben unver?ndert; SKU-Kollisionen, unklare Zuordnungen und laufende Wix-Bearbeitungen blockieren die ?bernahme. Index und Detail werden je Varianten-ID/SKU verglichen. Test: 34 Python-Tests (Import und Snapshot). Die UI-Freigabe folgt getrennt.
+Der explizite Katalogimport ergänzt fehlende Wix-Varianten bei eindeutig verknüpften Hub-Eltern atomar. Bestehende Varianten, Preise, Texte und Snapshot-Baseline bleiben unverändert; SKU-Kollisionen, unklare Zuordnungen und laufende Wix-Bearbeitungen blockieren die Übernahme. Index und Detail werden je Varianten-ID/SKU verglichen. Test: 34 Python-Tests (Import und Snapshot). Die Abgleichliste bietet getrennte Aktionen für neue Eltern und fehlende Varianten, einschließlich Mehrfachauswahl. Figma 61:1123 / 61:1143, lokale Desktop-/Mobil-Screenshots geprüft, 6 Playwright-Tests bestanden; BrowserStack Windows 11 Chrome 151 und Galaxy S24 Android 14: 2/2, Build 6bc129f6082bf70132ee4cc55576311b85d6c2fc.

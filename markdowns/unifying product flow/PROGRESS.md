@@ -589,3 +589,6 @@
 - Confirmed parent/variant absence is separated from transient error and missing mapping, using existing status storage plus audit; no local data removal. Parent absence propagates atomically to exact sibling mappings, reappearance restores same identities after fresh read. Separate historical list/export; no marketing ZIP or removed-variant stock projection. Figma 60:1123/60:1139, screenshots inspected and internal activity labels clarified. Build/lint, 19 Vitest, 6 local Playwright.
 
 - Final regression: 187 Python/API tests including stock projection, readiness, snapshot, catalog scope and export; Ruff/mypy. 2 BrowserStack Windows 11 Chrome 151 and Galaxy S24 Android 14 passed, build 525586b88e70161727cd1007dd0b1950050e3414.
+
+## Additive variant reconciliation (2026-12-09)
+- Existing Wix parents can receive newly discovered variants without replacing local parent, IDs, prices, stock or text baseline. Exact ID/SKU, pending edit, collision and legacy default checks. UI preflight plus atomic import, single or bulk. Figma 61:1123 / 61:1143; screenshots reviewed. 34 Python/API, 6 local Playwright, 2 BrowserStack Windows 11/Android 14 (6bc129f6082bf70132ee4cc55576311b85d6c2fc), Ruff/build. No productive mutations.

@@ -573,6 +573,10 @@ class ConflictWizardService:
         with session_scope(self._factory) as session:
             return list(session.scalars(select(WixReconciliationDisposition)).all())
 
+    def wix_extension_context(self, product_id: uuid.UUID) -> tuple[Product | None, list[ProductVariant]]:
+        """Include hidden parents and all local variants for reconciliation preflight."""
+        return self._products.get_product(product_id), self._products.list_variants(product_id)
+
     def wix_import_occupied_skus(self, skus: list[str]) -> set[str]:
         """Include variant SKUs and historical aliases, not only active parents."""
         occupied: set[str] = set()

@@ -509,6 +509,29 @@ def test_batch_import_http_contract_and_edit_gate(tmp_path):
     assert [row["state"] for row in response.json()] == ["available", "review"]
     assert response.json()[0]["product_id"]
     assert len(repo.list_products()) == 2
+    # Existing parent receives another Wix variant after the initial import.
+    existing_id = response.json()[0]["product_id"]
+    product = next(p for p in repo.list_products() if str(p.id) == existing_id)
+    original = repo.get_default_variant(product.id)
+    extra = {"id": "v3", "sku": "XW-003", "visible": True,
+             "choices": [{"optionChoiceNames": {"optionName": "Besetzung", "choiceName": "Solo"}}]}
+    snapshot._wix.raw["variantsInfo"]["variants"].append(extra)
+    original_index = catalog.list_products
+    def extended_index(**kwargs):
+        rows = original_index(**kwargs)
+        rows[0]["variants"].append({"id": "v3", "sku": "XW-003"})
+        return rows
+    catalog.list_products = extended_index
+    extension = client.get(route).json()["items"][0]
+    assert extension["parent_mapped"] is True
+    assert extension["import_eligible"] is True
+    assert [v["external_id"] for v in extension["variants"]] == ["v3"]
+    result = client.post(route + "/import", json={"external_id": "p1", "sku": "", "name": "Cabernet"})
+    assert result.status_code == 200
+    assert result.json()["product_id"] == existing_id
+    assert repo.get_default_variant(product.id).id == original.id
+    assert len(repo.list_variants(product.id)) == 3
+    assert all(item["external_id"] != "p1" for item in client.get(route).json()["items"])
 
 
 def test_batch_import_fails_before_detail_on_incomplete_catalog(factory):

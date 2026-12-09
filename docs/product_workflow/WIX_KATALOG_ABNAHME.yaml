@@ -154,7 +154,7 @@ nachweisstand_2026_12_09:
     offen: Produktive Rechte des API-Keys, nicht mit OAuth-Nachweis verwechseln.
   K03:
     status: teilabnahme
-    belege: [tests/unit/test_wix_variant_identity_migration.py, tests/unit/test_product_hub_repository.py, tests/unit/test_product_hub_migration_preview.py, tests/unit/test_product_hub_web_api.py, tests/unit/test_product_hub_wix_snapshot.py, tests/unit/test_catalog_export.py, tests/unit/test_inventory_projection.py, web/product-hub/e2e/catalog-scope.e2e.ts]
+    belege: [tests/unit/test_wix_variant_identity_migration.py, tests/unit/test_product_hub_repository.py, tests/unit/test_product_hub_migration_preview.py, tests/unit/test_product_hub_web_api.py, tests/unit/test_product_hub_wix_snapshot.py, tests/unit/test_catalog_export.py, tests/unit/test_inventory_projection.py, web/product-hub/e2e/catalog-scope.e2e.ts, tests/unit/test_wix_catalog_import.py, web/product-hub/e2e/wix-catalog.e2e.ts]
     offen: Produktiver Altbestandsabgleich, Backup/Restore und Konfliktfreigaben. Bestätigter Katalogentfall ist in automatisierten Tests getrennt vom internen Bestand, inkl. Reappearance und Export.
   K04:
     status: automatisiert_geprueft

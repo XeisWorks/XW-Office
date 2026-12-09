@@ -379,11 +379,11 @@ def build_conflicts_router(
                 else ("active", None)
             )
         products_by_sku = {product.sku.casefold(): product for product in products if product.sku}
-        mapped_parents = {
-            canonical_wix_id(row.external_id).casefold()
-            for row in mappings
-            if row.entity_type == "product" and canonical_wix_id(row.external_id)
-        }
+        parent_maps = {}
+        for mapping in mappings:
+            if mapping.entity_type == "product" and canonical_wix_id(mapping.external_id):
+                parent_maps.setdefault(canonical_wix_id(mapping.external_id).casefold(), []).append(mapping)
+        mapped_parents = set(parent_maps)
         mapped_variants = {
             (canonical_wix_id(row.external_parent_id).casefold(), canonical_wix_id(row.external_id).casefold())
             for row in mappings
@@ -409,8 +409,6 @@ def build_conflicts_router(
             suggested = products_by_sku.get(sku.casefold()) if sku else None
             variants: list[WixOnlyVariantOut] = []
             for variant in raw_variants:
-                if len(raw_variants) == 1 and external_id.casefold() in mapped_parents:
-                    continue
                 variant_id = canonical_wix_id(_catalog_value(variant, "id"))
                 variant_sku = str(_catalog_value(variant, "sku") or "").strip()
                 if not variant_id or (external_id.casefold(), variant_id.casefold()) in mapped_variants:
@@ -429,19 +427,44 @@ def build_conflicts_router(
             parent_hidden = is_hidden(external_id)
             if (parent_mapped or (parent_hidden and not include_deferred)) and not variants:
                 continue
-            total_variants += len(variants)
             parent_disposition, parent_deferred_until = disposition_for(external_id)
             parent_key = external_id.casefold()
             blocker = ""
             entries = _catalog_sku_entries(row)
-            if parent_mapped or parent_key in mapped_variant_parents:
-                blocker = "Vorhandene Wix-Zuordnung zuerst prüfen."
-            elif parent_hidden or any(parent == parent_key and is_hidden(parent, variant) for parent, variant in dispositions):
+            if parent_hidden or any(parent == parent_key and is_hidden(parent, variant) for parent, variant in dispositions):
                 blocker = "Zurückgestellte oder ausgeblendete Position zuerst wieder aufnehmen."
-            elif any(entry["sku"].casefold() in occupied_skus for entry in entries):
-                blocker = "Vorhandene Hub-SKU zuerst zuordnen."
             elif any(sku_counts[entry["sku"].casefold()] != 1 for entry in entries):
                 blocker = "Doppelte Wix-SKU zuerst prüfen."
+            elif parent_mapped:
+                parent_matches = parent_maps[parent_key]
+                if len(parent_matches) != 1:
+                    blocker = "Mehrdeutige Wix-Zuordnung zuerst prüfen."
+                else:
+                    local, local_variants = service.wix_extension_context(parent_matches[0].internal_entity_id)
+                    variant_maps = [m for m in mappings if m.entity_type == "variant" and canonical_wix_id(m.external_parent_id).casefold() == parent_key]
+                    local_ids = {v.id for v in local_variants}
+                    mapped_ids = {m.internal_entity_id for m in variant_maps}
+                    legacy_sku = (local_variants[0].sku.casefold() if len(local_variants) == 1 and not variant_maps else None)
+                    legacy_match = bool(legacy_sku and any(v.sku.casefold() == legacy_sku for v in variants))
+                    if not local or local.status == "archived" or local.archived_at:
+                        blocker = "Vorhandenes Hub-Produkt zuerst prüfen."
+                    elif len(variant_maps) != len(mapped_ids) or any(m.entity_type == "variant" and m.internal_entity_id in local_ids and m not in variant_maps for m in mappings):
+                        blocker = "Mehrdeutige Varianten-Zuordnung zuerst prüfen."
+                    elif isinstance(local.attributes.get("wix_edit"), dict) and local.attributes["wix_edit"].get("state") in {"queued", "dispatching", "needs_review"}:
+                        blocker = "Laufende Wix-Bearbeitung zuerst abschließen."
+                    elif any(v.attributes.get("wix_variant_add") for v in local_variants):
+                        blocker = "Laufende Variantenanlage zuerst abschließen."
+                    elif mapped_ids != local_ids and not legacy_match:
+                        blocker = "Nicht verknüpfte Hub-Varianten zuerst prüfen."
+                    elif any(v.sku.casefold() in occupied_skus and v.sku.casefold() != (legacy_sku or "") for v in variants):
+                        blocker = "Vorhandene Hub-SKU zuerst zuordnen."
+                    elif len(raw_variants) == 1 and legacy_match:
+                        continue  # unchanged implicit legacy default
+            elif parent_key in mapped_variant_parents:
+                blocker = "Vorhandene Wix-Zuordnung zuerst prüfen."
+            elif any(entry["sku"].casefold() in occupied_skus for entry in entries):
+                blocker = "Vorhandene Hub-SKU zuerst zuordnen."
+            total_variants += len(variants)
             items.append(WixOnlyProductOut(
                 external_id=external_id, name=str(_catalog_value(row, "name") or "").strip(), sku=sku,
                 parent_mapped=parent_mapped, suggested_hub_product_id=suggested.id if suggested else None,

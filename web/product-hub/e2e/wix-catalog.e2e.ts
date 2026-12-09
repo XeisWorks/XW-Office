@@ -100,3 +100,33 @@ test("Wix media gallery shows video and image without publishing unknown media",
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("wix-gallery.png"), fullPage: !info.project.name.includes("browserstack-mobile") });
 });
+
+
+test("additive Wix variant import preserves existing parent", async ({page}, info) => {
+  await page.addInitScript(() => localStorage.setItem("xw_product_hub_token", "synthetic"));
+  let imported = false;
+  await page.route("**/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/wix-only/import")) {
+      expect(route.request().postDataJSON()).toMatchObject({external_id:"p1",sku:""});
+      imported = true;
+      await route.fulfill({json:{product_id:"existing",product_name:"Cabernet",sku:"XW-001"}});
+    } else if (path.endsWith("/wix-only")) {
+      await route.fulfill({json:{items: imported ? [] : [{
+        external_id:"p1",name:"Cabernet",sku:"",parent_mapped:true,import_eligible:true,
+        import_blocker:"",disposition:"active",variants:[{external_id:"v2",name:"Kleine Besetzung",sku:"XW-002",disposition:"active"}]
+      }],total_products:imported?0:1,total_variants:imported?0:1,deferred_items:0,ignored_items:0}});
+    } else await route.abort();
+  });
+  await page.goto("./conflicts/reconciliation/wix-only");
+  await expect(page.getByText("Bereits im Hub verknüpft")).toBeVisible();
+  await expect(page.getByText("XW-002")).toBeVisible();
+  await expect(page.getByRole("checkbox",{name:"Cabernet auswählen"})).toBeEnabled();
+  await page.getByRole("button",{name:"Fehlende Varianten übernehmen"}).scrollIntoViewIfNeeded();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+  await page.screenshot({path:info.outputPath("wix-variant-extension.png"),fullPage:!info.project.name.includes("browserstack-mobile")});
+  page.on("dialog",dialog=>{expect(dialog.message()).toContain("Nur fehlende Varianten");void dialog.accept();});
+  await page.getByRole("button",{name:"Fehlende Varianten übernehmen"}).click();
+  await expect(page.getByRole("status")).toContainText("Fehlende Varianten von Cabernet wurden ergänzt");
+  expect(imported).toBe(true);
+});
