@@ -138,3 +138,25 @@ def test_expired_claim_recovers_and_exhausted_attempt_is_not_reclaimed(session_f
     assert len(claimed) == 1
     repo.mark_outbox_event_failed(event_id, error="failed", next_available_at=moment)
     assert not repo.claim_outbox_events(event_id=event_id, now=moment, max_attempts=1)
+
+
+def test_registered_only_skips_unrelated_events_without_starvation(session_factory):
+    unrelated = _write_event(session_factory, event_type="other")
+    wanted = _write_event(session_factory, event_type="wanted")
+    worker = OutboxWorker(session_factory)
+    seen = []
+    worker.register_handler("wanted", lambda event: seen.append(event.id))
+    assert worker.process_once(limit=1, registered_only=True).processed == 1
+    assert seen == [wanted]
+    assert SyncRepository(session_factory).get_outbox_event(unrelated).claimed_at is None
+
+
+def test_expired_claim_cannot_finish_reclaimed_event(session_factory):
+    event_id = _write_event(session_factory)
+    repo = SyncRepository(session_factory)
+    moment = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=5)
+    first = repo.claim_outbox_events(now=moment, event_id=event_id)[0]
+    newer = repo.claim_outbox_events(now=moment + datetime.timedelta(minutes=16), event_id=event_id)[0]
+    assert repo.mark_outbox_event_processed(event_id, expected_claimed_at=first.claimed_at) is None
+    assert repo.mark_outbox_event_failed(event_id, error="stale", next_available_at=moment, expected_claimed_at=first.claimed_at) is None
+    assert repo.mark_outbox_event_processed(event_id, expected_claimed_at=newer.claimed_at) is not None

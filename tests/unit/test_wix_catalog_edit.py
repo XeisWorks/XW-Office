@@ -127,3 +127,18 @@ def test_unknown_patch_outcome_is_read_only_on_recheck(setup):
     service.recheck(product_id)
     assert service.operation(product_id)["state"] == "confirmed"
     assert len(wix.calls) == 1
+
+
+def test_exhausted_before_dispatch_can_be_reviewed_again(setup):
+    from xw_office.models.product_hub_sync import OutboxEvent
+
+    product_id, _repo, factory, wix, service, _worker = setup
+    event_id = queue(setup, {"name": "Reviewed"})
+    with factory() as session:
+        event = session.get(OutboxEvent, event_id)
+        event.attempts = 8
+        session.commit()
+    assert service.preview(product_id).pending["state"] == "needs_review"
+    assert service.recheck(product_id)["state"] == "conflict"
+    assert not wix.calls
+    assert queue(setup, {"name": "Reviewed"}) != event_id

@@ -1,0 +1,122 @@
+﻿"""Periodic Wix-led catalog scan and durable master projection worker.
+
+Default is provider-read-only. Explicit --apply plus per-provider gates permit
+processing previously reviewed events. Automatic sevDesk corrections additionally
+require --auto-correct and the approved field contract flag.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import time
+from collections.abc import Callable
+
+from xw_office.core.config import load_config
+from xw_office.core.database import create_session_factory
+from xw_office.services.http_client import build_sevdesk_connection
+from xw_office.services.product_hub.conflicts.service import ConflictWizardService
+from xw_office.services.product_hub.outbox_worker import OutboxWorker
+from xw_office.services.product_hub.sevdesk_master_projection import EVENT_TYPE as SEVDESK_EVENT, SevdeskMasterProjection
+from xw_office.services.product_hub.wix_catalog_edit import EVENT_TYPE as WIX_EVENT, WixCatalogEditService
+from xw_office.services.product_hub.wix_snapshot import WixSnapshotService
+from xw_office.services.sevdesk.part_client import PartClient
+from xw_office.services.wix.client import WixProductsClient
+from xw_office.services.wix.product_details_client import WixProductDetailsClient
+
+logger = logging.getLogger("xw.catalog-worker")
+
+
+class _EnvironmentSecrets:
+    def get_secret(self, name: str) -> str:
+        return os.getenv(name, "")
+
+
+def _flag(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() == "true"
+
+
+def run_cycle(*, wix_scan: Callable[[], object], sevdesk: SevdeskMasterProjection,
+              worker: OutboxWorker, conflicts: ConflictWizardService,
+              apply: bool, auto_correct: bool, scan: bool = True) -> dict[str, object]:
+    """Independent source scans; one provider outage cannot stop durable work."""
+    result: dict[str, object] = {}
+    if scan:
+        try:
+            result["wix"] = wix_scan()
+        except Exception:
+            result["wix"] = {"error": "source_scan_failed"}
+        try:
+            result["sevdesk"] = sevdesk.enqueue_approved_differences() if auto_correct else sevdesk.scan_differences()
+        except Exception:
+            result["sevdesk"] = {"error": "source_scan_failed"}
+    processed = 0
+    if apply:
+        delivery = worker.process_once(limit=10, registered_only=True)
+        processed = delivery.processed
+        result["outbox"] = {"processed": processed, "failed": delivery.failed, "lost_claim": delivery.lost_claim}
+    if scan or processed:
+        result["conflicts"] = conflicts.scan_low_level_conflicts()
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--once", action="store_true")
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--auto-correct", action="store_true")
+    parser.add_argument("--scan-interval", type=int, default=3600)
+    parser.add_argument("--poll-interval", type=int, default=60)
+    args = parser.parse_args(argv)
+    if args.auto_correct and (not args.apply or not _flag("XW_PRODUCT_HUB_SEVDESK_AUTO_CORRECT")):
+        parser.error("Automatic correction requires --apply and XW_PRODUCT_HUB_SEVDESK_AUTO_CORRECT=true")
+    config = load_config()
+    if not (config.database_url or "").strip():
+        parser.error("DATABASE_URL required")
+    tenant = os.getenv("XW_PRODUCT_HUB_SEVDESK_TENANT_ID", "").strip()
+    def sevdesk_enabled() -> bool:
+        return args.apply and _flag("XW_PRODUCT_HUB_SEVDESK_PROJECTION_ENABLED") and bool(tenant)
+    def wix_enabled() -> bool:
+        return args.apply and _flag("XW_PRODUCT_HUB_SYNC_PUSH_ENABLED")
+    if args.auto_correct and not sevdesk_enabled():
+        parser.error("sevDesk projection and tenant ID must be configured")
+    factory = create_session_factory(config)
+    wix = WixProductDetailsClient(secret_service=_EnvironmentSecrets())  # type: ignore[arg-type]
+    catalog = WixProductsClient(secret_service=_EnvironmentSecrets())  # type: ignore[arg-type]
+    snapshot = WixSnapshotService(factory, wix_client=wix, wix_catalog_client=catalog)
+    sevdesk = SevdeskMasterProjection(factory, wix=wix, parts=PartClient(build_sevdesk_connection(config)),
+        write_enabled=sevdesk_enabled, expected_tenant=tenant,
+        gross_price_enabled=lambda: _flag("XW_PRODUCT_HUB_SEVDESK_GROSS_PRICE_VERIFIED"),
+        receipt_text_enabled=lambda: _flag("XW_PRODUCT_HUB_SEVDESK_RECEIPT_TEXT_VERIFIED"),
+        automatic_enabled=lambda: args.auto_correct and _flag("XW_PRODUCT_HUB_SEVDESK_AUTO_CORRECT"))
+    worker = OutboxWorker(factory)
+    if wix_enabled():
+        worker.register_handler(WIX_EVENT, WixCatalogEditService(factory, wix=wix, write_enabled=wix_enabled).dispatch)
+    if sevdesk_enabled():
+        worker.register_handler(SEVDESK_EVENT, sevdesk.dispatch)
+    conflicts = ConflictWizardService(factory)
+    logging.basicConfig(level=logging.INFO)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    next_scan = 0.0
+    while True:
+        scan = time.monotonic() >= next_scan
+        try:
+            result = run_cycle(wix_scan=lambda: snapshot.run().as_dict(), sevdesk=sevdesk, worker=worker,
+                               conflicts=conflicts, apply=args.apply, auto_correct=args.auto_correct, scan=scan)
+            # Log counts only; no provider response or product/tenant details.
+            logger.info("Catalog cycle %s", json.dumps({key: {k: len(v) if k == "errors" and isinstance(v, list) else v for k, v in value.items() if isinstance(v, (int, bool)) or k in {"error", "errors"}}
+                for key, value in result.items() if isinstance(value, dict)}, default=str))
+        except Exception:
+            logger.error("Catalog cycle failed; retry on next poll")
+            if args.once:
+                return 1
+        if args.once:
+            return int(any(isinstance(value, dict) and (value.get("error") or value.get("errors") or value.get("failed") or value.get("lost_claim")) for value in result.values()))
+        if scan:
+            next_scan = time.monotonic() + max(60, args.scan_interval)
+        time.sleep(max(10, args.poll_interval))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

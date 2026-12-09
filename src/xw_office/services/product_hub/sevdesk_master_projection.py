@@ -18,7 +18,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
 from xw_office.models.product_hub import ProductVariant
-from xw_office.models.product_hub_sync import OutboxEvent
+from xw_office.models.product_hub_conflicts import ConflictCase
+from xw_office.models.product_hub_sync import OutboxEvent, SyncConflict
 from xw_office.repositories.product_hub import ProductHubRepository
 from xw_office.repositories.product_hub_sync import SyncRepository, append_outbox_event
 from xw_office.services.product_hub.outbox_worker import DEFAULT_MAX_ATTEMPTS
@@ -48,6 +49,7 @@ class SevdeskMasterProjection:
                  write_enabled: Callable[[], bool] = lambda: False,
                  gross_price_enabled: Callable[[], bool] = lambda: False,
                  receipt_text_enabled: Callable[[], bool] = lambda: False,
+                 automatic_enabled: Callable[[], bool] = lambda: False,
                  expected_tenant: str = "") -> None:
         self._factory = factory
         self._repo = ProductHubRepository(factory)
@@ -57,6 +59,7 @@ class SevdeskMasterProjection:
         self._write_enabled = write_enabled
         self._gross_price_enabled = gross_price_enabled
         self._receipt_text_enabled = receipt_text_enabled
+        self._automatic_enabled = automatic_enabled
         self._expected_tenant = expected_tenant
 
     @property
@@ -67,6 +70,9 @@ class SevdeskMasterProjection:
         variant = self._repo.get_variant(variant_id)
         if variant is None:
             raise KeyError("Unknown Hub variant")
+        product = self._repo.get_product(variant.product_id)
+        if product is None or product.archived_at is not None or product.status == "archived":
+            raise ValueError("Archived product is not eligible for master projection")
         mappings = self._repo.list_channel_mappings(entity_type="variant", internal_entity_id=variant_id)
         part_ids = [m.external_id for m in mappings if m.channel == "sevdesk"]
         parents = self._repo.list_channel_mappings(entity_type="product", internal_entity_id=variant.product_id)
@@ -162,8 +168,8 @@ class SevdeskMasterProjection:
                 state["state"] = "needs_review"
         return state
 
-    def submit(self, variant_id: uuid.UUID, *, source_token: str, changes: dict[str, str]) -> uuid.UUID:
-        if not self._write_enabled():
+    def submit(self, variant_id: uuid.UUID, *, source_token: str, changes: dict[str, str], automatic: bool = False) -> uuid.UUID:
+        if not self._write_enabled() or (automatic and not self._automatic_enabled()):
             raise RuntimeError("sevDesk master projection disabled")
         preview = self.preview(variant_id)
         if preview.source_token != source_token or not changes or changes != preview.changes:
@@ -177,7 +183,8 @@ class SevdeskMasterProjection:
                 raise ValueError("Previous sevDesk operation requires verification")
             event = append_outbox_event(session, aggregate_type="variant", aggregate_id=variant_id,
                                         event_type=EVENT_TYPE, payload={"source_token": source_token,
-                                        "part_id": preview.part_id, "changes": changes, "dispatch_started": False})
+                                        "part_id": preview.part_id, "changes": changes, "dispatch_started": False,
+                                        "automatic": automatic})
             claimed = session.scalar(update(ProductVariant).where(
                 ProductVariant.id == variant_id, ProductVariant.row_version == variant.row_version,
             ).values(attributes={**variant.attributes, "sevdesk_projection": {
@@ -206,6 +213,12 @@ class SevdeskMasterProjection:
     def dispatch(self, event: OutboxEvent) -> None:
         if event.event_type != EVENT_TYPE or not self._write_enabled():
             raise RuntimeError("sevDesk master projection disabled or invalid")
+        if event.payload.get("automatic") and not self._automatic_enabled():
+            self._state(event, "conflict")
+            return
+        if event.payload.get("automatic") and self._has_review_hold(event.aggregate_id):
+            self._state(event, "conflict")
+            return
         operation = self.operation(event.aggregate_id)
         if not operation or operation.get("event_id") != str(event.id) or operation["state"] == "confirmed":
             return
@@ -214,11 +227,14 @@ class SevdeskMasterProjection:
         if not isinstance(changes, dict) or not changes or not set(changes) <= {"name", "priceGross", "text"}:
             raise ValueError("Invalid sevDesk projection payload")
         if preview.part_id != event.payload.get("part_id") or any(preview.desired.get(k) != v for k, v in changes.items()):
-            self._state(event, "conflict")
+            self._state(event, "needs_review" if event.payload.get("dispatch_started") else "conflict")
             return
         if all(preview.actual.get(k) == v for k, v in changes.items()):
             self._record_differences(preview)
             self._state(event, "confirmed")
+            return
+        if event.payload.get("dispatch_started"):
+            self._state(event, "needs_review")
             return
         if preview.source_token != event.payload.get("source_token"):
             self._state(event, "conflict")
@@ -248,6 +264,9 @@ class SevdeskMasterProjection:
         event = self._sync.get_outbox_event(uuid.UUID(str(operation["event_id"])))
         if event is None:
             return operation
+        if event.attempts >= DEFAULT_MAX_ATTEMPTS and not event.payload.get("dispatch_started"):
+            self._state(event, "conflict")
+            return self.operation(variant_id)
         try:
             preview = self.preview(variant_id)
         except Exception:
@@ -292,3 +311,42 @@ class SevdeskMasterProjection:
                 channel="sevdesk", entity_type="variant", internal_entity_id=preview.variant_id,
                 field_name=field, hub_value=desired, external_value=preview.actual[field],
             )
+
+    def enqueue_approved_differences(self) -> dict[str, int]:
+        """Run only after explicit operator approval of the recurring contract.
+
+        Existing conflicts and ambiguous attempts are never automatically
+        restarted; a fresh human review is required. No remote writes here.
+        """
+        if not self.can_write or not self._automatic_enabled():
+            raise RuntimeError("sevDesk master projection disabled")
+        report = {"checked": 0, "queued": 0, "equal": 0, "review_required": 0, "errors": 0}
+        for mapping in self._repo.list_channel_mappings_by_channel(channel="sevdesk", entity_type="variant"):
+            variant_id = mapping.internal_entity_id
+            try:
+                preview = self.preview(variant_id)
+                self._record_differences(preview)
+                report["checked"] += 1
+                state = (self.operation(variant_id) or {}).get("state")
+                if state in {"needs_review", "dispatching"}:
+                    state = (self.recheck(variant_id) or {}).get("state")
+                if state not in {None, "confirmed"} or self._has_review_hold(variant_id):
+                    report["review_required"] += 1
+                elif not preview.changes:
+                    report["equal"] += 1
+                else:
+                    self.submit(variant_id, source_token=preview.source_token, changes=preview.changes, automatic=True)
+                    report["queued"] += 1
+            except Exception:
+                report["errors"] += 1
+        return report
+
+    def _has_review_hold(self, variant_id: uuid.UUID) -> bool:
+        """Do not override explicit exceptions or deferred review decisions."""
+        with session_scope(self._factory) as session:
+            return session.scalar(select(ConflictCase.id).join(
+                SyncConflict, ConflictCase.origin_sync_conflict_id == SyncConflict.id,
+            ).where(ConflictCase.variant_id == variant_id, SyncConflict.channel == "sevdesk",
+                    ConflictCase.status.in_(("WAITING", "IGNORED", "RESOLVED")),
+                    ConflictCase.resolution_type.in_(("INTENTIONAL_DIFFERENCE", "IGNORE", "SNOOZE"))
+                    | (ConflictCase.status == "WAITING")).limit(1)) is not None

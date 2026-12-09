@@ -67,7 +67,7 @@ export default function WixShopEditor({ productId, proposal, onConfirmed, onUnau
 
   const changes = Object.fromEntries(Object.entries(values).filter(([key, value]) =>
     preview && key in preview.values && value !== preview.values[key]));
-  const pending = operation?.state === "queued" || operation?.state === "dispatching";
+  const pending = operation?.state === "queued" || operation?.state === "dispatching" || operation?.state === "needs_review";
   const descriptionChanged = "description" in changes;
 
   async function submit() {

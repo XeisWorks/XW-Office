@@ -303,3 +303,23 @@
 - Remaining: periodic approved-contract correction, explicit recovery of failed
   operations, reference-aware cleanup, real BrowserStack and live read-only
   mandate/contract checks. No destructive cleanup implemented or authorized.
+
+### Recurring catalog processing (T12/T14/T16/T17)
+
+- Added separate catalog worker CLI with hourly source scan and minute outbox
+  polling; read-only by default. `--apply` plus provider-specific gates permits
+  only reviewed Wix/sevDesk requests; separate `--auto-correct` and field-contract
+  approval enable recurring correction of mapped sevDesk articles. Intentional
+  exceptions, deferred cases, ambiguous operations and conflicts hold automatic
+  correction. Unchanged second run has zero writes.
+- Outbox consumer can claim registered types only (prevents unrelated events
+  starving the catalog queue); lease owner timestamp prevents stale worker
+  completion from clearing a newer claim. Exhausted, never-dispatched Wix and
+  sevDesk requests can be reopened after explicit check; ambiguous dispatched
+  requests remain blocked until verified. No automatic retries of unknown PUTs.
+- 62 isolated Python/API/worker tests passed, Ruff/mypy passed; Vite build,
+  ESLint and 2 reviewed-editor Playwright regressions passed. Existing Figma
+  operation-state design reused; no new visual layout. No production calls,
+  flags or Railway worker deployment. Dedicated worker startup documented;
+  live read-only mandate checks, production activation, durable reference-aware
+  article cleanup, and other requested workflows remain open.

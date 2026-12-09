@@ -229,3 +229,53 @@ def test_scan_creates_conflict_from_wix_and_closes_after_readback(setup):
     assert wizard.repository.get_case(case.id).status == "OBSOLETE"
     assert service.scan_differences()["differences_found"] == 0
     assert len(parts.calls) == 1
+
+
+def test_auto_contract_does_not_retry_ambiguous_and_second_cycle_zero_writes(setup):
+    from xw_office.services.product_hub.catalog_worker_cli import run_cycle
+    from xw_office.services.product_hub.conflicts.service import ConflictWizardService
+
+    variant, parts, service = setup
+    service._automatic_enabled = lambda: True
+    worker = OutboxWorker(service._factory)
+    worker.register_handler(EVENT_TYPE, service.dispatch)
+    conflicts = ConflictWizardService(service._factory)
+    def cycle():
+        return run_cycle(wix_scan=lambda: {"products_fetched": 1}, sevdesk=service, worker=worker,
+                         conflicts=conflicts, apply=True, auto_correct=True)
+    assert cycle()["sevdesk"]["queued"] == 1
+    assert service.operation(variant.id)["state"] == "confirmed"
+    assert cycle()["sevdesk"]["equal"] == 1
+    assert len(parts.calls) == 1
+    parts.rows[0]["name"] = "External drift"
+    parts.fail = True
+    assert cycle()["sevdesk"]["queued"] == 1
+    assert service.operation(variant.id)["state"] == "needs_review"
+    assert cycle()["sevdesk"]["review_required"] == 1
+    assert len(parts.calls) == 2
+
+
+def test_automatic_contract_disabled_after_queue_prevents_write(setup):
+    variant, parts, service = setup
+    service._automatic_enabled = lambda: True
+    assert service.enqueue_approved_differences()["queued"] == 1
+    service._automatic_enabled = lambda: False
+    worker = OutboxWorker(service._factory)
+    worker.register_handler(EVENT_TYPE, service.dispatch)
+    assert worker.process_once(registered_only=True).processed == 1
+    assert service.operation(variant.id)["state"] == "conflict"
+    assert parts.calls == []
+
+
+def test_auto_contract_honors_intentional_exception(setup):
+    from xw_office.services.product_hub.conflicts.service import ConflictWizardService
+
+    variant, parts, service = setup
+    service._automatic_enabled = lambda: True
+    service.scan_differences()
+    wizard = ConflictWizardService(service._factory)
+    wizard.scan_low_level_conflicts()
+    case = wizard.repository.list_cases()[0][0]
+    wizard.decide(case.id, expected_row_version=case.row_version, resolution_type="INTENTIONAL_DIFFERENCE")
+    assert service.enqueue_approved_differences()["review_required"] == 1
+    assert not parts.calls

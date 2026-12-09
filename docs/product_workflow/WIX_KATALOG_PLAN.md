@@ -108,3 +108,29 @@ The importer deliberately blocks such cases, preserving existing consumers.
 - https://dev.wix.com/docs/api-reference/business-solutions/stores/catalog-v3/products-v3/get-product
 - https://dev.wix.com/docs/api-reference/business-solutions/stores/catalog-v3/read-only-variants-v3/query-variants
 - https://dev.wix.com/docs/api-reference/business-solutions/stores/catalog-v3/inventory-items-v3/query-inventory-items
+
+## Catalog worker: periodic Wix-led master data
+
+The independent catalog worker can run as a dedicated Railway process. It does
+not replace the inventory worker and does not move stock or invoice data.
+Provider-read-only scan (local DB snapshots/conflicts are updated):
+
+```powershell
+python -m xw_office.services.product_hub.catalog_worker_cli --once
+```
+
+After confirming the test tenant and field contracts, a production deployment
+may process reviewed outbox requests with `--apply`. `--auto-correct` is a separate
+operator decision, requiring `XW_PRODUCT_HUB_SEVDESK_AUTO_CORRECT=true` and the
+projection/tenant gate. Price and receipt text have separate verified flags.
+Default scan interval is one hour; due reviewed requests are polled every minute.
+Only the two reviewed catalog event types are consumed by this worker, not
+inventory, print, asset rendering or older generic channel events.
+
+A disabled gate never authorizes an external write. Ambiguous operations remain
+blocked for readback; an exhausted request that provably never dispatched can be
+reviewed again. Intentional exceptions and deferred cases hold automatic
+correction. Unchanged second runs generate zero writes. The process logs counts,
+not product contents or provider response bodies. Keep the worker and all new
+write gates disabled until the live read-only acceptance and isolated write
+contract tests pass; no production deployment or cutover has been performed.

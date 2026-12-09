@@ -22,6 +22,7 @@ from xw_office.models.product_hub import Product
 from xw_office.models.product_hub_sync import OutboxEvent
 from xw_office.repositories.product_hub import OptimisticLockError, ProductHubRepository
 from xw_office.repositories.product_hub_sync import SyncRepository, append_outbox_event
+from xw_office.services.product_hub.outbox_worker import DEFAULT_MAX_ATTEMPTS
 from xw_office.services.wix.identifiers import canonical_wix_id
 from xw_office.services.wix.product_details_client import CatalogVersion, WixProductDetailsClient
 
@@ -159,7 +160,7 @@ class WixCatalogEditService:
 
     def preview(self, product_id: uuid.UUID) -> WixEditPreview:
         product, external_id, version, raw = self._source(product_id)
-        pending = product.attributes.get("wix_edit")
+        pending = self.operation(product_id)
         return WixEditPreview(
             external_id, product.row_version, _token(external_id, raw, version),
             str(raw.get("revision") or ""), version.value, catalog_values(raw),
@@ -192,7 +193,7 @@ class WixCatalogEditService:
             if product is None or product.row_version != expected_row_version:
                 raise OptimisticLockError("Product changed")
             pending = product.attributes.get("wix_edit")
-            if isinstance(pending, dict) and pending.get("state") in {"queued", "dispatching"}:
+            if isinstance(pending, dict) and pending.get("state") in {"queued", "dispatching", "needs_review"}:
                 raise WixEditConflict("A Wix edit is already pending")
             event = append_outbox_event(
                 session, aggregate_type="product", aggregate_id=product_id, event_type=EVENT_TYPE,
@@ -215,14 +216,27 @@ class WixCatalogEditService:
     def operation(self, product_id: uuid.UUID) -> dict[str, object] | None:
         product = self._repo.get_product(product_id)
         value = product.attributes.get("wix_edit") if product else None
-        return dict(value) if isinstance(value, dict) else None
+        if not isinstance(value, dict):
+            return None
+        state = dict(value)
+        if state.get("state") in {"queued", "dispatching"}:
+            event = self._sync.get_outbox_event(uuid.UUID(str(state["event_id"])))
+            if event is not None and event.attempts >= DEFAULT_MAX_ATTEMPTS:
+                state["state"] = "needs_review"
+                state["message"] = "Wix request exhausted retries; verify before continuing"
+        return state
 
     def recheck(self, product_id: uuid.UUID) -> dict[str, object] | None:
         pending = self.operation(product_id)
         if not pending or pending.get("state") not in {"needs_review", "conflict", "dispatching"}:
             return pending
         event = self._sync.get_outbox_event(uuid.UUID(str(pending["event_id"])))
-        if event is None or not event.payload.get("dispatch_started"):
+        if event is None:
+            return pending
+        if event.attempts >= DEFAULT_MAX_ATTEMPTS and not event.payload.get("dispatch_started"):
+            self._state(event, "conflict", "No Wix write was dispatched; refresh and review again")
+            return self.operation(product_id)
+        if not event.payload.get("dispatch_started"):
             return pending
         changes = event.payload.get("changes")
         _product, external_id, _version, raw = self._source(product_id)
@@ -267,11 +281,14 @@ class WixCatalogEditService:
             raise ValueError("Invalid catalog request")
         product, external_id, version, raw = self._source(event.aggregate_id)
         if external_id != event.payload.get("external_id"):
-            self._state(event, "conflict", "Wix mapping changed")
+            self._state(event, "needs_review" if event.payload.get("dispatch_started") else "conflict", "Wix mapping changed")
             return
         actual = catalog_values(raw)
         if all(key in actual and _same(key, value, actual[key]) for key, value in changes.items()):
             self._confirm(event, external_id, raw)
+            return
+        if event.payload.get("dispatch_started"):
+            self._state(event, "needs_review", "Previous Wix request outcome unconfirmed")
             return
         if _token(external_id, raw, version) != event.payload.get("base_token"):
             for key, value in changes.items():

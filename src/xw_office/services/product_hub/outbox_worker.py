@@ -42,6 +42,7 @@ class OutboxRunSummary:
     processed: int = 0
     failed: int = 0
     skipped_no_handler: int = 0
+    lost_claim: int = 0
     errors: list[str] = field(default_factory=list)
 
 
@@ -69,32 +70,39 @@ class OutboxWorker:
         delay: datetime.timedelta = self._base_delay * (2**attempts)
         return delay if delay < self._max_delay else self._max_delay
 
-    def process_once(self, *, limit: int = 50, event_id: uuid.UUID | None = None) -> OutboxRunSummary:
+    def process_once(self, *, limit: int = 50, event_id: uuid.UUID | None = None,
+                     registered_only: bool = False) -> OutboxRunSummary:
         summary = OutboxRunSummary()
         now = datetime.datetime.now(datetime.timezone.utc)
         for event in self._repo.claim_outbox_events(
             limit=limit, now=now, event_id=event_id, max_attempts=self._max_attempts,
+            event_types=tuple(self._handlers) if registered_only else None,
         ):
             handler = self._handlers.get(event.event_type)
             if handler is None:
                 # No consumer registered yet for this event type (expected until
                 # PR11+ registers real channel handlers) — release without penalty
                 # rather than spending a retry attempt on something nobody claims yet.
-                self._repo.release_outbox_event(event.id)
+                self._repo.release_outbox_event(event.id, expected_claimed_at=event.claimed_at)
                 summary.skipped_no_handler += 1
                 continue
             try:
                 handler(event)
             except Exception as exc:  # noqa: BLE001 - any handler failure triggers backoff
                 next_attempt_at = now + self._backoff_delay(event.attempts)
-                self._repo.mark_outbox_event_failed(
-                    event.id, error=str(exc), next_available_at=next_attempt_at
+                updated = self._repo.mark_outbox_event_failed(
+                    event.id, error=str(exc), next_available_at=next_attempt_at, expected_claimed_at=event.claimed_at,
                 )
+                if updated is None:
+                    summary.lost_claim += 1
+                    continue
                 summary.failed += 1
                 summary.errors.append(f"{event.event_type}:{event.id}: {exc}")
             else:
-                self._repo.mark_outbox_event_processed(event.id)
-                summary.processed += 1
+                if self._repo.mark_outbox_event_processed(event.id, expected_claimed_at=event.claimed_at) is None:
+                    summary.lost_claim += 1
+                else:
+                    summary.processed += 1
         return summary
 
     def list_dead_events(self) -> list[OutboxEvent]:

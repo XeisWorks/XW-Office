@@ -70,6 +70,7 @@ class SyncRepository:
     def claim_outbox_events(
         self, *, limit: int = 50, now: datetime.datetime | None = None,
         event_id: uuid.UUID | None = None, max_attempts: int = 8,
+        event_types: tuple[str, ...] | None = None,
         lease: datetime.timedelta = datetime.timedelta(minutes=15),
     ) -> list[OutboxEvent]:
         """Atomically claim due work and recover expired claims.
@@ -89,6 +90,8 @@ class SyncRepository:
             stmt = select(OutboxEvent.id).where(*eligible)
             if event_id is not None:
                 stmt = stmt.where(OutboxEvent.id == event_id)
+            if event_types is not None:
+                stmt = stmt.where(OutboxEvent.event_type.in_(event_types))
             candidate_ids = list(session.scalars(stmt.order_by(OutboxEvent.available_at).limit(limit)))
             if not candidate_ids:
                 return []
@@ -98,23 +101,28 @@ class SyncRepository:
             ))
             return claimed
 
-    def mark_outbox_event_processed(self, event_id: uuid.UUID) -> OutboxEvent:
+    def mark_outbox_event_processed(self, event_id: uuid.UUID, *, expected_claimed_at: datetime.datetime | None = None) -> OutboxEvent | None:
         with self._scope() as session:
-            event = session.get(OutboxEvent, event_id)
+            event = session.scalar(select(OutboxEvent).where(OutboxEvent.id == event_id).with_for_update())
             if event is None:
                 raise KeyError(f"Outbox event {event_id} not found")
+            if expected_claimed_at is not None and (event.claimed_at != expected_claimed_at or event.processed_at is not None):
+                return None
             event.processed_at = datetime.datetime.now(datetime.timezone.utc)
             event.claimed_at = None
             session.flush()
             return event
 
     def mark_outbox_event_failed(
-        self, event_id: uuid.UUID, *, error: str, next_available_at: datetime.datetime
-    ) -> OutboxEvent:
+        self, event_id: uuid.UUID, *, error: str, next_available_at: datetime.datetime,
+        expected_claimed_at: datetime.datetime | None = None,
+    ) -> OutboxEvent | None:
         with self._scope() as session:
-            event = session.get(OutboxEvent, event_id)
+            event = session.scalar(select(OutboxEvent).where(OutboxEvent.id == event_id).with_for_update())
             if event is None:
                 raise KeyError(f"Outbox event {event_id} not found")
+            if expected_claimed_at is not None and (event.claimed_at != expected_claimed_at or event.processed_at is not None):
+                return None
             event.attempts += 1
             event.last_error = error[:4000]
             event.available_at = next_available_at
@@ -122,13 +130,15 @@ class SyncRepository:
             session.flush()
             return event
 
-    def release_outbox_event(self, event_id: uuid.UUID) -> None:
+    def release_outbox_event(self, event_id: uuid.UUID, *, expected_claimed_at: datetime.datetime | None = None) -> None:
         """Un-claim without penalty — used when no handler is registered yet, so the
         event waits for a future worker run instead of burning a retry attempt."""
         with self._scope() as session:
-            event = session.get(OutboxEvent, event_id)
+            event = session.scalar(select(OutboxEvent).where(OutboxEvent.id == event_id).with_for_update())
             if event is None:
                 raise KeyError(f"Outbox event {event_id} not found")
+            if expected_claimed_at is not None and event.claimed_at != expected_claimed_at:
+                return
             event.claimed_at = None
             session.flush()
 

@@ -443,6 +443,7 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
                                    and bool(os.getenv("XW_PRODUCT_HUB_SEVDESK_TENANT_ID", "").strip())),
             gross_price_enabled=lambda: os.getenv("XW_PRODUCT_HUB_SEVDESK_GROSS_PRICE_VERIFIED", "").lower() == "true",
             receipt_text_enabled=lambda: os.getenv("XW_PRODUCT_HUB_SEVDESK_RECEIPT_TEXT_VERIFIED", "").lower() == "true",
+            automatic_enabled=lambda: os.getenv("XW_PRODUCT_HUB_SEVDESK_AUTO_CORRECT", "").lower() == "true",
             expected_tenant=os.getenv("XW_PRODUCT_HUB_SEVDESK_TENANT_ID", "").strip(),
         ) if _session_factory is not None else None
     )
