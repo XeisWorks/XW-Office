@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from copy import deepcopy
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -74,6 +75,9 @@ class FakeWixDetails:
         self.fail_after_create = False
         self.create_calls = 0
         self.fail_readback = False
+        self.variant_patch_calls = 0
+        self.fail_variant_patch = False
+        self.fail_after_variant_patch = False
 
     def has_credentials(self) -> bool:
         return True
@@ -84,7 +88,7 @@ class FakeWixDetails:
     def get_product_raw(self, product_id):
         if self.fail_readback:
             return None
-        return next((p.raw for p in self.catalog.products if p.id == product_id), None)
+        return next((deepcopy(p.raw) for p in self.catalog.products if p.id == product_id), None)
 
     def create_product(self, *, name: str, sku: str, product_type: str, price: str):
         self.create_calls += 1
@@ -93,8 +97,10 @@ class FakeWixDetails:
         product_id = f"wix-{len(self.catalog.products) + 1}"
         raw = {
             "id": product_id, "name": name, "productType": product_type.upper(), "visible": False,
+            "revision": "1", "currency": "EUR", "options": [],
+            "physicalProperties": {"weightMeasurementUnitInfo": {"weightMeasurementUnit": "KG"}},
             "variantsInfo": {"variants": [
-                {"id": "variant-1", "sku": sku, "price": {"actualPrice": {"amount": price}}}
+                {"id": "variant-1", "sku": sku, "visible": True, "choices": [], "price": {"actualPrice": {"amount": price}}}
             ]},
         }
         self.catalog.products.append(SimpleNamespace(id=product_id, all_skus=(sku,), raw=raw))
@@ -102,17 +108,23 @@ class FakeWixDetails:
             raise RuntimeError("Timeout after remote success")
         return product_id, CatalogVersion.V3
 
-    def ensure_product_variant(self, product_id: str, **values):
-        sku = str(values["sku"])
-        for product in self.catalog.products:
-            if product.id == product_id:
-                product.all_skus = (*product.all_skus, sku)
-                variant_id = f"variant-{len(product.all_skus)}"
-                product.raw["variantsInfo"]["variants"].append(
-                    {"id": variant_id, "sku": sku, "price": {"actualPrice": {"amount": values["price"]}}}
-                )
-                return variant_id, CatalogVersion.V3, "created"
-        raise RuntimeError("parent missing")
+    def patch_reviewed_variant_matrix(self, product_id, *, revision, options, variants):
+        self.variant_patch_calls += 1
+        if self.fail_variant_patch:
+            raise RuntimeError("Timeout before patch")
+        product = next(p for p in self.catalog.products if p.id == product_id)
+        assert revision == product.raw["revision"]
+        options, variants = deepcopy(options), deepcopy(variants)
+        for i, option in enumerate(options):
+            option.setdefault("id", f"option-{i+1}")
+            for j, choice in enumerate(option["choicesSettings"]["choices"]):
+                choice.setdefault("choiceId", f"choice-{j+1}")
+        for i, variant in enumerate(variants):
+            variant.setdefault("id", f"variant-{i+1}")
+        product.raw.update(options=options, variantsInfo={"variants": variants}, revision=str(int(revision)+1))
+        product.all_skus = tuple(v["sku"] for v in variants)
+        if self.fail_after_variant_patch:
+            raise RuntimeError("Timeout after patch")
 
 
 def _service(tmp_path: Path):
@@ -508,3 +520,37 @@ def test_sevdesk_remote_timeout_reconciles_exact_part_without_duplicate(tmp_path
     parts.fail_after_create=False
     resumed=_onboard(service,resume_product_id=first.product_id)
     assert resumed.complete and len(parts.parts)==1 and details.create_calls==1
+
+def test_variant_patch_timeout_reconciles_exact_matrix_without_repeat(tmp_path):
+    service, factory, parts, catalog, details = _service(tmp_path)
+    parent = _onboard(service)
+    values = dict(product_id=parent.product_id, sku="XW-KB", name="KB",
+                  option_name="Besetzung", option_value="KB", existing_default_option_value="Standard",
+                  price_gross=Decimal("24.90"), tax_rate=Decimal(10), weight_grams=Decimal(100),
+                  sevdesk_category_id="7", sevdesk_category_name="Noten")
+    details.fail_after_variant_patch = True
+    first = service.onboard_variant(**values)
+    assert not first.complete and "XW-KB" not in parts.parts
+    details.fail_after_variant_patch = False
+    second = service.onboard_variant(**values, resume_variant_id=first.variant_id)
+    assert second.complete and details.variant_patch_calls == 1
+    assert catalog.products[0].raw["variantsInfo"]["variants"][1]["physicalProperties"]["weight"] == 0.1
+    repo = ProductHubRepository(factory)
+    for variant in repo.list_variants(parent.product_id):
+        assert any(m.channel == "wix" for m in repo.list_channel_mappings(entity_type="variant", internal_entity_id=variant.id))
+    assert "wix_variant_add" not in repo.get_variant(first.variant_id).attributes
+
+
+def test_variant_patch_unknown_outcome_never_repeats_or_changes_sibling(tmp_path):
+    service, _factory, parts, _catalog, details = _service(tmp_path)
+    parent = _onboard(service)
+    values = dict(product_id=parent.product_id, sku="XW-KB", name="KB",
+                  option_name="Besetzung", option_value="KB", existing_default_option_value="Standard",
+                  price_gross=Decimal("24.90"), tax_rate=Decimal(10),
+                  sevdesk_category_id="7", sevdesk_category_name="Noten")
+    details.fail_variant_patch = True
+    first = service.onboard_variant(**values)
+    details.fail_variant_patch = False
+    assert not service.onboard_variant(**values, resume_variant_id=first.variant_id).complete
+    assert not service.onboard_variant(**{**values, "sku": "XW-OTHER", "option_value": "Other"}).complete
+    assert details.variant_patch_calls == 1 and set(parts.parts) == {"XW-NEW-1"}

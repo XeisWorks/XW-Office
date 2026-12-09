@@ -188,11 +188,12 @@ phases:
     rollback: Disable new path via feature flag; retain data and read-only legacy snapshot; never restore dual writes.
   - id: T13
     title: Wix-Inhalte, Optionen und Medien
-    status: pending
+    status: in_progress
     depends_on_tasks:
     - T12
     implementation:
     - Katalogversion/Caps prüfen; Optionen/Varianten/Preise/Marke/Kategorien/Infobereiche und Medien schreiben
+    - V3 Variantenerweiterung mit vollstaendiger revisionsgebundener Matrix und dauerhaftem Claim implementiert; V1 strukturelle Aenderung bleibt manuelle Pruefung
     - Digital-Datei und Inventar getrennt prüfen; Readback jedes bestätigten Felds
     acceptance:
     - Cabernet-Option Besetzung mit zwei SKU/Preisen/Covern; Wix standardmäßig verborgen; V1 digital erklärt blockiert

@@ -22,6 +22,8 @@ from xw_office.models.product_hub import ChannelMapping, Product, ProductVariant
 from xw_office.repositories.product_hub import ProductHubRepository, normalize_sku
 from xw_office.services.sevdesk.part_client import PartClient
 from xw_office.services.wix.client import WixProductsClient
+from xw_office.services.wix.identifiers import canonical_wix_id
+from xw_office.services.wix.variant_matrix import plan_add_variant, verify_add_plan, choices_by_name, weight_for_site
 from xw_office.services.wix.product_details_client import (
     CatalogVersion, WixProductCreateError, WixProductDetailsClient,
 )
@@ -212,7 +214,7 @@ class ProductOnboardingService:
         if wix.state in {"created", "reused", "synced"}:
             sevdesk = self._ensure_sevdesk(
                 product_id=product.id, variant_id=variant.id, sku=clean_sku,
-                name=f"{product.name} - {name}", product_type=product.product_type,
+                name=f"{product.name} - {option_value}", product_type=product.product_type,
                 price_gross=price_gross, tax_rate=tax_rate,
                 category_id=sevdesk_category_id, category_name=sevdesk_category_name,
             )
@@ -292,42 +294,117 @@ class ProductOnboardingService:
         if parent_mapping is None:
             return ChannelOnboardingResult("wix", "error", message="Das Hauptprodukt ist nicht mit Wix verknüpft.")
         try:
-            parent_id = parent_mapping.external_id
-            if mapping is not None:
-                external_id, operation = mapping.external_id, "synced"
-            else:
-                external_id, _version, operation = self._wix_details.ensure_product_variant(
-                    parent_id, option_name=option_name, option_value=option_value,
-                    existing_default_option_value=existing_default_option_value, sku=sku,
-                    price=str(price_gross),
-                    weight_grams=float(weight_grams) if weight_grams is not None else None,
-                )
-            if not external_id:
-                raise RuntimeError("Wix-Varianten-ID fehlt.")
+            parent_id = canonical_wix_id(parent_mapping.external_id)
             raw = self._wix_details.get_product_raw(parent_id)
-            if raw is None:
-                raise RuntimeError("Wix-Variante konnte nicht zurückgelesen werden.")
-            rows = _raw_variants(raw) or self._wix_details.query_variants(parent_id, strict=True)
+            if not raw or canonical_wix_id(raw.get("id")) != parent_id:
+                raise RuntimeError("Wix parent readback unavailable")
+            version = self._wix_details.detect_catalog_version()
+            repo = ProductHubRepository(self._session_factory)
+            default = repo.get_default_variant(product_id)
+            variant = repo.get_variant(variant_id)
+            if default is None or variant is None or default.id == variant_id:
+                raise ValueError("Hub variant identity unavailable")
+            if mapping is not None and canonical_wix_id(mapping.external_parent_id) != parent_id:
+                raise ValueError("Wix variant parent mapping differs")
+            pending = variant.attributes.get("wix_variant_add")
+            if isinstance(pending, dict):
+                # Remote success/local crash: use the exact immutable expected
+                # matrix, not a new read-modify-write against changed catalog.
+                if pending.get("parent_id") != parent_id or version != CatalogVersion.V3:
+                    raise ValueError("Wix variant operation identity changed")
+                identities = verify_add_plan(raw, pending)
+                external_id = identities.get(sku.casefold(), "")
+                operation = "reused"
+            elif mapping is not None:
+                external_id = canonical_wix_id(mapping.external_id)
+                operation = "synced"
+            elif any(_raw_variant_sku(row).casefold() == sku.casefold() for row in _raw_variants(raw)):
+                existing_row = _verify_variant_price(raw, _raw_variants(raw), sku=sku, price=price_gross)
+                external_id = canonical_wix_id(existing_row.get("variantId") or existing_row.get("id"))
+                operation = "reused"
+            elif version == CatalogVersion.V3:
+                if any(other.id != variant_id and other.attributes.get("wix_variant_add")
+                       for other in repo.list_variants(product_id)):
+                    raise RuntimeError("Another Wix variant operation requires reconciliation")
+                # New structural operation: no write unless all preceding
+                # variant fields and option identities are available.
+                plan = plan_add_variant(raw, option_name=option_name, option_value=option_value,
+                    default_choice=existing_default_option_value, default_sku=default.sku,
+                    sku=sku, price=price_gross, weight_grams=weight_grams)
+                if not self._claim_wix_variant_matrix(variant_id, plan):
+                    raise RuntimeError("Wix variant operation already claimed; read again")
+                self._wix_details.patch_reviewed_variant_matrix(parent_id, revision=plan["revision"],
+                    options=plan["options"], variants=plan["variants"])
+                raw = self._wix_details.get_product_raw(parent_id)
+                if not raw or canonical_wix_id(raw.get("id")) != parent_id:
+                    raise RuntimeError("Wix variant readback unavailable")
+                identities = verify_add_plan(raw, plan)
+                external_id = identities.get(sku.casefold(), "")
+                operation = "created"
+            elif version == CatalogVersion.V1:
+                # V1 expansion requires two non-revision-bound writes; do not
+                # automatically replace option matrices with an uncertain outcome.
+                raise ValueError("Wix V1 structural changes require manual review; no revision-bound update available")
+            else:
+                raise ValueError("Unknown Wix catalog version")
+            if not external_id:
+                raise RuntimeError("Wix variant ID unavailable")
+            rows = _raw_variants(raw)
+            if not rows:
+                raise RuntimeError("Wix variant coverage unavailable")
             confirmed = _verify_variant_price(raw, rows, sku=sku, price=price_gross)
-            if str(confirmed.get("variantId") or confirmed.get("id") or "") != external_id:
-                raise RuntimeError("Wix-Varianten-ID stimmt nicht mit Rücklesen überein.")
+            default_rows = [row for row in rows if _raw_variant_sku(row).casefold() == default.sku.casefold()]
+            if len(default_rows) != 1:
+                raise ValueError("Wix default SKU not confirmed")
+            default_row = default_rows[0]
+            option_rows = raw.get("options") if version == CatalogVersion.V3 else []
+            if not isinstance(option_rows, list):
+                raise ValueError("Wix option list unavailable")
+            if choices_by_name(confirmed, option_rows) != {option_name: option_value} or choices_by_name(default_row, option_rows) != {option_name: existing_default_option_value}:
+                raise ValueError("Wix variant choices differ from reviewed request")
+            default_external = canonical_wix_id(default_row.get("variantId") or default_row.get("id"))
+            if not default_external or canonical_wix_id(confirmed.get("variantId") or confirmed.get("id")) != external_id:
+                raise ValueError("Wix variant identity differs from readback")
+            if str(raw.get("currency") or "").upper() != "EUR":
+                raise ValueError("Wix EUR currency not confirmed")
+            if weight_grams is not None and version == CatalogVersion.V3:
+                props = confirmed.get("physicalProperties")
+                if not isinstance(props, dict) or props.get("weight") != weight_for_site(raw, weight_grams):
+                    raise ValueError("Wix variant weight not confirmed")
             with session_scope(self._session_factory) as session:
                 repo = ProductHubRepository(session)
-                if mapping is None:
-                    repo.create_channel_mapping(
-                        channel="wix", entity_type="variant", internal_entity_id=variant_id,
-                        external_id=external_id, external_parent_id=parent_id, sync_status="synced",
-                    )
-                variant = repo.get_variant(variant_id)
-                if variant is not None:
-                    variant.active = True
-                default = repo.get_default_variant(product_id)
-                if default is not None and not default.option_values:
-                    default.option_values = {option_name: existing_default_option_value}
-                    default.row_version += 1
+                for internal_id, remote_id in ((variant_id, external_id), (default.id, default_external)):
+                    existing = next((m for m in repo.list_channel_mappings(entity_type="variant", internal_entity_id=internal_id) if m.channel == "wix"), None)
+                    if existing is None:
+                        repo.create_channel_mapping(channel="wix", entity_type="variant", internal_entity_id=internal_id,
+                            external_id=remote_id, external_parent_id=parent_id, sync_status="synced")
+                    elif canonical_wix_id(existing.external_id) != remote_id or canonical_wix_id(existing.external_parent_id) != parent_id:
+                        raise ValueError("Existing Wix variant mapping changed; no reassignment")
+                stored = repo.get_variant(variant_id)
+                if stored is not None:
+                    attributes = dict(stored.attributes)
+                    attributes.pop("wix_variant_add", None)
+                    stored.attributes = attributes
+                    stored.active = True
+                    stored.row_version += 1
+                original = repo.get_default_variant(product_id)
+                if original is not None and not original.option_values:
+                    original.option_values = {option_name: existing_default_option_value}
+                    original.row_version += 1
             return ChannelOnboardingResult("wix", operation, external_id)
         except Exception as exc:  # noqa: BLE001 - provider boundary
             return ChannelOnboardingResult("wix", "error", message=str(exc))
+
+    def _claim_wix_variant_matrix(self, variant_id: uuid.UUID, plan: dict[str, Any]) -> bool:
+        with session_scope(self._session_factory) as session:
+            variant = session.get(ProductVariant, variant_id)
+            if variant is None or variant.attributes.get("wix_variant_add"):
+                return False
+            claimed = session.scalar(update(ProductVariant).where(
+                ProductVariant.id == variant_id, ProductVariant.row_version == variant.row_version,
+            ).values(attributes={**variant.attributes, "wix_variant_add": plan},
+                row_version=variant.row_version + 1).returning(ProductVariant.id))
+            return claimed is not None
 
     def _ensure_hub_product(
         self,
@@ -734,14 +811,16 @@ def _variant_price(row: dict[str, Any]) -> Decimal | None:
         return None
 
 
+def _raw_variant_sku(row: dict[str, Any]) -> str:
+    nested = row.get("variant")
+    return normalize_sku(str(row.get("sku") or (nested.get("sku") if isinstance(nested, dict) else "") or ""))
+
+
 def _verify_variant_price(
     raw: dict[str, Any], variants: list[dict[str, Any]], *, sku: str, price: Decimal,
 ) -> dict[str, Any]:
-    def sku_of(row: dict[str, Any]) -> str:
-        nested = row.get("variant")
-        return normalize_sku(str(row.get("sku") or (nested.get("sku") if isinstance(nested, dict) else "") or ""))
     rows = variants or [raw]
-    matches = [row for row in rows if sku_of(row) == normalize_sku(sku)]
+    matches = [row for row in rows if _raw_variant_sku(row) == normalize_sku(sku)]
     if len(matches) != 1:
         raise RuntimeError("Wix hat keine eindeutige SKU bestätigt.")
     actual = _variant_price(matches[0])
