@@ -1,4 +1,4 @@
-﻿import { expect, test } from "./fixture";
+import { expect, test } from "./fixture";
 import type { WixEditOperation } from "../src/api/types";
 
 test("reviewed Wix variant edit survives stale revision and durable queued readback", async ({ page }, info) => {
@@ -25,7 +25,7 @@ test("reviewed Wix variant edit survives stale revision and durable queued readb
         await route.fulfill({json: {
           external_id: "parent", external_variant_id: target.id, sku: target.sku, row_version: operation ? 5 : 4,
           variant_row_version: target.row_version, base_token: revision.repeat(64), revision, catalog_version: "v3",
-          values: target.id === "v2" ? source : {price_gross: "10", variant_visible: true}, can_write: true, can_edit_weight: target.id === "v2", pending: operation,
+          values: target.id === "v2" ? source : {price_gross: "10", variant_visible: true}, can_write: true, can_edit_weight: target.id === "v2", can_edit_visibility: target.id === "v2", pending: operation,
         }});
       } else {
         writes++;
@@ -54,6 +54,12 @@ test("reviewed Wix variant edit survives stale revision and durable queued readb
   });
   await page.goto("./products/test-product?tab=variants");
   const editor = page.getByRole("region", {name: "Wix Variantenbearbeitung"});
+  await editor.getByLabel("Variante", {exact: true}).selectOption("v1");
+  await expect(editor.getByLabel("Wix-Variantensichtbarkeit", {exact: true})).toBeDisabled();
+  await expect(editor.getByText("Bei Einzelprodukten gilt", {exact: false})).toBeVisible();
+  if (!info.project.name.includes("browserstack-mobile")) {
+    await editor.getByLabel("Wix-Variantensichtbarkeit", {exact: true}).locator("..").screenshot({path: info.outputPath("coupled-visibility.png")});
+  }
   await editor.getByLabel("Variante", {exact: true}).selectOption("v2");
   const price = editor.getByLabel("Bruttopreis (EUR)", {exact: true});
   const submit = editor.getByRole("button", {name: "Geprüften Variantenauftrag speichern"});

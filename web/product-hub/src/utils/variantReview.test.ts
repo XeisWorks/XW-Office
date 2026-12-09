@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { WixVariantEditPreview } from "../api/types";
 import { variantChanges } from "./variantReview";
 
@@ -17,6 +17,9 @@ describe("reviewed Wix variant changes", () => {
     for (const price of ["-1", "1,999", "1e3", "Infinity", "999999999", ""]) {
       expect(variantChanges({ price_gross: price }, preview)).toBeNull();
     }
+  });
+  it("does not send coupled single-variant visibility", () => {
+    expect(variantChanges({variant_visible: false}, {...preview, can_edit_visibility: false})).toEqual({});
   });
   it("never sends weight on digital products and accepts explicit zero", () => {
     expect(variantChanges({ weight_grams: "200", price_gross: "0" }, { ...preview, can_edit_weight: false }))

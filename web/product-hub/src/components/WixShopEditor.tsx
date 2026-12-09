@@ -7,6 +7,7 @@ interface Props {
   proposal: { description: string; bulletPoints: string[] } | null;
   onConfirmed: () => void;
   onUnauthorized: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 const labels: Record<string, string> = {
   queued: "Auftrag gespeichert", dispatching: "Wix-Antwort ausstehend",
@@ -14,7 +15,7 @@ const labels: Record<string, string> = {
   needs_review: "Ausgang nicht bestätigt",
 };
 
-export default function WixShopEditor({ productId, proposal, onConfirmed, onUnauthorized }: Props) {
+export default function WixShopEditor({ productId, proposal, onConfirmed, onUnauthorized, onDirtyChange }: Props) {
   const [preview, setPreview] = useState<WixEditPreview | null>(null);
   const [values, setValues] = useState<Record<string, string | boolean>>({});
   const [operation, setOperation] = useState<WixEditOperation | null>(null);
@@ -37,7 +38,7 @@ export default function WixShopEditor({ productId, proposal, onConfirmed, onUnau
       setPreview(source); setOperation(source.pending);
       setValues(keepDraft ? { ...source.values, ...changed } : {
         ...source.values,
-        ...(source.pending && !source.pending.variant_id && ["conflict", "needs_review"].includes(source.pending.state) ? source.pending.changes : {}),
+        ...(source.pending && !source.pending.variant_id && !source.pending.metadata_edit && ["conflict", "needs_review"].includes(source.pending.state) ? source.pending.changes : {}),
         ...(proposal ? { description: proposal.description } : {}),
       });
       setNeedsReload(false);
@@ -54,7 +55,7 @@ export default function WixShopEditor({ productId, proposal, onConfirmed, onUnau
       setPreview(source); setOperation(source.pending);
       setValues({
         ...source.values,
-        ...(source.pending && !source.pending.variant_id && ["conflict", "needs_review"].includes(source.pending.state) ? source.pending.changes : {}),
+        ...(source.pending && !source.pending.variant_id && !source.pending.metadata_edit && ["conflict", "needs_review"].includes(source.pending.state) ? source.pending.changes : {}),
         ...(proposal ? { description: proposal.description } : {}),
       });
     }).catch((reason: unknown) => {
@@ -69,6 +70,8 @@ export default function WixShopEditor({ productId, proposal, onConfirmed, onUnau
     preview && key in preview.values && value !== preview.values[key]));
   const pending = operation?.state === "queued" || operation?.state === "dispatching" || operation?.state === "needs_review";
   const descriptionChanged = "description" in changes;
+  const hasUnsavedChanges = !pending && Object.keys(changes).length > 0;
+  useEffect(() => { onDirtyChange?.(hasUnsavedChanges); }, [hasUnsavedChanges, onDirtyChange]);
 
   async function submit() {
     if (!preview || busy || needsReload) return;
@@ -104,7 +107,7 @@ export default function WixShopEditor({ productId, proposal, onConfirmed, onUnau
     <p>Wix führt die Shopdaten. Nur geänderte und geprüfte Felder werden gesendet.</p>
     {error && <p role="alert" className="hint-error">{error}</p>}
     {operation && <div className={`wix-operation wix-operation-${operation.state}`} role="status">
-      <strong>{operation.variant_id ? "Variantenauftrag ? " : ""}{labels[operation.state] ?? operation.state}</strong>
+      <strong>{operation.variant_id ? "Variantenauftrag · " : operation.metadata_edit ? "Stammdatenauftrag · " : ""}{labels[operation.state] ?? operation.state}</strong>
       <p>{operation.state === "confirmed" ? "Lokale Lesekopie aktualisiert." :
         operation.state === "conflict" || operation.state === "needs_review" ?
           "Entwurf bleibt erhalten. Kein automatischer neuer Schreibversuch." : "Erfolg erst nach Rücklesen."}</p>

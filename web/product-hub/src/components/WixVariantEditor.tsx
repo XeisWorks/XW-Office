@@ -55,7 +55,7 @@ function VariantReview({ productId, variantId, onConfirmed, onUnauthorized }: Om
   const [stale, setStale] = useState(false);
 
   function initialValues(source: WixVariantEditPreview): Values {
-    const stored = source.pending?.variant_id === variantId && source.pending.state !== "confirmed" ? source.pending.changes : undefined;
+    const stored = source.pending?.variant_id === variantId && !source.pending.metadata_edit && source.pending.state !== "confirmed" ? source.pending.changes : undefined;
     return { ...source.values, ...stored };
   }
 
@@ -64,7 +64,7 @@ function VariantReview({ productId, variantId, onConfirmed, onUnauthorized }: Om
     api.getWixVariantEditPreview(productId, variantId).then(source => {
       if (!active) return;
       setPreview(source); setOperation(source.pending);
-      const stored = source.pending?.variant_id === variantId && source.pending.state !== "confirmed" ? source.pending.changes : undefined;
+      const stored = source.pending?.variant_id === variantId && !source.pending.metadata_edit && source.pending.state !== "confirmed" ? source.pending.changes : undefined;
       setValues({ ...source.values, ...stored });
     }).catch((reason: unknown) => {
       if (!active) return;
@@ -148,9 +148,10 @@ function VariantReview({ productId, variantId, onConfirmed, onUnauthorized }: Om
       </ReviewField>}
       <ReviewField label="Wix-Variantensichtbarkeit" current={preview.values.variant_visible ? "Sichtbar" : "Verborgen"}>
         <select aria-label="Wix-Variantensichtbarkeit" value={String(values.variant_visible ?? false)}
-          disabled={disabled} onChange={e => set("variant_visible", e.target.value === "true")}>
+          disabled={disabled || preview.can_edit_visibility === false} onChange={e => set("variant_visible", e.target.value === "true")}>
           <option value="true">Sichtbar</option><option value="false">Verborgen</option>
         </select>
+        {preview.can_edit_visibility === false && <small>Bei Einzelprodukten gilt die Sichtbarkeit des Hauptprodukts. Ändere sie unter Wix-Shop bearbeiten.</small>}
       </ReviewField>
       {!changes && <p className="hint-error" role="alert">Bitte gültige nichtnegative Beträge eingeben (Preis: max. 2, Gewicht: max. 3 Nachkommastellen).</p>}
       <div className="wix-variant-field">

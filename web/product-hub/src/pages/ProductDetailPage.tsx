@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, ConflictApiError } from "../api/client";
 import AsyncState from "../components/AsyncState";
-import WixShopEditor from "../components/WixShopEditor";
+import WixEditorWorkspace from "../components/WixEditorWorkspace";
 import WixVariantEditor from "../components/WixVariantEditor";
 import MarketingApprovalPanel from "../components/MarketingApprovalPanel";
 import ProductLayoutPanel from "../components/ProductLayoutPanel";
@@ -378,8 +378,8 @@ function ProductDetailWorkspace({ id, onUnauthorized }: ProductDetailPageProps &
                     </div>
                   </>}
                 </section>
-                {wixMapped && showWixEditor && <WixShopEditor productId={id} proposal={wixProposal}
-                  onConfirmed={() => { setDraft(null); refresh(); }} onUnauthorized={onUnauthorized}/>}
+                {wixMapped && showWixEditor && <WixEditorWorkspace productId={id} proposal={wixProposal}
+                  onTextConfirmed={() => { setDraft(null); refresh(); }} onMetadataConfirmed={refresh} onUnauthorized={onUnauthorized}/>}
               </>
             ) : (
               productForm && (

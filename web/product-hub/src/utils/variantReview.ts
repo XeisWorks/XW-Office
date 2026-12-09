@@ -20,7 +20,7 @@ export function variantChanges(values: Values, preview: WixVariantEditPreview): 
     if (normalized === null) return null;
     if (normalized !== normalizedNumber(base, precision)) changes[key] = normalized;
   }
-  if (typeof values.variant_visible === "boolean" && values.variant_visible !== preview.values.variant_visible) {
+  if (preview.can_edit_visibility !== false && typeof values.variant_visible === "boolean" && values.variant_visible !== preview.values.variant_visible) {
     changes.variant_visible = values.variant_visible;
   }
   return changes;

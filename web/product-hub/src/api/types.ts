@@ -589,13 +589,16 @@ export interface ConflictError<T> {
 }
 
 
-export interface WixEditOperation {
+interface WixEditOperationBase {
   event_id: string;
   variant_id?: string;
   state: "queued" | "dispatching" | "confirmed" | "conflict" | "needs_review";
-  changes?: Record<string, string | boolean>;
   message?: string;
 }
+export type WixEditOperation = WixEditOperationBase & (
+  { metadata_edit: true; changes?: WixMetadataChanges } |
+  { metadata_edit?: false; changes?: Record<string, string | boolean> }
+);
 
 export interface SevdeskProjectionOperation {
   event_id: string;
@@ -668,4 +671,33 @@ export interface WixVariantEditPreview extends WixEditPreview {
   sku: string;
   variant_row_version: number;
   can_edit_weight: boolean;
+  can_edit_visibility?: boolean;
+}
+
+export interface WixMetadataBrand { id: string; name: string }
+export interface WixMetadataCategory { id: string; name: string; visible: boolean; path?: string[] }
+export interface WixMetadataSection { id: string; title: string; text: string; fingerprint: string; unique_name?: string }
+export type WixMetadataSectionTarget = { id: string } | { title: string; text: string };
+export interface WixMetadataChanges {
+  brand_id?: string;
+  brand_name?: string;
+  main_category_id?: string;
+  info_sections?: WixMetadataSectionTarget[];
+}
+export interface WixMetadataPreview {
+  external_id: string;
+  row_version: number;
+  base_token: string;
+  revision: string;
+  catalog_version: "v1" | "v3";
+  values: {
+    brand: WixMetadataBrand | null;
+    main_category_id: string;
+    direct_category_ids: string[] | null;
+    info_sections: WixMetadataSection[] | null;
+  };
+  brands: WixMetadataBrand[] | null;
+  categories: WixMetadataCategory[] | null;
+  can_write: boolean;
+  pending: WixEditOperation | null;
 }
