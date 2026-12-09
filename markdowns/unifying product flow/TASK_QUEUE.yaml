@@ -170,7 +170,7 @@ phases:
     - Vollständigkeit, Varianten, Medienrollen und Herkunft nachweisen
     - Unbekannte Medien nicht als Notenproben freigeben
     - Explizite Mehrfachübernahme bis 50 vollständige Wix-Eltern mit einem strikten Indexlesevorgang, lokalen Einzeltransaktionen und nachvollziehbaren Teilergebnissen
-    - Wix-geführte Standard-Katalogansicht mit getrenntem internem Bestand und Scope-Export umgesetzt; zusammengesetzte Variantenidentität (Migration 039) umgesetzt; verbleibend: PostgreSQL- und Mandantenabnahme
+    - Wix-geführte Standard-Katalogansicht mit getrenntem internem Bestand und Scope-Export umgesetzt; zusammengesetzte Variantenidentität (Migration 039) umgesetzt; OAuth-Livekatalog 409 Eltern/464 Varianten einschließlich 13 verborgener Produkte bestätigt; verbleibend: produktiver Hub-DB-Import und Konfliktfreigaben
     acceptance:
     - K01 bis K03 aus WIX_KATALOG_ABNAHME.yaml
     rollback: Keine produktiven Schreiboperationen im Import.
@@ -244,7 +244,7 @@ phases:
     - T20
     implementation:
     - Datenbasis, Auswahl, Produkt- oder Variantenzeile, Feldreihenfolge und Preisbasis explizit; CSV/XLSX/JSON mit Vorschau-Token
-    - Wiederverwendbare Profile, Händlerpreisliste, Marketing-Links und Datenprüfung; freigegebene Asset-Pakete und geräteübergreifende Profile ergänzen
+    - Wiederverwendbare Profile, Händlerpreisliste, Marketing-Links und Datenprüfung; freigegebene Asset-Pakete und geräteübergreifende Profile umgesetzt
     acceptance:
     - Kein Retail-Preisfallback, keine privaten Dateipfade, führende Nullen in XLSX, sichere Tabellenzellen, keine stillen Katalogänderungen nach Vorschau
     rollback: Keep public sharing separate; disable internal export route if required, no catalog or provider changes.
@@ -255,8 +255,8 @@ phases:
     - T16
     implementation:
     - Worker/API-Konfiguration, Build-SHA, Health und Backup-Restore dokumentieren
-    - Railway OAuth-Live-Inventar und API-/Worker-Deployment-SHA geprüft; authentifizierter Betriebsstatus mit Heartbeat umgesetzt; eigener Katalog-Worker und Freigabevertrag stehen aus
-    - Büro-PC-aus-, Browserrefresh-, Workerrestart- und drei-Profil-Druck-Szenario ausführen
+    - Railway OAuth-Live-Inventar und API-/Worker-Deployment-SHA geprüft; authentifizierter Betriebsstatus mit Heartbeat umgesetzt; eigene Worker-Image-Definition, DB-only Outbox-Audit und konsolidierte Betriebsfreigabe dokumentiert; produktive Bereitstellung steht aus
+    - Isolierter Workerrestart und Browserrefresh nachgewiesen; Büro-PC-aus- und drei-Profil-Druck-Szenario in gemeinsamer manueller Abnahme
     - BrowserStack Windows 11/Android 14 mit synthetischen Fixtures, ohne Öffnung des Büronetzes; native Android-Dateisystemabnahme separat
     acceptance:
     - Abnahmeprotokoll; verbleibende Live-Checks ausdrücklich offen; keine Behauptung ungeprüfter Funktion

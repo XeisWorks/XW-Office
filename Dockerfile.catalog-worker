@@ -1,0 +1,15 @@
+# Dedicated Product Hub catalog worker. No public HTTP port or UI build.
+FROM python:3.12-slim
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app/src
+WORKDIR /app
+COPY requirements-web.txt ./requirements-web.txt
+RUN python -m pip install --no-cache-dir -r requirements-web.txt
+COPY src ./src
+COPY alembic.ini ./alembic.ini
+COPY config/default.yaml ./config/default.yaml
+COPY config/content_brands.yaml ./config/content_brands.yaml
+COPY ["markdowns/unifying product flow/COVER_SPEC.yaml", "./markdowns/unifying product flow/COVER_SPEC.yaml"]
+# Safe default: only provider reads and local snapshot/heartbeat updates.
+CMD ["python", "-m", "xw_office.services.product_hub.catalog_worker_cli"]

@@ -214,6 +214,10 @@ class ContentGenerationService:
         data = _parse_json_object(raw_text)
         description = data.get("description")
         bullets = data.get("bullet_points")
+        if isinstance(description, str) and not description.strip():
+            raise ContentGenerationError("KI-Antwort enthält keine Beschreibung")
+        if isinstance(bullets, list) and len(bullets) > _MAX_BULLET_POINTS:
+            raise ContentGenerationError("KI-Antwort enthält mehr als fünf Stichpunkte")
         if (
             set(data) != {"description", "bullet_points"}
             or not isinstance(description, str) or not description.strip()

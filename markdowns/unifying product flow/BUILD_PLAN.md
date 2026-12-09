@@ -118,3 +118,8 @@ Noch im Implementierungs-Setup zu ermitteln, ohne Gesamtprojekt zu blockieren: e
 - Amazon Listings: https://developer-docs.amazon.com/sp-api/lang-en_EN/docs/manage-product-listings-guide
 - Amazon Schemas: https://developer-docs.amazon.com/sp-api/lang-en_EN/docs/retrieve-a-product-type-definition
 - Amazon Workflow: https://developer-docs.amazon.com/sp-api/lang-de_DE/docs/building-listings-management-workflows-guide
+
+
+## 12. Betriebsentscheidung 09.12.2026
+
+Der autorisierte Wix-OAuth-Katalog bestätigt V3, 409 Eltern/464 Varianten einschließlich 13 verborgener Eltern. Die 8 SKU-Duplikatgruppen werden nicht automatisch zusammengeführt; 3 SKU-lose Varianten bleiben sichtbar und werden nur mit interner Identität importiert. Der tatsächliche API-Key-/Hub-DB-Abgleich ist getrennt von diesem OAuth-Nachweis. `Dockerfile.catalog-worker` startet provider-lesend; die Produktivaktivierung benötigt eine separate Freigabe. Siehe `docs/product_workflow/WIX_KATALOG_BETRIEBSABNAHME.md` für stufenweise Freigaben und Rückfall. Amazon bleibt außerhalb des laufenden Product-Hub-Goals.

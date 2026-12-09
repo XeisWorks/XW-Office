@@ -124,8 +124,7 @@ may process reviewed outbox requests with `--apply`. `--auto-correct` is a separ
 operator decision, requiring `XW_PRODUCT_HUB_SEVDESK_AUTO_CORRECT=true` and the
 projection/tenant gate. Price and receipt text have separate verified flags.
 Default scan interval is one hour; due reviewed requests are polled every minute.
-Only the two reviewed catalog event types are consumed by this worker, not
-inventory, print, asset rendering or older generic channel events.
+Only explicitly enabled reviewed Wix, sevDesk projection and onboarding events are consumed; asset rendering requires its separate gate and flag. Inventory, print and older generic channel events are never consumed by this worker.
 
 A disabled gate never authorizes an external write. Ambiguous operations remain
 blocked for readback; an exhausted request that provably never dispatched can be
@@ -313,3 +312,9 @@ contract tests pass; no production deployment or cutover has been performed.
 - Figma [desktop 58:1123](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=58-1123), [mobile 58:1153](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=58-1153). Wizard explains hidden creation and separate private PDF; job status links to LAYOUT when the private PDF remains unconfirmed. Both local screenshots inspected. 6 local Playwright and 2 BrowserStack Windows 11 Chrome 151 / Galaxy S24 Android 14 passed, build 786d81301f4029333b5903a6f900ceda6c61b1a2. Build/lint and focused mypy/Ruff passed.
 
 - Final Python regression: 125 tests covering onboarding, variant matrix, Wix editor, private upload and provider client passed.
+
+
+## Live read-only and consolidated regression (2026-12-09)
+- Actual authorized Wix OAuth identified XeisWorks production site and Catalog V3. 409 parents, 464 variants, 13 hidden confirmed by independent filter, 8 duplicate SKU groups, 3 missing SKU, 12 zero-price variants, all EUR; parent variant counts agree. Three detail samples confirmed revision, texts, options/category/media coverage. No provider writes or private file URLs returned.
+- Dedicated provider-read-only worker Dockerfile and DB-only `--audit-outbox` classification added; no new Railway service or feature flag activated. Local Docker CLI present but daemon unavailable, so container build remains part of deployment gate; isolated SQLite CLI startup, restart, disabled gates and read-only audit passed (3 tests). Detailed [operation acceptance and rollback](WIX_KATALOG_BETRIEBSABNAHME.md).
+- Broad Python regression 1256 passed (including 2 worker startup tests), separate final worker suite 3 passed. Strict AI schema rejects >5 bullets with explicit error and missing descriptions; legacy test aligned with reviewed schema. Native 125%-scaled regression 158 passed after re-evaluating invoice shipping editor height after stylesheet inheritance. Native Windows screenshot of synthetic three-line address inspected. Web lint/build, 19 Vitest, all 50 local Playwright passed. Actual Windows/Android cloud results documented for each changed screen.

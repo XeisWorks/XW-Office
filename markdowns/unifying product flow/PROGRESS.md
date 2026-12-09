@@ -570,3 +570,9 @@
 - Figma [desktop 58:1123](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=58-1123), [mobile 58:1153](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=58-1153). Wizard explains hidden creation and separate private PDF; job status links to LAYOUT when the private PDF remains unconfirmed. Both local screenshots inspected. 6 local Playwright and 2 BrowserStack Windows 11 Chrome 151 / Galaxy S24 Android 14 passed, build 786d81301f4029333b5903a6f900ceda6c61b1a2. Build/lint and focused mypy/Ruff passed.
 
 - Final Python regression: 125 tests covering onboarding, variant matrix, Wix editor, private upload and provider client passed.
+
+
+## Live catalog and consolidated regression (2026-12-09)
+- Direct authorized Wix OAuth read-only: 409 parents / 464 variants, 13 hidden, 8 duplicate SKU groups / 3 missing SKU, 12 zero prices; consistent composite identities and per-parent counts. V3 actual shop. No writes. Railway API and inventory worker previously deployed 9644e18b; public health matched, anonymous API rejected.
+- Separate worker image and DB-only outbox preflight, verified with isolated SQLite and real CLI control flow. Full operating and rollback checklist in `docs/product_workflow/WIX_KATALOG_BETRIEBSABNAHME.md`; service setup and productive activation remain manual.
+- Broad Python 1256 passed, additional worker suite 3 passed, 158 native Qt at 125% after fixing post-style address-height regression, 19 Vitest, 50 local Playwright, lint/build. No production test mutations.

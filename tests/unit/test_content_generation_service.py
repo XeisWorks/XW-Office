@@ -53,19 +53,24 @@ def test_generate_returns_description_and_bullet_points() -> None:
     assert result.bullet_points == ["Besetzung: Blasorchester", "Schwierigkeit: mittel"]
 
 
-def test_generate_caps_bullet_points_at_five() -> None:
-    bullets = [f"Punkt {i}" for i in range(8)]
+@pytest.mark.parametrize("count", [5, 8])
+def test_generate_enforces_five_bullet_schema(count: int) -> None:
+    bullets = [f"Punkt {i}" for i in range(count)]
     transport = _responses_transport(
         output_text='{"description": "Text.", "bullet_points": ' + str(bullets).replace("'", '"') + "}"
     )
     original = _patched(transport)
     try:
         service = ContentGenerationService(api_key="sk-test")
-        result = service.generate(ProductContentContext(name="Test"))
+        if count > 5:
+            with pytest.raises(ContentGenerationError, match="mehr als fünf"):
+                service.generate(ProductContentContext(name="Test"))
+        else:
+            result = service.generate(ProductContentContext(name="Test"))
+            assert len(result.bullet_points) == count
     finally:
         _restore(original)
 
-    assert len(result.bullet_points) == 5
 
 
 def test_generate_raises_without_api_key() -> None:

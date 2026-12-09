@@ -1,4 +1,4 @@
-﻿"""Periodic Wix-led catalog scan and durable master projection worker.
+"""Periodic Wix-led catalog scan and durable master projection worker.
 
 Default is provider-read-only. Explicit --apply plus per-provider gates permit
 processing previously reviewed events. Automatic sevDesk corrections additionally
@@ -7,18 +7,23 @@ require --auto-correct and the approved field contract flag.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import logging
 import os
 import time
 from collections.abc import Callable
 
+from sqlalchemy import case, func, select
+from sqlalchemy.orm import Session, sessionmaker
+
 from xw_office.core.config import load_config
 from xw_office.core.database import create_session_factory
 from xw_office.services.http_client import build_sevdesk_connection
 from xw_office.services.product_hub.conflicts.service import ConflictWizardService
 from xw_office.services.product_hub.asset_jobs import ProductAssetJobService
-from xw_office.services.product_hub.outbox_worker import OutboxWorker
+from xw_office.services.product_hub.outbox_worker import DEFAULT_MAX_ATTEMPTS, OutboxWorker
+from xw_office.models.product_hub_sync import OutboxEvent
 from xw_office.services.product_hub.operation_status import worker_heartbeat
 from xw_office.repositories.settings_kv import SettingKvRepository
 from xw_office.services.product_hub.onboarding import ProductOnboardingService
@@ -66,15 +71,42 @@ def run_cycle(*, wix_scan: Callable[[], object], sevdesk: SevdeskMasterProjectio
     return result
 
 
+
+def audit_outbox(factory: sessionmaker[Session]) -> dict[str, dict[str, int]]:
+    """Read-only aggregate cutover evidence; never expose IDs, payloads or errors."""
+    now = dt.datetime.now(dt.UTC)
+    state = case(
+        (OutboxEvent.processed_at.is_not(None), "settled"),
+        (OutboxEvent.attempts >= DEFAULT_MAX_ATTEMPTS, "exhausted"),
+        (OutboxEvent.claimed_at > now - dt.timedelta(minutes=15), "claimed"),
+        (OutboxEvent.available_at > now, "deferred"),
+        else_="due",
+    )
+    families = {
+        WIX_EVENT: "reviewed_wix", SEVDESK_EVENT: "reviewed_sevdesk", ONBOARDING_EVENT: "onboarding",
+        "product.asset_render_requested": "asset_render", "product.updated": "legacy_compare_only",
+        "price.changed": "legacy_compare_only", "conflict.wix_apply": "legacy_requires_new_review",
+    }
+    counts: dict[str, dict[str, int]] = {}
+    with factory() as session:
+        rows = session.execute(select(OutboxEvent.event_type, state, func.count()).group_by(OutboxEvent.event_type, state))
+        for event_type, status, count in rows:
+            group = counts.setdefault(families.get(event_type, "other_not_catalog"), {})
+            group[status] = group.get(status, 0) + count
+    return counts
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--once", action="store_true")
+    parser.add_argument("--audit-outbox", action="store_true", help="Read aggregate queue counts; no provider calls or local writes")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--auto-correct", action="store_true")
     parser.add_argument("--render-assets", action="store_true")
     parser.add_argument("--scan-interval", type=int, default=3600)
     parser.add_argument("--poll-interval", type=int, default=60)
     args = parser.parse_args(argv)
+    if args.audit_outbox and (args.apply or args.auto_correct or args.render_assets or args.once):
+        parser.error("Outbox audit must run alone")
     if args.auto_correct and (not args.apply or not _flag("XW_PRODUCT_HUB_SEVDESK_AUTO_CORRECT")):
         parser.error("Automatic correction requires --apply and XW_PRODUCT_HUB_SEVDESK_AUTO_CORRECT=true")
     if args.render_assets and (not args.apply or not _flag("XW_PRODUCT_HUB_ASSET_WORKER_ENABLED")):
@@ -90,6 +122,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.auto_correct and not sevdesk_enabled():
         parser.error("sevDesk projection and tenant ID must be configured")
     factory = create_session_factory(config)
+    if args.audit_outbox:
+        print(json.dumps(audit_outbox(factory), sort_keys=True))
+        return 0
     wix = WixProductDetailsClient(secret_service=_EnvironmentSecrets())  # type: ignore[arg-type]
     catalog = WixProductsClient(secret_service=_EnvironmentSecrets())  # type: ignore[arg-type]
     snapshot = WixSnapshotService(factory, wix_client=wix, wix_catalog_client=catalog)

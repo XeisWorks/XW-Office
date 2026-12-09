@@ -1512,6 +1512,9 @@ class RechnungenView(QWidget):
             bool,
         ] | None = None
         self._build_ui()
+        # Parent stylesheet/font inheritance is final only after attaching the editor.
+        self._shipping_editor.ensurePolished()
+        self._adjust_shipping_editor_height()
         QTimer.singleShot(0, self._restore_last_start_overview)
 
     def _build_ui(self) -> None:
