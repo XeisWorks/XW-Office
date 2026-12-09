@@ -579,6 +579,8 @@ def test_wix_variant_editor_api_queues_without_provider_write(db_path, seeded_pr
         product_hub_catalog_read_enabled=True, product_hub_edit_enabled=True, sync_push_enabled=True,
     )))
     root = f"/api/v1/products/{seeded_product.id}"
+    channels = client.get(root + "/channels", headers=_auth_headers()).json()
+    assert next(m for m in channels if m["entity_type"] == "variant")["external_parent_id"] == "wix-1"
     url = root + f"/variants/{variant.id}/wix-edit"
     assert client.get(url).status_code == 401
     preview = client.get(url, headers=_auth_headers()).json()

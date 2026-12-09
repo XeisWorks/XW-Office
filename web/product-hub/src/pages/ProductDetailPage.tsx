@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, ConflictApiError } from "../api/client";
 import AsyncState from "../components/AsyncState";
 import WixShopEditor from "../components/WixShopEditor";
+import WixVariantEditor from "../components/WixVariantEditor";
 import MarketingApprovalPanel from "../components/MarketingApprovalPanel";
 import ProductLayoutPanel from "../components/ProductLayoutPanel";
 import { SevdeskProjectionPanel } from "../components/SevdeskProjectionPanel";
@@ -514,7 +515,7 @@ function ProductDetailWorkspace({ id, onUnauthorized }: ProductDetailPageProps &
                 empty={!variants.loading && !variants.error && (variants.data?.length ?? 0) === 0}
               />
               {variants.data && variants.data.length > 0 && (
-                <table className="data-table">
+                <div className="variant-table-scroll"><table className="data-table">
                   <thead>
                     <tr>
                       <th>SKU</th>
@@ -537,8 +538,12 @@ function ProductDetailWorkspace({ id, onUnauthorized }: ProductDetailPageProps &
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </table></div>
               )}
+              {wixMapped && variants.data && <WixVariantEditor productId={id} variants={variants.data.filter(variant =>
+                channels.data?.some(mapping => mapping.channel === "wix" && mapping.entity_type === "variant" &&
+                  mapping.internal_entity_id === variant.id && mapping.external_parent_id))}
+                onConfirmed={refresh} onUnauthorized={onUnauthorized}/>}
             </>
           )}
 

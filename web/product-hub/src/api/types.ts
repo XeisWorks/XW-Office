@@ -232,6 +232,7 @@ export interface ChannelMapping {
   entity_type: string;
   internal_entity_id: string;
   external_id: string;
+  external_parent_id?: string | null;
   sync_status: "never" | "pending" | "synced" | "conflict" | "error" | "disabled";
   last_pulled_at: string | null;
   last_pushed_at: string | null;
@@ -590,6 +591,7 @@ export interface ConflictError<T> {
 
 export interface WixEditOperation {
   event_id: string;
+  variant_id?: string;
   state: "queued" | "dispatching" | "confirmed" | "conflict" | "needs_review";
   changes?: Record<string, string | boolean>;
   message?: string;
@@ -658,4 +660,12 @@ export interface WixEditPreview {
   values: Record<string, string | boolean>;
   can_write: boolean;
   pending: WixEditOperation | null;
+}
+
+
+export interface WixVariantEditPreview extends WixEditPreview {
+  external_variant_id: string;
+  sku: string;
+  variant_row_version: number;
+  can_edit_weight: boolean;
 }

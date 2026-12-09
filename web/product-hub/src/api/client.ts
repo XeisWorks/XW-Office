@@ -14,7 +14,7 @@ import type {
   ChannelMapping,
   Edition,
   GeneratedContent,
-  WixEditOperation, WixEditPreview,
+  WixEditOperation, WixEditPreview, WixVariantEditPreview,
   SevdeskProjectionOperation, SevdeskProjectionPreview, SevdeskReviewCandidate, SevdeskUsageReport,
   CatalogExportSpec, CatalogExportOptions, CatalogExportPreview, CatalogExportProfile,
   ContentProvider,
@@ -205,6 +205,10 @@ export const api = {
   getWixEditPreview: (id: string) => request<WixEditPreview>(`/api/v1/products/${id}/wix-edit`),
   submitWixEdit: (id: string, body: { expected_row_version: number; base_token: string; changes: Record<string, string | boolean>; bullet_points?: string[] }) =>
     request<WixEditOperation>(`/api/v1/products/${id}/wix-edit`, { method: "POST", body }),
+  getWixVariantEditPreview: (id: string, variantId: string) =>
+    request<WixVariantEditPreview>(`/api/v1/products/${id}/variants/${variantId}/wix-edit`),
+  submitWixVariantEdit: (id: string, variantId: string, body: { expected_row_version: number; expected_variant_row_version: number; base_token: string; changes: Record<string, string | boolean> }) =>
+    request<WixEditOperation>(`/api/v1/products/${id}/variants/${variantId}/wix-edit`, { method: "POST", body }),
   recheckWixEdit: (id: string) =>
     request<WixEditOperation | null>(`/api/v1/products/${id}/wix-edit/recheck`, { method: "POST" }),
   getChannels: (id: string) => request<ChannelMapping[]>(`/api/v1/products/${id}/channels`),

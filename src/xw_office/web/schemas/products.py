@@ -191,6 +191,7 @@ class ChannelMappingOut(BaseModel):
     entity_type: str
     internal_entity_id: uuid.UUID
     external_id: str
+    external_parent_id: str | None = None
     sync_status: str
     last_pulled_at: datetime.datetime | None = None
     last_pushed_at: datetime.datetime | None = None

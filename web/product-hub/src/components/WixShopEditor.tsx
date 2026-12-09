@@ -37,7 +37,7 @@ export default function WixShopEditor({ productId, proposal, onConfirmed, onUnau
       setPreview(source); setOperation(source.pending);
       setValues(keepDraft ? { ...source.values, ...changed } : {
         ...source.values,
-        ...(source.pending && ["conflict", "needs_review"].includes(source.pending.state) ? source.pending.changes : {}),
+        ...(source.pending && !source.pending.variant_id && ["conflict", "needs_review"].includes(source.pending.state) ? source.pending.changes : {}),
         ...(proposal ? { description: proposal.description } : {}),
       });
       setNeedsReload(false);
@@ -54,7 +54,7 @@ export default function WixShopEditor({ productId, proposal, onConfirmed, onUnau
       setPreview(source); setOperation(source.pending);
       setValues({
         ...source.values,
-        ...(source.pending && ["conflict", "needs_review"].includes(source.pending.state) ? source.pending.changes : {}),
+        ...(source.pending && !source.pending.variant_id && ["conflict", "needs_review"].includes(source.pending.state) ? source.pending.changes : {}),
         ...(proposal ? { description: proposal.description } : {}),
       });
     }).catch((reason: unknown) => {
@@ -104,7 +104,7 @@ export default function WixShopEditor({ productId, proposal, onConfirmed, onUnau
     <p>Wix führt die Shopdaten. Nur geänderte und geprüfte Felder werden gesendet.</p>
     {error && <p role="alert" className="hint-error">{error}</p>}
     {operation && <div className={`wix-operation wix-operation-${operation.state}`} role="status">
-      <strong>{labels[operation.state] ?? operation.state}</strong>
+      <strong>{operation.variant_id ? "Variantenauftrag ? " : ""}{labels[operation.state] ?? operation.state}</strong>
       <p>{operation.state === "confirmed" ? "Lokale Lesekopie aktualisiert." :
         operation.state === "conflict" || operation.state === "needs_review" ?
           "Entwurf bleibt erhalten. Kein automatischer neuer Schreibversuch." : "Erfolg erst nach Rücklesen."}</p>
