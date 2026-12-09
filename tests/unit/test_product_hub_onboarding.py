@@ -347,12 +347,13 @@ def test_durable_onboarding_queue_reconciles_after_remote_timeout(tmp_path):
     assert restarted.status(event_id)["complete"]
     assert details.create_calls == 1 and len(parts.parts) == 1
 
-def test_durable_variant_queue_does_not_dispatch_before_worker(tmp_path):
+@pytest.mark.parametrize("product_type", ["physical", "digital"])
+def test_durable_variant_queue_does_not_dispatch_before_worker(tmp_path, product_type):
     from xw_office.services.product_hub.onboarding_queue import OnboardingQueue, EVENT_TYPE
     from xw_office.services.product_hub.outbox_worker import OutboxWorker
     import pytest
     service, factory, parts, catalog, details = _service(tmp_path)
-    parent = _onboard(service)
+    parent = _onboard(service, product_type=product_type)
     queue = OnboardingQueue(factory, service=service, write_enabled=lambda: True)
     values = dict(product_id=parent.product_id, sku="XW-QUEUE-V", name="Small arrangement",
                   option_name="Besetzung", option_value="Klein", existing_default_option_value="Gross",
@@ -366,7 +367,9 @@ def test_durable_variant_queue_does_not_dispatch_before_worker(tmp_path):
     worker = OutboxWorker(factory)
     worker.register_handler(EVENT_TYPE, queue.dispatch)
     assert worker.process_once(registered_only=True).processed == 1
-    assert queue.status(uuid.UUID(job["event_id"]))["complete"]
+    status = queue.status(uuid.UUID(job["event_id"]))
+    assert status["complete"]
+    assert status["digital_file_pending"] == (product_type == "digital")
     assert len(catalog.products[0].all_skus) == 2 and len(parts.parts) == 2
 
 def test_retry_exhausted_onboarding_keeps_provider_claim_and_exact_payload(tmp_path):
@@ -636,3 +639,36 @@ def test_legacy_single_product_readback_uses_parent_price_and_explicit_id(tmp_pa
     mapping = next(m for m in ProductHubRepository(factory).list_channel_mappings(entity_type="variant",
         internal_entity_id=result.variant_id) if m.channel == "wix")
     assert (mapping.external_parent_id, mapping.external_id) == ("legacy-parent", "legacy-variant")
+
+
+@pytest.mark.parametrize("lost_response", [False, True])
+def test_digital_variant_addition_is_hidden_and_preserves_existing_sale(tmp_path, lost_response):
+    service, factory, parts, catalog, details = _service(tmp_path)
+    parent = _onboard(service, product_type="digital")
+    assert parent.complete
+    raw = catalog.products[0].raw
+    raw["visible"] = True
+    existing = raw["variantsInfo"]["variants"][0]
+    existing.update(visible=True, digitalProperties={"digitalFile": {"id": "private-existing"}})
+    existing.pop("physicalProperties", None)
+    values = dict(product_id=parent.product_id, sku="XW-PDF2", name="PDF 2",
+                  option_name="Ausgabe", option_value="PDF 2", existing_default_option_value="Standard",
+                  price_gross=Decimal("24.90"), tax_rate=Decimal(10), sevdesk_category_id="7", sevdesk_category_name="Noten")
+    with pytest.raises(ValueError, match="shipping weight"):
+        service.onboard_variant(**values, weight_grams=Decimal(10))
+    details.fail_after_variant_patch = lost_response
+    first = service.onboard_variant(**values)
+    if lost_response:
+        assert not first.complete and "XW-PDF2" not in parts.parts
+        details.fail_after_variant_patch = False
+        first = service.onboard_variant(**values, resume_variant_id=first.variant_id)
+    assert first.complete and details.variant_patch_calls == 1
+    old, new = raw["variantsInfo"]["variants"]
+    assert raw["visible"] is True and old["visible"] is True
+    assert old["digitalProperties"] == {"digitalFile": {"id": "private-existing"}}
+    assert new["visible"] is False and new["digitalProperties"] == {} and "physicalProperties" not in new
+    variant = ProductHubRepository(factory).get_variant(first.variant_id)
+    assert not variant.active and not variant.stock_enabled
+    assert variant.attributes["wix_digital_file_confirmed"] is False
+    assert variant.attributes["wix_digital_stock_confirmed"] is False
+    assert set(parts.parts) == {"XW-NEW-1", "XW-PDF2"}

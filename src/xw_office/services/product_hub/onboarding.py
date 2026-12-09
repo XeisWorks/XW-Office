@@ -249,6 +249,8 @@ class ProductOnboardingService:
             product = repo.get_product(product_id)
             if product is None:
                 raise ValueError("Das Hauptprodukt wurde nicht gefunden.")
+            if product.product_type == "digital" and weight_grams is not None:
+                raise ValueError("Digital products do not carry shipping weight")
             if resume_variant_id:
                 variant = repo.get_variant(resume_variant_id)
                 resume_matches = (
@@ -311,6 +313,11 @@ class ProductOnboardingService:
             if mapping is not None and canonical_wix_id(mapping.external_parent_id) != parent_id:
                 raise ValueError("Wix variant parent mapping differs")
             parent_product = repo.get_product(product_id)
+            if parent_product is None or str(raw.get("productType") or "").casefold() != parent_product.product_type:
+                raise ValueError("Wix and Hub product type differ")
+            digital = parent_product.product_type == "digital"
+            if digital and version != CatalogVersion.V3:
+                raise ValueError("Digital variant addition requires Wix Catalog V3")
             edit = parent_product.attributes.get("wix_edit") if parent_product else None
             if not variant.attributes.get("wix_variant_add") and isinstance(edit, dict) and edit.get("state") in {"queued", "dispatching", "needs_review"}:
                 raise RuntimeError("Wix edit requires reconciliation before variant addition")
@@ -361,6 +368,10 @@ class ProductOnboardingService:
             if not rows:
                 raise RuntimeError("Wix variant coverage unavailable")
             confirmed = _verify_variant_price(raw, rows, sku=sku, price=price_gross)
+            if digital and mapping is None:
+                properties = confirmed.get("digitalProperties")
+                if confirmed.get("visible") is not False or (isinstance(properties, dict) and properties.get("digitalFile")):
+                    raise ValueError("New digital variant must be hidden and have no assigned sales file")
             default_rows = [row for row in rows if _raw_variant_sku(row).casefold() == default.sku.casefold()]
             if len(default_rows) != 1:
                 raise ValueError("Wix default SKU not confirmed")
@@ -400,6 +411,9 @@ class ProductOnboardingService:
                 if stored is not None:
                     attributes = dict(stored.attributes)
                     attributes.pop("wix_variant_add", None)
+                    if digital and mapping is None:
+                        attributes["wix_digital_file_confirmed"] = False
+                        attributes["wix_digital_stock_confirmed"] = False
                     stored.attributes = attributes
                     stored.active = bool(confirmed.get("visible", _dict_variant_visible(confirmed)))
                     stored.row_version += 1

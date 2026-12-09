@@ -131,7 +131,8 @@ class OnboardingQueue:
         title = str(values.get("name", "")) if isinstance(values, dict) else ""
         return {"event_id": str(event.id), "product_id": str(variant.product_id), "variant_id": str(variant.id),
                 "sku": variant.sku, "title": title, "hub_state": state.get("state", "queued"),
-                "complete": state.get("state") == "complete", "channels": state.get("channels", [])}
+                "complete": state.get("state") == "complete", "channels": state.get("channels", []),
+                "digital_file_pending": variant.attributes.get("wix_digital_file_confirmed") is False}
 
     def status(self, event_id: uuid.UUID) -> dict[str, object]:
         with session_scope(self._factory) as session:

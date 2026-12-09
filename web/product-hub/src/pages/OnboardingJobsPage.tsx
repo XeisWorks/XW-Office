@@ -90,6 +90,7 @@ export default function OnboardingJobsPage({ onUnauthorized }: { onUnauthorized:
         <p className="hint">{!job.complete && job.hub_state !== "needs_review" ? "Letzter Stand wird automatisch aktualisiert." : "Gespeicherter Auftragsstatus."}</p>
         <button className="job-action job-secondary" type="button" onClick={() => void refresh()}>Status aktualisieren</button>
         <Link className="primary-button job-action" to={`/products/${job.product_id}`}>Produkt im Hub öffnen</Link>
+        {job.digital_file_pending && <div className="publish-note"><strong>Digitale Verkaufsdatei ausstehend</strong><p>Die Anlage ist keine Verkaufsfreigabe. Private Verkaufs-PDF und Sichtbarkeit separat prüfen.</p><Link className="job-action job-secondary" to={`/products/${job.product_id}?tab=layout`}>Zu LAYOUT</Link></div>}
         {job.channels.some(item=>item.channel==="sevdesk"&&item.review_fields?.length) && <Link className="job-action job-secondary" to={`/products/${job.product_id}?tab=channels`}>Zum sevDesk-Artikelabgleich</Link>}
       </article>
       {job.hub_state === "needs_review" && <article className="job-card">

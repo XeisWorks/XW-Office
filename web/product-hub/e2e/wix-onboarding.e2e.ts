@@ -62,21 +62,22 @@ test("Wix-first wizard queues an immutable job, restores it and retries only aft
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
 
-test("variant wizard submits the parent-bound job instead of a synchronous provider write", async ({ page }) => {
+for (const productType of ["physical", "digital"]) test(`variant wizard submits the parent-bound ${productType} job instead of a synchronous provider write`, async ({ page }, info) => {
   await page.addInitScript(() => localStorage.setItem("xw_product_hub_token", "synthetic"));
   const parent = "parent-test";
   let submitted = 0;
   const job = { event_id: "variant-job", product_id: parent, variant_id: "new-variant", sku: "XW-SMALL",
-    title: "Kleine Besetzung", hub_state: "queued", complete: false,
+    title: "Kleine Besetzung", hub_state: productType === "digital" ? "complete" : "queued", complete: productType === "digital", digital_file_pending: productType === "digital",
     channels: [{ channel: "wix", state: "queued" }, { channel: "sevdesk", state: "blocked" }] };
   await page.route("**/api/**", async route => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/product-onboarding/options")) await route.fulfill({ json: { sevdesk_categories: [{ id: "7", name: "Noten" }] } });
-    else if (path.endsWith(`/products/${parent}`)) await route.fulfill({ json: { id: parent, name: "Cabernet", product_type: "physical", attributes: {} } });
+    else if (path.endsWith(`/products/${parent}`)) await route.fulfill({ json: { id: parent, name: "Cabernet", product_type: productType, attributes: {} } });
     else if (path.endsWith(`/products/${parent}/variants`)) await route.fulfill({ json: [{ id: "existing", option_values: { Besetzung: "Gross" }, weight_grams: "100" }] });
     else if (path.endsWith(`/products/${parent}/variant-onboarding-jobs`)) {
       submitted++;
       expect(route.request().postDataJSON()).toMatchObject({ sku: "XW-SMALL", option_name: "Besetzung", existing_default_option_value: "Gross", price_gross: "12.90", sevdesk_category_id: "7" });
+      if (productType === "digital") expect(route.request().postDataJSON().weight_grams).toBeUndefined();
       await route.fulfill({ status: 202, json: job });
     } else if (path.endsWith("/onboarding-jobs/variant-job")) await route.fulfill({ json: job });
     else await route.abort();
@@ -85,8 +86,16 @@ test("variant wizard submits the parent-bound job instead of a synchronous provi
   await page.getByLabel("Neue SKU *").fill("XW-SMALL");
   await page.getByLabel("Bruttopreis EUR *").fill("12.90");
   await page.getByLabel("sevDesk-Kategorie *").selectOption("7");
+  if (productType === "digital") {
+    await expect(page.getByLabel("Gewicht in Gramm")).toHaveCount(0);
+    await expect(page.getByText("Digital · zunächst verborgen")).toBeVisible();
+    await page.locator('[aria-label="Digitale Verkaufsfreigabe"]').screenshot({path: info.outputPath("digital-variant.png")});
+  }
   await page.getByRole("button", { name: "Variantenauftrag speichern" }).click();
   await expect(page.getByText("XW-SMALL · Kleine Besetzung")).toBeVisible();
-  await expect(page.getByText("Wartet auf Wix")).toBeVisible();
+  if (productType === "digital") {
+    await expect(page.getByText("Digitale Verkaufsdatei ausstehend")).toBeVisible();
+    await expect(page.getByRole("link", {name:"Zu LAYOUT"})).toHaveAttribute("href", /tab=layout/);
+  } else await expect(page.getByText("Wartet auf Wix")).toBeVisible();
   expect(submitted).toBe(1);
 });

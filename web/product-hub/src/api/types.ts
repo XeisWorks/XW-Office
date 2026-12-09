@@ -88,6 +88,7 @@ export interface ProductOnboardingResult {
   event_id: string;
   title: string;
   complete: boolean;
+  digital_file_pending?: boolean;
   channels: ChannelOnboardingResult[];
 }
 

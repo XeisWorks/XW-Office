@@ -140,8 +140,10 @@ def writable_variants(raw: dict[str, Any], options: list[dict[str, Any]]) -> lis
             if isinstance(unit, dict):
                 unit.pop("value", None)
         digital = row.get("digitalProperties")
-        if isinstance(digital, dict):
-            file = digital.get("digitalFile")
+        if isinstance(digital, dict) or raw.get("productType") == "DIGITAL":
+            file = digital.get("digitalFile") if isinstance(digital, dict) else None
+            if raw.get("productType") == "DIGITAL" and file and not (isinstance(file, dict) and file.get("id")):
+                raise ValueError("Existing digital file requires confirmed digital file identity")
             variant["digitalProperties"] = {"digitalFile": {"id": file["id"]}} if isinstance(file, dict) and file.get("id") else {}
         revenue = row.get("revenueDetails")
         if isinstance(revenue, dict) and revenue.get("cost") is not None:
@@ -220,13 +222,18 @@ def plan_add_variant(raw: dict[str, Any], *, option_name: str, option_value: str
         raise ValueError("Wix parent revision unavailable")
     if str(raw.get("currency") or "").upper() != "EUR":
         raise ValueError("Confirmed Wix EUR currency required")
-    if str(raw.get("productType") or "").upper() != "PHYSICAL":
-        raise ValueError("Variant creation requires physical product or a separately reviewed protected digital file")
+    product_type = raw.get("productType")
+    if product_type not in {"PHYSICAL", "DIGITAL"}:
+        raise ValueError("Wix variant product type unavailable")
+    if product_type == "DIGITAL" and weight_grams is not None:
+        raise ValueError("Digital products have no shipping weight")
     if not all((option_name.strip(), option_value.strip(), default_choice.strip(), sku.strip(), default_sku.strip())):
         raise ValueError("Variant identity and option required")
     if len(option_name) > 50 or option_value.casefold() == default_choice.casefold():
         raise ValueError("Invalid or duplicate Wix choice")
     options, variants = matrix(raw)
+    if product_type == "DIGITAL" and any(row["visible"] and not row.get("digitalProperties", {}).get("digitalFile") for row in variants):
+        raise ValueError("Existing visible digital variant requires confirmed file identity")
     if len(options) > 1:
         raise ValueError("Current addition flow supports one option dimension")
     defaults = [v for v in variants if str(v.get("sku") or "").casefold() == default_sku.casefold()]
@@ -252,14 +259,16 @@ def plan_add_variant(raw: dict[str, Any], *, option_name: str, option_value: str
                         {"name": option_value, "choiceType": "CHOICE_TEXT"}]}}]
         defaults[0]["choices"] = [{"optionChoiceNames": {
             "optionName": option_name, "choiceName": default_choice, "renderType": "TEXT_CHOICES"}}]
-    target: dict[str, Any] = {"sku": sku, "visible": True, "choices": [{"optionChoiceNames": {
+    target: dict[str, Any] = {"sku": sku, "visible": product_type == "PHYSICAL", "choices": [{"optionChoiceNames": {
         "optionName": option_name, "choiceName": option_value, "renderType": "TEXT_CHOICES"}}],
         "price": {"actualPrice": _amount({"amount": str(price)})}}
     if weight_grams is not None:
         target["physicalProperties"] = {"weight": weight_for_site(raw, weight_grams)}
+    if product_type == "DIGITAL":
+        target["digitalProperties"] = {}
     variants.append(target)
     return {"parent_id": canonical_wix_id(raw["id"]), "revision": str(raw["revision"]), "options": options,
-            "variants": variants, "currency": "EUR", "product_type": "PHYSICAL", "visible": raw["visible"],
+            "variants": variants, "currency": "EUR", "product_type": product_type, "visible": raw["visible"],
             **({"weight_unit": raw["physicalProperties"]["weightMeasurementUnitInfo"]["weightMeasurementUnit"]} if weight_grams is not None else {})}
 
 

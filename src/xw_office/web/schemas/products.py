@@ -283,6 +283,7 @@ class ProductOnboardingResultOut(BaseModel):
 class QueuedOnboardingResultOut(ProductOnboardingResultOut):
     event_id: uuid.UUID
     title: str = ''
+    digital_file_pending: bool = False
 
 
 class OnboardingRetryRequest(BaseModel):
