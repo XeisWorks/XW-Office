@@ -37,13 +37,13 @@ from decimal import Decimal
 
 from xw_office.models.product_hub import ChannelMapping, Product, ProductIdentifier, ProductPrice, ProductVariant
 from xw_office.repositories.product_hub import ProductHubRepository
-from xw_office.services.wix.identifiers import canonical_wix_id, is_catalog_mapping_id
+from xw_office.services.wix.identifiers import WIX_CATALOG_MISSING, canonical_wix_id, is_catalog_mapping_id
 
 _NATURAL_SORT_SEGMENT = re.compile(r"(\d+)")
 
 #: Rollup priority when combining several variants' channel state into one parent-row
 #: state — a single failing/pending variant should never be masked by a synced one.
-_STATE_PRIORITY = {"error": 0, "pending": 1, "synced": 2, "not_applicable": 3}
+_STATE_PRIORITY = {"error": 0, "catalog_missing": 0, "pending": 1, "synced": 2, "not_applicable": 3}
 
 
 def natural_sku_key(sku: str) -> tuple[object, ...]:
@@ -62,6 +62,8 @@ def _channel_state(*, sync_flag: bool | None, mapping: ChannelMapping | None) ->
     ``sync_wix``/``sync_sevdesk``/``sync_amazon`` hint; ``False`` means "deliberately
     not a channel product" (e.g. a sevdesk-only shipping line item), never a defect."""
     if mapping is not None:
+        if mapping.channel == "wix" and mapping.sync_status == WIX_CATALOG_MISSING:
+            return WIX_CATALOG_MISSING
         return "error" if mapping.sync_status in ("error", "conflict") else "synced"
     if sync_flag is False:
         return "not_applicable"
@@ -154,10 +156,11 @@ class ParentProductSummary:
     variants: list[VariantSummary] = field(default_factory=list)
     catalog_membership: str = "unlinked"
     catalog_mapping_review: bool = False
+    historical_variant_count: int = 0
 
 
 def build_parent_product_summaries(
-    repo: ProductHubRepository, products: list[Product]
+    repo: ProductHubRepository, products: list[Product], *, active_catalog_only: bool = False
 ) -> list[ParentProductSummary]:
     """Batched — a handful of queries for the whole page, never one per product."""
     if not products:
@@ -216,6 +219,13 @@ def build_parent_product_summaries(
         product_variants = sorted(
             variants_by_product.get(product.id, []), key=lambda v: natural_sku_key(v.sku)
         )
+        all_product_variants = product_variants
+        parent_mapping = wix_by_product.get(product.id)
+        missing_variants = [v for v in product_variants if (mapping := wix_by_variant.get(v.id))
+                            and mapping.sync_status == WIX_CATALOG_MISSING]
+        if active_catalog_only:
+            missing_ids = {v.id for v in missing_variants}
+            product_variants = [v for v in product_variants if v.id not in missing_ids]
         variant_summaries: list[VariantSummary] = []
         formats: list[str] = []
         ensembles: list[str] = []
@@ -296,12 +306,13 @@ def build_parent_product_summaries(
             )
 
         product_attrs = product.attributes or {}
-        parent_mapping = wix_by_product.get(product.id)
-        has_parent = bool(parent_mapping and is_catalog_mapping_id(parent_mapping.external_id))
-        linked_variants = [v for v in product_variants if (mapping := wix_by_variant.get(v.id))
+        any_parent = bool(parent_mapping and is_catalog_mapping_id(parent_mapping.external_id))
+        has_parent = bool(any_parent and parent_mapping and parent_mapping.sync_status != WIX_CATALOG_MISSING)
+        mapped_variants = [v for v in all_product_variants if (mapping := wix_by_variant.get(v.id))
                            and is_catalog_mapping_id(mapping.external_id) and is_catalog_mapping_id(mapping.external_parent_id)]
-        membership = "parent_linked" if has_parent else "variant_linked" if linked_variants else "unlinked"
-        mapping_review = product.id in mapping_conflict_ids or any(v.id in mapping_conflict_ids for v in product_variants) or membership == "variant_linked" or (
+        linked_variants = [v for v in mapped_variants if wix_by_variant[v.id].sync_status != WIX_CATALOG_MISSING]
+        membership = "parent_linked" if has_parent else "variant_linked" if linked_variants else "historical" if any_parent or mapped_variants else "unlinked"
+        mapping_review = product.id in mapping_conflict_ids or any(v.id in mapping_conflict_ids for v in product_variants) or membership in {"variant_linked", "historical"} or bool(missing_variants) or (
             has_parent and len(product_variants) > 1 and len(linked_variants) < len(product_variants)
         ) or bool(parent_mapping and any(
             canonical_wix_id(wix_by_variant[v.id].external_parent_id).casefold() != canonical_wix_id(parent_mapping.external_id).casefold()
@@ -349,6 +360,7 @@ def build_parent_product_summaries(
                 variants=variant_summaries,
                 catalog_membership=membership,
                 catalog_mapping_review=mapping_review,
+                historical_variant_count=len(missing_variants),
             )
         )
 

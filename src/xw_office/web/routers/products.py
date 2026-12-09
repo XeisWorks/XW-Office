@@ -316,7 +316,7 @@ def build_products_router(
         product_status: str | None = Query(default=None, alias="status"),
         active: bool | None = Query(default=None),
         family_id: uuid.UUID | None = Query(default=None),
-        catalog_scope: Literal["wix_linked", "unlinked", "internal_audit"] = Query(default="internal_audit"),
+        catalog_scope: Literal["wix_linked", "historical", "unlinked", "internal_audit"] = Query(default="internal_audit"),
         limit: int = Query(default=50, ge=1, le=2000),
         offset: int = Query(default=0, ge=0),
         repo: ProductHubRepository = Depends(get_repo),
@@ -339,7 +339,7 @@ def build_products_router(
             limit=limit,
             offset=offset,
         )
-        summaries = build_parent_product_summaries(repo, repo.list_products(page_filters))
+        summaries = build_parent_product_summaries(repo, repo.list_products(page_filters), active_catalog_only=catalog_scope == "wix_linked")
         items = [ParentProductListItem.model_validate(s) for s in summaries]
         return Page(items=items, total=total, limit=limit, offset=offset)
 

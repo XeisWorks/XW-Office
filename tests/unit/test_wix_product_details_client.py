@@ -1340,3 +1340,10 @@ def test_tus_never_recreates_or_repeats_finalization(failure):
                 content=b"pdf", filename="score.pdf", mime_type="application/pdf")
     assert calls == {"foreign_location": ["POST"], "invalid_offset": ["POST", "PATCH"],
                      "final_timeout": ["POST", "PATCH", "PUT"]}[failure]
+
+
+def test_mixed_not_found_and_transport_error_is_not_confirmed_absence():
+    from xw_office.services.wix.product_details_client import _raw_fetch_failure
+    result = _raw_fetch_failure([404], ["ReadTimeout"], False)
+    assert result["state"] == "temporary_error"
+    assert _raw_fetch_failure([404], [], True)["state"] == "invalid_response"

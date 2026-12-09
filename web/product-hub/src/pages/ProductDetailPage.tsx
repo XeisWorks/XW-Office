@@ -687,7 +687,7 @@ function ProductDetailWorkspace({ id, onUnauthorized }: ProductDetailPageProps &
                         <td>{variant ? `Variante ${variant.sku}` : channel.entity_type}</td>
                         <td>{channel.external_id}</td>
                         <td>
-                          <StatusBadge label={channel.sync_status} tone={syncTone(channel.sync_status)} />
+                          <StatusBadge label={channel.sync_status === "catalog_missing" ? "Wix-Entfall bestätigt" : channel.sync_status} tone={syncTone(channel.sync_status)} />
                         </td>
                         <td>{formatDate(channel.last_success_at)}</td>
                         <td>{channel.last_error ?? "—"}</td>

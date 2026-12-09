@@ -16,7 +16,7 @@ interface ProductListPageProps {
 // every product fits on one page/one request; no offset-based pagination needed.
 const FETCH_LIMIT = 2000;
 const STATUS_OPTIONS: Record<string,string> = {live:"Live", review:"Zur Prüfung", draft:"Entwurf", active:"Aktiv", discontinued:"Eingestellt", archived:"Archiviert"};
-const SCOPES: Record<CatalogScope,string> = {wix_linked:"Wix-verknüpfter Katalog", unlinked:"Ohne Wix-Zuordnung", internal_audit:"Interne Datenprüfung · alle Produkte"};
+const SCOPES: Record<CatalogScope,string> = {wix_linked:"Wix-verknüpfter Katalog", historical:"Historisch · in Wix nicht mehr vorhanden", unlinked:"Ohne Wix-Zuordnung", internal_audit:"Interne Datenprüfung · alle Produkte"};
 
 type ColumnKey =
   | "name"
@@ -92,8 +92,8 @@ const COLUMNS: { key: ColumnKey; label: string; defaultVisible: boolean }[] = [
   { key: "amazon_state", label: "Amazon", defaultVisible: false },
   { key: "content_status", label: "Content-Status", defaultVisible: false },
   { key: "review_required", label: "Review", defaultVisible: false },
-  { key: "status", label: "Status", defaultVisible: true },
-  { key: "active", label: "Aktiv", defaultVisible: true },
+  { key: "status", label: "Hub-Status", defaultVisible: true },
+  { key: "active", label: "Hub aktiv", defaultVisible: true },
   { key: "updated_at", label: "Geändert am", defaultVisible: false },
 ];
 
@@ -126,7 +126,7 @@ const CELL_RENDERERS: Record<ColumnKey, (item: ParentProductListItem) => ReactNo
     item.review_required ? <StatusBadge label="Review" tone="warn" /> : "—",
   status: (item) => item.status,
   active: (item) => (
-    <StatusBadge label={item.active ? "aktiv" : "inaktiv"} tone={item.active ? "ok" : "neutral"} />
+    <StatusBadge label={item.catalog_membership === "historical" ? (item.active ? "intern aktiv" : "intern inaktiv") : item.active ? "aktiv" : "inaktiv"} tone={item.catalog_membership === "historical" ? "neutral" : item.active ? "ok" : "neutral"} />
   ),
   updated_at: (item) => new Date(item.updated_at).toLocaleString("de-DE"),
 };
@@ -300,7 +300,8 @@ export default function ProductListPage({ onUnauthorized }: ProductListPageProps
   const shownColumns = COLUMNS.filter((column) => visibleColumns.includes(column.key));
   const columnCount = shownColumns.length + 3; // + selection, expand toggle, pinned SKU
   function membershipBadge(item: ParentProductListItem) {
-    return <StatusBadge label={item.catalog_membership === "parent_linked" ? (item.catalog_mapping_review ? "Wix-Zuordnung prüfen" : "Wix-Produkt verknüpft") : item.catalog_membership === "variant_linked" ? "Nur Varianten verknüpft · prüfen" : "Ohne Wix-Zuordnung"} tone={item.catalog_mapping_review ? "warn" : item.catalog_membership === "parent_linked" ? "ok" : item.catalog_membership === "variant_linked" ? "warn" : "neutral"}/>;
+    if (item.catalog_membership === "historical") return <StatusBadge label="Wix-Entfall bestätigt" tone="warn"/>;
+    return <><StatusBadge label={item.catalog_membership === "parent_linked" ? (item.catalog_mapping_review ? "Wix-Zuordnung prüfen" : "Wix-Produkt verknüpft") : item.catalog_membership === "variant_linked" ? "Nur Varianten verknüpft · prüfen" : "Ohne Wix-Zuordnung"} tone={item.catalog_mapping_review ? "warn" : item.catalog_membership === "parent_linked" ? "ok" : item.catalog_membership === "variant_linked" ? "warn" : "neutral"}/>{!!item.historical_variant_count && <small className="hint">{item.historical_variant_count} historische Variante(n) im Produktdetail</small>}</>;
   }
   function selectProduct(id: string, checked: boolean) {
     setSelectedIds(current => {const next = new Set(current); if (checked) next.add(id); else next.delete(id); return next;});
@@ -370,7 +371,7 @@ export default function ProductListPage({ onUnauthorized }: ProductListPageProps
 
         <p>Wix ist führend. Die Übersicht zeigt den gespeicherten Lesestand, keinen Live-Shop-Status.</p>
         <label>Datenbasis<select aria-label="Datenbasis" value={scope} onChange={event=>{setScope(event.target.value as CatalogScope);setOffset(0);setSelectedIds(new Set());setExpandedIds(new Set());}}>{Object.entries(SCOPES).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
-        <p>{scope === "wix_linked" ? "Verknüpfte Wix-Produkte und vorhandene Varianten-Zuordnungen; fehlende Zuordnungen im Katalogabgleich prüfen." : scope === "unlinked" ? "Interne Entwürfe und historische Produkte ohne bestätigte Wix-Zuordnung. Nicht Teil des Wix-Katalogs." : "Interner Gesamtbestand zur Prüfung, einschließlich historischer und nicht verknüpfter Einträge."}</p>
+        <p>{scope === "wix_linked" ? "Verknüpfte Wix-Produkte und vorhandene Varianten-Zuordnungen; fehlende Zuordnungen im Katalogabgleich prüfen." : scope === "historical" ? "Bestätigter Katalogentfall. Interne Zuordnungen, Preise, Lager- und Belegreferenzen bleiben erhalten. Bei unvollständigem Abgleich wird kein Eintrag verschoben." : scope === "unlinked" ? "Interne Entwürfe und Produkte ohne bestätigte Wix-Zuordnung. Nicht Teil des Wix-Katalogs." : "Interner Gesamtbestand zur Prüfung, einschließlich historischer und nicht verknüpfter Einträge."}</p>
         <Link className="catalog-scope-link" to="/conflicts/reconciliation/wix-only">Wix-Katalog abgleichen</Link>
       <div className="filter-bar">
         <input

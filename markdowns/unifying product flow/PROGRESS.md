@@ -583,3 +583,9 @@
 - K01–K14 concrete evidence and remaining manual gaps entered into WIX_KATALOG_ABNAHME.yaml, all test paths validated; K03 confirmed absence vs historical internal inventory still requires dedicated code distinction.
 
 - Final BrowserStack rerun: 4/4 passed on Windows 11 Chrome 151 and Galaxy S24 Android 14, build 84bf3979c8fbf028ad709e861f1869eda318310c. First 3/4 run had fixture bundle replaced during execution; rerun used unchanged built bundle.
+
+
+## Historical Wix catalog scope (2026-12-09)
+- Confirmed parent/variant absence is separated from transient error and missing mapping, using existing status storage plus audit; no local data removal. Parent absence propagates atomically to exact sibling mappings, reappearance restores same identities after fresh read. Separate historical list/export; no marketing ZIP or removed-variant stock projection. Figma 60:1123/60:1139, screenshots inspected and internal activity labels clarified. Build/lint, 19 Vitest, 6 local Playwright.
+
+- Final regression: 187 Python/API tests including stock projection, readiness, snapshot, catalog scope and export; Ruff/mypy. 2 BrowserStack Windows 11 Chrome 151 and Galaxy S24 Android 14 passed, build 525586b88e70161727cd1007dd0b1950050e3414.

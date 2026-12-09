@@ -109,7 +109,7 @@ export interface VariantOnboardingRequest {
 /** One channel's aggregated status for a product/variant row - see catalog_list.py's
  * `_channel_state`. "not_applicable" is a deliberate, non-error state (e.g. a
  * sevdesk-only shipping line item was never meant to have a Wix listing). */
-export type ChannelState = "synced" | "error" | "pending" | "not_applicable";
+export type ChannelState = "synced" | "error" | "pending" | "not_applicable" | "catalog_missing";
 
 /** One variant row inside a ParentProductListItem's expandable section. Mirrors
  * ProductVariantSummaryOut / catalog_list.VariantSummary. */
@@ -171,7 +171,8 @@ export interface ParentProductListItem {
   row_version: number;
   updated_at: string;
   variants: ProductVariantSummary[];
-  catalog_membership: "parent_linked" | "variant_linked" | "unlinked";
+  catalog_membership: "parent_linked" | "variant_linked" | "unlinked" | "historical";
+  historical_variant_count?: number;
   catalog_mapping_review: boolean;
 }
 
@@ -234,7 +235,7 @@ export interface ChannelMapping {
   internal_entity_id: string;
   external_id: string;
   external_parent_id?: string | null;
-  sync_status: "never" | "pending" | "synced" | "conflict" | "error" | "disabled";
+  sync_status: "never" | "pending" | "synced" | "conflict" | "error" | "disabled" | "catalog_missing";
   last_pulled_at: string | null;
   last_pushed_at: string | null;
   last_success_at: string | null;
@@ -295,7 +296,7 @@ export interface ProductListFilters {
   catalog_scope?: CatalogScope;
 }
 
-export type CatalogScope = "wix_linked" | "unlinked" | "internal_audit";
+export type CatalogScope = "wix_linked" | "historical" | "unlinked" | "internal_audit";
 
 // -- PR09: edit API ------------------------------------------------------------
 

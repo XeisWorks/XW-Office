@@ -7,7 +7,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from xw_office.repositories.product_hub import ProductHubRepository
-from xw_office.services.wix.identifiers import canonical_wix_id
+from xw_office.services.wix.identifiers import WIX_CATALOG_MISSING, canonical_wix_id
 
 
 def _guid(value: object) -> str:
@@ -48,7 +48,7 @@ def provider_links(repo: ProductHubRepository, product_id: uuid.UUID, *, site_id
     wix_variants = [m for m in variant_mappings if m.channel == "wix"]
     site = _guid(site_id)
     overview = f"https://manage.wix.com/dashboard/{site}/wix-stores/products" if site else None
-    parent = _guid(wix_parents[0].external_id) if len(wix_parents) == 1 else ""
+    parent = _guid(wix_parents[0].external_id) if len(wix_parents) == 1 and wix_parents[0].sync_status != WIX_CATALOG_MISSING else ""
     if parent and any(_guid(m.external_parent_id) != parent for m in wix_variants):
         parent = ""
     identity = "mapped" if parent and site else "unconfigured" if not site else "ambiguous" if wix_parents or wix_variants else "unmapped"

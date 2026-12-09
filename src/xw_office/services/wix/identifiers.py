@@ -7,6 +7,8 @@ legacy values are therefore invalid rather than an alternative spelling.
 
 from __future__ import annotations
 
+WIX_CATALOG_MISSING = "catalog_missing"
+
 
 def canonical_wix_id(value: object) -> str:
     """Return a comparable bare Wix ID, or ``""`` for an invalid reference."""

@@ -40,7 +40,7 @@ from xw_office.models.product_hub import (
 )
 from xw_office.models.product_hub_inventory import InventoryStock
 from xw_office.models.product_hub_sync import SyncConflict
-from xw_office.services.wix.identifiers import canonical_wix_id, matches_wix_mapping
+from xw_office.services.wix.identifiers import WIX_CATALOG_MISSING, canonical_wix_id, matches_wix_mapping
 
 _SLUG_INVALID_CHARS = re.compile(r"[^a-z0-9]+")
 
@@ -82,7 +82,7 @@ class ProductFilter:
     #: False (the default) hides it; every existing caller wants that, so this is opt-in
     #: rather than opt-out.
     include_archived: bool = False
-    catalog_scope: Literal["wix_linked", "unlinked", "internal_audit"] = "internal_audit"
+    catalog_scope: Literal["wix_linked", "historical", "unlinked", "internal_audit"] = "internal_audit"
 
 
 @dataclass(frozen=True)
@@ -105,7 +105,7 @@ def _valid_wix_id_sql(column: Any) -> Any:
             & ~value.contains("\n") & ~value.contains("\r"))
 
 
-def _wix_linked_product() -> Any:
+def _wix_linked_product(*, include_missing: bool = False) -> Any:
     parent_ids = select(ChannelMapping.internal_entity_id).where(
         ChannelMapping.channel == "wix", ChannelMapping.entity_type == "product",
         _valid_wix_id_sql(ChannelMapping.external_id),
@@ -114,6 +114,9 @@ def _wix_linked_product() -> Any:
         ChannelMapping, ChannelMapping.internal_entity_id == ProductVariant.id,
     ).where(ChannelMapping.channel == "wix", ChannelMapping.entity_type == "variant",
             _valid_wix_id_sql(ChannelMapping.external_id), _valid_wix_id_sql(ChannelMapping.external_parent_id))
+    if not include_missing:
+        parent_ids = parent_ids.where(ChannelMapping.sync_status != WIX_CATALOG_MISSING)
+        variant_parents = variant_parents.where(ChannelMapping.sync_status != WIX_CATALOG_MISSING)
     return Product.id.in_(parent_ids) | Product.id.in_(variant_parents)
 
 
@@ -123,7 +126,13 @@ def _apply_product_filters(stmt: "Select[Any]", filters: ProductFilter) -> "Sele
         stmt = stmt.where(Product.archived_at.is_(None))
     if filters.catalog_scope != "internal_audit":
         linked = _wix_linked_product()
-        stmt = stmt.where(linked if filters.catalog_scope == "wix_linked" else ~linked)
+        any_mapping = _wix_linked_product(include_missing=True)
+        if filters.catalog_scope == "wix_linked":
+            stmt = stmt.where(linked)
+        elif filters.catalog_scope == "historical":
+            stmt = stmt.where(any_mapping & ~linked)
+        else:
+            stmt = stmt.where(~any_mapping)
     if filters.status is not None:
         stmt = stmt.where(Product.status == filters.status)
     if filters.active is not None:
@@ -1353,6 +1362,44 @@ class ProductHubRepository:
             )
             return list(session.scalars(stmt).all())
 
+    def record_wix_catalog_missing(self, mapping_id: uuid.UUID, *, external_id: str,
+                                   external_parent_id: str | None, parent_absent: bool = False) -> int:
+        """Preserve mappings and business data; mark only verified source absence.
+
+        A confirmed missing parent also proves absence of its exact mapped variants
+        in the same local product. Commit these together so a worker crash cannot
+        leave a deleted parent's variants eligible for export.
+        """
+        with self._scope() as session:
+            mapping = session.scalar(select(ChannelMapping).where(ChannelMapping.id == mapping_id).with_for_update())
+            if (mapping is None or mapping.channel != "wix" or mapping.external_id != external_id
+                    or mapping.external_parent_id != external_parent_id):
+                return 0
+            targets = [mapping]
+            if parent_absent:
+                parent_id = canonical_wix_id(mapping.external_parent_id if mapping.entity_type == "variant" else mapping.external_id)
+                variant = session.get(ProductVariant, mapping.internal_entity_id) if mapping.entity_type == "variant" else None
+                product_id = variant.product_id if variant is not None else mapping.internal_entity_id if mapping.entity_type == "product" else None
+                if parent_id and product_id is not None:
+                    variant_ids = select(ProductVariant.id).where(ProductVariant.product_id == product_id)
+                    siblings = session.scalars(select(ChannelMapping).where(ChannelMapping.channel == "wix",
+                        ((ChannelMapping.entity_type == "product") & (ChannelMapping.internal_entity_id == product_id)) |
+                        ((ChannelMapping.entity_type == "variant") & ChannelMapping.internal_entity_id.in_(variant_ids))).with_for_update())
+                    targets = [row for row in siblings if canonical_wix_id(row.external_parent_id if row.entity_type == "variant" else row.external_id) == parent_id]
+            count = 0
+            for target in targets:
+                if target.sync_status == WIX_CATALOG_MISSING:
+                    continue
+                target.sync_status = WIX_CATALOG_MISSING
+                target.last_error = "Confirmed absent from complete Wix catalog and detail read"
+                ProductHubRepository(session).record_audit(actor_type="system", actor_id="wix-snapshot",
+                    entity_type=target.entity_type, entity_id=target.internal_entity_id,
+                    action="wix_catalog_absence_confirmed", changed_fields=["sync_status"],
+                    after_data={"mapping_id": str(target.id), "sync_status": WIX_CATALOG_MISSING})
+                count += 1
+            session.flush()
+            return count
+
     def record_channel_pull(
         self,
         mapping_id: uuid.UUID,
@@ -1363,7 +1410,7 @@ class ProductHubRepository:
     ) -> ChannelMapping:
         """Record a successful read without implying that anything was pushed."""
         with self._scope() as session:
-            mapping = session.get(ChannelMapping, mapping_id)
+            mapping = session.scalar(select(ChannelMapping).where(ChannelMapping.id == mapping_id).with_for_update())
             if mapping is None:
                 raise KeyError(f"Channel mapping {mapping_id} not found")
             now = datetime.datetime.now(datetime.timezone.utc)
@@ -1372,8 +1419,14 @@ class ProductHubRepository:
             mapping.last_pulled_at = now
             mapping.last_external_updated_at = external_updated_at
             mapping.last_success_at = now
+            was_missing = mapping.channel == "wix" and mapping.sync_status == WIX_CATALOG_MISSING
             mapping.sync_status = "synced"
             mapping.last_error = None
+            if was_missing:
+                ProductHubRepository(session).record_audit(actor_type="system", actor_id="wix-snapshot",
+                    entity_type=mapping.entity_type, entity_id=mapping.internal_entity_id,
+                    action="wix_catalog_presence_restored", changed_fields=["sync_status"],
+                    after_data={"mapping_id": str(mapping.id), "sync_status": "synced"})
             session.flush()
             return mapping
 
@@ -1392,7 +1445,7 @@ class ProductHubRepository:
         detect direct external edits before overwriting them.
         """
         with self._scope() as session:
-            mapping = session.get(ChannelMapping, mapping_id)
+            mapping = session.scalar(select(ChannelMapping).where(ChannelMapping.id == mapping_id).with_for_update())
             if mapping is None:
                 raise KeyError(f"Channel mapping {mapping_id} not found")
             now = datetime.datetime.now(datetime.timezone.utc)
@@ -1400,8 +1453,11 @@ class ProductHubRepository:
             mapping.source_payload_hash = payload_hash
             mapping.last_pushed_at = now
             mapping.last_success_at = now
-            mapping.sync_status = "synced"
-            mapping.last_error = None
+            # Inventory readback does not prove the product still exists in the
+            # catalog; a concurrent historical classification remains authoritative.
+            if mapping.channel != "wix" or mapping.sync_status != WIX_CATALOG_MISSING:
+                mapping.sync_status = "synced"
+                mapping.last_error = None
             session.flush()
             return mapping
 

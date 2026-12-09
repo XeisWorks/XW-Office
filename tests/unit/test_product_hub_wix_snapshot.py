@@ -641,3 +641,73 @@ def test_variant_snapshot_skips_ambiguous_and_partial_sales_fields(factory):
     service.run(force=True)
     assert repo.get_variant(variant.id).active is False
     assert len(repo.list_prices(variant.id)) == 1
+
+
+@pytest.mark.parametrize("failure", ["not_found", "temporary_error", "permission_denied", "incomplete_index"])
+def test_historical_parent_requires_independent_complete_catalog_and_explicit_absence(factory, failure):
+    from xw_office.repositories.product_hub import ProductFilter
+    from xw_office.services.wix.identifiers import WIX_CATALOG_MISSING
+    class Catalog:
+        rows = [{"id":"wix-other"}]
+        def list_products(self, *, include_hidden, strict):
+            assert include_hidden and strict
+            if failure == "incomplete_index":
+                raise RuntimeError("partial cursor")
+            return self.rows
+    class Details(_FakeWix):
+        missing = True
+        def get_product_raw(self, product_id):
+            return None if self.missing else self.raw
+        def get_last_product_raw_failure(self):
+            status = 404 if failure in {"not_found", "incomplete_index"} else 403 if failure == "permission_denied" else 503
+            return {"state": "not_found" if failure == "incomplete_index" else failure, "status_codes": [status], "error":"synthetic"}
+    repo = ProductHubRepository(factory)
+    product, variant = repo.create_product(sku="PRESERVE", name="Historical title")
+    parent_mapping = repo.create_channel_mapping(channel="wix",entity_type="product",internal_entity_id=product.id,external_id="wix-1")
+    variant_mapping = repo.create_channel_mapping(channel="wix",entity_type="variant",internal_entity_id=variant.id,external_id="variant-1",external_parent_id="wix-1")
+    details = Details({"id":"wix-1","name":"Historical title","visible":True,"revision":"1", "variants":[{"id":"variant-1","sku":"PRESERVE"}]})
+    catalog = Catalog()
+    service = WixSnapshotService(factory,wix_client=details,wix_catalog_client=catalog)
+    result = service.run()
+    confirmed = failure == "not_found"
+    assert result.catalog_absence_confirmed == (2 if confirmed else 0)
+    assert bool(result.errors) is (not confirmed)
+    assert repo.count_products(ProductFilter(catalog_scope="historical")) == int(confirmed)
+    assert repo.count_products(ProductFilter(catalog_scope="wix_linked")) == int(not confirmed)
+    assert repo.count_products(ProductFilter(catalog_scope="unlinked")) == 0
+    assert repo.resolve_sku("PRESERVE").variant.id == variant.id
+    assert repo.get_product(product.id).archived_at is None
+    assert repo.get_variant(variant.id).active == variant.active
+    assert service.run().catalog_absence_confirmed == 0
+    if confirmed:
+        assert all(m.sync_status == WIX_CATALOG_MISSING for m in repo.list_channel_mappings_by_channel(channel="wix", entity_type="product") + repo.list_channel_mappings_by_channel(channel="wix", entity_type="variant"))
+        details.missing = False
+        catalog.rows = [{"id":"wix-1","revision":"1","variants":[{"id":"variant-1","sku":"PRESERVE"}]}]
+        assert service.run().products_fetched == 2
+        assert repo.count_products(ProductFilter(catalog_scope="wix_linked")) == 1
+        assert repo.get_channel_mapping(channel="wix",entity_type="product",external_id="wix-1").id == parent_mapping.id
+        assert any(row.action == "wix_catalog_presence_restored" for row in repo.list_audit_log("product",product.id))
+        assert repo.get_channel_mapping(channel="wix",entity_type="variant",external_id="variant-1",external_parent_id="wix-1").id == variant_mapping.id
+
+
+@pytest.mark.parametrize("consistent_index", [False, True])
+def test_absent_variant_does_not_remove_confirmed_parent_or_sibling(factory, consistent_index):
+    from xw_office.services.product_hub.catalog_list import build_parent_product_summaries
+    from xw_office.repositories.product_hub import ProductFilter
+    repo = ProductHubRepository(factory)
+    product, existing = repo.create_product(sku="KEEP",name="Title")
+    old = repo.create_variant(product_id=product.id,sku="OLD", name="Old arrangement", option_values={"Edition":"Old"})
+    repo.create_channel_mapping(channel="wix",entity_type="product",internal_entity_id=product.id,external_id="wix-1")
+    repo.create_channel_mapping(channel="wix",entity_type="variant",internal_entity_id=existing.id,external_id="variant-1",external_parent_id="wix-1")
+    repo.create_channel_mapping(channel="wix",entity_type="variant",internal_entity_id=old.id,external_id="variant-2",external_parent_id="wix-1")
+    class Catalog:
+        def list_products(self, *, include_hidden, strict):
+            return [{"id":"wix-1","variants":[{"id":"variant-1","sku":"KEEP"}]+([] if consistent_index else [{"id":"variant-2","sku":"OLD"}])}]
+    details = _FakeWix({"id":"wix-1","name":"Title","visible":True,"revision":"2","variants":[{"id":"variant-1","sku":"KEEP"}]})
+    report = WixSnapshotService(factory,wix_client=details,wix_catalog_client=Catalog()).run()
+    assert report.catalog_absence_confirmed == int(consistent_index)
+    assert repo.count_products(ProductFilter(catalog_scope="wix_linked")) == 1
+    summary = build_parent_product_summaries(repo,[product],active_catalog_only=True)[0]
+    assert summary.historical_variant_count == int(consistent_index)
+    assert summary.variant_count == (1 if consistent_index else 2)
+    assert repo.resolve_sku("OLD").variant.id == old.id

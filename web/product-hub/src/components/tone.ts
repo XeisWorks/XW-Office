@@ -25,6 +25,7 @@ export function syncTone(status: string): Tone {
     case "disabled":
       return "neutral";
     case "pending":
+    case "catalog_missing":
       return "warn";
     default:
       return "bad";
@@ -41,6 +42,7 @@ export function channelStateTone(state: string): Tone {
     case "error":
       return "bad";
     case "pending":
+    case "catalog_missing":
       return "warn";
     default:
       return "neutral";
@@ -55,6 +57,8 @@ export function channelStateSymbol(state: string): string {
       return "!";
     case "pending":
       return "○";
+    case "catalog_missing":
+      return "historisch";
     default:
       return "—";
   }

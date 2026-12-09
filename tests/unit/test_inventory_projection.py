@@ -330,3 +330,24 @@ def test_selected_subset_does_not_enable_single_variant_inventory_fallback():
         dry_run=False, variant_ids=[variant_id])
     assert report.skipped == 1
     assert wix.writes == []
+
+
+@pytest.mark.parametrize("variant_mapping", [False, True])
+def test_confirmed_removed_wix_target_cannot_receive_stock_write(variant_mapping):
+    factory = _factory()
+    product_id, variant_id = _seed(factory)
+    repo = ProductHubRepository(factory)
+    mapping = repo.get_channel_mapping(channel="wix",entity_type="product",external_id="wix-product-1")
+    if variant_mapping:
+        repo.create_channel_mapping(channel="wix",entity_type="variant",internal_entity_id=variant_id,
+                                    external_id="v1",external_parent_id="wix-product-1")
+    repo.record_wix_catalog_missing(mapping.id,external_id=mapping.external_id,external_parent_id=mapping.external_parent_id, parent_absent=True)
+    class NoReadWix(_FakeWix):
+        def query_inventory(self, product_id):
+            pytest.fail("historical Wix target must not be queried for inventory projection")
+    wix = NoReadWix({})
+    result = InventoryProjectionService(factory,wix=wix,write_enabled=lambda:True).run(dry_run=False)
+    assert not wix.writes and any("Katalogentfall" in item.detail for item in result.items)
+    assert repo.resolve_sku("XW-PROJ").variant.id == variant_id
+    repo.record_channel_push(mapping.id,external_revision="old-inventory-revision",payload_hash="a"*64)
+    assert repo.get_channel_mapping(channel="wix",entity_type="product",external_id="wix-product-1").sync_status == "catalog_missing"

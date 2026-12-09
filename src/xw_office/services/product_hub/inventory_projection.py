@@ -32,7 +32,7 @@ from xw_office.repositories.product_hub import ProductFilter, ProductHubReposito
 from xw_office.repositories.product_hub_inventory import InventoryRepository
 from xw_office.repositories.product_hub_sync import SyncRepository
 from xw_office.repositories.settings_kv import SettingKvRepository
-from xw_office.services.wix.identifiers import canonical_wix_id
+from xw_office.services.wix.identifiers import WIX_CATALOG_MISSING, canonical_wix_id
 
 logger = logging.getLogger(__name__)
 
@@ -324,6 +324,24 @@ class InventoryProjectionService:
                     "Wix-Projektor ist nicht konfiguriert.", "wix"
                 ) for variant in variants
             ]
+        # Confirmed removed catalog identities must not receive even inventory
+        # writes. Internal stock and sevDesk remain unchanged by this decision.
+        historical: list[InventoryProjectionItem] = []
+        current_variants: list[ProductVariant] = []
+        for variant in variants:
+            mapping = variant_mappings.get(("wix", variant.id)) or product_mapping
+            parent_absent = (product_mapping is not None and product_mapping.sync_status == WIX_CATALOG_MISSING
+                and mapping is not None and (mapping.entity_type == "product" or canonical_wix_id(mapping.external_parent_id) == canonical_wix_id(product_mapping.external_id)))
+            if mapping is not None and (mapping.sync_status == WIX_CATALOG_MISSING or parent_absent):
+                historical.append(self._skipped(_Target(variant=variant, product=product, mapping=mapping,
+                    external_id="", external_parent_id=""), "Wix-Katalogentfall bestätigt.", "wix"))
+            else:
+                current_variants.append(variant)
+        if not current_variants:
+            return historical
+        variants = current_variants
+        if product_mapping is not None and product_mapping.sync_status == WIX_CATALOG_MISSING:
+            product_mapping = None
         # A variant ID is meaningful only within its Wix parent. Never query the
         # first parent's inventory and apply another parent's variant ID to it.
         parents = {canonical_wix_id(product_mapping.external_id)} if product_mapping else set()
@@ -338,7 +356,7 @@ class InventoryProjectionService:
                     parents.add(parent)
         parent_id = next(iter(parents)) if len(parents) == 1 and not invalid_variant else ""
         if not parent_id:
-            return [
+            return historical + [
                 self._skipped(
                     _Target(variant=variant, product=product, mapping=product_mapping or self._empty_mapping(),
                             external_id="", external_parent_id=""),
@@ -349,7 +367,7 @@ class InventoryProjectionService:
         # A selected subset or inactive variants must not turn a multi-variant
         # product into a single-variant fallback.
         total_variants = len(self._products.list_variants(product.id))
-        result: list[InventoryProjectionItem] = []
+        result: list[InventoryProjectionItem] = historical
         for variant in variants:
             mapping = variant_mappings.get(("wix", variant.id)) or product_mapping
             target = _Target(

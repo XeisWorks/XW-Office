@@ -1,4 +1,4 @@
-﻿"""Catalog export preserves selection, field order, price context and privacy."""
+"""Catalog export preserves selection, field order, price context and privacy."""
 import csv
 import io
 from decimal import Decimal
@@ -171,3 +171,25 @@ def test_marketing_zip_contains_only_approved_images_and_manifest(setup):
     latest = setup.repo.get_asset(sample.id)
     setup.service.approve_asset(product_id=setup.product.id, asset_id=sample.id, expected_row_version=latest.row_version, approved=False)
     assert client.post("/api/v1/catalog-export/download", json={"request": body, "preview_token": preview["token"]}).status_code == 409
+
+
+def test_confirmed_historical_mapping_excluded_from_active_export_preserves_internal_history(setup):
+    repo = setup.repo
+    mapping = repo.get_channel_mapping(channel="wix", entity_type="product", external_id="wix-1")
+    assert repo.record_wix_catalog_missing(mapping.id, external_id=mapping.external_id, external_parent_id=mapping.external_parent_id)
+    assert setup.service.build(request())["row_count"] == 0
+    assert setup.service.build(request())["warnings"]["historical_products_excluded"] == 1
+    assert setup.service.build(request(scope="historical"))["rows"][0][0] == "0012"
+    assert setup.service.build(request(scope="unlinked"))["rows"][0][0] == "OTHER"
+    assert setup.service.build(request(scope="internal_audit"))["row_count"] == 2
+    with pytest.raises(ValueError, match="Marketing ZIP"):
+        request(scope="historical",format="zip")
+
+
+def test_missing_variant_never_falls_back_to_existing_parent_in_active_export(setup):
+    repo=setup.repo
+    mapping=repo.create_channel_mapping(channel="wix",entity_type="variant",internal_entity_id=setup.variant.id,external_id="variant-1",external_parent_id="wix-1")
+    repo.record_wix_catalog_missing(mapping.id,external_id=mapping.external_id,external_parent_id=mapping.external_parent_id)
+    result=setup.service.build(request())
+    assert result["row_count"] == 0 and result["warnings"]["historical_variants_excluded"] == 1
+    assert setup.service.build(request(scope="internal_audit"))["row_count"]==2

@@ -25,6 +25,7 @@ from dataclasses import dataclass
 
 from xw_office.models.product_hub import Product, ProductVariant
 from xw_office.repositories.product_hub import ProductHubRepository
+from xw_office.services.wix.identifiers import WIX_CATALOG_MISSING
 
 _B2B_TAG_CODE = "b2b"
 
@@ -121,6 +122,10 @@ def evaluate_product_readiness(product_repo: ProductHubRepository, product: Prod
         if not digital_variants or not all(v.attributes.get("wix_digital_stock_confirmed") is True for v in digital_variants):
             wix_missing.append("Wix-Digitalverfuegbarkeit bestaetigt")
     variant_mappings = product_repo.list_channel_mappings_for_entities([v.id for v in variants], entity_type="variant")
+    wix_mappings = [m for m in [*variant_mappings, *product_repo.list_channel_mappings(
+        entity_type="product", internal_entity_id=product.id)] if m.channel == "wix"]
+    if wix_mappings and all(m.sync_status == WIX_CATALOG_MISSING for m in wix_mappings):
+        wix_missing.append("Wix-Katalogentfall bestätigt")
     part_by_variant = {m.internal_entity_id: m for m in variant_mappings if m.channel == "sevdesk"}
     onboarding_variants = [v for v in variants if isinstance(v.attributes.get("onboarding"), dict)]
     uses_variant_projection = bool(part_by_variant or onboarding_variants or "wix" in channels)

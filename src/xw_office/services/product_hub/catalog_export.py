@@ -1,4 +1,4 @@
-﻿"""Authenticated, configurable catalog export from a consistent Hub read model.
+"""Authenticated, configurable catalog export from a consistent Hub read model.
 
 Never substitutes retail for dealer prices or exposes internal storage paths.
 Preview tokens bind exact headers, options, and every exported row.
@@ -32,7 +32,7 @@ from xw_office.models.product_hub import PriceList, ProductAsset, ProductIdentif
 from xw_office.models.settings_kv import SettingKV
 from xw_office.repositories.product_hub import ProductFilter, ProductHubRepository
 from xw_office.services.product_hub.r2_storage import R2Storage
-from xw_office.services.wix.identifiers import canonical_wix_id, is_catalog_mapping_id
+from xw_office.services.wix.identifiers import WIX_CATALOG_MISSING, canonical_wix_id, is_catalog_mapping_id
 
 FIELDS = {
     "sku": "SKU", "product_sku": "Produkt-SKU", "title": "Titel", "variant": "Variante",
@@ -55,7 +55,7 @@ class ExportColumn(BaseModel):
 
 class CatalogExportRequest(BaseModel):
     grain: Literal["product", "variant"] = "variant"
-    scope: Literal["wix_linked", "unlinked", "internal_audit"] = "wix_linked"
+    scope: Literal["wix_linked", "historical", "unlinked", "internal_audit"] = "wix_linked"
     format: Literal["csv", "xlsx", "json", "zip"] = "csv"
     delimiter: Literal[";", ",", "\t"] = ";"
     price_list: str = Field(default="RETAIL_EUR", min_length=1, max_length=80)
@@ -245,7 +245,7 @@ class CatalogExportService:
                 session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
             repo = ProductHubRepository(session)
             products = repo.list_products(ProductFilter(search=request.search, status=request.status,
-                catalog_scope="unlinked" if request.scope == "unlinked" else "internal_audit"))
+                catalog_scope=request.scope if request.scope in {"unlinked", "historical"} else "internal_audit"))
             selected_missing = 0
             if request.selected_ids is not None:
                 selected = set(request.selected_ids)
@@ -286,8 +286,14 @@ class CatalogExportService:
                 parent_map = channel.get(("product", product.id, "wix"))
                 def linked(variant: ProductVariant) -> bool:
                     mapping = channel.get(("variant", variant.id, "wix"))
-                    return bool((mapping and is_catalog_mapping_id(mapping.external_id) and is_catalog_mapping_id(mapping.external_parent_id)) or (len(children) == 1 and parent_map and is_catalog_mapping_id(parent_map.external_id)))
+                    return bool((mapping and mapping.sync_status != WIX_CATALOG_MISSING and is_catalog_mapping_id(mapping.external_id) and is_catalog_mapping_id(mapping.external_parent_id)) or (mapping is None and len(children) == 1 and parent_map and parent_map.sync_status != WIX_CATALOG_MISSING and is_catalog_mapping_id(parent_map.external_id)))
                 eligible = [v for v in children if request.scope != "wix_linked" or linked(v)]
+                if request.scope == "wix_linked":
+                    missing_children = [v for v in children if (m := channel.get(("variant", v.id, "wix"))) and m.sync_status == WIX_CATALOG_MISSING]
+                    if missing_children:
+                        warnings["historical_variants_excluded"] += len(missing_children)
+                    if not eligible and ((parent_map and parent_map.sync_status == WIX_CATALOG_MISSING) or missing_children):
+                        warnings["historical_products_excluded"] += 1
                 if len(eligible) < len(children):
                     warnings["unlinked_variants_excluded"] += len(children) - len(eligible)
                 if not eligible:

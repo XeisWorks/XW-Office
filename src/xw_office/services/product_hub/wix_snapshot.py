@@ -35,7 +35,7 @@ from xw_office.services.product_hub.conflicts.normalizer import equivalent
 from xw_office.services.product_hub.wix_import import _inline_variants, gallery_assets, variant_sku
 from xw_office.services.product_hub.wix_catalog_import import import_wix_parent, _price, _decimal
 from xw_office.services.product_hub.wix_catalog_edit import catalog_values
-from xw_office.services.wix.identifiers import canonical_wix_id
+from xw_office.services.wix.identifiers import WIX_CATALOG_MISSING, canonical_wix_id
 from xw_office.services.wix.metadata_edit import cached_metadata, digital_variant_evidence
 
 logger = logging.getLogger(__name__)
@@ -71,6 +71,7 @@ class WixSnapshotReport:
     products_fetched: int = 0
     products_cached: int = 0
     products_missing_from_index: int = 0
+    catalog_absence_confirmed: int = 0
     full_refresh: bool = False
     payloads_archived: int = 0
     payloads_unchanged: int = 0
@@ -103,6 +104,7 @@ class WixSnapshotReport:
             "products_fetched": self.products_fetched,
             "products_cached": self.products_cached,
             "products_missing_from_index": self.products_missing_from_index,
+            "catalog_absence_confirmed": self.catalog_absence_confirmed,
             "full_refresh": self.full_refresh,
             "payloads_archived": self.payloads_archived,
             "payloads_unchanged": self.payloads_unchanged,
@@ -254,7 +256,7 @@ class WixSnapshotService:
                             # a critical case. Confirm absence with the established detail
                             # endpoint, which is also how legacy/malformed IDs are diagnosed.
                             self._snapshot_one(
-                                mapping, product_id, external_product_id, report, details
+                                mapping, product_id, external_product_id, report, details, catalog_complete=True
                             )
                             continue
                         if (
@@ -270,7 +272,8 @@ class WixSnapshotService:
                             )
                             continue
                         self._snapshot_one(
-                            mapping, product_id, external_product_id, report, details
+                            mapping, product_id, external_product_id, report, details,
+                            catalog_complete=catalog_index is not None, index_entry=index_entry,
                         )
                     except Exception as exc:  # noqa: BLE001 - one remote object must not abort a scan
                         logger.exception("Wix snapshot failed for %s", mapping.external_id)
@@ -432,6 +435,7 @@ class WixSnapshotService:
         external_product_id: str,
         report: WixSnapshotReport,
         details: dict[str, tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]],
+        *, catalog_complete: bool = False, index_entry: object | None = None,
     ) -> None:
         key = canonical_wix_id(external_product_id)
         if key in details:
@@ -441,6 +445,14 @@ class WixSnapshotService:
             if raw_value is None or canonical_wix_id(raw_value.get("id")) != key:
                 failure_reader = getattr(self._wix, "get_last_product_raw_failure", None)
                 failure = failure_reader() if callable(failure_reader) else None
+                status_codes = failure.get("status_codes") if isinstance(failure, dict) else None
+                if (raw_value is None and catalog_complete and index_entry is None and isinstance(failure, dict)
+                        and failure.get("state") == "not_found" and isinstance(status_codes, list)
+                        and status_codes and all(code in {404, 410} for code in status_codes)):
+                    self._mark_catalog_absent(mapping, report, parent_absent=True)
+                    self._record_mapping_failure(mapping=mapping, error="Confirmed Wix parent absence", report=report,
+                                                 failure_override={**failure, "catalog_absence_confirmed": True})
+                    return
                 error = str((failure or {}).get("error") or ("product detail fetch returned nothing" if raw_value is None else "product detail identity unavailable"))
                 raise RuntimeError(error)
             raw = raw_value
@@ -454,6 +466,15 @@ class WixSnapshotService:
         if mapping.entity_type == "variant" and not _raw_has_variant(
             {"variants": variants}, mapping.external_id
         ):
+            if catalog_complete and index_entry is not None and not _is_catalog_v1(self._wix):
+                indexed = _sequence_values(_index_value(index_entry, "variants"))
+                ids = [_canonical_wix_id(_index_value(row, "id")).casefold() for row in indexed]
+                detailed = [_canonical_wix_id(row.get("variantId") or row.get("id")).casefold() for row in variants]
+                if ids and all(ids) and all(detailed) and len(ids) == len(set(ids)) == len(detailed) == len(set(detailed)) and set(ids) == set(detailed):
+                    self._mark_catalog_absent(mapping, report)
+                    self._record_mapping_failure(mapping=mapping, error="Confirmed Wix variant absence", report=report,
+                        failure_override={"state": "not_found", "catalog_absence_confirmed": True})
+                    return
             raise RuntimeError("Wix-Variante unter der gespeicherten ID nicht gefunden")
         self._record_mapping_healthy(mapping=mapping, report=report)
         previous = self._sync.get_latest_external_payload(
@@ -644,16 +665,21 @@ class WixSnapshotService:
                                   entity_id=variant.id, action="wix_sales_readback_adopted", changed_fields=fields)
                 report.fields_adopted += len(fields)
 
+    def _mark_catalog_absent(self, mapping: ChannelMapping, report: WixSnapshotReport, *, parent_absent: bool = False) -> None:
+        report.catalog_absence_confirmed += self._products.record_wix_catalog_missing(mapping.id,
+            external_id=mapping.external_id, external_parent_id=mapping.external_parent_id, parent_absent=parent_absent)
+
     def _record_mapping_failure(
         self,
         *,
         mapping: ChannelMapping,
         error: str,
         report: WixSnapshotReport,
+        failure_override: dict[str, object] | None = None,
     ) -> None:
         expected = _mapping_state(mapping)
         failure_reader = getattr(self._wix, "get_last_product_raw_failure", None)
-        failure = failure_reader() if callable(failure_reader) else None
+        failure = failure_override if failure_override is not None else failure_reader() if callable(failure_reader) else None
         actual = {
             **expected,
             **(failure if isinstance(failure, dict) else {"state": "not_found"}),
@@ -785,6 +811,8 @@ def _catalog_sku_entries(row: object) -> list[dict[str, str]]:
 
 def _mapping_is_current(mapping: ChannelMapping, index_entry: object) -> bool:
     """Only skip a detail fetch when Wix supplied a trustworthy change marker."""
+    if mapping.sync_status == WIX_CATALOG_MISSING:
+        return False
     remote_revision = str(_index_value(index_entry, "revision") or "").strip()
     local_revision = str(mapping.external_revision or "").strip()
     if remote_revision and local_revision:

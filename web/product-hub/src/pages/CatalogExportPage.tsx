@@ -19,19 +19,19 @@ function loadProfiles(): Record<string, CatalogExportSpec> {
     return Object.fromEntries(Object.entries(saved).filter(([name, value]) => {
       if (!name || Object.hasOwn(presets, name) || !value || typeof value !== "object") return false;
       const candidate = value as CatalogExportSpec;
-      return ["product", "variant"].includes(candidate.grain) && ["wix_linked", "unlinked", "internal_audit"].includes(candidate.scope) &&
+      return ["product", "variant"].includes(candidate.grain) && ["wix_linked", "historical", "unlinked", "internal_audit"].includes(candidate.scope) &&
         ["csv", "xlsx", "json", "zip"].includes(candidate.format) && Array.isArray(candidate.columns) && candidate.columns.length > 0 &&
         candidate.columns.every(c => c && typeof c.field === "string" && typeof c.label === "string");
     })) as Record<string, CatalogExportSpec>;
   } catch {return {};}
 }
-const warnings: Record<string, string> = { missing_or_ambiguous_price: "Keine eindeutigen Preise in gewählter Liste/Basis", price_range_required: "Unterschiedliche Variantenpreise – Preis-min/max-Spalten verwenden", unlinked_products_excluded: "Nicht verknüpfte Produkte ausgeschlossen", unlinked_variants_excluded: "Nicht verknüpfte Varianten ausgeschlossen", selected_products_unavailable: "Ausgewählte Produkte nicht verfügbar", missing_cover_url: "Freigegebene Cover-Links fehlen", missing_video_url: "Freigegebene Video-Links fehlen", missing_sample_url: "Freigegebene Beispielseiten-Links fehlen", missing_approved_cover: "Freigegebene Cover-Datei fehlt", missing_approved_sample: "Freigegebene Beispielseiten-Datei fehlt" };
+const warnings: Record<string, string> = { historical_products_excluded: "Historische Wix-Produkte ausgeschlossen", historical_variants_excluded: "Historische Wix-Varianten ausgeschlossen", missing_or_ambiguous_price: "Keine eindeutigen Preise in gewählter Liste/Basis", price_range_required: "Unterschiedliche Variantenpreise – Preis-min/max-Spalten verwenden", unlinked_products_excluded: "Nicht verknüpfte Produkte ausgeschlossen", unlinked_variants_excluded: "Nicht verknüpfte Varianten ausgeschlossen", selected_products_unavailable: "Ausgewählte Produkte nicht verfügbar", missing_cover_url: "Freigegebene Cover-Links fehlen", missing_video_url: "Freigegebene Video-Links fehlen", missing_sample_url: "Freigegebene Beispielseiten-Links fehlen", missing_approved_cover: "Freigegebene Cover-Datei fehlt", missing_approved_sample: "Freigegebene Beispielseiten-Datei fehlt" };
 
 export default function CatalogExportPage({onUnauthorized}: {onUnauthorized: () => void}) {
   const location = useLocation();
   const desktopProduct = new URLSearchParams(location.search).get("product_id");
   const selection = (location.state ?? (desktopProduct && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(desktopProduct) ? {selectedIds:[desktopProduct]} : {})) as {search?: string; status?: string; selectedIds?: string[]; total?: number; scope?: CatalogExportSpec["scope"]};
-  const initialScope = selection.scope === "unlinked" || selection.scope === "internal_audit" ? selection.scope : "wix_linked";
+  const initialScope = selection.scope === "historical" || selection.scope === "unlinked" || selection.scope === "internal_audit" ? selection.scope : "wix_linked";
   const initialProfile = initialScope === "wix_linked" ? "Händlerpreisliste" : "Datenprüfung";
   const [source, setSource] = useState(selection.selectedIds?.length ? "selected" : "filter");
   const [spec, setSpec] = useState<CatalogExportSpec>(() => ({...presets[initialProfile],scope:initialScope}));
@@ -81,7 +81,7 @@ export default function CatalogExportPage({onUnauthorized}: {onUnauthorized: () 
       <section className="content-draft-panel export-panel" aria-label="Daten und Profil">
         <h3>1 · Daten &amp; Profil</h3>
         <label>Exportprofil<select aria-label="Exportprofil" disabled={busy} value={profile} onChange={e => selectProfile(e.target.value)}>{[...Object.keys(presets), ...Object.keys(saved)].map(name => <option key={name}>{name}</option>)}</select></label>
-        <label>Datenbasis<select aria-label="Datenbasis" disabled={busy} value={spec.scope} onChange={e => change({scope: e.target.value as CatalogExportSpec["scope"]})}><option value="wix_linked">Wix-verknüpfter Katalog (Lesestand)</option><option value="unlinked">Ohne Wix-Zuordnung</option><option value="internal_audit">Interne Datenprüfung (auch ohne Wix)</option></select></label>
+        <label>Datenbasis<select aria-label="Datenbasis" disabled={busy} value={spec.scope} onChange={e => change({scope: e.target.value as CatalogExportSpec["scope"]})}><option value="wix_linked">Wix-verknüpfter Katalog (Lesestand)</option><option value="historical">Historisch · in Wix nicht mehr vorhanden</option><option value="unlinked">Ohne Wix-Zuordnung</option><option value="internal_audit">Interne Datenprüfung (auch ohne Wix)</option></select></label>
         {spec.format === "zip" && spec.scope !== "wix_linked" && <p role="alert" className="hint-error">Marketing-ZIP benötigt den Wix-verknüpften Katalog. Bitte Datenbasis oder Format ändern.</p>}
         <label>Auswahl<select aria-label="Auswahl" disabled={busy} value={source} onChange={e => {setSource(e.target.value); setPreview(null);}}><option value="filter">Aktueller Filter{selection.total !== undefined ? ` · ${selection.total} Produkte` : ""}</option><option value="selected" disabled={!selection.selectedIds?.length}>Ausgewählte Produkte · {selection.selectedIds?.length ?? 0}</option><option value="all">Alle Produkte der Datenbasis</option></select></label>
         {source === "filter" && <p>Suche: {selection.search || "Alle"} · Status: {selection.status || "Alle"}</p>}

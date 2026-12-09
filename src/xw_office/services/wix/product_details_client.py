@@ -59,7 +59,7 @@ def _raw_fetch_failure(
             "status_codes": sorted(set(statuses)),
             "error": "Wix hat den Produktabruf wegen fehlender Berechtigung abgelehnt.",
         }
-    if statuses and all(status in {404, 410} for status in statuses):
+    if statuses and not failures and not invalid_response and all(status in {404, 410} for status in statuses):
         return {
             "state": "not_found",
             "status_codes": sorted(set(statuses)),

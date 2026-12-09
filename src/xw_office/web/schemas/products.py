@@ -124,6 +124,7 @@ class ParentProductListItem(BaseModel):
     updated_at: datetime.datetime
     variants: list[ProductVariantSummaryOut] = []
     catalog_membership: str = "unlinked"
+    historical_variant_count: int = 0
     catalog_mapping_review: bool = False
 
 

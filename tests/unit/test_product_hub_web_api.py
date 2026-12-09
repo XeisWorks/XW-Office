@@ -409,3 +409,18 @@ def test_provider_links_without_site_configuration_does_not_construct_editor(db_
     assert response.status_code == 200
     assert response.json() == {"wix_identity":"unconfigured", "wix_editor_url":None, "wix_overview_url":None,
         "shop_url":None, "shop_status":"not_mapped", "sevdesk_app_url":None, "sevdesk_articles":[]}
+
+
+def test_confirmed_historical_catalog_scope_keeps_internal_reference(db_path, seeded_product):
+    repo=ProductHubRepository(sessionmaker(bind=create_engine(db_path),expire_on_commit=False))
+    mapping=repo.create_channel_mapping(channel="wix",entity_type="product",internal_entity_id=seeded_product.id,external_id="old")
+    assert repo.record_wix_catalog_missing(mapping.id,external_id="old",external_parent_id=None)==1
+    client=_client(db_path)
+    def scope(value):
+        return client.get("/api/v1/products",params={"catalog_scope":value},headers=_auth_headers()).json()
+    assert scope("historical")["items"][0]["catalog_membership"]=="historical"
+    assert scope("wix_linked")["total"]==scope("unlinked")["total"]==0
+    assert scope("internal_audit")["total"]==1
+    assert client.get(f"/api/v1/products/{seeded_product.id}",headers=_auth_headers()).status_code==200
+    assert client.get("/api/v1/products/by-sku/XW-1",headers=_auth_headers()).status_code==200
+    assert "Wix-Katalogentfall bestätigt" in client.get(f"/api/v1/products/{seeded_product.id}/readiness",headers=_auth_headers()).json()["wix_missing"]
