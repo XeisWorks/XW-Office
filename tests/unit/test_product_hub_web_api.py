@@ -14,6 +14,7 @@ from sqlalchemy.orm import sessionmaker
 from xw_office.models.base import Base
 from xw_office.models.product_hub import PriceList, Product, ProductSkuAlias
 from xw_office.repositories.product_hub import ProductHubRepository
+from xw_office.repositories.product_hub_sync import SyncRepository
 from xw_office.services.product_hub.desktop_client import ProductHubDesktopClient
 from xw_office.web import ContentWebSettings, create_app
 
@@ -92,6 +93,44 @@ def test_list_products_includes_variant_summary(db_path: str, seeded_product: Pr
     assert item["variant_count"] == 1
     assert item["variants"][0]["sku"] == "XW-1"
     assert item["variants"][0]["is_default"] is True
+
+
+def test_catalog_scope_partitions_valid_wix_links_and_preserves_internal_lookup(db_path: str, seeded_product: Product) -> None:
+    engine = create_engine(db_path, future=True)
+    repo = ProductHubRepository(sessionmaker(bind=engine, expire_on_commit=False))
+    linked, _ = repo.create_product(sku="WIX-A", name="A linked", status="review")
+    variant_only, variant = repo.create_product(sku="WIX-B", name="B variants")
+    invalid, _ = repo.create_product(sku="INVALID", name="Invalid mapping")
+    broken, broken_variant = repo.create_product(sku="BROKEN", name="Missing parent")
+    repo.create_channel_mapping(channel="wix", entity_type="product", internal_entity_id=linked.id, external_id="product_wix-a")
+    repo.create_channel_mapping(channel="wix", entity_type="variant", internal_entity_id=variant.id, external_id="v1", external_parent_id="wix-b")
+    repo.create_channel_mapping(channel="wix", entity_type="product", internal_entity_id=invalid.id, external_id="x|y")
+    repo.create_channel_mapping(channel="wix", entity_type="variant", internal_entity_id=broken_variant.id, external_id="v2")
+    repo.add_sku_alias(linked.id, alias_sku="HISTORICAL-ALIAS")
+    client = _client(db_path)
+    base = "/api/v1/products"
+    headers = _auth_headers()
+    page = client.get(base, params={"catalog_scope":"wix_linked", "limit":1}, headers=headers).json()
+    assert page["total"] == 2 and page["items"][0]["id"] == str(linked.id)
+    assert page["items"][0]["catalog_membership"] == "parent_linked"
+    next_page = client.get(base, params={"catalog_scope":"wix_linked", "limit":1,"offset":1}, headers=headers).json()
+    assert next_page["total"] == 2 and next_page["items"][0]["catalog_membership"] == "variant_linked"
+    assert next_page["items"][0]["review_required"] is True
+    unlinked = client.get(base, params={"catalog_scope":"unlinked"}, headers=headers).json()
+    assert {item["id"] for item in unlinked["items"]} == {str(seeded_product.id),str(invalid.id),str(broken.id)}
+    assert all(item["catalog_membership"] == "unlinked" for item in unlinked["items"])
+    assert client.get(base, headers=headers).json()["total"] == 5
+    alias = client.get(base, params={"catalog_scope":"wix_linked","search":"HISTORICAL-ALIAS"}, headers=headers).json()
+    assert alias["total"] == 1 and alias["items"][0]["id"] == str(linked.id)
+    assert client.get(base, params={"catalog_scope":"wrong"}, headers=headers).status_code == 422
+    SyncRepository(sessionmaker(bind=engine, expire_on_commit=False)).create_sync_conflict(
+        channel="wix", entity_type="product", internal_entity_id=linked.id,
+        field_name="mapping", hub_value={"state":"linked"}, external_value={"state":"not_found"},
+    )
+    observed = client.get(base, params={"catalog_scope":"wix_linked","search":"HISTORICAL-ALIAS"}, headers=headers).json()["items"][0]
+    assert observed["catalog_mapping_review"] is True
+    assert observed["review_required"] is True
+    assert observed["catalog_membership"] == "parent_linked"
 
 
 def test_get_product_by_id(db_path: str, seeded_product: Product) -> None:

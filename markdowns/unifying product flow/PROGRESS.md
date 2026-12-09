@@ -434,3 +434,7 @@
 
 ## Batch Wix source catalogue import (2026-12-09)
 - Explicit parent selection up to 50, strict single full-index read, per-parent atomic import and partial outcomes. Existing aliases/mappings/deferred items excluded and rechecked. No Wix/sevDesk updates. Figma 39:747, 39:776; actual Windows/Android screenshots checked. Python 58 regression tests, 21 final targeted, mypy/Ruff passed; 22 local E2E, 11 Vitest, build/lint passed; actual BrowserStack new case 2/2 and preceding navigation retest 8/8. T20 remains open for source-of-truth default list, composite mapping identity and live read-only acceptance.
+
+## Wix catalogue default scope (2026-12-09)
+
+- Wix-linked cached catalogue now defaults in the UI; unlinked internal products and full audit remain explicit alternatives. API applies scope before pagination, retains legacy default for existing clients, flags ambiguous or incomplete mappings, and supports alias search. Export inherits selected scope; marketing ZIP remains Wix-only. Figma 40:769/40:800; actual Windows/Android screenshots checked. 93 targeted Python tests, Ruff/mypy, 11 Vitest, build/lint, 24 local E2E plus 4 final targeted cases and actual BrowserStack 4/4. No productive provider operations. T20 remains open for composite identity and live read-only acceptance.

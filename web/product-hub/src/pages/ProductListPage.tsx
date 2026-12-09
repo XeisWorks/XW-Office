@@ -1,12 +1,12 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import AsyncState from "../components/AsyncState";
 import StatusBadge from "../components/StatusBadge";
 import { channelStateSymbol, channelStateTone } from "../components/tone";
 import { useApi } from "../hooks/useApi";
 import { compareNatural } from "../utils/naturalSort";
-import type { ChannelState, ParentProductListItem, ProductListFilters, ProductVariantSummary } from "../api/types";
+import type { CatalogScope, ChannelState, ParentProductListItem, ProductListFilters, ProductVariantSummary } from "../api/types";
 
 interface ProductListPageProps {
   onUnauthorized: () => void;
@@ -15,7 +15,8 @@ interface ProductListPageProps {
 // Backend caps at 2000 (see products.py) — comfortably above this catalog's size, so
 // every product fits on one page/one request; no offset-based pagination needed.
 const FETCH_LIMIT = 2000;
-const STATUS_OPTIONS = ["draft", "active", "discontinued", "archived"];
+const STATUS_OPTIONS: Record<string,string> = {live:"Live", review:"Zur Prüfung", draft:"Entwurf", active:"Aktiv", discontinued:"Eingestellt", archived:"Archiviert"};
+const SCOPES: Record<CatalogScope,string> = {wix_linked:"Wix-verknüpfter Katalog", unlinked:"Ohne Wix-Zuordnung", internal_audit:"Interne Datenprüfung · alle Produkte"};
 
 type ColumnKey =
   | "name"
@@ -215,26 +216,42 @@ export default function ProductListPage({ onUnauthorized }: ProductListPageProps
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
+  const [scope, setScope] = useState<CatalogScope>("wix_linked");
+  const [offset, setOffset] = useState(0);
   const [sortKey, setSortKey] = useState<SortKey>("sku");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
   const [visibleColumns, setVisibleColumns] = useState<ColumnKey[]>(loadVisibleColumns);
   const [columnPickerOpen, setColumnPickerOpen] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [compact, setCompact] = useState(() => window.matchMedia("(max-width: 640px)").matches);
   const columnPickerRef = useRef<HTMLDivElement | null>(null);
 
   const filters: ProductListFilters = {
     search: search || undefined,
     status: status || undefined,
     limit: FETCH_LIMIT,
-    offset: 0,
+    offset,
+    catalog_scope: scope,
   };
 
-  const { data, error, loading } = useApi(
-    () => api.listProducts(filters),
-    [search, status],
+  const requestKey = JSON.stringify(filters);
+  const response = useApi(
+    async () => ({key: requestKey, page: await api.listProducts(filters)}),
+    [search, status, scope, offset],
     onUnauthorized,
   );
+  const data = response.data?.key === requestKey ? response.data.page : null;
+  const error = response.error;
+  const loading = response.loading || (!data && !error);
+
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 640px)");
+    const handle = () => setCompact(query.matches);
+    query.addEventListener("change", handle);
+    handle();
+    return () => query.removeEventListener("change", handle);
+  }, []);
 
   useEffect(() => {
     if (!columnPickerOpen) return;
@@ -282,6 +299,15 @@ export default function ProductListPage({ onUnauthorized }: ProductListPageProps
   const total = data?.total ?? 0;
   const shownColumns = COLUMNS.filter((column) => visibleColumns.includes(column.key));
   const columnCount = shownColumns.length + 3; // + selection, expand toggle, pinned SKU
+  function membershipBadge(item: ParentProductListItem) {
+    return <StatusBadge label={item.catalog_membership === "parent_linked" ? (item.catalog_mapping_review ? "Wix-Zuordnung prüfen" : "Wix-Produkt verknüpft") : item.catalog_membership === "variant_linked" ? "Nur Varianten verknüpft · prüfen" : "Ohne Wix-Zuordnung"} tone={item.catalog_mapping_review ? "warn" : item.catalog_membership === "parent_linked" ? "ok" : item.catalog_membership === "variant_linked" ? "warn" : "neutral"}/>;
+  }
+  function selectProduct(id: string, checked: boolean) {
+    setSelectedIds(current => {const next = new Set(current); if (checked) next.add(id); else next.delete(id); return next;});
+  }
+  function selectShown(checked: boolean) {
+    setSelectedIds(current => {const next = new Set(current); for (const item of items) {if (checked) next.add(item.id); else next.delete(item.id);} return next;});
+  }
 
   const sortedItems = useMemo(() => {
     const sorted = [...(data?.items ?? [])];
@@ -300,15 +326,16 @@ export default function ProductListPage({ onUnauthorized }: ProductListPageProps
   }, [data, sortKey, sortDirection]);
 
   return (
-    <section>
+    <section className="catalog-list-workspace">
+      <section className="content-draft-panel catalog-scope-panel" aria-label="Katalogquelle">
       <div className="list-toolbar">
-        <h1>Produkte</h1>
+        <h1>Produktkatalog</h1>
         <div className="list-toolbar-actions">
           <button type="button" className="primary-button" onClick={() => navigate("/products/wizard")}>
             Neues Produkt
           </button>
-          <button type="button" onClick={() => navigate("/products/export", {state: {search, status, selectedIds: [...selectedIds], total}})}>Exportieren{selectedIds.size ? ` (${selectedIds.size})` : ""}</button>
-          <div className="column-picker" ref={columnPickerRef}>
+          <button className="projection-secondary" type="button" disabled={loading || Boolean(error)} onClick={() => navigate("/products/export", {state: {search, status, scope, selectedIds: [...selectedIds], total}})}>Exportieren{selectedIds.size ? ` (${selectedIds.size})` : ""}</button>
+          {!compact && <div className="column-picker" ref={columnPickerRef}>
           <button
             type="button"
             className="icon-button"
@@ -336,37 +363,55 @@ export default function ProductListPage({ onUnauthorized }: ProductListPageProps
               ))}
             </div>
           )}
-          </div>
+          </div>}
         </div>
       </div>
 
+        <p>Wix ist führend. Die Übersicht zeigt den gespeicherten Lesestand, keinen Live-Shop-Status.</p>
+        <label>Datenbasis<select aria-label="Datenbasis" value={scope} onChange={event=>{setScope(event.target.value as CatalogScope);setOffset(0);setSelectedIds(new Set());setExpandedIds(new Set());}}>{Object.entries(SCOPES).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
+        <p>{scope === "wix_linked" ? "Verknüpfte Wix-Produkte und vorhandene Varianten-Zuordnungen; fehlende Zuordnungen im Katalogabgleich prüfen." : scope === "unlinked" ? "Interne Entwürfe und historische Produkte ohne bestätigte Wix-Zuordnung. Nicht Teil des Wix-Katalogs." : "Interner Gesamtbestand zur Prüfung, einschließlich historischer und nicht verknüpfter Einträge."}</p>
+        <Link className="catalog-scope-link" to="/conflicts/reconciliation/wix-only">Wix-Katalog abgleichen</Link>
       <div className="filter-bar">
         <input
           type="search"
-          placeholder="Suche nach SKU (auch Variante), Name…"
+          placeholder="Suche nach SKU, Alias oder Name…"
+          aria-label="Produkte suchen"
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          onChange={(event) => {setSearch(event.target.value);setOffset(0);}}
         />
-        <select value={status} onChange={(event) => setStatus(event.target.value)}>
+        <select aria-label="Produktstatus" value={status} onChange={(event) => {setStatus(event.target.value);setOffset(0);}}>
           <option value="">Alle Status</option>
-          {STATUS_OPTIONS.map((option) => (
+          {Object.entries(STATUS_OPTIONS).map(([option,label]) => (
             <option key={option} value={option}>
-              {option}
+              {label}
             </option>
           ))}
         </select>
       </div>
+      </section>
 
       <AsyncState loading={loading} error={error} empty={!loading && !error && items.length === 0} />
       {selectedIds.size > 0 && <p className="hint">{selectedIds.size} ausgewählt, auch über Filter hinweg. <button type="button" onClick={() => setSelectedIds(new Set())}>Auswahl aufheben</button></p>}
 
       {items.length > 0 && (
         <>
-          <p className="hint">{total} Produkte insgesamt</p>
-          <div className="asset-table-scroll"><table className="data-table">
+          <p className="hint">{total} Produkte in dieser Datenbasis{total > FETCH_LIMIT ? ` · ${offset+1}–${offset+items.length} · Sortierung je Seite` : ""}</p>
+          {total > FETCH_LIMIT && <div className="list-toolbar-actions"><button type="button" disabled={offset===0 || loading} onClick={()=>setOffset(value=>Math.max(0,value-FETCH_LIMIT))}>Zurück</button><button type="button" disabled={offset+FETCH_LIMIT>=total || loading} onClick={()=>setOffset(value=>value+FETCH_LIMIT)}>Weiter</button></div>}
+          {compact ? <div className="catalog-mobile-list">
+            <div className="catalog-mobile-controls"><label><input type="checkbox" aria-label="Alle angezeigten Produkte auswählen" checked={items.every(item=>selectedIds.has(item.id))} onChange={event=>selectShown(event.target.checked)}/> Alle angezeigt auswählen</label>
+            <label>Sortierung<select aria-label="Sortierung" value={sortKey} onChange={event=>setSortKey(event.target.value as SortKey)}><option value="sku">SKU</option>{COLUMNS.map(column=><option key={column.key} value={column.key}>{column.label}</option>)}</select></label><button type="button" onClick={()=>setSortDirection(value=>value==="asc"?"desc":"asc")}>{sortDirection==="asc"?"Aufsteigend":"Absteigend"}</button></div>
+            {sortedItems.map(item=><article className="catalog-mobile-card" key={item.id}>
+              <label className="catalog-mobile-select"><input type="checkbox" aria-label={`${item.display_sku} auswählen`} checked={selectedIds.has(item.id)} onChange={event=>selectProduct(item.id,event.target.checked)}/><span>{item.display_sku}</span></label>
+              <Link className="catalog-mobile-title" to={`/products/${item.id}`}>{item.name}</Link>
+              <div>{membershipBadge(item)}</div><p>{item.variant_count} {item.variant_count===1?"Variante":"Varianten"} · {formatPriceRange(item.price_gross_min,item.price_gross_max)}</p>
+              {item.review_required && <StatusBadge label="Prüfung erforderlich" tone="warn"/>}
+              {item.variant_count>1 && <button type="button" aria-expanded={expandedIds.has(item.id)} onClick={()=>toggleExpanded(item.id)}>{expandedIds.has(item.id)?"Varianten einklappen":"Varianten ausklappen"}</button>}
+              {expandedIds.has(item.id) && <ul className="catalog-mobile-variants">{item.variants.map(v=><li key={v.id}><strong>{v.name || v.sku}</strong><span>{v.sku} · {formatSinglePrice(v.price_gross)}</span><ChannelBadge state={v.wix_state} label="Wix"/></li>)}</ul>}
+            </article>)}
+          </div> : <div className="asset-table-scroll"><table className="data-table">
             <thead>
               <tr>
-                <th><input type="checkbox" aria-label="Alle angezeigten Produkte auswählen" checked={items.length > 0 && items.every(item => selectedIds.has(item.id))} onChange={event => setSelectedIds(current => {const next = new Set(current); for (const item of items) {if (event.target.checked) next.add(item.id); else next.delete(item.id);} return next;})}/></th>
+                <th><input type="checkbox" aria-label="Alle angezeigten Produkte auswählen" checked={items.length > 0 && items.every(item => selectedIds.has(item.id))} onChange={event => selectShown(event.target.checked)}/></th>
                 <th className="expand-th" aria-hidden="true" />
                 <th className="sortable-th">
                   <button type="button" className="sortable-header" onClick={() => handleSort("sku")}>
@@ -408,7 +453,7 @@ export default function ProductListPage({ onUnauthorized }: ProductListPageProps
                         if (event.key === "Enter") navigate(`/products/${item.id}`);
                       }}
                     >
-                      <td><input type="checkbox" aria-label={`${item.display_sku} auswählen`} checked={selectedIds.has(item.id)} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()} onChange={event => setSelectedIds(current => {const next = new Set(current); if (event.target.checked) next.add(item.id); else next.delete(item.id); return next;})}/></td>
+                      <td><input type="checkbox" aria-label={`${item.display_sku} auswählen`} checked={selectedIds.has(item.id)} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()} onChange={event => selectProduct(item.id,event.target.checked)}/></td>
                       <td className="expand-cell">
                         {expandable && (
                           <button
@@ -429,6 +474,7 @@ export default function ProductListPage({ onUnauthorized }: ProductListPageProps
                       <td className="mono-cell">
                         {item.display_sku}
                         {expandable && <span className="hint"> · {item.variant_count} Varianten</span>}
+                        <div className="catalog-membership">{membershipBadge(item)}</div>
                       </td>
                       {shownColumns.map((column) => (
                         <td key={column.key}>{CELL_RENDERERS[column.key](item)}</td>
@@ -467,7 +513,7 @@ export default function ProductListPage({ onUnauthorized }: ProductListPageProps
                 );
               })}
             </tbody>
-          </table></div>
+          </table></div>}
         </>
       )}
     </section>

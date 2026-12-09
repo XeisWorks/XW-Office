@@ -24,3 +24,13 @@ def canonical_wix_id(value: object) -> str:
 def is_valid_wix_id(value: object) -> bool:
     """Whether a value denotes one usable Wix resource reference."""
     return bool(canonical_wix_id(value))
+
+
+def is_catalog_mapping_id(value: object) -> bool:
+    """Conservative persisted mapping check shared with SQL catalogue scopes.
+
+    Ordinary outer spaces are tolerated; control whitespace in stored IDs is
+    deliberately not treated as evidence of a catalogue link.
+    """
+    text = str(value or "").strip(" ")
+    return bool(canonical_wix_id(text)) and not any(char in text for char in "\t\r\n")

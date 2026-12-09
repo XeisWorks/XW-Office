@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Generator
-from typing import cast
+from typing import Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.encoders import jsonable_encoder
@@ -278,6 +278,7 @@ def build_products_router(
         product_status: str | None = Query(default=None, alias="status"),
         active: bool | None = Query(default=None),
         family_id: uuid.UUID | None = Query(default=None),
+        catalog_scope: Literal["wix_linked", "unlinked", "internal_audit"] = Query(default="internal_audit"),
         limit: int = Query(default=50, ge=1, le=2000),
         offset: int = Query(default=0, ge=0),
         repo: ProductHubRepository = Depends(get_repo),
@@ -288,7 +289,7 @@ def build_products_router(
         carries its variants' aggregated price/stock/channel state plus the full
         variant list for the WebUI's expandable sub-table."""
         base_filters = ProductFilter(
-            status=product_status, active=active, family_id=family_id, search=search
+            status=product_status, active=active, family_id=family_id, search=search, catalog_scope=catalog_scope
         )
         total = repo.count_products(base_filters)
         page_filters = ProductFilter(
@@ -296,6 +297,7 @@ def build_products_router(
             active=active,
             family_id=family_id,
             search=search,
+            catalog_scope=catalog_scope,
             limit=limit,
             offset=offset,
         )

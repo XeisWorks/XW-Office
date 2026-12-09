@@ -165,6 +165,8 @@ export interface ParentProductListItem {
   row_version: number;
   updated_at: string;
   variants: ProductVariantSummary[];
+  catalog_membership: "parent_linked" | "variant_linked" | "unlinked";
+  catalog_mapping_review: boolean;
 }
 
 export interface ProductVariant {
@@ -273,7 +275,10 @@ export interface ProductListFilters {
   active?: boolean;
   limit?: number;
   offset?: number;
+  catalog_scope?: CatalogScope;
 }
+
+export type CatalogScope = "wix_linked" | "unlinked" | "internal_audit";
 
 // -- PR09: edit API ------------------------------------------------------------
 
@@ -626,7 +631,7 @@ export interface SevdeskUsageReport {
 }
 export interface CatalogExportSpec {
   grain: "product" | "variant";
-  scope: "wix_linked" | "internal_audit";
+  scope: CatalogScope;
   format: "csv" | "xlsx" | "json" | "zip";
   delimiter: ";" | "," | "\t";
   price_list: string;

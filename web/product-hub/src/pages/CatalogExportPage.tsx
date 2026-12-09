@@ -19,7 +19,7 @@ function loadProfiles(): Record<string, CatalogExportSpec> {
     return Object.fromEntries(Object.entries(saved).filter(([name, value]) => {
       if (!name || Object.hasOwn(presets, name) || !value || typeof value !== "object") return false;
       const candidate = value as CatalogExportSpec;
-      return ["product", "variant"].includes(candidate.grain) && ["wix_linked", "internal_audit"].includes(candidate.scope) &&
+      return ["product", "variant"].includes(candidate.grain) && ["wix_linked", "unlinked", "internal_audit"].includes(candidate.scope) &&
         ["csv", "xlsx", "json", "zip"].includes(candidate.format) && Array.isArray(candidate.columns) && candidate.columns.length > 0 &&
         candidate.columns.every(c => c && typeof c.field === "string" && typeof c.label === "string");
     })) as Record<string, CatalogExportSpec>;
@@ -30,12 +30,14 @@ const warnings: Record<string, string> = { missing_or_ambiguous_price: "Keine ei
 export default function CatalogExportPage({onUnauthorized}: {onUnauthorized: () => void}) {
   const location = useLocation();
   const desktopProduct = new URLSearchParams(location.search).get("product_id");
-  const selection = (location.state ?? (desktopProduct && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(desktopProduct) ? {selectedIds:[desktopProduct]} : {})) as {search?: string; status?: string; selectedIds?: string[]; total?: number};
+  const selection = (location.state ?? (desktopProduct && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(desktopProduct) ? {selectedIds:[desktopProduct]} : {})) as {search?: string; status?: string; selectedIds?: string[]; total?: number; scope?: CatalogExportSpec["scope"]};
+  const initialScope = selection.scope === "unlinked" || selection.scope === "internal_audit" ? selection.scope : "wix_linked";
+  const initialProfile = initialScope === "wix_linked" ? "Händlerpreisliste" : "Datenprüfung";
   const [source, setSource] = useState(selection.selectedIds?.length ? "selected" : "filter");
-  const [spec, setSpec] = useState<CatalogExportSpec>(presets["Händlerpreisliste"]);
+  const [spec, setSpec] = useState<CatalogExportSpec>(() => ({...presets[initialProfile],scope:initialScope}));
   const [localProfiles] = useState(loadProfiles);
   const [profileReload, setProfileReload] = useState(0);
-  const [profile, setProfile] = useState("Händlerpreisliste");
+  const [profile, setProfile] = useState(initialProfile);
   const [profileName, setProfileName] = useState("");
   const [newField, setNewField] = useState("");
   const [columnsOpen, setColumnsOpen] = useState(() => !window.matchMedia("(max-width: 640px)").matches);
@@ -71,19 +73,20 @@ export default function CatalogExportPage({onUnauthorized}: {onUnauthorized: () 
     try {const blob = await api.downloadCatalogExport(currentRequest(), preview.token); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = `xw-katalog.${spec.format}`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); setMessage(`${preview.row_count} Zeilen exportiert.`);}
     catch (reason) {handleError(reason); setPreview(null);} finally {setBusy(false);}
   }
-  const valid = spec.columns.length && spec.columns.every(c => c.label.trim()) && new Set(spec.columns.map(c => c.label.trim())).size === spec.columns.length;
+  const valid = (spec.format !== "zip" || spec.scope === "wix_linked") && spec.columns.length && spec.columns.every(c => c.label.trim()) && new Set(spec.columns.map(c => c.label.trim())).size === spec.columns.length;
   return <section className="catalog-export-workspace">
     <Link to="/products">← Zur Produktliste</Link>
     <section className="content-draft-panel export-panel"><h1>Katalog exportieren</h1><p>Interner Export aus dem Hub-Lesestand. Keine Shopänderungen und keine privaten Dateipfade.</p></section>
     <div className="export-grid">
       <section className="content-draft-panel export-panel" aria-label="Daten und Profil">
         <h3>1 · Daten &amp; Profil</h3>
-        <label>Exportprofil<select disabled={busy} value={profile} onChange={e => selectProfile(e.target.value)}>{[...Object.keys(presets), ...Object.keys(saved)].map(name => <option key={name}>{name}</option>)}</select></label>
-        <label>Datenbasis<select disabled={busy} value={spec.scope} onChange={e => change({scope: e.target.value as CatalogExportSpec["scope"]})}><option value="wix_linked">Wix-verknüpfter Katalog (Lesestand)</option><option value="internal_audit">Interne Datenprüfung (auch ohne Wix)</option></select></label>
-        <label>Auswahl<select disabled={busy} value={source} onChange={e => {setSource(e.target.value); setPreview(null);}}><option value="filter">Aktueller Filter{selection.total !== undefined ? ` · ${selection.total} Produkte` : ""}</option><option value="selected" disabled={!selection.selectedIds?.length}>Ausgewählte Produkte · {selection.selectedIds?.length ?? 0}</option><option value="all">Alle Produkte der Datenbasis</option></select></label>
+        <label>Exportprofil<select aria-label="Exportprofil" disabled={busy} value={profile} onChange={e => selectProfile(e.target.value)}>{[...Object.keys(presets), ...Object.keys(saved)].map(name => <option key={name}>{name}</option>)}</select></label>
+        <label>Datenbasis<select aria-label="Datenbasis" disabled={busy} value={spec.scope} onChange={e => change({scope: e.target.value as CatalogExportSpec["scope"]})}><option value="wix_linked">Wix-verknüpfter Katalog (Lesestand)</option><option value="unlinked">Ohne Wix-Zuordnung</option><option value="internal_audit">Interne Datenprüfung (auch ohne Wix)</option></select></label>
+        {spec.format === "zip" && spec.scope !== "wix_linked" && <p role="alert" className="hint-error">Marketing-ZIP benötigt den Wix-verknüpften Katalog. Bitte Datenbasis oder Format ändern.</p>}
+        <label>Auswahl<select aria-label="Auswahl" disabled={busy} value={source} onChange={e => {setSource(e.target.value); setPreview(null);}}><option value="filter">Aktueller Filter{selection.total !== undefined ? ` · ${selection.total} Produkte` : ""}</option><option value="selected" disabled={!selection.selectedIds?.length}>Ausgewählte Produkte · {selection.selectedIds?.length ?? 0}</option><option value="all">Alle Produkte der Datenbasis</option></select></label>
         {source === "filter" && <p>Suche: {selection.search || "Alle"} · Status: {selection.status || "Alle"}</p>}
         <label>Zeilen<select disabled={busy} value={spec.grain} onChange={e => change({grain: e.target.value as CatalogExportSpec["grain"]})}><option value="variant">Eine Zeile je Variante</option><option value="product">Eine Zeile je Produkt</option></select></label>
-        <label>Dateiformat<select disabled={busy} value={spec.format} onChange={e => change({format: e.target.value as CatalogExportSpec["format"]})}><option value="xlsx">XLSX · Kennungen als Text</option><option value="csv">CSV · UTF-8</option><option value="json">JSON</option><option value="zip">ZIP · freigegebene Marketingbilder</option></select></label>
+        <label>Dateiformat<select disabled={busy} value={spec.format} onChange={e => change({format: e.target.value as CatalogExportSpec["format"]})}><option value="xlsx">XLSX · Kennungen als Text</option><option value="csv">CSV · UTF-8</option><option value="json">JSON</option><option value="zip" disabled={spec.scope!=="wix_linked"}>ZIP · freigegebene Marketingbilder</option></select></label>
         {spec.format === "csv" && <label>Trennzeichen<select disabled={busy} value={spec.delimiter} onChange={e => change({delimiter: e.target.value as CatalogExportSpec["delimiter"]})}><option value=";">Semikolon</option><option value=",">Komma</option><option value={"\t"}>Tabulator</option></select></label>}
         <label>Preisliste<select disabled={busy} value={spec.price_list} onChange={e => change({price_list: e.target.value})}>{!options.data?.price_lists.some(p => p.code === spec.price_list) && <option value={spec.price_list}>{spec.price_list} (nicht verfügbar)</option>}{options.data?.price_lists.map(p => <option value={p.code} key={p.code}>{p.name} · {p.currency}</option>)}</select></label>
         <label>Preisbasis<select disabled={busy} value={spec.price_basis} onChange={e => change({price_basis: e.target.value as CatalogExportSpec["price_basis"]})}><option value="net">Netto</option><option value="gross">Brutto</option></select></label>

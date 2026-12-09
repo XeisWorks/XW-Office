@@ -946,6 +946,36 @@ a {
 @media (max-width: 640px) { .projection-filters { grid-template-columns: minmax(0, 1fr); } }
 
 .catalog-export-workspace { display: grid; gap: 12px; max-width: 100%; }
+.catalog-scope-panel { margin: 12px 0; max-width: none; }
+.catalog-scope-panel h1 { color: #eef0f3; margin: 0; font-size: 1.6rem; }
+.catalog-scope-panel .list-toolbar, .catalog-scope-panel .filter-bar { width: 100%; margin: 0; }
+.catalog-scope-panel .list-toolbar { flex-wrap: wrap; }
+.catalog-scope-panel .filter-bar input { min-width: 0; color: #eef0f3; background: #272b32; border: 1px solid #727b88; border-radius: 6px; padding: 10px; min-height: 44px; }
+.catalog-scope-panel .filter-bar select { width: auto; flex: 0 1 220px; min-width: 0; }
+.catalog-scope-panel .column-picker-menu { background: #272b32; color: #eef0f3; border-color: #727b88; max-height: 65vh; overflow-y: auto; }
+.catalog-scope-panel .column-picker-menu label { display: flex; flex-direction: row; align-items: center; }
+.catalog-scope-link { color: #e1bf76; font-weight: 600; min-height: 44px; display: inline-flex; align-items: center; }
+.catalog-membership { margin-top: 5px; white-space: normal; max-width: 220px; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.catalog-membership .badge { white-space: normal; }
+.catalog-mobile-list { display: grid; gap: 10px; }
+.catalog-mobile-card, .catalog-mobile-controls { display: grid; gap: 8px; min-width: 0; padding: 14px; border: 1px solid #363c45; border-radius: 8px; background: #1e2126; color: #eef0f3; overflow-wrap: anywhere; }
+.catalog-mobile-card p { color: #aeb7c4; margin: 0; }
+.catalog-mobile-title { color: #eef0f3; font-size: 18px; font-weight: 700; text-decoration: none; }
+.catalog-mobile-title:hover { color: #e1bf76; text-decoration: underline; }
+.catalog-mobile-select, .catalog-mobile-controls > label:first-child { display: flex; align-items: center; gap: 8px; min-height: 44px; color: #aeb7c4; }
+.catalog-mobile-list input[type="checkbox"] { width: 20px; height: 20px; flex-shrink: 0; accent-color: #e1bf76; }
+.catalog-mobile-list button, .catalog-mobile-list select { color: #eef0f3; background: #272b32; border: 1px solid #727b88; border-radius: 6px; min-height: 44px; padding: 10px; font: inherit; width: 100%; }
+.catalog-mobile-controls > label:nth-child(2) { display: grid; gap: 6px; }
+.catalog-mobile-variants { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.catalog-mobile-variants li { display: grid; gap: 4px; padding: 10px; background: #272b32; border-radius: 6px; }
+.catalog-mobile-list :focus-visible { outline: 2px solid #e1bf76; outline-offset: 3px; }
+@media (max-width: 640px) {
+  .catalog-list-workspace .list-toolbar, .catalog-list-workspace .list-toolbar-actions, .catalog-list-workspace .filter-bar { flex-wrap: wrap; }
+  .catalog-list-workspace .list-toolbar-actions > button { flex: 1 1 140px; min-height: 44px; }
+  .catalog-list-workspace .list-toolbar-actions { width: 100%; }
+  .catalog-list-workspace .filter-bar input, .catalog-list-workspace .filter-bar select { width: 100%; min-width: 0; font-size: 16px; }
+  .catalog-scope-panel .filter-bar input, .catalog-scope-panel .filter-bar select { flex: 1 1 100%; }
+}
 .catalog-export-workspace .export-panel { margin: 0; max-width: none; min-width: 0; }
 .catalog-export-workspace h1 { margin: 0; color: #eef0f3; }
 .export-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; gap: 12px; min-width: 0; }

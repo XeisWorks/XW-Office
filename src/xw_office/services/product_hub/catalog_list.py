@@ -37,6 +37,7 @@ from decimal import Decimal
 
 from xw_office.models.product_hub import ChannelMapping, Product, ProductIdentifier, ProductPrice, ProductVariant
 from xw_office.repositories.product_hub import ProductHubRepository
+from xw_office.services.wix.identifiers import canonical_wix_id, is_catalog_mapping_id
 
 _NATURAL_SORT_SEGMENT = re.compile(r"(\d+)")
 
@@ -151,6 +152,8 @@ class ParentProductSummary:
     row_version: int
     updated_at: datetime
     variants: list[VariantSummary] = field(default_factory=list)
+    catalog_membership: str = "unlinked"
+    catalog_mapping_review: bool = False
 
 
 def build_parent_product_summaries(
@@ -163,6 +166,7 @@ def build_parent_product_summaries(
     product_ids = [p.id for p in products]
     variants = repo.list_variants_for_products(product_ids)
     variant_ids = [v.id for v in variants]
+    mapping_conflict_ids = repo.open_wix_mapping_conflict_ids(product_ids + variant_ids)
 
     source_skus = {p.sku for p in products} | {v.sku for v in variants}
     source_rows = repo.list_products_by_skus(list(source_skus))
@@ -292,6 +296,18 @@ def build_parent_product_summaries(
             )
 
         product_attrs = product.attributes or {}
+        parent_mapping = wix_by_product.get(product.id)
+        has_parent = bool(parent_mapping and is_catalog_mapping_id(parent_mapping.external_id))
+        linked_variants = [v for v in product_variants if (mapping := wix_by_variant.get(v.id))
+                           and is_catalog_mapping_id(mapping.external_id) and is_catalog_mapping_id(mapping.external_parent_id)]
+        membership = "parent_linked" if has_parent else "variant_linked" if linked_variants else "unlinked"
+        mapping_review = product.id in mapping_conflict_ids or any(v.id in mapping_conflict_ids for v in product_variants) or membership == "variant_linked" or (
+            has_parent and len(product_variants) > 1 and len(linked_variants) < len(product_variants)
+        ) or bool(parent_mapping and any(
+            canonical_wix_id(wix_by_variant[v.id].external_parent_id).casefold() != canonical_wix_id(parent_mapping.external_id).casefold()
+            for v in linked_variants
+        ))
+        any_review_required = any_review_required or mapping_review or bool(product_attrs.get("wix_catalog_review"))
         stock_values = [stock_by_variant[v.id] for v in product_variants if v.id in stock_by_variant]
         product_identifiers = identifiers_by_product.get(product.id, [])
         isbn13s = sorted({i.value for i in product_identifiers if i.scheme == "ISBN13"})
@@ -331,6 +347,8 @@ def build_parent_product_summaries(
                 row_version=product.row_version,
                 updated_at=product.updated_at,
                 variants=variant_summaries,
+                catalog_membership=membership,
+                catalog_mapping_review=mapping_review,
             )
         )
 

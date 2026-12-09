@@ -164,6 +164,7 @@ function buildQuery(filters: ProductListFilters): string {
   if (filters.search) params.set("search", filters.search);
   if (filters.status) params.set("status", filters.status);
   if (filters.active !== undefined) params.set("active", String(filters.active));
+  if (filters.catalog_scope) params.set("catalog_scope", filters.catalog_scope);
   params.set("limit", String(filters.limit ?? 50));
   params.set("offset", String(filters.offset ?? 0));
   return params.toString();

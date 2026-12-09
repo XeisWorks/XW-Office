@@ -14,7 +14,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -39,6 +39,7 @@ from xw_office.models.product_hub import (
     Tag,
 )
 from xw_office.models.product_hub_inventory import InventoryStock
+from xw_office.models.product_hub_sync import SyncConflict
 
 _SLUG_INVALID_CHARS = re.compile(r"[^a-z0-9]+")
 
@@ -80,6 +81,7 @@ class ProductFilter:
     #: False (the default) hides it; every existing caller wants that, so this is opt-in
     #: rather than opt-out.
     include_archived: bool = False
+    catalog_scope: Literal["wix_linked", "unlinked", "internal_audit"] = "internal_audit"
 
 
 @dataclass(frozen=True)
@@ -94,10 +96,33 @@ class ResolvedSku:
     matched_via: str = "sku"
 
 
+def _valid_wix_id_sql(column: Any) -> Any:
+    """SQL counterpart of canonical_wix_id for filtering without loading the table."""
+    value = func.trim(column)
+    return (value.is_not(None) & ~func.lower(value).in_(["", "product_", "variant_"])
+            & ~value.contains("|") & ~value.contains(" ") & ~value.contains("\t")
+            & ~value.contains("\n") & ~value.contains("\r"))
+
+
+def _wix_linked_product() -> Any:
+    parent_ids = select(ChannelMapping.internal_entity_id).where(
+        ChannelMapping.channel == "wix", ChannelMapping.entity_type == "product",
+        _valid_wix_id_sql(ChannelMapping.external_id),
+    )
+    variant_parents = select(ProductVariant.product_id).join(
+        ChannelMapping, ChannelMapping.internal_entity_id == ProductVariant.id,
+    ).where(ChannelMapping.channel == "wix", ChannelMapping.entity_type == "variant",
+            _valid_wix_id_sql(ChannelMapping.external_id), _valid_wix_id_sql(ChannelMapping.external_parent_id))
+    return Product.id.in_(parent_ids) | Product.id.in_(variant_parents)
+
+
 def _apply_product_filters(stmt: "Select[Any]", filters: ProductFilter) -> "Select[Any]":
     """Shared WHERE-clause builder for :meth:`list_products`/:meth:`count_products`."""
     if not filters.include_archived:
         stmt = stmt.where(Product.archived_at.is_(None))
+    if filters.catalog_scope != "internal_audit":
+        linked = _wix_linked_product()
+        stmt = stmt.where(linked if filters.catalog_scope == "wix_linked" else ~linked)
     if filters.status is not None:
         stmt = stmt.where(Product.status == filters.status)
     if filters.active is not None:
@@ -110,8 +135,11 @@ def _apply_product_filters(stmt: "Select[Any]", filters: ProductFilter) -> "Sele
         # searching a format-variant SKU (e.g. "XW-102.5-D") still finds its parent
         # row, not just an exact-SKU-only match.
         variant_skus = select(ProductVariant.product_id).where(ProductVariant.sku.ilike(needle))
+        alias_skus = select(func.coalesce(ProductVariant.product_id, ProductSkuAlias.product_id)).select_from(
+            ProductSkuAlias
+        ).outerjoin(ProductVariant, ProductSkuAlias.variant_id == ProductVariant.id).where(ProductSkuAlias.alias_sku.ilike(needle))
         stmt = stmt.where(
-            Product.name.ilike(needle) | Product.sku.ilike(needle) | Product.id.in_(variant_skus)
+            Product.name.ilike(needle) | Product.sku.ilike(needle) | Product.id.in_(variant_skus) | Product.id.in_(alias_skus)
         )
     return stmt
 
@@ -143,7 +171,7 @@ class ProductHubRepository:
     def list_products(self, filters: ProductFilter | None = None) -> list[Product]:
         filters = filters or ProductFilter()
         with self._scope() as session:
-            stmt = _apply_product_filters(select(Product), filters).order_by(Product.name)
+            stmt = _apply_product_filters(select(Product), filters).order_by(Product.name, Product.id)
             if filters.limit is not None:
                 stmt = stmt.limit(filters.limit).offset(filters.offset)
             return list(session.scalars(stmt).all())
@@ -153,6 +181,16 @@ class ProductHubRepository:
         with self._scope() as session:
             stmt = _apply_product_filters(select(func.count(Product.id)), filters)
             return int(session.scalar(stmt) or 0)
+
+    def open_wix_mapping_conflict_ids(self, entity_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        """Open mapping observations are review signals, never proof of deletion."""
+        if not entity_ids:
+            return set()
+        with self._scope() as session:
+            return set(session.scalars(select(SyncConflict.internal_entity_id).where(
+                SyncConflict.channel == "wix", SyncConflict.field_name == "mapping",
+                SyncConflict.resolved_at.is_(None), SyncConflict.internal_entity_id.in_(entity_ids),
+            )).all())
 
     def create_product(
         self,

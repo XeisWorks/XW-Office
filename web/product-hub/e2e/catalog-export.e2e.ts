@@ -5,7 +5,7 @@ test("catalog export uses selected products and exact ordered columns", async ({
   let previewBody: Record<string, unknown> | null = null;
   let savedProfile: {name: string; version: string; spec: unknown} | null = null;
   const fields = { sku: "SKU", title: "Titel", isbn: "ISBN", options: "Optionen", price: "Preis", currency: "Währung", price_basis: "Preisbasis", cover_url: "Cover-Link" };
-  const product = {id:"e64d2cf0-bf57-42e1-96ae-547c935428bf", display_sku:"0012", name:"Cabernet", brand_name:null, category:null, variant_count:1, price_gross_min:"19.90", price_gross_max:"19.90", status:"live", active:true, variants:[]};
+  const product = {id:"e64d2cf0-bf57-42e1-96ae-547c935428bf", display_sku:"0012", name:"Cabernet", catalog_membership:"parent_linked", brand_name:null, category:null, variant_count:1, price_gross_min:"19.90", price_gross_max:"19.90", status:"live", active:true, variants:[]};
   await page.route("**/api/**", async route => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/catalog-export/options")) await route.fulfill({json:{fields, price_lists:[{code:"B2B_EUR",name:"Händler",currency:"EUR"},{code:"RETAIL_EUR",name:"Retail",currency:"EUR"}]}});

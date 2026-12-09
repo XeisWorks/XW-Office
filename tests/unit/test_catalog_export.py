@@ -57,6 +57,15 @@ def test_export_wix_scope_and_price_missing_never_falls_back(setup):
     assert result["rows"][0][3] == "0"
 
 
+def test_unlinked_scope_never_includes_wix_linked_products_even_with_selected_ids(setup):
+    result = setup.service.build(request(scope="unlinked", selected_ids=[setup.product.id, setup.other.id]))
+    assert result["row_count"] == 1
+    assert result["rows"][0][0] == "OTHER"
+    assert result["warnings"]["selected_products_unavailable"] == 1
+    with pytest.raises(ValueError, match="Marketing ZIP"):
+        request(scope="unlinked", format="zip")
+
+
 def test_csv_xlsx_json_preserve_text_and_formula_safety(setup):
     for kind in ("csv", "xlsx", "json"):
         spec = request(format=kind)
