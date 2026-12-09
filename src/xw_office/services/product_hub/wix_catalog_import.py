@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy import func, select
 
 from xw_office.core.database import session_scope
-from xw_office.models.product_hub import Product, ProductVariant
+from xw_office.models.product_hub import ChannelMapping, Product, ProductVariant
 from xw_office.models.product_hub_conflicts import WixReconciliationDisposition
 from xw_office.repositories.product_hub import ProductHubRepository, normalize_sku
 from xw_office.repositories.product_hub_sync import SyncRepository
@@ -210,7 +210,15 @@ def import_wix_parent(
         return product
 
 
-def _extend_parent(repo, product, parent_id, raw, rows, mappings, parent_mappings):
+def _extend_parent(
+    repo: ProductHubRepository,
+    product: Product,
+    parent_id: str,
+    raw: dict[str, Any],
+    rows: list[dict[str, Any]],
+    mappings: list[ChannelMapping],
+    parent_mappings: list[ChannelMapping],
+) -> Product:
     """Add only new exact identities; never rewrite historical variants or baseline."""
     if product.status == "archived" or product.archived_at or product.product_type != str(raw["productType"]).casefold():
         raise ValueError("Existing Hub parent is archived or has a different type.")
@@ -237,8 +245,9 @@ def _extend_parent(repo, product, parent_id, raw, rows, mappings, parent_mapping
     if any(v.attributes.get("wix_variant_add") for v in local.values()):
         raise ValueError("Resolve pending variant creation before import.")
     unused = set(local) - mapped_local
-    planned = []
-    seen_ids, seen_skus = set(), set()
+    planned: list[tuple[str, str, str, dict[str, Any], ProductVariant | None]] = []
+    seen_ids: set[str] = set()
+    seen_skus: set[str] = set()
     legacy = None
     if unused:
         if len(local) != 1 or same:

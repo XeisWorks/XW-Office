@@ -4,6 +4,8 @@ language: de-AT
 execution: one task at a time
 baseline_commit: aff6b85e54be3a5fb7eed88812225ec702ed3084
 status: in_progress
+implementation_status: verified_with_manual_operational_gates
+abschlussbericht: docs/product_workflow/WIX_KATALOG_ABSCHLUSS.md
 rules:
 - Reuse existing Product Hub, outbox, conflict wizard, Graph and OpenAI services
 - Do not modify protected architecture archive

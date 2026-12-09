@@ -15,6 +15,7 @@ from html.parser import HTMLParser
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.exc import IntegrityError
 
+from xw_office.models.product_hub import ChannelMapping
 from xw_office.repositories.product_hub_conflicts import ConflictOptimisticLockError
 from xw_office.services.product_hub.conflicts.advisor import (
     ConflictAdvice,
@@ -379,7 +380,7 @@ def build_conflicts_router(
                 else ("active", None)
             )
         products_by_sku = {product.sku.casefold(): product for product in products if product.sku}
-        parent_maps = {}
+        parent_maps: dict[str, list[ChannelMapping]] = {}
         for mapping in mappings:
             if mapping.entity_type == "product" and canonical_wix_id(mapping.external_id):
                 parent_maps.setdefault(canonical_wix_id(mapping.external_id).casefold(), []).append(mapping)
@@ -446,11 +447,12 @@ def build_conflicts_router(
                     mapped_ids = {m.internal_entity_id for m in variant_maps}
                     legacy_sku = (local_variants[0].sku.casefold() if len(local_variants) == 1 and not variant_maps else None)
                     legacy_match = bool(legacy_sku and any(v.sku.casefold() == legacy_sku for v in variants))
+                    pending = local.attributes.get("wix_edit") if local else None
                     if not local or local.status == "archived" or local.archived_at:
                         blocker = "Vorhandenes Hub-Produkt zuerst prüfen."
                     elif len(variant_maps) != len(mapped_ids) or any(m.entity_type == "variant" and m.internal_entity_id in local_ids and m not in variant_maps for m in mappings):
                         blocker = "Mehrdeutige Varianten-Zuordnung zuerst prüfen."
-                    elif isinstance(local.attributes.get("wix_edit"), dict) and local.attributes["wix_edit"].get("state") in {"queued", "dispatching", "needs_review"}:
+                    elif isinstance(pending, dict) and pending.get("state") in {"queued", "dispatching", "needs_review"}:
                         blocker = "Laufende Wix-Bearbeitung zuerst abschließen."
                     elif any(v.attributes.get("wix_variant_add") for v in local_variants):
                         blocker = "Laufende Variantenanlage zuerst abschließen."

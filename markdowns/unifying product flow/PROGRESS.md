@@ -592,3 +592,7 @@
 
 ## Additive variant reconciliation (2026-12-09)
 - Existing Wix parents can receive newly discovered variants without replacing local parent, IDs, prices, stock or text baseline. Exact ID/SKU, pending edit, collision and legacy default checks. UI preflight plus atomic import, single or bulk. Figma 61:1123 / 61:1143; screenshots reviewed. 34 Python/API, 6 local Playwright, 2 BrowserStack Windows 11/Android 14 (6bc129f6082bf70132ee4cc55576311b85d6c2fc), Ruff/build. No productive mutations.
+
+## Final implementation acceptance (2026-12-09)
+- Tested functional SHA 1577f5e0; Railway API and inventory worker both SUCCESS, public health exact SHA, app 200 and unauthenticated products 401. No catalog-worker or productive enablement. Figma inventory 27 variables / 67 components and sets / 572 instances.
+- 1196 targeted broad Python, 194 relevant native Qt at 125% with screenshots, 19 Vitest, 54 Playwright, build/lint. Final typing corrections: 56 Python, mypy/Ruff. All-UI 433-test exploratory run stopped after failures; first reproduced baseline-stale finance QSettings fixture; other failures unclassified. Not reported as green. See consolidated WIX_KATALOG_ABSCHLUSS.md and manual WIX_KATALOG_BETRIEBSABNAHME.md.

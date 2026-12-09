@@ -1,0 +1,66 @@
+# Product Hub – Abschluss und gemeinsame Abnahme
+
+Stand: 09.12.2026. Geprüfter Funktionsstand: `1577f5e084882b2851b3cd3f5709b3ade19f11f1` (main). Dieser Bericht bewertet die Implementierung getrennt von der noch nicht autorisierten produktiven Umschaltung.
+
+## Ergebnis aus Sicht des Musikverlags
+
+Ein Produkt wird einmal als Werk mit verkaufbaren Varianten bearbeitet. Der Hub speichert Entwürfe, Zusatzdaten, Produktionsbeziehungen und Freigaben; Wix bleibt verbindlich für bestätigte Shopfelder. Die bestätigte Kopie ist auch bei einem Provider-Ausfall nutzbar. sevDesk erhält nur freigegebene Artikelstammdaten; Lager, Rechnungen, Gutschriften und Druck werden nicht durch den Katalogwriter ersetzt.
+
+| Arbeitsablauf | Implementierung und überprüfbare Abnahme |
+|---|---|
+| Katalog übernehmen | Strikter, Hidden-inkludierender Wix-Index; atomare Elternimporte und nachträgliche Variantenübernahme; SKU-lose Identitäten; Kollisionen, historische Produkte und interne Bestände getrennt. K01–K03. |
+| Werk anlegen | Dauerhafter Entwurf mit Vorlagen/Kopie, Variantenauswahl und Preisen, Wix-first-Auftrag, Readback, Wiedereinstieg und kontrollierter Retry. K04, K07. |
+| Werk bearbeiten | Geprüfte Wix-Revision, exakte Matrix, Preise, Gewicht, Sichtbarkeit, Marke, Kategorie, Infobereiche und Medien; getrennte private Verkaufsdatei und öffentlicher Shop. K05/K06. |
+| Redaktion und KI | OpenAI oder Gemini, überprüfbare Fakten und offene Angaben, editierbarer Entwurf, explizite Übernahme; Konflikt-Wizard mit Basis/Wix/Entwurf und dauerhaftem Auftrag. K06/K10. |
+| sevDesk | Zielmandant, SKU/Part-ID, Steuerbasis und Artikeltext prüfen; Vorschau, Korrektur und Readback; Nutzungshistorie und Prüfliste für nicht benötigte Artikel. Kein unbewiesenes Löschen. K08/K09. |
+| LAYOUT | Produktbezogene Auswahl privater OneDrive-Quellen, Deckblatt, Cover und Beispielseiten; dauerhafte Renderaufträge, Vorschau und getrennte Freigaben. K11. |
+| Export | Konfigurierbare Auswahl, Spalten und Reihenfolge, Preisbasis, Vorschau, CSV/XLSX/JSON, gespeicherte Profile und freigegebene Marketing-ZIP. K12. |
+| Alltag und Betrieb | Gemeinsame WebUI/Windows-Launcher mit SKU-Suche und Deep-Link; native Druckfunktionen beibehalten; serverseitige Worker-, Konfigurations- und Revisionsanzeige. K13/K14. |
+
+Die detaillierte Zuordnung der K01–K14-Nachweise steht in [WIX_KATALOG_ABNAHME.yaml](WIX_KATALOG_ABNAHME.yaml). Architekturentscheidungen und Abweichungen sind in [WIX_KATALOG_PLAN.md](WIX_KATALOG_PLAN.md) dokumentiert. Die [Task-Queue](../../markdowns/unifying%20product%20flow/TASK_QUEUE.yaml) bleibt der einzige Aufgabenbestand; [PROGRESS.md](../../markdowns/unifying%20product%20flow/PROGRESS.md) dokumentiert die einzelnen Testläufe.
+
+## Zusätzlicher Nutzen und kritische Bewertung
+
+- Statt Doppelpflege: eine verifizierte Katalogidentität pro Wix-Eltern-/Variantenpaar; neue Geschwister brauchen kein zweites Werk. Historische Referenzen bleiben erhalten.
+- Statt unkontrollierter Wiederholungen: dauerhaft gespeicherte Aufträge mit Review, Readback und Fehlerstatus. Unklarer Remoteausgang verlangt Prüfung vor einem erneuten Schreibversuch.
+- Statt Vermischung von Verkaufs-PDF, Druckmaster und Werbung: unterschiedliche Rollen und Freigaben; private Daten sind aus Marketingexporten ausgeschlossen.
+- Statt pauschaler Bereinigung: nachvollziehbare Nutzungsabdeckung und konkrete Artikelentscheidungen; historische Belege und keine falsche Sicherheit bei unvollständigen Daten.
+- Statt lokaler Pflege auf mehreren PCs: gleiche Produkt-UUIDs, geräteübergreifende Entwürfe und Exportprofile. Windows-Druck bleibt bewusst nativ, WebUI für redaktionelle und katalogbezogene Arbeit.
+- Verbleibende ergonomische Kompromisse: getrennte Freigaben sind bei digitalem Verkauf, öffentlichen Medien und Buchhaltung bewusst zusätzliche Schritte; nicht jede externe Zuordnung oder API-Einschränkung lässt sich seriös automatisieren. Bei einem kleinen Bildschirm stehen Aktionen untereinander. Eine fehlende direkte sevDesk-Part-URL wird nicht geraten; die UI bietet belegten Einstieg und kopierbare Identität.
+
+## Figma und gerenderter Stand
+
+[Product Hub – Figma-Designsystem und Entwürfe](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo). Graphite Brass, konsistente semantische Farbvariablen, Roboto, sichtbarer Tastaturfokus und responsive Karten/Tabellen. Die featurebezogenen Desktop-/Mobil-Frames sind mit den jeweiligen Implementierungsabschnitten verlinkt. Beispiele:
+
+- [Betriebsstatus Desktop](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=54-1085) / [Mobil](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=54-1134)
+- [Variantenübernahme Desktop](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=61-1123) / [Mobil](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=61-1143)
+- [Private Digitaldatei Desktop](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=52-1079) / [Mobil](https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=52-1099)
+
+Der abschließende Figma-Lesezugriff bestätigt 27 lokale Variablen, 67 Komponenten/Komponentensätze und 572 Instanzen im gemeinsamen Desktop-/Web-Designfile. Die visuelle Iteration erfolgte anhand gerenderter Windows-/Android-Ansichten und nativer Qt-Screenshots. Die Screenshot-Ausgaben der Playwright-Suite verwenden ausschließlich synthetische Daten.
+
+## Aktueller Betriebsnachweis (lesend)
+
+Railway bestätigt API und Inventory-Worker am 09.12.2026 als SUCCESS mit demselben Code-SHA `1577f5e0`. `https://products.xeisworks.at/health` liefert ok und denselben vollständigen SHA; `/app/` 200, anonyme Produkt-API 401. Kein eigener Katalogworker vorhanden, keine Produktivkonfiguration geändert.
+
+Wix OAuth bestätigte 409 Eltern (396 sichtbar, 13 verborgen), 464 Varianten, davon 3 ohne SKU, 8 SKU-Duplikatgruppen und 12 Nullpreise. V3/EUR. Dies ist der zeitgebundene lesende Nachweis des Shops, weder Importnachweis der Hub-DB noch Freigabe eines produktiven Schreibvertrags.
+
+## Tests und Freigabe
+
+- Aktueller vollständiger WebUI-Lauf: 54 Playwright-Fälle (27 Windows-Chromium, 27 Android-Emulation), 19 Vitest, Lint und Build erfolgreich.
+- Letzter zusätzlicher BrowserStack-Lauf: Variantenübernahme 2/2, Windows 11 Chrome 151 und echtes Galaxy S24 Android 14, Build `6bc129f6082bf70132ee4cc55576311b85d6c2fc`. Die früheren funktionsbezogenen Cloud-Läufe sind in PROGRESS.md dokumentiert.
+- 1196 Python-/API-Tests in 180 s bestanden (Product Hub, Wix, sevDesk, Lager, Druck, Rechnungen/Gutschriften und einschlägige Export-/Layout-/KI-Dienste). Ein bekannter Starlette/httpx-Deprecation-Hinweis. Nach abschließender Typkorrektur weitere 56 Import-/Snapshot-/Konflikt-Tests; Ruff und mypy ohne Befund.
+- 194 gezielte native Windows-/pytest-qt-Tests bei 125 % DPI bestanden: Product-Hub-Launcher, gemeinsamer Desktop-Standard, Cover, Beispielseiten, Druckzentrum, Inventur und Lagerwarnungen, Sendungen, offene Drucke, Rechnungen, Rückerstattung, unveröffentlichte Titel und Preflight. Beide Launcher-Screenshots bei 125 % (kompakt mit Scrollbar, normal mit vollständigem Langtitel) kontrolliert.
+- Einschränkung der Gesamt-Desktop-Suite: ein zusätzlicher Lauf über alle 433 UI-Tests wurde nach mehreren Fehlern abgebrochen und wird nicht als bestanden ausgewiesen. Der erste Fehler wurde einzeln reproduziert: test_desktop_phase3.py::test_phase3_finance_workspaces patcht ein nicht mehr vorhandenes QSettings-Attribut in der Ausgabenprüfung. Genau dieser veraltete Patch und das fehlende Attribut waren bereits im Ausgangscommit 3ee70fe7 vorhanden. Die übrigen Fehler des abgebrochenen Laufs sind nicht einzeln klassifiziert; deshalb gilt nur der ausdrücklich genannte zielgerichtete grüne Lauf als Produktworkflow-Nachweis. Kein Finanz-/Bankcode als Nebenwirkung geändert.
+
+## Gemeinsame Freigabesitzung
+
+Die genaue Reihenfolge, Parameter, Zuständigkeiten, Rückfallregeln und Testfälle stehen in [WIX_KATALOG_BETRIEBSABNAHME.md](WIX_KATALOG_BETRIEBSABNAHME.md). Die wesentlichen Entscheidungen sind:
+
+1. Produktiven DB-Service identifizieren; Backup und isolierten Restore bestätigen; Alt-Outbox lesen und Zuordnungs-/Katalogvorschau prüfen.
+2. Acht Duplikatgruppen, drei SKU-lose Varianten, interne Altbestände und sevDesk-Kandidaten bewusst entscheiden. Keine pauschale Löschung.
+3. Separaten Katalogworker mit demselben bestätigten DB-Verweis zunächst lesend bereitstellen; API-/Worker-Gates und Provider-/Mandantenrechte prüfen. Erst danach geprüfte Einzelwrites, dann gegebenenfalls automatische Korrektur.
+4. Isolierte reale Wix-/sevDesk-Testprodukte (physisch und digital) inklusive Privatdatei und autorisiertem Käuferdownload, angemessenem Steuer-/Artikelvertrag, Wiederanlauf und echten Editorlinks abnehmen.
+5. Private OneDrive/R2-Berechtigungen, echte Fonts, Cabernet-Coverreferenz, drei Windows-Profile und No-Print-Preview; Büro-PC-aus und echtes Android-Dateisystem prüfen. OpenAI und Gemini mit freigegebenen Testdaten verifizieren.
+6. Erst nach den vorherigen Punkten den produktiven Katalogimport und die Master-Umschaltung in der vereinbarten Reihenfolge freigeben; Lager-Cutover separat. Geprüfte Rollback-Schritte verwenden.
+
+Die Arbeiten am Programmsystem berechtigen nicht zum produktiven Bereinigen, Löschen, Verkaufen, Drucken oder Ändern der Providerkonfiguration. Die Freigabe dieser Schritte bleibt ausdrücklich beim Anwender.

@@ -2,7 +2,7 @@ schema_version: 1
 sprache: de-AT
 titel: Wix-geführter Product Hub für XW-Office
 stand: "2026-12-09"
-gepruefter_commit: 3ee70fe7ad4016ef97f32de5122512c855a4ae71
+gepruefter_commit: 1577f5e084882b2851b3cd3f5709b3ade19f11f1
 fachplan: docs/product_workflow/WIX_KATALOG_PLAN.md
 aufgabenstatus: markdowns/unifying product flow/TASK_QUEUE.yaml
 fortschrittsnachweis: markdowns/unifying product flow/PROGRESS.md
@@ -143,6 +143,7 @@ abschluss:
 nachweisstand_2026_12_09:
   basis_commit: bede7430
   betriebsprotokoll: docs/product_workflow/WIX_KATALOG_BETRIEBSABNAHME.md
+  abschlussbericht: docs/product_workflow/WIX_KATALOG_ABSCHLUSS.md
   K01:
     status: teilabnahme
     belege: [tests/unit/test_wix_catalog_import.py, tests/unit/test_wix_products_client.py, tests/unit/test_product_hub_wix_snapshot.py, web/product-hub/e2e/wix-catalog.e2e.ts]
@@ -199,5 +200,5 @@ nachweisstand_2026_12_09:
   K14:
     status: teilabnahme
     belege: [tests/unit/test_product_hub_catalog_worker.py, tests/unit/test_content_web.py, web/product-hub/e2e/operations.e2e.ts, web/product-hub/e2e/graphite-shell.e2e.ts, tests/ui/test_product_hub_launcher.py]
-    regressionslauf: 1256 Python, 158 native Qt bei 125 Prozent, 19 Vitest, 50 lokale Playwright; Cloud Windows 11 und Android 14 je Feature in PROGRESS.md.
+    regressionslauf: 1196 Python, 194 gezielte native Qt bei 125 Prozent, 19 Vitest, 54 lokale Playwright; Cloud Windows 11 und Android 14 je Feature in PROGRESS.md. Zusätzlicher Gesamtlauf aller UI-Tests nicht bestanden, siehe Abschlussbericht.
     offen: Produktive Providerkonfiguration, Workerbereitstellung, echte Windows-Profile und Android-Dateiverwaltung.
