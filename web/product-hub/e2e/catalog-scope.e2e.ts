@@ -20,6 +20,10 @@ test("Wix catalogue is default and internal scope is handed to export without st
     } else await route.abort();
   });
   await page.goto("./products");
+  const physicalDuplicateLink=page.getByRole("link",{name:"Produkt physisch duplizieren"});
+  await expect(physicalDuplicateLink).toHaveAttribute("href","https://www.xeisworks.at/duplicateproductasphysical");
+  await expect(physicalDuplicateLink).toHaveAttribute("target","_blank");
+  await expect(physicalDuplicateLink).toHaveAttribute("rel","noopener noreferrer");
   await expect(page.getByLabel("Datenbasis",{exact:true})).toHaveValue("wix_linked");
   await expect(page.getByText("Wix-Produkt verknüpft",{exact:true})).toBeVisible();
   await expect(page.getByText("Nur Varianten verknüpft · prüfen",{exact:true})).toBeVisible();
