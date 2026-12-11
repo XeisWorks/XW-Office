@@ -247,11 +247,15 @@ def test_invoice_client_render_requests_pdf_payload() -> None:
     assert inv.render_invoice_pdf("123") == {"objects": {"pdf": ""}}
 
 
-def test_invoice_client_confirms_paid_invoice_even_if_status_400_patch_does_not_stick() -> None:
+@pytest.mark.parametrize("tx_status_after, expected_status_updates", [(100, 1), (200, 0), (400, 0)])
+def test_invoice_client_preserves_a_linked_or_booked_transaction(
+    tx_status_after: int, expected_status_updates: int
+) -> None:
     invoice_reads = 0
+    status_updates = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal invoice_reads
+        nonlocal invoice_reads, status_updates
         path = request.url.path
         if request.method == "GET" and path.endswith("/Invoice/123"):
             invoice_reads += 1
@@ -260,7 +264,13 @@ def test_invoice_client_confirms_paid_invoice_even_if_status_400_patch_does_not_
         if request.method == "GET" and path.endswith("/CheckAccountTransaction/99"):
             return httpx.Response(
                 200,
-                json={"objects": {"id": 99, "status": 100, "checkAccount": {"id": 11}}},
+                json={
+                    "objects": {
+                        "id": 99,
+                        "status": 100 if invoice_reads == 1 else tx_status_after,
+                        "checkAccount": {"id": 11},
+                    },
+                },
             )
         if request.method == "GET" and path.endswith("/Tools/bookkeepingSystemVersion"):
             return httpx.Response(200, json={"objects": {"version": "2.0"}})
@@ -269,6 +279,7 @@ def test_invoice_client_confirms_paid_invoice_even_if_status_400_patch_does_not_
             assert payload["checkAccountTransaction"] == {"id": 99, "objectName": "CheckAccountTransaction"}
             return httpx.Response(200, json={"objects": {}})
         if request.method == "PUT" and path.endswith("/CheckAccountTransaction/99"):
+            status_updates += 1
             return httpx.Response(200, json={"objects": {"id": 99, "status": 100}})
         return httpx.Response(404, text=f"unexpected {request.method} {path}")
 
@@ -285,7 +296,8 @@ def test_invoice_client_confirms_paid_invoice_even_if_status_400_patch_does_not_
     )
 
     assert result["status"] == "booked"
-    assert result["tx_status"] == "100"
+    assert result["tx_status"] == str(tx_status_after)
+    assert status_updates == expected_status_updates
 
 
 def test_invoice_client_search_matches_wix_order_and_customer_within_initial_window() -> None:

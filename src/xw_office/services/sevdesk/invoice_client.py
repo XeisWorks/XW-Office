@@ -1156,7 +1156,8 @@ class InvoiceClient:
                 "tx_status": tx_status_after,
             }
 
-        if tx_status_after != "400":
+        # sevDesk forbids direct status changes once the transaction is linked.
+        if tx_status_after not in {"200", "400"}:
             try:
                 self.change_check_account_transaction_status(int(transaction_id), 400)
                 tx_after = self.get_check_account_transaction_by_id(int(transaction_id))

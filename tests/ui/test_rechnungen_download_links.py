@@ -64,9 +64,13 @@ def test_download_links_action_opens_url(qtbot: object, monkeypatch: object) -> 
 
     monkeypatch.setattr("xw_office.ui.modules.rechnungen.view.QDesktopServices.openUrl", open_url_spy)
 
-    view._open_wix_download_links(summary)  # noqa: SLF001
+    view._summaries = [summary]  # noqa: SLF001
+    view._table.set_data([summary.as_table_row()])  # noqa: SLF001
+    view._table.select_source_row(0)  # noqa: SLF001
+    view._btn_open_wix_order.click()  # noqa: SLF001
 
     qtbot.waitUntil(lambda: called["url"] == expected_url, timeout=1000)
+    qtbot.waitUntil(view._btn_open_wix_order.isEnabled, timeout=1000)  # noqa: SLF001
 
 
 def test_download_links_resolution_runs_off_thread_and_coalesces_clicks(

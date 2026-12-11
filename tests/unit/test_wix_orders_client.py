@@ -753,6 +753,24 @@ def test_resolve_order_summary_uses_persistent_cache(tmp_path, monkeypatch) -> N
     assert calls == 1
 
 
+def test_dashboard_lookup_refreshes_cached_miss(tmp_path, monkeypatch) -> None:
+    cache = WixOrderCache(tmp_path / "cache.sqlite")
+    cache.put_missing(site_id="site", account_id="", reference="21568")
+    client = WixOrdersClient(secret_service=_Secrets(), order_cache=cache)  # type: ignore[arg-type]
+    calls = []
+
+    def search(field: str, value: str) -> dict[str, Any]:
+        calls.append((field, value))
+        return {"id": "test-order-id", "number": value}
+
+    monkeypatch.setattr(client, "_search_order_by_field", search)
+    monkeypatch.setattr("xw_office.services.wix.client.time.sleep", lambda _seconds: None)
+    expected = "https://manage.wix.com/dashboard/site/ecom-platform/order-details/test-order-id"
+    assert client.resolve_order_dashboard_url("21568") == expected
+    assert client.resolve_order_dashboard_url("21568") == expected
+    assert calls == [("number", "21568")]
+
+
 def test_fetch_order_payment_details_uses_top_level_provider_fields(monkeypatch) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(

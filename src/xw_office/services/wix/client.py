@@ -2607,20 +2607,19 @@ class WixOrdersClient:
     def resolve_order_dashboard_url(self, reference: str) -> str:
         """Return Wix dashboard URL for an order reference (number or UUID)."""
         ref = str(reference or "").strip()
-        order: dict[str, Any] = {}
-        # Wix search can be briefly stale on first lookup; retry once/twice before failing.
+        site_id = self._site_id().strip()
+        if not ref or not site_id or not self.has_credentials():
+            return ""
         for attempt in range(3):
-            order = self._resolve_order(ref)
-            if order:
-                break
+            # An explicit click must be able to recover from a cached miss.
+            order = self._resolve_order(ref, use_cache=(attempt == 0))
+            order_id = str(order.get("id") or "").strip()
+            if order_id:
+                return f"https://manage.wix.com/dashboard/{site_id}/ecom-platform/order-details/{order_id}"
             if attempt < 2:
                 time.sleep(0.25)
-        order_id = str(order.get("id") or "").strip()
-        site_id = self._site_id().strip()
-        if not order_id or not site_id:
-            logger.debug("Wix dashboard resolve failed ref=%s attempts=%s", ref, 3)
-            return ""
-        return f"https://manage.wix.com/dashboard/{site_id}/ecom-platform/order-details/{order_id}"
+        logger.info("Wix dashboard: no matching order for ref=%s after 3 attempts", ref)
+        return ""
 
     def list_fulfillments(self, reference: str) -> list[dict[str, Any]]:
         order_id = self._resolve_order_id(reference)

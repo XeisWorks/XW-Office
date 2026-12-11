@@ -1,5 +1,13 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Rechnungssuche und Wix-Bestellungen (11.12.2026)
+
+- Das Desktop-Log zeigt nach einem START-Lauf einen Reload mit zwei Entwürfen. Die neueren Rechnungen wurden erst beim späteren manuellen Nachladen angehängt. Die native Regression prüft das automatische Nachladen während der Suche, das Zurücksetzen über das X, verspätete Ergebnisse und die Wiederholung nach Ladefehlern. Der Cache für die erste Seite bleibt auch bei zusätzlich angezeigten Vorkassefällen nutzbar.
+- Der lesende Wix-Abgleich ergab genau einen Treffer für Bestellung #21568 und dieselbe Bestell-ID im lokalen Cache. Der Dashboard-Pfad entspricht dem Wix-Store-Navigationsleitfaden. Die Browserübergabe wurde im Qt-Test geprüft. Chrome leitete im separaten, unangemeldeten Profil zum Wix-Login um.
+- Das START-Protokoll enthält 16 HTTP-422-Warnungen zum Status bereits verknüpfter oder gebuchter Transaktionen. sevDesk dokumentiert 200 als „Linked“ und 400 als „Booked“. Der Regressionstest prüft beide Zustände und das bestehende Verhalten bei Status 100 mit HTTP-Mocks.
+- Native Windows-Kontrolle im Dark-Gold-Theme bei 1120 × 680 logischen Pixeln und gemessenem Qt-Skalierungsfaktor 1,5625. Synthetische Screenshots in `.tmp/rechnungen-suche/` zeigen Suchtreffer, zurückgesetzte Rechnungsliste, WIX-Aktion und Nachladen.
+- 311 fokussierte pytest-/pytest-qt-Tests einschließlich schneller Ansichtswechsel, Ruff und gezieltes mypy bestanden. Die Ursache der im Log erfassten UI-Pausen bis 1,8 Sekunden während des Druckens bleibt offen. Für die Abnahme wurde kein physischer Druck ausgelöst.
+
 ## Finanzamtszahlung UVA und EU-OSS (08.12.2026)
 
 - Offizielle BMF-Bankverbindung der Dienststelle Judenburg Liezen mit

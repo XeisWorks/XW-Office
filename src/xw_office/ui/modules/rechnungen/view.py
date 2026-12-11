@@ -1331,7 +1331,7 @@ class RechnungenView(QWidget):
         self._container = container
         self._background_jobs = container.resolve(BackgroundJobManager)
         self._worker: BackgroundWorker | None = None
-        self._search_worker: BackgroundWorker | None = None
+        self._search_workers: set[BackgroundWorker] = set()
         self._index_sync_worker: BackgroundWorker | None = None
         self._index_sync_started = False
         self._pending_batch_cache_invalidation = False
@@ -1395,7 +1395,6 @@ class RechnungenView(QWidget):
         self._search_index: list[dict[str, str]] = []
         self._loaded_rows: list[dict[str, Any]] = []
         self._loaded_summaries: list[InvoiceSummary] = []
-        self._loaded_has_more = False
         self._active_load_status: int | None = _DRAFT_STATUS
         self._draft_offset = 0
         self._open_offset = 0
@@ -1403,6 +1402,7 @@ class RechnungenView(QWidget):
         self._open_has_more = False
         self._open_loaded = False
         self._pending_auto_open_load = False
+        self._pending_reload_preserve_print_tab: bool | None = None
         self._load_started_at = 0.0
         self._wix_warm_started_at = 0.0
         self._selected_wix_started_at = 0.0
@@ -1442,7 +1442,6 @@ class RechnungenView(QWidget):
         self._mollie_timer.setInterval(120000)
         self._mollie_timer.timeout.connect(self._refresh_mollie_alert_count)
         self._last_plc_invoice = "—"
-        self._next_offset = 0
         self._summaries: list[InvoiceSummary] = []
         self._current_piece_blocks: list[PieceBlock] = []
         self._piece_print_buttons: list[QPushButton | QToolButton] = []
@@ -2120,7 +2119,7 @@ class RechnungenView(QWidget):
         actions_layout.addWidget(self._btn_open_sevdesk_invoice, 0, 2)
 
         self._btn_open_wix_order = QPushButton("WIX")
-        self._btn_open_wix_order.setToolTip("Wix-Order wie über die Aktion in der Rechnungsliste öffnen")
+        self._btn_open_wix_order.setToolTip("Wix-Bestellung im Dashboard öffnen")
         configure_button(self._btn_open_wix_order, "external")
         self._btn_open_wix_order.clicked.connect(lambda: self._run_selected_row_action("wix"))
         self._btn_open_wix_order.setEnabled(False)
@@ -2239,6 +2238,7 @@ class RechnungenView(QWidget):
         self._overlay.hide()
 
         self._search.search_changed.connect(self._on_search)
+        self._search.textChanged.connect(self._on_search_text_changed)
         sel = self._table.selectionModel()
         if sel is not None:
             sel.selectionChanged.connect(self._on_table_selection_changed)
@@ -2269,6 +2269,7 @@ class RechnungenView(QWidget):
                 append,
                 allow_background_prefetch=True,
             )
+        self._start_pending_open_load()
         if not self._badge_refresh_managed_externally:
             self._refresh_mollie_alert_count()
             self._mollie_timer.start()
@@ -2343,7 +2344,7 @@ class RechnungenView(QWidget):
             worker
             for worker in (
                 self._worker,
-                self._search_worker,
+                *self._search_workers,
                 self._index_sync_worker,
                 self._draft_worker,
                 self._draft_product_worker,
@@ -2560,17 +2561,27 @@ class RechnungenView(QWidget):
 
     def _reset_search(self) -> None:
         self._search.clear()
-        self._on_search("")
+
+    def _on_search_text_changed(self, text: str) -> None:
+        if self._search_active and not text.strip():
+            self._on_search("")
 
     def _on_search(self, text: str) -> None:
+        if self._shutting_down:
+            return
         query = str(text or "").strip()
+        for worker in self._search_workers:
+            worker.cancel()
         if not query:
+            if not self._search_active:
+                return
             self._search_active = False
             self._search_seq += 1
             self._search_banner.hide()
             self._restore_loaded_invoice_list()
             return
         self._search_active = True
+        self._update_load_more_button()
         self._search_seq += 1
         seq = self._search_seq
         signals: AppSignals = self._container.resolve(AppSignals)
@@ -2582,11 +2593,12 @@ class RechnungenView(QWidget):
             rows, summaries, searched_days = service.search_invoice_batch(query)
             return rows, summaries, searched_days, query, seq
 
-        self._search_worker = BackgroundWorker(job)
-        self._search_worker.signals.result.connect(self._on_search_result)
-        self._search_worker.signals.error.connect(self._on_search_error)
-        self._search_worker.signals.finished.connect(self._on_search_finished)
-        self._search_worker.start()
+        worker = BackgroundWorker(job)
+        worker.signals.result.connect(self._on_search_result)
+        worker.signals.error.connect(lambda exc: self._on_search_error(exc, query, seq))
+        worker.signals.finished.connect(lambda: self._search_workers.discard(worker))
+        self._search_workers.add(worker)
+        worker.start()
 
     def _on_printer_status(self, printing_allowed: bool) -> None:
         self._print_allowed = printing_allowed
@@ -2602,6 +2614,12 @@ class RechnungenView(QWidget):
         self._on_printer_status(service.snapshot().printing_allowed)
 
     def _reload_first_page(self, *, preserve_print_tab: bool = False) -> None:
+        if self._worker is not None:
+            self._pending_reload_preserve_print_tab = (
+                self._pending_reload_preserve_print_tab is not False and preserve_print_tab
+            )
+            return
+        self._deferred_load_payload = None
         selected = self._selected_summary()
         self._open_overview_visible_key = ""
         self._pending_batch_cache_invalidation = True
@@ -2613,7 +2631,7 @@ class RechnungenView(QWidget):
             self._print_products_last_run = False
             if self._print_products_tabs is not None:
                 self._print_products_tabs.setCurrentIndex(0)
-        self._next_offset = 0
+        self._pending_auto_open_load = False
         self._active_load_status = _DRAFT_STATUS
         self._draft_offset = 0
         self._open_offset = 0
@@ -2625,13 +2643,15 @@ class RechnungenView(QWidget):
         self._refresh_history_shipping_dates()
 
     def _load_more(self) -> None:
+        if self._worker is not None or self._search_active:
+            return
         if self._active_load_status == _DRAFT_STATUS and not self._draft_has_more:
             self._active_load_status = _OPEN_STATUS
         self._append_mode = True
         self._start_load()
 
     def _start_load(self, *, limit: int | None = None) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._worker is not None:
             return
 
         status_filter = self._active_load_status
@@ -2640,6 +2660,7 @@ class RechnungenView(QWidget):
             self._draft_offset if status_filter == _DRAFT_STATUS else self._open_offset
         ) if self._append_mode else 0
         append = self._append_mode
+        self._btn_more.setEnabled(False)
         invalidate_batch = self._pending_batch_cache_invalidation
         invalidate_detail_id = self._pending_detail_cache_invalidation_id
         self._pending_batch_cache_invalidation = False
@@ -2767,12 +2788,6 @@ class RechnungenView(QWidget):
         append = bool(self._append_mode)
         if not self.isVisible():
             self._deferred_load_payload = (rows, summaries, has_more, status_filter, append)
-            self._pending_auto_open_load = (
-                status_filter == _DRAFT_STATUS
-                and not has_more
-                and not self._open_loaded
-                and not self._search_active
-            )
             self._append_mode = False
             signals: AppSignals = self._container.resolve(AppSignals)
             signals.status_message.emit(
@@ -2805,65 +2820,47 @@ class RechnungenView(QWidget):
         prepare_ms = int((time.perf_counter() - apply_started) * 1000)
 
         table_started = time.perf_counter()
-        if append:
-            combined_rows = self._table.source_rows_data() + list(rows)
-            combined_summaries = list(self._summaries) + list(summaries)
-            sorted_rows, sorted_summaries = self._sort_rows_by_actuality(
-                combined_rows,
-                combined_summaries,
-            )
-            self._table.set_data(sorted_rows)
-            self._summaries = sorted_summaries
-            # Keep the non-search baseline in sync with staged loads. The
-            # initial load starts with drafts and the recent non-draft page is
-            # appended afterwards; clearing a search must restore both parts.
-            self._loaded_rows = list(sorted_rows)
-            self._loaded_summaries = list(sorted_summaries)
-            self._loaded_has_more = has_more
-        else:
-            sorted_rows, sorted_summaries = self._sort_rows_by_actuality(rows, summaries)
-            self._table.set_data(sorted_rows)
-            self._summaries = sorted_summaries
-            self._loaded_rows = sorted_rows
-            self._loaded_summaries = sorted_summaries
-            self._loaded_has_more = has_more
+        if not append:
+            self._draft_offset = 0
+            self._open_offset = 0
+        original_page_size = sum(not row.get("__prepayment_injected__") for row in rows)
+        combined_rows = self._loaded_rows + rows if append else rows
+        combined_summaries = self._loaded_summaries + summaries if append else summaries
+        self._loaded_rows, self._loaded_summaries = self._sort_rows_by_actuality(
+            combined_rows, combined_summaries
+        )
+        if not self._search_active:
+            self._show_loaded_invoice_list()
         table_ms = int((time.perf_counter() - table_started) * 1000)
 
         if status_filter == _DRAFT_STATUS:
-            self._draft_offset = sum(
-                1 for summary in self._summaries if summary.status_code == _DRAFT_STATUS
-            )
+            self._draft_offset += original_page_size
             self._draft_has_more = has_more
         elif status_filter == _OPEN_STATUS:
+            self._pending_auto_open_load = False
             self._open_loaded = True
-            self._open_offset = sum(
-                1 for row, summary in zip(self._loaded_rows, self._summaries) if summary.status_code != _DRAFT_STATUS and not row.get("__prepayment_injected__")
-            )
+            self._open_offset += original_page_size
             self._open_has_more = has_more
 
         auto_load_open = (
             status_filter == _DRAFT_STATUS
             and not self._draft_has_more
             and not self._open_loaded
-            and not self._search_active
         )
-        self._search.refresh_suggestions()
-        self._rebuild_search_index()
         self._apply_table_column_layout()
         self._table_layout_initialized = True
         self._schedule_open_overview_refresh()
 
-        self._next_offset = len(self._summaries)
         self._update_load_more_button()
 
-        signals: AppSignals = self._container.resolve(AppSignals)
-        mode = "angehaengt" if append else "geladen"
-        signals.status_message.emit(
-            f"{len(rows)} Rechnungen {mode} ({self._next_offset} gesamt in Liste)",
-            5000,
-        )
+        if not self._search_active:
+            signals: AppSignals = self._container.resolve(AppSignals)
+            mode = "angehängt" if append else "geladen"
+            signals.status_message.emit(
+                f"{len(rows)} Rechnungen {mode} ({len(self._loaded_summaries)} gesamt in Liste)",
+                5000,
+            )
         self._append_mode = False
-        self._refresh_detail_for_selection()
         total_ms = int((time.perf_counter() - apply_started) * 1000)
         if total_ms >= 100:
             logger.info(
@@ -2877,7 +2874,7 @@ class RechnungenView(QWidget):
                 total_ms,
             )
         if allow_background_prefetch:
-            self._schedule_post_load_prefetch(status_filter, list(self._summaries))
+            self._schedule_post_load_prefetch(status_filter, list(self._loaded_summaries))
         if auto_load_open:
             logger.info("Rechnungen auto-open-load queued limit=%s", _OPEN_AUTO_LOAD_LIMIT)
             self._pending_auto_open_load = True
@@ -2986,7 +2983,7 @@ class RechnungenView(QWidget):
         )
 
     def _update_load_more_button(self) -> None:
-        if self._search_active:
+        if self._search_active or self._worker is not None:
             self._btn_more.setEnabled(False)
             return
         if self._active_load_status == _DRAFT_STATUS:
@@ -3003,7 +3000,7 @@ class RechnungenView(QWidget):
                 self._btn_more.setToolTip("Keine weiteren Rechnungen in dieser Ansicht")
                 self._btn_more.setEnabled(False)
             return
-        if self._open_has_more:
+        if self._open_has_more or not self._open_loaded:
             self._btn_more.setText("Weitere Rechnungen laden")
             self._btn_more.setToolTip(f"Naechste bis zu {_PAGE_SIZE} neueste Rechnungen anhaengen")
             self._btn_more.setEnabled(True)
@@ -3305,27 +3302,37 @@ class RechnungenView(QWidget):
         if self._shutting_down:
             return
         self._overlay.hide()
-        if not self.isVisible():
+        if self._pending_reload_preserve_print_tab is not None:
+            preserve = self._pending_reload_preserve_print_tab
+            self._pending_reload_preserve_print_tab = None
+            self._reload_first_page(preserve_print_tab=preserve)
             return
-        if self._pending_auto_open_load and not self._search_active:
+        self._update_load_more_button()
+        self._start_pending_open_load()
+
+    def _start_pending_open_load(self) -> None:
+        if self._pending_auto_open_load and self.isVisible() and self._worker is None:
             self._pending_auto_open_load = False
             self._active_load_status = _OPEN_STATUS
             self._append_mode = True
             logger.info("Rechnungen auto-open-load starting after draft worker finished")
             self._start_load(limit=_OPEN_AUTO_LOAD_LIMIT)
 
-    def _restore_loaded_invoice_list(self) -> None:
-        self._table.set_data(self._loaded_rows)
+    def _show_loaded_invoice_list(self) -> None:
         self._summaries = list(self._loaded_summaries)
-        self._update_load_more_button()
-        self._search.refresh_suggestions()
+        self._table.set_data(self._loaded_rows)
         self._rebuild_search_index()
+        self._search.refresh_suggestions()
         self._refresh_detail_for_selection()
+
+    def _restore_loaded_invoice_list(self) -> None:
+        self._show_loaded_invoice_list()
+        self._update_load_more_button()
+        message = f"{len(self._loaded_summaries)} Rechnungen angezeigt"
+        if self._worker is None and self._btn_more.isEnabled():
+            message += " · Weitere Rechnungen laden"
         signals = self._container.resolve(AppSignals)
-        signals.status_message.emit(
-            f"Rechnungen zurückgesetzt ({len(self._loaded_summaries)} in geladener Liste)",
-            3000,
-        )
+        signals.status_message.emit(message, 5000)
 
     def _on_search_result(self, payload: object) -> None:
         if self._shutting_down:
@@ -3333,18 +3340,18 @@ class RechnungenView(QWidget):
         if not isinstance(payload, tuple) or len(payload) != 5:
             return
         rows_obj, summaries_obj, searched_days_obj, query_obj, seq_obj = payload
-        if int(seq_obj) != self._search_seq:
+        if int(seq_obj) != self._search_seq or query_obj != self._search.text().strip():
             return
         rows = [row for row in rows_obj if isinstance(row, dict)] if isinstance(rows_obj, list) else []
         summaries = [summary for summary in summaries_obj if isinstance(summary, InvoiceSummary)] if isinstance(summaries_obj, list) else []
         searched_days = max(100, int(searched_days_obj or 100))
         query = str(query_obj or "").strip()
         self._prepare_rows_for_hint_prefetch(rows, summaries)
-        self._table.set_data(rows)
         self._summaries = summaries
+        self._table.set_data(rows)
         self._btn_more.setEnabled(False)
-        self._search.refresh_suggestions()
         self._rebuild_search_index()
+        self._search.refresh_suggestions()
         if len(summaries) == 1:
             self._table.select_source_row(0)
         else:
@@ -3369,8 +3376,10 @@ class RechnungenView(QWidget):
                 5000,
             )
 
-    def _on_search_error(self, exc: Exception) -> None:
-        if self._shutting_down:
+    def _on_search_error(self, exc: Exception, query: str = "", seq: int | None = None) -> None:
+        if self._shutting_down or (
+            seq is not None and (seq != self._search_seq or query != self._search.text().strip())
+        ):
             return
         logger.error("Invoice search failed: %s", exc)
         self._search_banner.show_result("Suche fehlgeschlagen")
@@ -3379,9 +3388,6 @@ class RechnungenView(QWidget):
             "Suche",
             f"Rechnungssuche fehlgeschlagen:\n\n{exc}",
         )
-
-    def _on_search_finished(self) -> None:
-        self._search_worker = None
 
     def _refresh_open_invoice_overview(self) -> None:
         open_rows = [s for s in self._summaries if s.status_code == 100]
@@ -7681,11 +7687,11 @@ class RechnungenView(QWidget):
         if not summary.order_reference.strip():
             QMessageBox.information(
                 self,
-                "Download-Links",
-                "Diese Rechnung hat keine Wix-Order-Referenz.",
+                "Wix-Bestellung",
+                "Für diese Rechnung ist keine Wix-Bestellnummer hinterlegt.",
             )
             return
-        if self._wix_download_worker is not None and self._wix_download_worker.isRunning():
+        if self._wix_download_worker is not None:
             return
 
         order_reference = summary.order_reference.strip()
@@ -7698,6 +7704,7 @@ class RechnungenView(QWidget):
         self._wix_download_worker.signals.result.connect(self._on_wix_download_links_ready)
         self._wix_download_worker.signals.error.connect(self._on_wix_download_links_error)
         self._wix_download_worker.signals.finished.connect(self._on_wix_download_links_finished)
+        self._btn_open_wix_order.setEnabled(False)
         self._wix_download_worker.start()
 
     def _on_wix_download_links_ready(self, payload: object) -> None:
@@ -7707,18 +7714,23 @@ class RechnungenView(QWidget):
         if not url:
             QMessageBox.warning(
                 self,
-                "Download-Links",
-                "Wix-Order konnte nicht aufgelöst werden.",
+                "Wix-Bestellung",
+                "Die Bestellung konnte in Wix nicht gefunden werden. "
+                "Prüfe die Wix-Bestellnummer und versuche es erneut.",
             )
             return
-        QDesktopServices.openUrl(QUrl(url))
+        if not QDesktopServices.openUrl(QUrl(url)):
+            logger.warning("Wix dashboard URL could not be handed to the default browser")
+            QMessageBox.warning(self, "Wix-Bestellung", "Der Standardbrowser konnte nicht geöffnet werden.")
 
     def _on_wix_download_links_error(self, exc: Exception) -> None:
         if not self._shutting_down:
-            QMessageBox.warning(self, "Download-Links", f"Wix-Order konnte nicht aufgeloest werden:\n\n{exc}")
+            QMessageBox.warning(self, "Wix-Bestellung", f"Die Bestellung konnte nicht geladen werden:\n\n{exc}")
 
     def _on_wix_download_links_finished(self) -> None:
         self._wix_download_worker = None
+        if not self._shutting_down:
+            self._update_wix_order_button(self._selected_summary())
 
     def _open_refund_dialog(self, summary: InvoiceSummary) -> None:
         QMessageBox.information(
@@ -8353,9 +8365,6 @@ class RechnungenView(QWidget):
             self._reset_wix_meta(str(data.get("status")))
             return
         self._wix_order_no.setText(data.get("wix_order_number") or data.get("wix_order_id") or "—")
-        if selected is not None and (data.get("wix_order_id") or data.get("wix_order_number")):
-            self._btn_open_wix_order.setEnabled(True)
-            self._btn_open_wix_order.setToolTip("Wix-Bestellung direkt im Dashboard oeffnen")
         self._wix_customer.setText(data.get("wix_customer_name") or "—")
         self._wix_customer_email.setText(data.get("wix_customer_email") or "—")
         selected = self._selected_summary()
@@ -8422,6 +8431,18 @@ class RechnungenView(QWidget):
             self._shipping_status.setText(f"Wix-Fehler: {exc}")
         logger.warning("Wix meta load failed: %s", exc)
 
+    def _update_wix_order_button(self, selected: InvoiceSummary | None) -> None:
+        reference = selected.order_reference.strip() if selected is not None else ""
+        checking = self._wix_download_worker is not None
+        self._btn_open_wix_order.setEnabled(bool(reference) and not checking)
+        if checking:
+            tooltip = "Wix-Bestellung wird gesucht …"
+        elif reference:
+            tooltip = f"Wix-Bestellung #{reference} im Dashboard öffnen"
+        else:
+            tooltip = "Für diese Rechnung ist keine Wix-Bestellnummer hinterlegt."
+        self._btn_open_wix_order.setToolTip(tooltip)
+
     def _update_plc_controls(self) -> None:
         selected = self._selected_summary()
         enabled = self._print_allowed and (selected is not None)
@@ -8434,23 +8455,7 @@ class RechnungenView(QWidget):
         self._btn_view.setEnabled(has_selection)
         self._view_invoice_action.setEnabled(has_selection)
         self._btn_open_sevdesk_invoice.setEnabled(has_selection)
-        has_wix = False
-        if selected is not None:
-            try:
-                service: InvoiceProcessingService = self._container.resolve(InvoiceProcessingService)
-                cached_context = getattr(service, "get_cached_invoice_work_context", lambda _summary: None)(selected)
-                if cached_context is not None:
-                    has_wix = bool(getattr(cached_context, "confirmed_wix_order_number", ""))
-            except Exception:  # noqa: BLE001 - button state must never break selection.
-                pass
-        if selected is not None and not has_wix:
-            cached = self._get_cached_wix_context(selected.order_reference)
-            meta = cached.get("meta") if cached and not cached.get("status") else None
-            has_wix = bool(isinstance(meta, dict) and (meta.get("wix_order_id") or meta.get("wix_order_number")))
-        self._btn_open_wix_order.setVisible(True)
-        self._btn_open_wix_order.setEnabled(has_wix)
-        self._btn_open_wix_order.setToolTip("Wix-Bestellung direkt im Dashboard oeffnen" if has_wix else
-                                           "Keine bestaetigte Wix-Bestellung")
+        self._update_wix_order_button(selected)
         self._btn_customer_mail.setEnabled(selected is not None)
         self._btn_send_invoice.setEnabled(selected is not None)
 

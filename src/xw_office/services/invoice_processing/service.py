@@ -487,13 +487,13 @@ class InvoiceProcessingService:
         injected: set[str] = set()
         if offset == 0 and self.prepayment:
             seen = {summary.id for summary in summaries}
-            for key, case in self.prepayment.store.snapshot()["cases"].items():
-                if key in seen or case["state"] in {"COMPLETED", "CANCELLED"}:
+            for invoice_id, case in self.prepayment.store.snapshot()["cases"].items():
+                if invoice_id in seen or case["state"] in {"COMPLETED", "CANCELLED"}:
                     continue
-                summary = self._load_summary_by_id(key)
+                summary = self._load_summary_by_id(invoice_id)
                 if summary.status_code != 100:
                     summaries.append(summary)
-                    injected.add(key)
+                    injected.add(invoice_id)
         load_ms = int((time.perf_counter() - load_started) * 1000)
         flags_started = time.perf_counter()
         self._apply_sensitive_country_flags(summaries)

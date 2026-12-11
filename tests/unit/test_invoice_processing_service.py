@@ -18,6 +18,31 @@ def _stock_enabled_config() -> AppConfig:
     return AppConfig(inventory=InventorySection(start_stock_booking_enabled=True))
 
 
+def test_recent_invoice_batch_is_cached_when_prepayment_adds_an_invoice(monkeypatch) -> None:
+    recent = InvoiceSummary(id="1", status=1000)
+    pending = InvoiceSummary(id="2", status=200)
+    page_requests = []
+
+    def list_recent(**kwargs):
+        page_requests.append(kwargs)
+        return [recent]
+
+    client = SimpleNamespace(list_recent_non_draft_summaries=list_recent)
+    service = InvoiceProcessingService(AppConfig(), client, None)  # type: ignore[arg-type]
+    case = {"state": "PAID_READY", "due_date": "2026-12-10", "amount": "10.00", "currency": "EUR"}
+    monkeypatch.setattr(
+        service, "prepayment",
+        SimpleNamespace(store=SimpleNamespace(snapshot=lambda: {"cases": {"2": case}})),
+    )
+    monkeypatch.setattr(service, "_load_summary_by_id", lambda _id: pending)
+
+    rows, summaries = service.load_recent_non_draft_batch()
+    assert [summary.id for summary in summaries] == ["1", "2"]
+    assert rows[-1]["__prepayment_injected__"] is True
+    assert service.load_recent_non_draft_batch() == (rows, summaries)
+    assert len(page_requests) == 1
+
+
 class _InvoiceClientStub:
     def __init__(self, rows: list[InvoiceSummary]) -> None:
         self._rows = rows

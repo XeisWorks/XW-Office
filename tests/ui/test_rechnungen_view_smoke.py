@@ -3996,7 +3996,7 @@ def test_rechnungen_falls_back_to_sevdesk_when_wix_reference_is_not_found(
     assert cached["status"] == "Wix-Order nicht gefunden"
 
 
-def test_wix_order_button_requires_confirmed_context(
+def test_wix_order_button_can_lookup_reference_without_confirmed_context(
     qtbot: object, monkeypatch: MonkeyPatch
 ) -> None:
     view = RechnungenView(_build_container())
@@ -4013,7 +4013,8 @@ def test_wix_order_button_requires_confirmed_context(
     view._update_plc_controls()  # noqa: SLF001
 
     assert not view._btn_open_wix_order.isHidden()  # noqa: SLF001
-    assert not view._btn_open_wix_order.isEnabled()  # noqa: SLF001
+    assert view._btn_open_wix_order.isEnabled()  # noqa: SLF001
+    assert "#54321" in view._btn_open_wix_order.toolTip()  # noqa: SLF001
 
 
 def test_rechnungen_reads_persistent_wix_cache_in_background_worker(qtbot: object) -> None:
