@@ -1,5 +1,22 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Wasserzeichen – Notenquelle und PDF-Vorschau (11.12.2026)
+
+- Die PDF-Dateiauswahl startet bei jedem Aufruf in
+  `OneDrive - XeisWorks\02 XeisWorks\05 Noten` (konto-relativ, lokal aufgelöst).
+  Der Ordner wurde auf diesem PC lesend als vorhanden bestätigt. Fehlende
+  Konten und Ordner führen zu einer Meldung statt zur falschen Startablage.
+- Native PDF-Vorschau der gespeicherten Ausgabe mit Seitenwechsel und Zoom;
+  Übergabe genau dieser Ausgabe an das Standardprogramm per Qt-Datei-URL
+  (gemockt). Abbruch, geänderte Eingaben, fehlgeschlagene Erstellung,
+  Vorschau-/Öffnungsfehler und fehlende Ausgabedateien geprüft.
+- 55 gezielte pytest-/pytest-qt-Tests unter Windows mit `QT_SCALE_FACTOR=1.25`
+  bestanden. Dark-Gold-Screenshots in `.tmp/watermark-preview/` bei 1060 × 680
+  logischen Pixeln und größerer Ansicht kontrolliert; lange Pfade, vertikales
+  Scrollen und deaktivierte Aktionen geprüft. Ruff und mypy
+  (Python 3.14, beide geänderten Quelldateien) erfolgreich. Ausschließlich
+  synthetische PDF-Ausgaben, keine produktive Änderung oder BrowserStack-Sitzung.
+
 ## Wasserzeichen und OneDrive (11.12.2026)
 
 - 54 gezielte pytest-/pytest-qt-Tests unter Windows mit `QT_SCALE_FACTOR=1.25`

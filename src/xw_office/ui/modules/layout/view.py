@@ -53,12 +53,15 @@ from xw_office.ui.modules.layout.cover_designer_panel import CoverDesignerPanel
 from xw_office.ui.modules.layout.filename_rename_dialog import FilenameRenamePanel
 from xw_office.ui.modules.layout.qr_batch_dialog import QrCodeBatchDialog
 from xw_office.ui.modules.layout.qr_settings_dialog import QrSettingsDialog
+from xw_office.ui.modules.layout.sample_page_preview import SamplePagePreview
 from xw_office.ui.modules.layout.sample_pages_panel import SamplePagesPanel
 
 if TYPE_CHECKING:
     from xw_office.core.container import Container
 
 logger = logging.getLogger(__name__)
+
+_WATERMARK_SOURCE_DIR = r"OneDrive - XeisWorks\02 XeisWorks\05 Noten"
 
 
 class LayoutView(QWidget):
@@ -76,6 +79,7 @@ class LayoutView(QWidget):
         self._landscape_source_path: str | None = None
         self._landscape_output_path: str | None = None
         self._watermark_source_path: str | None = None
+        self._watermark_output_path: str | None = None
         configured_output = container.config.digital_licenses.output_dir
         self._watermark_output_dir = portable_onedrive_path(configured_output) or configured_output
         self._worker: BackgroundWorker | None = None
@@ -723,58 +727,94 @@ class LayoutView(QWidget):
 
     def _build_watermark_tab(self) -> QWidget:
         page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(16, 16, 16, 16)
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(8, 8, 8, 8)
+        columns = QSplitter(Qt.Orientation.Horizontal)
+        page_layout.addWidget(columns)
+
+        controls = QWidget()
+        lay = QVBoxLayout(controls)
+        lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(10)
 
-        file_group = QGroupBox("PDF-Dateien")
-        file_layout = QFormLayout(file_group)
+        self._watermark_file_group = QGroupBox("PDF-Dateien")
+        file_layout = QVBoxLayout(self._watermark_file_group)
 
         source_row = QHBoxLayout()
-        self._watermark_source_lbl = QLabel("(keine Datei gewaehlt)")
-        self._watermark_source_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        source_row.addWidget(self._watermark_source_lbl)
+        source_row.addWidget(QLabel("Quelle:"))
+        source_row.addStretch()
         source_btn = ActionButton("PDF wählen", "file")
         source_btn.clicked.connect(self._pick_watermark_source)
         source_row.addWidget(source_btn)
-        file_layout.addRow("Quelle:", source_row)
+        file_layout.addLayout(source_row)
+        self._watermark_source_lbl = QLabel(f"Noch keine PDF gewählt.\nStartordner: {_WATERMARK_SOURCE_DIR}")
+        file_layout.addWidget(self._watermark_source_lbl)
 
         output_row = QHBoxLayout()
-        self._watermark_output_lbl = QLabel(self._watermark_output_dir)
-        self._watermark_output_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        output_row.addWidget(self._watermark_output_lbl)
+        output_row.addWidget(QLabel("Ausgabeordner:"))
+        output_row.addStretch()
         output_btn = ActionButton("Ordner", "folder")
         output_btn.clicked.connect(self._pick_watermark_output_dir)
         output_row.addWidget(output_btn)
-        file_layout.addRow("Ausgabeordner:", output_row)
-        lay.addWidget(file_group)
+        file_layout.addLayout(output_row)
+        self._watermark_output_lbl = QLabel(self._watermark_output_dir)
+        file_layout.addWidget(self._watermark_output_lbl)
+        lay.addWidget(self._watermark_file_group)
 
-        form = QFormLayout()
+        name_group = QGroupBox("Lizenzname")
+        form = QVBoxLayout(name_group)
         self._watermark_name = QLineEdit()
         self._watermark_name.setPlaceholderText("Vorname Nachname")
-        form.addRow("Lizenzname:", self._watermark_name)
-        lay.addLayout(form)
+        form.addWidget(self._watermark_name)
+        lay.addWidget(name_group)
 
-        btn_row = QHBoxLayout()
         self._watermark_run_btn = ActionButton("Lizenzierte PDF erzeugen", "draft", role="primary")
         self._watermark_run_btn.clicked.connect(self._run_watermark)
-        btn_row.addWidget(self._watermark_run_btn)
-        btn_row.addStretch()
-        lay.addLayout(btn_row)
+        lay.addWidget(self._watermark_run_btn)
 
         self._watermark_status = QLabel("Bereit")
-        self._watermark_status.setWordWrap(True)
+        for label in (self._watermark_source_lbl, self._watermark_output_lbl, self._watermark_status):
+            label.setWordWrap(True)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         lay.addWidget(self._watermark_status)
         lay.addStretch()
+        columns.addWidget(self._wrap_in_scroll_area(controls))
+
+        result_group = QGroupBox("Erstellte PDF")
+        result_layout = QVBoxLayout(result_group)
+        self._watermark_open_btn = ActionButton("Im Standard-PDF-Viewer öffnen", "external")
+        self._watermark_open_btn.setEnabled(False)
+        self._watermark_open_btn.clicked.connect(self._open_watermark_pdf)
+        result_layout.addWidget(self._watermark_open_btn)
+        self._watermark_preview = SamplePagePreview(
+            show_selection_actions=False,
+            empty_text="Die Vorschau erscheint nach dem Erzeugen der lizenzierten PDF.",
+        )
+        result_layout.addWidget(self._watermark_preview, stretch=1)
+        columns.addWidget(result_group)
+        columns.setChildrenCollapsible(False)
+        columns.setStretchFactor(0, 1)
+        columns.setStretchFactor(1, 2)
+        columns.setSizes([390, 650])
+        self._watermark_name.textChanged.connect(self._reset_watermark_result)
         return page
 
     def _pick_watermark_source(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "PDF oeffnen", "", "PDF (*.pdf)")
+        try:
+            initial_dir = resolve_account_path(_WATERMARK_SOURCE_DIR)
+            if not Path(initial_dir).is_dir():
+                raise ValueError(f"Notenordner nicht verfügbar: {_WATERMARK_SOURCE_DIR}\nBitte OneDrive synchronisieren.")
+        except ValueError as exc:
+            QMessageBox.warning(self, "Notenordner", str(exc))
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Noten-PDF öffnen", initial_dir, "PDF (*.pdf)")
         if not path:
             return
         self._watermark_source_path = path
-        self._watermark_source_lbl.setText(path)
-        self._watermark_status.setText("Bereit")
+        self._watermark_source_lbl.setText(portable_onedrive_path(path) or path)
+        self._reset_watermark_result()
 
     def _pick_watermark_output_dir(self) -> None:
         try:
@@ -787,9 +827,16 @@ class LayoutView(QWidget):
             return
         self._watermark_output_dir = portable_onedrive_path(path) or path
         self._watermark_output_lbl.setText(self._watermark_output_dir)
+        self._reset_watermark_result()
+
+    def _reset_watermark_result(self) -> None:
+        self._watermark_output_path = None
+        self._watermark_preview.clear()
+        self._watermark_open_btn.setEnabled(False)
+        self._watermark_status.setText("Bereit")
 
     def _run_watermark(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._worker is not None:
             return
         if not self._watermark_source_path:
             QMessageBox.warning(self, "Wasserzeichen", "Bitte zuerst eine PDF-Datei oeffnen.")
@@ -805,20 +852,43 @@ class LayoutView(QWidget):
         def job() -> str:
             return str(svc.watermark_side_a4_pdf(source, output_dir=output_dir, user_name=name))
 
-        self._watermark_run_btn.setEnabled(False)
-        self._watermark_status.setText("Erzeuge lizenzierte PDF...")
+        self._reset_watermark_result()
+        self._set_watermark_controls_enabled(False)
+        self._watermark_status.setText("Erzeuge lizenzierte PDF …")
         self._worker = BackgroundWorker(job)
         self._worker.signals.result.connect(self._on_watermark_done)
-        self._worker.signals.error.connect(self._on_error)
-        self._worker.signals.finished.connect(lambda: self._watermark_run_btn.setEnabled(True))
+        self._worker.signals.error.connect(self._on_watermark_error)
+        self._worker.signals.finished.connect(lambda: self._set_watermark_controls_enabled(True))
         self._worker.signals.finished.connect(self._on_worker_finished)
         self._worker.start()
+
+    def _set_watermark_controls_enabled(self, enabled: bool) -> None:
+        self._watermark_file_group.setEnabled(enabled)
+        self._watermark_name.setEnabled(enabled)
+        self._watermark_run_btn.setEnabled(enabled)
 
     def _on_watermark_done(self, data: object) -> None:
         if not isinstance(data, str):
             return
-        self._watermark_status.setText(f"Gespeichert: {data}")
-        QMessageBox.information(self, "Fertig", f"Lizenzierte PDF gespeichert:\n{data}")
+        self._watermark_output_path = data
+        self._watermark_preview.load(data)
+        self._watermark_open_btn.setEnabled(True)
+        self._watermark_status.setText(f"Gespeichert: {portable_onedrive_path(data) or data}")
+
+    def _on_watermark_error(self, exc: BaseException) -> None:
+        self._watermark_status.setText(f"Erstellung fehlgeschlagen: {exc}")
+        self._on_error(exc)
+
+    def _open_watermark_pdf(self) -> None:
+        path = self._watermark_output_path
+        if not path:
+            return
+        if not Path(path).is_file():
+            self._reset_watermark_result()
+            self._watermark_status.setText("Die erstellte PDF ist nicht mehr verfügbar.")
+            QMessageBox.warning(self, "PDF öffnen", "Die erstellte PDF wurde verschoben oder gelöscht.")
+        elif not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
+            QMessageBox.warning(self, "PDF öffnen", "Die PDF konnte im Standardprogramm nicht geöffnet werden.")
 
     # ------------------------------------------------------------------
     # Tab: Dateinamen-Generator (MH-AudioPlayer MH-Tracks-Konvention)

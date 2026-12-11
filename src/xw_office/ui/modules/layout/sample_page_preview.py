@@ -17,8 +17,13 @@ class SamplePagePreview(QWidget):
     selection_requested = Signal(int, str)
     page_changed = Signal(int)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, parent: QWidget | None = None, *,
+        show_selection_actions: bool = True,
+        empty_text: str = "PDF-Vorschau – bitte PDF auswählen",
+    ) -> None:
         super().__init__(parent)
+        self._empty_text = empty_text
         self._document = QPdfDocument(self)
         self._view = QPdfView(self)
         self._view.setDocument(self._document)
@@ -26,7 +31,7 @@ class SamplePagePreview(QWidget):
         self._view.setZoomMode(QPdfView.ZoomMode.FitInView)
 
         layout = QVBoxLayout(self)
-        self._title = QLabel("PDF-Vorschau – bitte PDF auswählen")
+        self._title = QLabel(self._empty_text)
         self._title.setWordWrap(True)
         layout.addWidget(self._title)
 
@@ -73,6 +78,8 @@ class SamplePagePreview(QWidget):
             )
             actions.addWidget(button)
         layout.addWidget(self._actions)
+        self._selection.setVisible(show_selection_actions)
+        self._actions.setVisible(show_selection_actions)
         self.setMinimumWidth(350)
         self.clear()
 
@@ -86,7 +93,7 @@ class SamplePagePreview(QWidget):
 
     def clear(self) -> None:
         self._document.close()
-        self._title.setText("PDF-Vorschau – bitte PDF auswählen")
+        self._title.setText(self._empty_text)
         self._page.setRange(0, 0)
         self._count.setText("/ 0")
         self._selection.clear()
