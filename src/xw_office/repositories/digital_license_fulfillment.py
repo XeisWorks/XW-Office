@@ -112,6 +112,8 @@ class DigitalLicenseFulfillmentRepository:
             row = session.get(DigitalLicenseFulfillment, key)
             if row is None:
                 raise KeyError(f"Unknown digital license invoice: {key}")
+            if row.state == "COMPLETED" and state != "COMPLETED":
+                raise RuntimeError("Digitale Lieferung ist bereits abgeschlossen. Bitte aktualisieren.")
             row.state = str(state or "ERROR").strip()
             row.last_error = str(error or "").strip()[:4000]
             for name, value in fields.items():
@@ -132,10 +134,15 @@ class DigitalLicenseFulfillmentRepository:
 
     def set_files(self, invoice_id: str, files: Iterable[dict[str, Any]], *, invoice_path: str = "") -> DigitalLicenseFulfillment:
         payload = json.dumps(list(files), ensure_ascii=False, sort_keys=True)
-        return self.transition(
-            invoice_id,
-            "AWAITING_PDF_REVIEW",
-            licensed_files_json=payload,
-            invoice_attachment_path=str(invoice_path or "").strip(),
-            last_error="",
-        )
+        with self._scope() as session:
+            key = str(invoice_id).strip()
+            self._lock(session, f"digital-license:{key}")
+            row = session.get(DigitalLicenseFulfillment, key)
+            if row is None or row.state in {"DRAFT_READY", "COMPLETED", "COMPLETING"}:
+                raise RuntimeError("Digitale Lieferung wurde bereits weiterbearbeitet. Bitte aktualisieren.")
+            row.state = "AWAITING_PDF_REVIEW"
+            row.licensed_files_json = payload
+            row.invoice_attachment_path = str(invoice_path or "").strip()
+            row.last_error = ""
+            session.flush()
+            return row

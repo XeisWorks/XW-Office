@@ -24,6 +24,7 @@ from xw_office.services.invoice_processing.buyer_notes import (
     BuyerNoteReviewSelection,
 )
 from xw_office.services.sevdesk.invoice_client import InvoiceSummary
+from xw_office.services.wix.client import WixOrdersClient
 
 
 class _InvoiceClientE2E:
@@ -1314,12 +1315,26 @@ def test_fullflow_ignores_stale_digital_resume_journal() -> None:
     assert invoice_client.mail_calls == []
 
 
-def test_fullflow_routes_manual_license_before_generic_digital_only() -> None:
+@pytest.mark.parametrize("legacy_cart", [False, True])
+def test_fullflow_routes_manual_license_before_generic_digital_only(legacy_cart: bool) -> None:
     config = AppConfig()
     invoice_client = _InvoiceClientE2E()
     repo = _SettingsRepoE2E()
     mailer = _MailServiceStub()
-    wix_orders = _WixOrdersManualLicenseStub()
+    class Wix(_WixOrdersDigitalOnlyStub):
+        def is_reference_manual_licensed_delivery(self, reference: str, **_kwargs: object) -> bool:
+            raw = {
+                "lineItems": [
+                    {"name": "Test score", "physicalProperties": {
+                        "sku": "XW-010" if legacy_cart else "XW-123", "shippable": legacy_cart,
+                    }, "customLineItem": not legacy_cart},
+                    {"name": "Digital Delivery Handling", "physicalProperties": {
+                        "sku": "XW-033", "shippable": legacy_cart,
+                    }, "customLineItem": not legacy_cart},
+                ],
+            }
+            return WixOrdersClient.order_requires_manual_license(raw)
+    wix_orders = Wix()
     service = InvoiceProcessingService(config, invoice_client, repo, wix_orders, mailer)
     summary = InvoiceSummary(
         id="INV-LICENSE-001",
@@ -1351,6 +1366,9 @@ def test_fullflow_routes_manual_license_before_generic_digital_only() -> None:
     assert finalized_summary.id == "INV-LICENSE-001"
     assert finalized_summary.order_reference == "21222"
     assert invoice_client.mail_calls == []
+    assert result["invoice_print_ids"] == []
+    assert result["label_print_ids"] == []
+    assert result["stock_consumed_invoice_ids"] == []
 
 
 def test_start_fullflow_honors_abort_between_invoices() -> None:

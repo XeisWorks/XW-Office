@@ -244,9 +244,12 @@ def test_wait_for_running_outlook_has_a_bounded_timeout(monkeypatch: object) -> 
 
 
 @pytest.mark.parametrize("active_object_available", [True, False])
+@pytest.mark.parametrize("display_after_save", [True, False])
 def test_connected_com_draft_sets_requested_sender_before_and_after_display(
     monkeypatch: object,
     active_object_available: bool,
+    display_after_save: bool,
+    tmp_path: Path,
 ) -> None:
     events: list[str] = []
     account = types.SimpleNamespace(
@@ -260,6 +263,7 @@ def test_connected_com_draft_sets_requested_sender_before_and_after_display(
         EntryID = "draft-1"
         Parent = types.SimpleNamespace(StoreID="store-1")
         GetInspector = inspector
+        Attachments = types.SimpleNamespace(Add=lambda _path: events.append("attachment"))
 
         def __setattr__(self, name: str, value: object) -> None:
             if name == "SendUsingAccount":
@@ -299,17 +303,25 @@ def test_connected_com_draft_sets_requested_sender_before_and_after_display(
     monkeypatch.setitem(sys.modules, "win32com", win32)  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "win32com.client", win32_client)  # type: ignore[attr-defined]
 
+    pdf = tmp_path / "synthetic.pdf"
+    pdf.write_bytes(b"%PDF-test")
     result = outlook_compose.compose_outlook_mail(
         to_email="kunde@example.test",
         subject="Kundenmail",
         sender_smtp="office@xeisworks.at",
         wait_for_startup=True,
         wait_seconds=1,
+        html_body="<p>Test</p>" if display_after_save else "",
+        attachments=[str(pdf)] if display_after_save else [],
+        display_after_save=display_after_save,
     )
 
     assert result == {"entry_id": "draft-1", "store_id": "store-1"}
     assert mail.SendUsingAccount is account
-    assert events == ["sender", "display", "sender", "save", "activate"]
+    if display_after_save:
+        assert events == ["sender", "attachment", "save", "display", "sender", "save", "activate"]
+    else:
+        assert events == ["sender", "display", "sender", "save", "activate"]
     assert inspector.WindowState == 2
 
 

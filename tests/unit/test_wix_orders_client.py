@@ -224,6 +224,46 @@ def test_is_reference_manual_digital_license_requires_paylink_custom_item() -> N
     assert client.is_reference_manual_digital_license("paylink-physical") is False
 
 
+def test_manual_license_contract_covers_both_website_flows_without_mixing_physical_orders() -> None:
+    score = {
+        "productName": {"original": "Unreleased arrangement"},
+        "physicalProperties": {"sku": "XW-010", "shippable": True},
+        "customTextFields": [{"title": "Name des Stückes / der Stücke", "value": "Example"}],
+    }
+    handling = {
+        "productName": {"original": "Digital Delivery Handling"},
+        "physicalProperties": {"sku": "XW-033", "shippable": True},
+    }
+    other = {"productName": {"original": "Paper score"}, "physicalProperties": {"sku": "XW-123"}}
+    legacy = {"lineItems": [score, handling]}
+    mixed = {"lineItems": [score, handling, other]}
+    pure_physical = {"lineItems": [score]}
+    paylink = {"lineItems": [
+        {"name": "Example published piece", "itemType": {"custom": "PAYLINK_ITEM"},
+         "physicalProperties": {"sku": "XW-123", "shippable": False}},
+        {"name": "Digital Delivery Handling", "itemType": {"custom": "PAYLINK_ITEM"},
+         "physicalProperties": {"sku": "XW-033", "shippable": False}},
+    ]}
+    assert WixOrdersClient.order_requires_manual_license(legacy)
+    assert WixOrdersClient.order_is_digital_only(legacy)
+    assert WixOrdersClient.order_requires_manual_license(paylink)
+    assert WixOrdersClient.order_is_digital_only(paylink)
+    assert not WixOrdersClient.order_requires_manual_license(mixed)
+    assert not WixOrdersClient.order_is_digital_only(mixed)
+    assert not WixOrdersClient.order_requires_manual_license(pure_physical)
+    assert not WixOrdersClient.order_requires_manual_license({"lineItems": paylink["lineItems"][:1]})
+
+    class Client(WixOrdersClient):
+        def __init__(self) -> None:
+            pass
+
+        def _resolve_order(self, reference: str, *, use_cache: bool = True) -> dict[str, Any]:
+            return mixed if reference == "mixed" else legacy
+
+    assert Client().is_reference_mixed_legacy_license("mixed")
+    assert not Client().is_reference_mixed_legacy_license("legacy")
+
+
 def test_best_address_lines_prefers_shipping_then_billing() -> None:
     order_shipping = {
         "buyerInfo": {"firstName": "Max", "lastName": "Mustermann"},

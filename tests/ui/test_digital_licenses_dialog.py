@@ -201,6 +201,7 @@ def test_print_path_persistence_runs_in_worker_and_updates_captured_line(
         sku="SKU-1", name="Noten", quantity=1, missing_print_file=True
     )
     service.case.lines = [line]
+    service.case.state = "PENDING_DECISION"
     path = tmp_path / "noten.pdf"
     path.write_bytes(b"%PDF-test")
     entered, release = Event(), Event()
@@ -247,6 +248,7 @@ def test_print_path_file_check_runs_in_worker_without_blocking_ui(
         sku="SKU-1", name="Noten", quantity=1, missing_print_file=True
     )
     service.case.lines = [line]
+    service.case.state = "PENDING_DECISION"
     path = tmp_path / "noten.pdf"
     entered, release = Event(), Event()
     saved: list[tuple[str, str]] = []
@@ -303,6 +305,7 @@ def test_missing_print_path_is_rejected_in_worker(
         sku="SKU-1", name="Noten", quantity=1, missing_print_file=True
     )
     service.case.lines = [line]
+    service.case.state = "PENDING_DECISION"
     path = tmp_path / "missing.pdf"
     saved: list[tuple[str, str]] = []
     warnings: list[str] = []
@@ -334,11 +337,12 @@ def test_license_pipeline_keeps_original_customer_and_second_worker(
     qtbot: QtBot, monkeypatch: MonkeyPatch, tmp_path: Path,
 ) -> None:
     from threading import Event
-    import os
+    import fitz
 
     service = _FakeDigitalLicenseService()
     first = service.case
     first.state = 'PENDING_DECISION'
+    first.lines = [DigitalLicenseLine('SKU-1', 'Noten', 1)]
     second = DigitalLicenseCase(
         invoice_id='inv-2', invoice_number='RE-2', order_reference='54321',
         customer_name='Other Customer', customer_email='other@example.test', lines=[],
@@ -347,12 +351,16 @@ def test_license_pipeline_keeps_original_customer_and_second_worker(
     prepare_entered, prepare_release = Event(), Event()
     draft_entered, draft_release = Event(), Event()
     prepared = tmp_path / 'customer-a.pdf'
+    with fitz.open() as doc:
+        doc.new_page()
+        doc.save(prepared)
     prepare_calls, drafts = [], []
 
     def prepare(case: DigitalLicenseCase) -> list[Path]:
         prepare_calls.append(case)
         prepare_entered.set()
         assert prepare_release.wait(3)
+        case.lines[0].output_path = str(prepared)
         return [prepared]
 
     def create(case: DigitalLicenseCase, files: list[Path]) -> None:
@@ -362,7 +370,6 @@ def test_license_pipeline_keeps_original_customer_and_second_worker(
 
     monkeypatch.setattr(service, 'prepare_license_files', prepare, raising=False)
     monkeypatch.setattr(service, 'create_outlook_draft', create, raising=False)
-    monkeypatch.setattr(os, 'startfile', lambda _: None, raising=False)
     monkeypatch.setattr(QMessageBox, 'question', lambda *a, **k: QMessageBox.StandardButton.Yes)
     monkeypatch.setattr(QMessageBox, 'information', lambda *a, **k: None)
     dialog = DigitalLicensesDialog(_FakeContainer(service))
@@ -375,7 +382,13 @@ def test_license_pipeline_keeps_original_customer_and_second_worker(
         # Programmatic selection changes must also preserve the captured case.
         dialog._list.setCurrentRow(1)
         prepare_release.set()
+        qtbot.waitUntil(lambda: dialog._draft_worker is None)
+        assert not drafts
+        dialog._list.setCurrentRow(0)
+        qtbot.waitUntil(dialog._btn_prepare.isEnabled)
+        dialog._prepare_selected()
         qtbot.waitUntil(draft_entered.is_set)
+        dialog._list.setCurrentRow(1)
         qtbot.wait(30)
         assert dialog._draft_worker is not None
         assert dialog._draft_worker.isRunning()
@@ -390,3 +403,78 @@ def test_license_pipeline_keeps_original_customer_and_second_worker(
     assert first.state == 'DRAFT_READY'
     assert second.state == 'PENDING_DECISION'
     assert not dialog._btn_done.isEnabled()
+
+
+def test_start_popup_automatically_prepares_and_requires_each_pdf_preview(
+    qtbot: QtBot, monkeypatch: MonkeyPatch, tmp_path: Path,
+) -> None:
+    import pymupdf
+    service = _FakeDigitalLicenseService()
+    case = service.case
+    case.state = "PENDING_DECISION"
+    case.lines = [DigitalLicenseLine("XW-1", "Piece One", 1),
+                  DigitalLicenseLine("XW-010", "Piece Two", 1, case_specific_source=True)]
+    files = []
+    for index, line in enumerate(case.lines):
+        path = tmp_path / f"license-{index}.pdf"
+        with pymupdf.open() as document:
+            document.new_page()
+            document.new_page()
+            document.save(path)
+        line.output_path = str(path)
+        files.append(path)
+    calls = []
+    drafts = []
+    monkeypatch.setattr(service, "prepare_license_files", lambda selected: calls.append(selected) or files, raising=False)
+    monkeypatch.setattr(service, "create_outlook_draft",
+                        lambda selected, paths: drafts.append((selected, paths)) or
+                        {"entry_id": "entry", "store_id": "store"}, raising=False)
+    dialog = DigitalLicensesDialog(_FakeContainer(service), initial_cases=[case])
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitUntil(lambda: bool(calls) and dialog._draft_worker is None)
+    assert calls == [case]
+    assert dialog._preview.page_count == 2
+    assert not dialog._btn_prepare.isEnabled()
+    assert not dialog._btn_done.isEnabled()
+    dialog._details.setCurrentRow(1)
+    assert dialog._btn_prepare.isEnabled()
+    dialog._preview._next.click()
+    assert dialog._preview.page_number == 2
+    dialog._btn_prepare.click()
+    qtbot.waitUntil(lambda: case.state == "DRAFT_READY" and dialog._draft_worker is None)
+    assert drafts == [(case, files)]
+    assert dialog._btn_done.isEnabled()
+    assert not dialog._btn_pick_missing.isEnabled()
+
+
+def test_wix_failure_after_mail_confirmation_does_not_offer_resending(
+    qtbot: QtBot, monkeypatch: MonkeyPatch,
+) -> None:
+    service = _FakeDigitalLicenseService()
+    case = service.case
+    attempts = []
+    questions = []
+
+    def mark_done(selected: DigitalLicenseCase) -> None:
+        attempts.append(selected)
+        if len(attempts) == 1:
+            selected.state = "COMPLETING"
+            raise RuntimeError("Wix unavailable")
+        service.case = None
+
+    monkeypatch.setattr(service, "mark_done", mark_done)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_a, **_k: None)
+    monkeypatch.setattr(QMessageBox, "question",
+                        lambda *_a, **_k: questions.append(True) or QMessageBox.StandardButton.Yes)
+    dialog = DigitalLicensesDialog(_FakeContainer(service))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(dialog._btn_done.isEnabled)
+    dialog._btn_done.click()
+    qtbot.waitUntil(lambda: case.state == "COMPLETING" and dialog._action_worker is None)
+    assert not dialog._btn_prepare.isEnabled()
+    assert "Wix-Abschluss" in dialog._btn_done.text()
+    dialog._btn_done.click()
+    qtbot.waitUntil(lambda: dialog.result() == QDialog.DialogCode.Accepted)
+    assert len(attempts) == 2
+    assert len(questions) == 1

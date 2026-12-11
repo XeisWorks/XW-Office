@@ -111,7 +111,7 @@ from xw_office.ui.modules.rechnungen.design import (
     TEXT, WARNING, WORKSPACE_STYLE, action_icon, configure_button,
 )
 from xw_office.services.invoice_processing.context import InvoiceWorkContext
-from xw_office.services.digital_licenses import DigitalLicenseService
+from xw_office.services.digital_licenses import DigitalLicenseCase, DigitalLicenseService
 from xw_office.services.inventory import InventoryService
 from xw_office.services.product_hub.inventory import InventoryV2Service
 from xw_office.services.mailing.outlook_compose import open_classic_outlook_draft
@@ -2487,8 +2487,8 @@ class RechnungenView(QWidget):
         self.update_drucke_alert_count(count)
         return count
 
-    def open_digital_licenses_dialog(self) -> int:
-        dlg = DigitalLicensesDialog(self._container, self)
+    def open_digital_licenses_dialog(self, *, initial_cases: list[DigitalLicenseCase] | None = None) -> int:
+        dlg = DigitalLicensesDialog(self._container, self, initial_cases=initial_cases)
         dlg.exec()
         count = dlg.open_count()
         self.update_digital_licenses_alert_count(count)

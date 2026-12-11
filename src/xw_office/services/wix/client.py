@@ -939,6 +939,7 @@ class WixOrderItem(BaseModel):
     is_unreleased: bool = False
     custom_piece_titles: list[str] = Field(default_factory=list)
     """Individual titles entered for a multi-title unreleased product."""
+    is_paylink_custom: bool = False
 
 
 def _wix_text(value: object) -> str:
@@ -1164,10 +1165,13 @@ def _parse_order_line_item(
             if isinstance(opts, dict):
                 sku = str(opts.get("sku") or "").strip()
 
+    if not sku:
+        sku = str(raw.get("sku") or "").strip()
+
     # Product name
     product_name = raw.get("productName") or {}
     if isinstance(product_name, dict):
-        name = str(product_name.get("translated") or product_name.get("original") or "").strip()
+        name = str(product_name.get("translated") or product_name.get("original") or raw.get("name") or raw.get("title") or "").strip()
     else:
         name = str(product_name or raw.get("name") or raw.get("title") or "").strip()
     if not name and sku:
@@ -1242,6 +1246,7 @@ def _parse_order_line_item(
         is_digital=_line_item_is_digital(raw),
         is_unreleased=is_unreleased,
         custom_piece_titles=custom_piece_titles,
+        is_paylink_custom=WixOrdersClient.line_item_is_paylink_custom(raw),
     )
 
 
@@ -1936,7 +1941,7 @@ class WixOrdersClient:
         raw_items = [item for item in cached_items if isinstance(item, dict)] if isinstance(cached_items, list) else []
         if not raw_items:
             return None
-        return all(self.line_item_is_digital(item) for item in raw_items)
+        return self.order_is_digital_only(cached)
 
     def get_cached_order_buyer_note(self, reference: str) -> str | None:
         """Return the cached Wix buyer note without calling Wix."""
@@ -2037,16 +2042,19 @@ class WixOrdersClient:
     def line_item_is_digital(raw: dict[str, Any]) -> bool:
         return _line_item_is_digital(raw)
 
-    def is_reference_digital_only(self, reference: str, *, use_cache: bool = True) -> bool:
-        order = self._resolve_order(reference, use_cache=use_cache)
-        if not order:
-            return False
+    @classmethod
+    def order_is_digital_only(cls, order: dict[str, Any]) -> bool:
         raw_items = order.get("lineItems")
-        if not isinstance(raw_items, list):
-            raw_items = []
-        if not raw_items:
+        if not isinstance(raw_items, list) or not raw_items or not all(
+            isinstance(item, dict) for item in raw_items
+        ):
             return False
-        return all(self.line_item_is_digital(item) for item in raw_items if isinstance(item, dict))
+        return cls.order_requires_manual_license(order) or all(
+            cls.line_item_is_digital(item) for item in raw_items
+        )
+
+    def is_reference_digital_only(self, reference: str, *, use_cache: bool = True) -> bool:
+        return self.order_is_digital_only(self._resolve_order(reference, use_cache=use_cache))
 
     @staticmethod
     def line_item_is_paylink_custom(raw: dict[str, Any]) -> bool:
@@ -2074,37 +2082,46 @@ class WixOrdersClient:
     def is_reference_manual_licensed_delivery(
         self, reference: str, *, use_cache: bool = True
     ) -> bool:
-        """Return whether a custom payment-link order needs manual licensing.
+        """Recognize both non-shippable paylinks and the old unreleased cart.
 
-        The handling line is the explicit contract emitted by the Wix
-        ``Digitale Noten`` flow.  Requiring it avoids classifying unrelated
-        custom digital payment links as sheet-music licenses.
+        The legacy page adds XW-010 plus XW-033 as physical catalog items.
+        Only an exclusive cart of these two SKUs is a manual digital order;
+        a mixed cart must never silently lose its physical shipping lines.
         """
-        order = self._resolve_order(reference, use_cache=use_cache)
-        if not order:
-            return False
+        return self.order_requires_manual_license(self._resolve_order(reference, use_cache=use_cache))
+
+    @staticmethod
+    def order_requires_manual_license(order: dict[str, Any]) -> bool:
         raw_items = order.get("lineItems")
-        if not isinstance(raw_items, list):
-            raw_items = []
-        valid_items = [item for item in raw_items if isinstance(item, dict)]
-        if not valid_items:
+        if not isinstance(raw_items, list) or not raw_items or not all(
+            isinstance(item, dict) for item in raw_items
+        ):
             return False
-        if not all(self.line_item_is_digital(item) for item in valid_items):
+        items = [_parse_order_line_item(item) for item in raw_items]
+        handling = [
+            item.sku.strip().upper() == "XW-033"
+            or (item.sku.strip().upper() != "XW-010" and item.name.strip().casefold() == "digital delivery handling")
+            for item in items
+        ]
+        if not any(handling) or all(handling):
             return False
-        has_custom = any(self.line_item_is_paylink_custom(item) for item in valid_items)
-        has_handling = any(
-            "digital delivery handling"
-            in " ".join(
-                str(value or "")
-                for value in (
-                    item.get("name"),
-                    item.get("productName"),
-                    item.get("description"),
-                )
-            ).casefold()
-            for item in valid_items
+        if all(item.is_digital for item in items) and any(item.is_paylink_custom for item in items):
+            return True
+        return all(
+            marker or item.sku.strip().upper() == "XW-010"
+            for item, marker in zip(items, handling, strict=True)
         )
-        return has_custom and has_handling
+
+    def is_reference_mixed_legacy_license(self, reference: str) -> bool:
+        """The old cart can mix physical purchases with digital unreleased scores."""
+        order = self._resolve_order(reference)
+        raw_items = order.get("lineItems") or []
+        items = [_parse_order_line_item(item) for item in raw_items if isinstance(item, dict)]
+        skus = {item.sku.strip().upper() for item in items}
+        return (
+            {"XW-010", "XW-033"}.issubset(skus)
+            and not self.order_requires_manual_license(order)
+        )
 
     def fulfillment_status(self, reference: str) -> str:
         order = self._resolve_order(reference, use_cache=False)
@@ -2501,6 +2518,7 @@ class WixOrdersClient:
             "wix_customer_company": company,
             "wix_customer_person_name": person_name,
             "wix_customer_email": email,
+            "wix_payment_status": cls._norm_text(order.get("paymentStatus")),
             "wix_shipping_name": shipping_parts.get("person_name", ""),
             "wix_shipping_street": shipping_parts.get("street1", ""),
             "wix_shipping_street2": shipping_parts.get("street2", ""),

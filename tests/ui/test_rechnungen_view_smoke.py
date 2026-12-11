@@ -29,6 +29,8 @@ from xw_office.services.customer_aftercare.redelivery import (
     RedeliveryContext,
 )
 from xw_office.services.daily_business.service import DailyBusinessService
+import pytest
+
 from xw_office.services.digital_licenses import DigitalLicenseCase, DigitalLicenseService
 from xw_office.services.draft_invoice.service import DraftInvoiceService, ProductPreflightPlan
 from xw_office.services.inventory.service import StartDecision, StartMode, StartPreflight
@@ -460,71 +462,45 @@ def test_start_product_preflight_continues_only_after_unreleased_commit(
     assert continued == [plan]
 
 
-def test_declining_digital_license_offer_defers_cases_off_ui_thread(
+def test_start_opens_digital_license_queue_directly_and_keeps_deferred_cases(
     qtbot: QtBot, monkeypatch: MonkeyPatch,
 ) -> None:
     entered, release = Event(), Event()
     main_thread_id = get_ident()
-    calls: list[str] = []
-    resolve_threads: list[int] = []
-
+    case = DigitalLicenseCase("invoice-1", "XW-1001", "order-1", "Test", "test@example.invalid", [])
+    deferred = DigitalLicenseCase("invoice-2", "XW-1002", "order-2", "Test 2", "test2@example.invalid", [],
+                                   state="DRAFT_READY")
     class SlowDigitalLicenseService:
-        def defer(self, case: DigitalLicenseCase) -> None:
+        def reconcile_candidates(self, *, invoice_ids: list[str]) -> list[DigitalLicenseCase]:
+            assert invoice_ids == ["invoice-1"]
             assert get_ident() != main_thread_id
-            calls.append(case.invoice_id)
             entered.set()
             assert release.wait(3)
-
+            return [case]
+        def open_count(self) -> int:
+            return 2
+        def list_open_cases(self) -> list[DigitalLicenseCase]:
+            return [deferred, case]
     container = _build_container()
-
-    def resolve_service(_container: Container) -> SlowDigitalLicenseService:
-        resolve_threads.append(get_ident())
-        return SlowDigitalLicenseService()
-
-    container.register(DigitalLicenseService, resolve_service)  # type: ignore[arg-type,return-value]
+    container.register(DigitalLicenseService, lambda _: SlowDigitalLicenseService())  # type: ignore[arg-type,return-value]
     view = TagesgeschaeftView(container)
     qtbot.addWidget(view)
-    view._rechnungen_view = types.SimpleNamespace()  # type: ignore[assignment]  # noqa: SLF001
-    monkeypatch.setattr(view, "_refresh_badges", lambda: None)  # noqa: SLF001
-    monkeypatch.setattr(
-        QMessageBox,
-        "question",
-        lambda *_args, **_kwargs: QMessageBox.StandardButton.No,
+    opened = []
+    view._rechnungen_view = types.SimpleNamespace(  # type: ignore[assignment]
+        open_digital_licenses_dialog=lambda **kwargs: opened.append(kwargs["initial_cases"]),
     )
-    case = DigitalLicenseCase(
-        invoice_id="invoice-1",
-        invoice_number="XW-1001",
-        order_reference="order-1",
-        customer_name="Test",
-        customer_email="test@example.invalid",
-        lines=[],
-    )
-
+    monkeypatch.setattr(view, "_refresh_badges", lambda: None)
+    monkeypatch.setattr(QMessageBox, "question", lambda *_a, **_k: pytest.fail("No extra offer dialog"))
     try:
-        view._on_digital_license_candidates_ready([case])  # noqa: SLF001
-        qtbot.waitUntil(entered.is_set, timeout=1000)
-        worker = view._digital_license_defer_worker  # noqa: SLF001
-        assert worker is not None and worker.isRunning()
-        assert worker in view._shutdown_workers()  # noqa: SLF001
-        assert calls == ["invoice-1"]
-        assert resolve_threads and resolve_threads[0] != main_thread_id
-
-        view._on_digital_license_candidates_ready([case])  # noqa: SLF001
-        assert calls == ["invoice-1"]
-
-        heartbeat: list[bool] = []
-        QTimer.singleShot(0, lambda: heartbeat.append(True))
-        qtbot.waitUntil(lambda: bool(heartbeat), timeout=500)
-        view.request_shutdown()
-        assert not view.shutdown_complete()
+        view._offer_digital_license_delivery(["invoice-1"])
+        qtbot.waitUntil(entered.is_set)
+        assert not opened
+        release.set()
+        qtbot.waitUntil(lambda: bool(opened))
+        assert opened == [[case, deferred]]
     finally:
         release.set()
-        qtbot.waitUntil(
-            lambda: view._digital_license_defer_worker is None,  # noqa: SLF001
-            timeout=1000,
-        )
-    assert view.shutdown_complete()
-
+        qtbot.waitUntil(lambda: view._digital_license_offer_worker is None)
 
 def test_draft_preview_is_non_blocking(qtbot: object) -> None:
     container = _build_container()

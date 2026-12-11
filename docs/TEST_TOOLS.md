@@ -1,5 +1,32 @@
 # Entwicklungs- und Testwerkzeuge
 
+
+## Digitale Noten – Lizenzversand nach START (11.12.2026)
+
+- Website- und Desktop-Verträge für veröffentlichte, unveröffentlichte und
+  alte reine XW-010/XW-033-Bestellungen abgeglichen. Keine physischen
+  Druckziele oder Lagerbuchung im Lizenzzweig; gemischte Altbestellungen
+  werden nicht als vollständig digital behandelt. Details in
+  [DIGITAL_LICENSE_FLOW.md](DIGITAL_LICENSE_FLOW.md).
+- Native Windows-Qt-Kontrolle im Dark-Gold-Theme, QT_SCALE_FACTOR=1.25
+  (gemessene DPR 2,5), Dialoggrößen 1040 × 680 sowie 850 × 620 logische
+  Pixel. Synthetische Screenshots in `.tmp/digital-licenses/`:
+  erste/alle PDF-Vorschauen, große Titel, fehlende Zuordnung, Seitenbreite,
+  scrollbare Vorschau und dauerhaft sichtbare, zustandsabhängige Aktionen.
+  Nach der ersten Sichtprüfung Auswahlhöhe und Footer korrigiert.
+- 394 gezielte pytest-/pytest-qt-Regressionen bestanden: START, Wix-Parsing, Titelzuordnung,
+  Quell-/Ausgabehash, Zahlungsfreigabe, Outlook-COM (Anhänge vor Anzeige),
+  eindeutiger Entwurf-ID, persistentem Abschlussstatus und Wiederaufnahme;
+  Ruff und gezieltes mypy (Python 3.14) erfolgreich.
+- Website: 405 Vitest-Tests bestanden, ein vorhandener Cross-Repo-Test
+  übersprungen; TypeScript-Prüfung und ESLint der geänderten Dateien
+  erfolgreich. Zwei lokale Chromium-Playwright-Fälle mit realen
+  DOM-Bedienelementen und gemocktem Velo (1280 × 720 sowie 393 × 852):
+  Eingabevalidierung, Busy-Sperren, Fehler/Wiederholung und Weiterleitungsziel.
+  Der echte Wix-Editor/Checkout und die tatsächliche Outlook-Sitzung
+  bleiben separate Betriebsabnahme; keine produktive Anmeldung, Bestellung,
+  Zahlung, Mail, Druck oder Fulfillment zur Prüfung, kein BrowserStack.
+
 ## Wasserzeichen – Notenquelle und PDF-Vorschau (11.12.2026)
 
 - Die PDF-Dateiauswahl startet bei jedem Aufruf in

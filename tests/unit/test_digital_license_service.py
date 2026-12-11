@@ -7,7 +7,8 @@ from threading import Event, Lock, Thread
 import pytest
 
 from xw_office.services.digital_licenses import DigitalLicenseService
-from xw_office.services.digital_licenses.service import DigitalLicenseCase
+from xw_office.services.digital_licenses.service import DigitalLicenseCase, DigitalLicenseLine
+from xw_office.services.layout.service import LayoutToolsService
 from xw_office.core import onedrive_paths
 from xw_office.services.sevdesk.invoice_client import InvoiceSummary
 from xw_office.services.wix.client import WixOrderItem
@@ -198,6 +199,8 @@ def test_manual_license_wix_fulfillment_claim_prevents_duplicate_across_services
     first_service = _service(settings, pdf, wix=wix)
     second_service = _service(settings, pdf, wix=wix)
     case = first_service.list_open_cases()[0]
+    case.state = "DRAFT_READY"
+    case.blocked_reason = ""
 
     first_service.mark_done(case)
     second_service.mark_done(case)
@@ -215,6 +218,8 @@ def test_manual_license_fulfillment_readback_resolves_accepted_timeout(tmp_path:
     wix = _WixFulfillment(fail_after_accept=True)
     service = _service(settings, pdf, wix=wix)
     case = service.list_open_cases()[0]
+    case.state = "DRAFT_READY"
+    case.blocked_reason = ""
 
     service.mark_done(case)
     service.mark_done(case)
@@ -233,6 +238,8 @@ def test_manual_license_unclear_fulfillment_blocks_retry(tmp_path: Path) -> None
     wix.fulfillment_status = lambda _ref: ""  # type: ignore[method-assign]
     service = _service(settings, pdf, wix=wix)
     case = service.list_open_cases()[0]
+    case.state = "DRAFT_READY"
+    case.blocked_reason = ""
 
     with pytest.raises(RuntimeError, match="automatische Wiederholung ist gesperrt"):
         service.mark_done(case)
@@ -253,6 +260,8 @@ def test_manual_license_in_flight_claim_blocks_second_service(tmp_path: Path) ->
     first_service = _service(settings, pdf, wix=wix)
     second_service = _service(settings, pdf, wix=wix)
     case = first_service.list_open_cases()[0]
+    case.state = "DRAFT_READY"
+    case.blocked_reason = ""
     errors: list[Exception] = []
 
     def run_first() -> None:
@@ -407,3 +416,131 @@ def test_persisted_queue_uses_count_and_exact_invoice_lookup(tmp_path: Path) -> 
     cases = service.list_open_cases()
     assert len(cases) == 1
     assert cases[0].state == "DEFERRED"
+
+
+def test_unpublished_uses_title_specific_resolution_and_never_generic_sku_pdf(tmp_path: Path) -> None:
+    first = tmp_path / "one.pdf"
+    first.write_bytes(b"%PDF-1.4")
+    generic = tmp_path / "wrong.pdf"
+    generic.write_bytes(b"%PDF-1.4")
+
+    class Wix(_Wix):
+        def fetch_order_line_items(self, reference: str) -> list[WixOrderItem]:
+            return [
+                WixOrderItem(sku="XW-010", name="One\nTwo", qty=2, is_unreleased=True,
+                             custom_piece_titles=["One", "Two"]),
+                WixOrderItem(sku="XW-033", name="Handling", qty=1),
+            ]
+
+    class Catalog(_Catalog):
+        def resolve_print_config(self, sku: str, *, title: str) -> dict[str, str]:
+            assert sku == "XW-010"
+            return {"path": str(first)} if title == "One" else {}
+
+    service = _service(_Settings(), generic, wix=Wix())
+    service._catalog = Catalog(generic)  # type: ignore[assignment]
+    case = service.list_open_cases()[0]
+    assert [(line.name, line.print_file_path, line.missing_print_file) for line in case.lines] == [
+        ("One", str(first), False), ("Two", "", True),
+    ]
+    service.assign_case_pdf(case, case.lines[1], str(first))
+    assert case.lines[1].source_override == str(first)
+    assert service._catalog.pdf == generic
+
+
+def test_paid_final_invoice_is_required_for_preparation(tmp_path: Path) -> None:
+    pdf = tmp_path / "source.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    service = _service(_Settings(), pdf)
+    case = service.list_open_cases()[0]
+    with pytest.raises(RuntimeError, match="noch nicht finalisiert"):
+        service.prepare_license_files(case)
+    service._invoices = _FinalizedInvoices()  # type: ignore[assignment]
+    case = service.list_open_cases()[0]
+    with pytest.raises(RuntimeError, match="Zahlung nicht eindeutig"):
+        service.prepare_license_files(case)
+
+
+def test_reviewed_output_is_bound_to_name_source_and_content_and_draft_is_unique(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pymupdf
+
+    source = tmp_path / "source.pdf"
+    with pymupdf.open() as document:
+        document.new_page().insert_text((55, 55), "Synthetic score")
+        document.save(source)
+    invoice = tmp_path / "invoice.pdf"
+    invoice.write_bytes(b"%PDF-test")
+    settings = _Settings()
+    service = _service(settings, source)
+    service._layout = LayoutToolsService()
+    service._output_dir = str(tmp_path / "licenses")
+    case = DigitalLicenseCase("inv-1", "RE-1", "123", "Anna Example", "anna@example.test",
+                              [DigitalLicenseLine("XW-1", "Piece", 1, str(source))])
+    files = service.prepare_license_files(case)
+    assert service.prepare_license_files(case) == files
+    with pymupdf.open(files[0]) as document:
+        assert "Anna Example" in document[0].get_text()
+    case.customer_name = "Other Customer"
+    with pytest.raises(RuntimeError, match="geändert"):
+        service.create_outlook_draft(case, files)
+    replacement = service.prepare_license_files(case)
+    assert replacement != files
+    replacement[0].write_bytes(b"changed")
+    with pytest.raises(RuntimeError, match="geändert"):
+        service.create_outlook_draft(case, replacement)
+    reviewed = service.prepare_license_files(case)
+    assert reviewed != replacement
+    drafts = []
+    monkeypatch.setattr(service, "_prepare_invoice_attachment", lambda _case: invoice)
+    monkeypatch.setattr(service, "_open_outlook_draft",
+                        lambda _case, attachments: drafts.append(attachments) or
+                        {"entry_id": "entry", "store_id": "store"})
+    result = service.create_outlook_draft(case, reviewed)
+    assert result["entry_id"] == case.outlook_entry_id == "entry"
+    assert case.state == "DRAFT_READY"
+    assert drafts == [[invoice, *reviewed]]
+    case.state = "PENDING_DECISION"  # simulate a stale second workstation
+    with pytest.raises(RuntimeError, match="Entwurf bereits erstellt"):
+        service.create_outlook_draft(case, reviewed)
+    assert len(drafts) == 1
+
+
+def test_unconfirmed_empty_fulfillment_is_not_marked_complete(tmp_path: Path) -> None:
+    settings = _Settings()
+    wix = _WixFulfillment()
+    wix.get_fulfillable_items = lambda _ref: []  # type: ignore[method-assign]
+    service = _service(settings, tmp_path / "piece.pdf", wix=wix)
+    case = service.list_open_cases()[0]
+    case.state = "DRAFT_READY"
+    case.blocked_reason = ""
+    with pytest.raises(RuntimeError, match="keine erfüllbaren Positionen"):
+        service.mark_done(case)
+    assert "inv-1" not in service._load_completed()
+    assert case.state == "COMPLETING"
+
+
+def test_persistent_queue_never_overwrites_saved_draft_or_completed_case() -> None:
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from xw_office.models.digital_license_fulfillment import DigitalLicenseFulfillment
+    from xw_office.repositories.digital_license_fulfillment import DigitalLicenseFulfillmentRepository
+
+    engine = create_engine("sqlite://")
+    DigitalLicenseFulfillment.__table__.create(engine)
+    with Session(engine) as session:
+        repo = DigitalLicenseFulfillmentRepository(session)
+        repo.upsert_candidate(invoice_id="inv", invoice_number="RE", order_reference="order")
+        repo.set_files("inv", [{"sku": "XW-010", "title": "One", "source_override": "test.pdf"}])
+        repo.transition("inv", "DRAFT_READY", outlook_entry_id="draft")
+        with pytest.raises(RuntimeError, match="bereits weiterbearbeitet"):
+            repo.set_files("inv", [])
+        assert repo.get("inv").outlook_entry_id == "draft"
+        repo.transition("inv", "COMPLETING")
+        assert repo.count_open() == 1
+        repo.mark_completed("inv")
+        with pytest.raises(RuntimeError, match="bereits abgeschlossen"):
+            repo.transition("inv", "COMPLETING")
+        assert repo.count_open() == 0
+    engine.dispose()

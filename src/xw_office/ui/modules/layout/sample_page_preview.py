@@ -21,6 +21,7 @@ class SamplePagePreview(QWidget):
         self, parent: QWidget | None = None, *,
         show_selection_actions: bool = True,
         empty_text: str = "PDF-Vorschau – bitte PDF auswählen",
+        minimum_view_height: int = 300,
     ) -> None:
         super().__init__(parent)
         self._empty_text = empty_text
@@ -59,7 +60,7 @@ class SamplePagePreview(QWidget):
         navigation.addStretch()
         navigation.addWidget(self._zoom)
         layout.addLayout(navigation)
-        self._view.setMinimumHeight(300)
+        self._view.setMinimumHeight(minimum_view_height)
         layout.addWidget(self._view, stretch=1)
 
         self._selection = QLabel("")

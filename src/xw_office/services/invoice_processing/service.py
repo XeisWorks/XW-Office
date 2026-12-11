@@ -1421,6 +1421,8 @@ class InvoiceProcessingService:
                     if summary.status_code in {200, 300, 750, 1000}:
                         with persist_lock:
                             finalized_summaries[str(summary.id)] = summary
+                    with persist_lock:
+                        pending_manual_license_ids.append(str(summary.id))
                     flags = persist(
                         summary,
                         run_phase(
@@ -1431,8 +1433,6 @@ class InvoiceProcessingService:
                     if summary.status_code in {200, 300, 750, 1000}:
                         with persist_lock:
                             finalized_summaries[str(summary.id)] = summary
-                    with persist_lock:
-                        pending_manual_license_ids.append(str(summary.id))
                     return str(summary.id), flags, True
                 if task.digital_only:
                     if progress_callback is not None:
@@ -1802,8 +1802,11 @@ class InvoiceProcessingService:
             item_dicts = [item for item in raw_items if isinstance(item, dict)]
             physical: bool | None = None
             if item_dicts and self._wix_orders is not None:
-                physical = not all(
-                    self._wix_orders.line_item_is_digital(item) for item in item_dicts
+                classifier = getattr(self._wix_orders, "order_is_digital_only", None)
+                physical = not (
+                    classifier(order) if callable(classifier) else all(
+                        self._wix_orders.line_item_is_digital(item) for item in item_dicts
+                    )
                 )
             products: list[BuyerNoteProduct] = []
             if ref and self._wix_orders is not None and physical is not False:
@@ -1908,9 +1911,9 @@ class InvoiceProcessingService:
             lines = wix_orders.best_address_lines_from_order(order)
             raw_items = _list_or_empty(order.get("lineItems"))
             item_dicts = [item for item in raw_items if isinstance(item, dict)]
-            digital_only = bool(item_dicts) and all(
-                wix_orders.line_item_is_digital(item) for item in item_dicts
-            )
+            digital_classifier = getattr(wix_orders, "order_is_digital_only", None)
+            digital_only = (bool(digital_classifier(order)) if callable(digital_classifier) else
+                            bool(item_dicts) and all(wix_orders.line_item_is_digital(item) for item in item_dicts))
             return ref, lines, bool(digital_only)
 
         for ref_to_load in missing:
@@ -1976,6 +1979,12 @@ class InvoiceProcessingService:
         ref = str(summary.order_reference or "").strip()
         if not ref or self._wix_orders is None or not self._wix_orders.has_credentials():
             return False
+        mixed = getattr(self._wix_orders, "is_reference_mixed_legacy_license", None)
+        if callable(mixed) and mixed(ref):
+            raise RuntimeError(
+                f"Wix-Bestellung {ref} enthält digitale unveröffentlichte Noten und andere Artikel. "
+                "Bitte die gemischte Altbestellung manuell klären, bevor START sie verarbeitet."
+            )
         resolver = getattr(self._wix_orders, "is_reference_manual_licensed_delivery", None)
         if not callable(resolver):
             resolver = getattr(self._wix_orders, "is_reference_manual_digital_license", None)

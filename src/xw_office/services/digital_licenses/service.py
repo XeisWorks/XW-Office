@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from xw_office.core.config import DigitalLicensesSection
-from xw_office.core.onedrive_paths import resolve_account_path
+from xw_office.core.onedrive_paths import portable_onedrive_path, resolve_account_path
 from xw_office.services.layout.service import LayoutToolsService
 from xw_office.services.invoice_processing.operation_claims import InvoiceOperationClaimStore
 from xw_office.services.sevdesk.invoice_client import InvoiceSummary
@@ -30,12 +30,16 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+
+class _UnclearDraftError(RuntimeError):
+    """The Outlook helper may have created a draft; do not retry automatically."""
+
 _COMPLETED_KEY = "digital_licenses.completed"
 _HANDLING_TOKENS = ("digital delivery handling",)
 # 100 = draft, 200 = finalized/sent, 1000 = paid.  Finalized invoices must
 # remain discoverable because a license case can be deferred or recovered
 # after the ordinary invoice flow has already advanced the sevDesk status.
-_INVOICE_STATUSES = (100, 200, 1000)
+_INVOICE_STATUSES = (100, 200, 300, 750, 1000)
 
 
 @dataclass(slots=True)
@@ -47,6 +51,10 @@ class DigitalLicenseLine:
     missing_print_file: bool = False
     output_path: str = ""
     source_sha256: str = ""
+    output_sha256: str = ""
+    licensed_to: str = ""
+    case_specific_source: bool = False
+    source_override: str = ""
 
 
 @dataclass(slots=True)
@@ -61,6 +69,7 @@ class DigitalLicenseCase:
     invoice_attachment_path: str = ""
     outlook_entry_id: str = ""
     outlook_store_id: str = ""
+    blocked_reason: str = ""
 
 
 class DigitalLicenseService:
@@ -174,13 +183,22 @@ class DigitalLicenseService:
                 stored_reference = str(getattr(row, "order_reference", "") or "").strip()
                 if stored_reference and not str(summary.order_reference or "").strip():
                     summary = summary.model_copy(update={"order_reference": stored_reference})
+                reference = str(summary.order_reference or "").strip()
+                resolver = getattr(self._wix_orders, "is_reference_manual_licensed_delivery", None)
+                if callable(resolver) and reference and not resolver(reference, use_cache=False):
+                    raise RuntimeError("Wix-Bestellung nicht als digitale Lizenzlieferung bestätigt.")
                 case = self._build_case(summary)
                 self._hydrate_case(case, row)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Open digital license could not be loaded invoice=%s: %s", invoice_id, exc)
-                continue
-            if case.lines:
-                cases.append(case)
+                case = DigitalLicenseCase(
+                    invoice_id, str(getattr(row, "invoice_number", "") or ""),
+                    str(getattr(row, "order_reference", "") or ""), "", "", [],
+                    blocked_reason="Bestellung konnte nicht geladen werden. Bitte aktualisieren.",
+                )
+            if not case.lines and not case.blocked_reason:
+                case.blocked_reason = "Keine Notenpositionen gefunden. Bitte Wix-Bestellung prüfen."
+            cases.append(case)
         return cases
 
     @staticmethod
@@ -205,6 +223,13 @@ class DigitalLicenseService:
             if stored:
                 line.output_path = str(stored.get("path") or "")
                 line.source_sha256 = str(stored.get("source_sha256") or "")
+                line.output_sha256 = str(stored.get("output_sha256") or "")
+                line.licensed_to = str(stored.get("licensed_to") or "")
+                line.source_override = str(stored.get("source_override") or "")
+                if line.source_override:
+                    line.print_file_path = DigitalLicenseService._local_path(line.source_override)
+                    line.missing_print_file = not bool(line.print_file_path)
+                line.output_path = DigitalLicenseService._local_path(line.output_path)
 
     def reconcile_candidates(self, *, invoice_ids: list[str] | None = None) -> list[DigitalLicenseCase]:
         """Discover and persist manual-license candidates.
@@ -215,35 +240,51 @@ class DigitalLicenseService:
         if not wanted:
             return self._discover_open_cases(limit=1000, use_cache=False)
         cases: list[DigitalLicenseCase] = []
+        completed = self._load_completed()
         for invoice_id in wanted:
+            if invoice_id in completed:
+                continue
+            row = None
             try:
+                if self._fulfillment_repo is not None:
+                    row = self._fulfillment_repo.upsert_candidate(
+                        invoice_id=invoice_id, invoice_number="", order_reference="",
+                    )
+                    if row.state == "COMPLETED":
+                        continue
                 summary = self._invoices.load_invoice_summary_by_id(invoice_id)
                 ref = str(summary.order_reference or "").strip()
-                if not ref:
-                    continue
+                if self._fulfillment_repo is not None:
+                    row = self._fulfillment_repo.upsert_candidate(
+                        invoice_id=invoice_id,
+                        invoice_number=str(summary.invoice_number or ""),
+                        order_reference=ref,
+                    )
+                    if row.state == "COMPLETED":
+                        continue
                 resolver = getattr(self._wix_orders, "is_reference_manual_licensed_delivery", None)
                 if not callable(resolver):
                     resolver = self._wix_orders.is_reference_manual_digital_license
-                if not resolver(ref, use_cache=False):
-                    continue
+                if not ref or not resolver(ref, use_cache=False):
+                    raise RuntimeError("Wix-Bestellung nicht als digitale Lizenzlieferung bestätigt.")
                 case = self._build_case(summary)
-                if self._fulfillment_repo is not None:
-                    row = self._fulfillment_repo.upsert_candidate(
-                        invoice_id=case.invoice_id,
-                        invoice_number=case.invoice_number,
-                        order_reference=case.order_reference,
-                    )
+                if row is not None:
                     self._hydrate_case(case, row)
+                if not case.lines:
+                    case.blocked_reason = "Keine Notenpositionen gefunden. Bitte Wix-Bestellung prüfen."
             except Exception as exc:  # noqa: BLE001
-                logger.warning("Digital license candidate skipped invoice=%s: %s", invoice_id, exc)
-                continue
-            if case.lines:
-                cases.append(case)
+                logger.warning("Digital license candidate could not be loaded invoice=%s: %s", invoice_id, exc)
+                case = DigitalLicenseCase(
+                    invoice_id, str(getattr(row, "invoice_number", "") or ""),
+                    str(getattr(row, "order_reference", "") or ""), "", "", [],
+                    blocked_reason="Bestellung konnte nicht geladen werden. Bitte aktualisieren.",
+                )
+            cases.append(case)
         return cases
 
     def defer(self, case: DigitalLicenseCase) -> None:
         """Leave a case open without creating an Outlook draft."""
-        if self._fulfillment_repo is not None:
+        if self._fulfillment_repo is not None and case.state not in {"DRAFT_READY", "COMPLETING", "COMPLETED"}:
             from datetime import datetime, timezone
 
             self._fulfillment_repo.transition(
@@ -268,29 +309,34 @@ class DigitalLicenseService:
         except Exception as exc:  # noqa: BLE001
             logger.warning("Persisting print path failed for %s: %s", clean_sku, exc)
 
-    def prepare_license_mail(self, case: DigitalLicenseCase) -> list[Path]:
-        output_files = self.prepare_license_files(case)
-        invoice_path = self._prepare_invoice_attachment(case)
-        self._open_outlook_draft(case, [invoice_path, *output_files])
-        return output_files
+    @staticmethod
+    def _local_path(value: str) -> str:
+        if not value:
+            return ""
+        try:
+            path = resolve_account_path(value)
+            return path if Path(path).suffix.casefold() == ".pdf" and Path(path).is_file() else ""
+        except (OSError, ValueError):
+            return ""
 
-    def prepare_license_files(self, case: DigitalLicenseCase) -> list[Path]:
-        name = self._license_name(case.customer_name)
-        if not name:
-            raise RuntimeError("Kundenname fehlt")
-        output_files: list[Path] = []
-        seen: set[str] = set()
-        prepared_lines: list[DigitalLicenseLine] = []
-        for line in case.lines:
-            line_key = f"{line.sku}:{line.name}".casefold()
-            if line_key in seen:
-                continue
-            seen.add(line_key)
-            source = str(line.print_file_path or "").strip()
-            if not source:
-                raise RuntimeError(f"Druckpfad fehlt fuer {line.sku or line.name}")
-            output_files.append(self._reuse_or_watermark(source, name, line, case))
-            prepared_lines.append(line)
+    @staticmethod
+    def _portable_path(value: str) -> str:
+        return portable_onedrive_path(value) or value if value else ""
+
+    def assign_case_pdf(self, case: DigitalLicenseCase, line: DigitalLicenseLine, path: str) -> None:
+        """Keep manual overrides attached to this order, not a shared generic SKU."""
+        local = self._local_path(path)
+        if not local or Path(local).suffix.casefold() != ".pdf":
+            raise ValueError("Die ausgewählte PDF wurde nicht gefunden.")
+        if case.state in {"DRAFT_READY", "COMPLETING", "COMPLETED"}:
+            raise RuntimeError("Für diesen Fall existiert bereits ein Entwurf.")
+        line.source_override = self._portable_path(local)
+        line.print_file_path = local
+        line.missing_print_file = False
+        line.output_path = line.source_sha256 = line.output_sha256 = line.licensed_to = ""
+        self._persist_files(case)
+
+    def _persist_files(self, case: DigitalLicenseCase) -> None:
         if self._fulfillment_repo is not None:
             self._fulfillment_repo.set_files(
                 case.invoice_id,
@@ -298,13 +344,65 @@ class DigitalLicenseService:
                     {
                         "sku": line.sku,
                         "title": line.name,
-                        "path": str(path),
-                        "source": line.print_file_path,
-                        "source_sha256": self._sha256(Path(line.print_file_path)),
+                        "path": self._portable_path(line.output_path),
+                        "source": self._portable_path(line.print_file_path),
+                        "source_override": line.source_override,
+                        "source_sha256": line.source_sha256,
+                        "output_sha256": line.output_sha256,
+                        "licensed_to": line.licensed_to,
                     }
-                    for line, path in zip(prepared_lines, output_files, strict=True)
+                    for line in case.lines
                 ],
             )
+
+    @staticmethod
+    def _validate_case(case: DigitalLicenseCase) -> None:
+        if case.blocked_reason:
+            raise RuntimeError(case.blocked_reason)
+        if not case.customer_name.strip() or not case.customer_email.strip():
+            raise RuntimeError("Kundenname oder E-Mail-Adresse fehlt.")
+        if not case.lines:
+            raise RuntimeError("Keine Notenpositionen vorhanden.")
+
+    def prepare_license_mail(self, case: DigitalLicenseCase) -> list[Path]:
+        output_files = self.prepare_license_files(case)
+        self.create_outlook_draft(case, output_files)
+        return output_files
+
+    def prepare_license_files(self, case: DigitalLicenseCase) -> list[Path]:
+        self._validate_case(case)
+        if case.state in {"DRAFT_READY", "COMPLETING", "COMPLETED"}:
+            raise RuntimeError("Für diesen Fall existiert bereits ein Entwurf oder Abschluss.")
+        name = self._license_name(case.customer_name)
+        if not name:
+            raise RuntimeError("Kundenname fehlt")
+        output_files: list[Path] = []
+        seen: set[str] = set()
+        by_key: dict[str, DigitalLicenseLine] = {}
+        for line in case.lines:
+            line_key = f"{line.sku}:{line.name}".casefold()
+            if line_key in seen:
+                previous = by_key[line_key]
+                line.output_path = previous.output_path
+                line.source_sha256 = previous.source_sha256
+                line.output_sha256 = previous.output_sha256
+                line.licensed_to = previous.licensed_to
+                continue
+            seen.add(line_key)
+            by_key[line_key] = line
+            source = self._local_path(line.print_file_path)
+            if not source:
+                raise RuntimeError(f"Druck-PDF fehlt für {line.sku or line.name}")
+            source_hash = self._sha256(Path(source))
+            path = self._reuse_or_watermark(source, name, line, case)
+            if not source_hash or self._sha256(Path(source)) != source_hash:
+                raise RuntimeError(f"Quelldatei wurde während der Erstellung geändert: {line.name}")
+            line.output_path = str(path)
+            line.source_sha256 = source_hash
+            line.output_sha256 = self._sha256(path)
+            line.licensed_to = name
+            output_files.append(path)
+        self._persist_files(case)
         return output_files
 
     def create_outlook_draft(
@@ -313,23 +411,61 @@ class DigitalLicenseService:
         licensed_files: list[Path] | None = None,
     ) -> dict[str, str]:
         """Create and save one editable Outlook draft after PDF review."""
+        self._validate_case(case)
+        if case.state in {"DRAFT_READY", "COMPLETING", "COMPLETED"}:
+            raise RuntimeError("Ein Outlook-Entwurf existiert bereits.")
         files = list(licensed_files or [])
         if not files:
             files = self.prepare_license_files(case)
+        # Only the reviewed, unchanged outputs may be attached.
+        expected = {Path(line.output_path) for line in case.lines if line.output_path}
+        if set(files) != expected or any(
+            not line.output_path
+            or line.licensed_to != self._license_name(case.customer_name)
+            or not line.output_sha256
+            or self._sha256(Path(line.output_path)) != line.output_sha256
+            or self._sha256(Path(line.print_file_path)) != line.source_sha256
+            for line in case.lines
+        ):
+            raise RuntimeError("Die Lizenz-PDFs haben sich geändert. Bitte erneut vorbereiten und prüfen.")
         invoice_path = self._prepare_invoice_attachment(case)
-        result = self._open_outlook_draft(case, [invoice_path, *files])
+        if not invoice_path.is_file():
+            raise RuntimeError("Rechnungs-PDF fehlt.")
         if self._fulfillment_repo is not None:
-            from datetime import datetime, timezone
+            row = self._fulfillment_repo.get(case.invoice_id)
+            if row is None or row.state in {"DRAFT_READY", "COMPLETING", "COMPLETED"}:
+                raise RuntimeError("Fall wurde bereits bearbeitet. Bitte aktualisieren.")
+        claim = self._operation_claims.acquire(case.invoice_id, "digital_license_outlook_draft")
+        if not claim.acquired:
+            raise RuntimeError("Entwurf bereits erstellt oder Ergebnis unklar. Bitte Outlook und Fallstatus prüfen.")
+        try:
+            result = self._open_outlook_draft(case, [invoice_path, *files])
+            if not result.get("entry_id"):
+                raise _UnclearDraftError("Outlook-Entwurf konnte nicht eindeutig gespeichert werden.")
+            case.outlook_entry_id = result["entry_id"]
+            case.outlook_store_id = result.get("store_id", "")
+            if self._fulfillment_repo is not None:
+                from datetime import datetime, timezone
 
-            self._fulfillment_repo.transition(
-                case.invoice_id,
-                "DRAFT_READY",
-                outlook_entry_id=result.get("entry_id", ""),
-                outlook_store_id=result.get("store_id", ""),
-                draft_created_at=datetime.now(timezone.utc),
-                invoice_attachment_path=str(invoice_path),
-                error="",
-            )
+                self._fulfillment_repo.transition(
+                    case.invoice_id,
+                    "DRAFT_READY",
+                    outlook_entry_id=case.outlook_entry_id,
+                    outlook_store_id=case.outlook_store_id,
+                    draft_created_at=datetime.now(timezone.utc),
+                    invoice_attachment_path=str(invoice_path),
+                    error="",
+                )
+        except (subprocess.TimeoutExpired, _UnclearDraftError) as exc:
+            self._operation_claims.finish(claim, "unknown", error=str(exc))
+            raise RuntimeError("Outlook-Ergebnis unklar. Bitte Entwürfe prüfen; keine automatische Wiederholung.") from exc
+        except Exception as exc:
+            # A saved ID proves the external action already happened, even if
+            # the DB update failed. Never create a second draft in that case.
+            self._operation_claims.finish(claim, "unknown" if case.outlook_entry_id else "failed", error=str(exc))
+            raise
+        self._operation_claims.finish(claim, "succeeded")
+        case.state = "DRAFT_READY"
         return result
 
     def reopen_outlook_draft(self, case: DigitalLicenseCase) -> None:
@@ -354,7 +490,7 @@ class DigitalLicenseService:
             input=payload,
             text=True,
             capture_output=True,
-            timeout=25,
+            timeout=120,
             env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             check=False,
@@ -383,6 +519,10 @@ class DigitalLicenseService:
             and fingerprint
             and line.source_sha256
             and line.source_sha256 == fingerprint
+            and line.licensed_to == license_name
+            and line.output_sha256
+            and line.output_sha256 == self._sha256(existing)
+            and existing.resolve() != source_path
         ):
             return existing
         return self._layout.watermark_side_a4_pdf(
@@ -402,7 +542,19 @@ class DigitalLicenseService:
         return digest.hexdigest()
 
     def mark_done(self, case: DigitalLicenseCase) -> None:
+        # The operator has already confirmed sending the mail. Persist that
+        # fact separately from the Wix call so a failed completion never
+        # leads the operator back to the mail-sending step.
+        if case.state == "COMPLETED":
+            return
+        if case.state not in {"DRAFT_READY", "COMPLETING"} or case.blocked_reason:
+            raise RuntimeError("Versandabschluss ist erst nach einem geprüften Outlook-Entwurf möglich.")
         ref = str(case.order_reference or "").strip()
+        if not ref:
+            raise RuntimeError("Wix-Bestellreferenz fehlt.")
+        if self._fulfillment_repo is not None:
+            self._fulfillment_repo.transition(case.invoice_id, "COMPLETING", error="")
+        case.state = "COMPLETING"
         if ref:
             claim = self._operation_claims.acquire(case.invoice_id, "digital_license_fulfillment")
             if not claim.acquired and claim.state != "succeeded":
@@ -420,6 +572,8 @@ class DigitalLicenseService:
                     if status != "FULFILLED":
                         items = self._wix_orders.get_fulfillable_items(ref)
                         normalized = self._normalize_fulfillment_items(items)
+                        if not normalized:
+                            raise RuntimeError("Wix meldet keine erfüllbaren Positionen und keinen bestätigten Abschluss. Bitte Wix prüfen.")
                         if normalized:
                             dispatched = True
                             created = self._wix_orders.create_fulfillment(
@@ -473,6 +627,7 @@ class DigitalLicenseService:
             "customer_name": case.customer_name,
         }
         self._save_completed(completed)
+        case.state = "COMPLETED"
 
     def _build_case(self, summary: InvoiceSummary) -> DigitalLicenseCase:
         ref = str(summary.order_reference or "").strip()
@@ -492,17 +647,43 @@ class DigitalLicenseService:
             sku = str(item.sku or "").strip().upper()
             if self._is_handling_line(sku, name):
                 continue
-            product = self._catalog.resolve_sku(sku) if sku else None
-            print_file_path = str(getattr(product, "print_file_path", "") or "").strip()
-            lines.append(
-                DigitalLicenseLine(
-                    sku=sku,
-                    name=name or sku,
-                    quantity=max(1, int(item.qty or 1)),
-                    print_file_path=print_file_path,
-                    missing_print_file=not bool(print_file_path and Path(print_file_path).is_file()),
+            qty = max(1, int(item.qty or 1))
+            generic = sku == "XW-010" or item.is_unreleased or not sku
+            titles = item.custom_piece_titles
+            # Legacy custom fields can contain several pieces. Do not guess
+            # an individual title when the requested count is ambiguous.
+            if generic and titles and len(titles) == qty:
+                requested = [(title, 1, True) for title in titles]
+            else:
+                requested = [(name or sku, qty, bool(item.is_paylink_custom and sku == "XW-010"))]
+            for title, quantity, exact_title in requested:
+                path = ""
+                product = None
+                if sku == "XW-010" and exact_title:
+                    config = self._catalog.resolve_print_config(sku, title=title)
+                    path = str(config.get("path") or "")
+                elif not generic:
+                    product = self._catalog.resolve_sku(sku)
+                    path = str(getattr(product, "print_file_path", "") or "")
+                if not generic and product is None:
+                    generic = True
+                local_path = self._local_path(path)
+                lines.append(
+                    DigitalLicenseLine(
+                        sku=sku,
+                        name=title,
+                        quantity=quantity,
+                        print_file_path=local_path,
+                        missing_print_file=not bool(local_path),
+                        case_specific_source=generic,
+                    )
                 )
-            )
+        blocked_reason = ""
+        payment = str(meta.get("wix_payment_status") or "").upper()
+        if summary.status_code not in {200, 300, 750, 1000}:
+            blocked_reason = "Rechnung noch nicht finalisiert. Bitte START ausführen."
+        elif summary.status_code != 1000 and payment not in {"PAID", "APPROVED"}:
+            blocked_reason = "Zahlung nicht eindeutig bestätigt. Bitte Bestellstatus prüfen und aktualisieren."
         return DigitalLicenseCase(
             invoice_id=str(summary.id or "").strip(),
             invoice_number=str(summary.invoice_number or "").strip(),
@@ -510,12 +691,12 @@ class DigitalLicenseService:
             customer_name=customer_name,
             customer_email=customer_email,
             lines=lines,
+            blocked_reason=blocked_reason,
         )
 
     @staticmethod
     def _is_handling_line(sku: str, name: str) -> bool:
-        haystack = f"{sku} {name}".casefold()
-        return any(token in haystack for token in _HANDLING_TOKENS)
+        return sku.strip().upper() == "XW-033" or name.strip().casefold() in _HANDLING_TOKENS and sku.strip().upper() != "XW-010"
 
     @staticmethod
     def _license_name(value: str) -> str:
@@ -573,6 +754,9 @@ class DigitalLicenseService:
                 "sender": sender,
                 "body": self._mail_body(case),
                 "html_body": self._mail_html_body(case),
+                "wait_for_startup": True,
+                "wait_seconds": 90,
+                "display_after_save": True,
                 "attachments": [str(path) for path in attachments],
             },
             ensure_ascii=False,
@@ -586,13 +770,20 @@ class DigitalLicenseService:
             input=payload,
             text=True,
             capture_output=True,
-            timeout=25,
+            timeout=120,
             env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             check=False,
         )
         if completed.returncode != 0:
-            raise RuntimeError((completed.stderr or completed.stdout or "Outlook draft failed").strip())
+            try:
+                error = json.loads(completed.stdout or "{}")
+            except json.JSONDecodeError:
+                error = {}
+            message = str(error.get("error") or "Outlook-Entwurf konnte nicht erstellt werden.")
+            if error.get("type") in {"_OutlookNotRunningError", "OutlookDraftNotCreatedError"}:
+                raise RuntimeError(message)
+            raise _UnclearDraftError(message)
         try:
             decoded = json.loads(completed.stdout or "{}")
         except json.JSONDecodeError:
@@ -613,7 +804,7 @@ class DigitalLicenseService:
         product_lines = "\n".join(f"- {line.name}" for line in case.lines)
         return (
             f"Dear {first_name},\n\n"
-            "Thank you for your order. Please find your personally licensed sheet music PDF file(s) attached.\n\n"
+            "Thank you for your order. Please find your personally licensed sheet music PDF file(s) and invoice attached.\n\n"
             "This license is issued for your personal use only. Please do not share, resell, upload, or redistribute "
             "the attached file(s).\n\n"
             f"Included:\n{product_lines}\n\n"

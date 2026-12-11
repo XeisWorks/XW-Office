@@ -362,7 +362,6 @@ class TagesgeschaeftView(QWidget):
         self._start_product_worker: BackgroundWorker | None = None
         self._start_exec_worker: BackgroundWorker | None = None
         self._digital_license_offer_worker: BackgroundWorker | None = None
-        self._digital_license_defer_worker: BackgroundWorker | None = None
         self._reprint_worker: BackgroundWorker | None = None
         self._reprint_exec_worker: BackgroundWorker | None = None
         self._b2b_credit_check_worker: BackgroundWorker | None = None
@@ -446,7 +445,6 @@ class TagesgeschaeftView(QWidget):
                 self._start_exec_worker,
                 self._shipping_save_worker,
                 self._digital_license_offer_worker,
-                self._digital_license_defer_worker,
                 self._reprint_worker,
                 self._reprint_exec_worker,
             )
@@ -490,7 +488,6 @@ class TagesgeschaeftView(QWidget):
                 self._start_exec_worker,
                 self._shipping_save_worker,
                 self._digital_license_offer_worker,
-                self._digital_license_defer_worker,
                 self._reprint_worker,
                 self._reprint_exec_worker,
                 self._b2b_credit_check_worker,
@@ -2409,7 +2406,7 @@ class TagesgeschaeftView(QWidget):
         if self._rechnungen_view is not None:
             self._rechnungen_view.show_start_summary(lines)
 
-        if self._start_include_product_print:
+        if self._start_include_product_print and not pending_license_ids:
             QMessageBox.information(
                 self,
                 "START abgeschlossen",
@@ -2455,8 +2452,8 @@ class TagesgeschaeftView(QWidget):
         self._refresh_badges()
         if isinstance(result.get("run_summaries"), list) and result["run_summaries"]:
             self._persist_start_shipping_dates(result["run_summaries"])
-        if pending_license_ids and not aborted:
-            self._offer_digital_license_delivery(pending_license_ids)
+        if pending_license_ids or not aborted:
+            self._offer_digital_license_delivery(pending_license_ids, show_dialog=not aborted)
 
     def _persist_start_shipping_dates(self, run_summaries: list[InvoiceSummary]) -> None:
         if self._start_shipping_dates is None:
@@ -2503,21 +2500,40 @@ class TagesgeschaeftView(QWidget):
         worker.signals.finished.connect(lambda: setattr(self, "_shipping_save_worker", None))
         worker.start()
 
-    def _offer_digital_license_delivery(self, invoice_ids: list[str]) -> None:
-        """Offer the manual-license wizard after START without blocking Qt."""
+    def _offer_digital_license_delivery(self, invoice_ids: list[str], *, show_dialog: bool = True) -> None:
+        """Persist exact START cases, then open the queue directly."""
         if self._digital_license_offer_worker is not None and self._digital_license_offer_worker.isRunning():
             return
 
-        def job() -> list[object]:
+        def job() -> list[DigitalLicenseCase]:
             service: DigitalLicenseService = self._container.resolve(DigitalLicenseService)
-            return list(service.reconcile_candidates(invoice_ids=invoice_ids))
+            candidates = service.reconcile_candidates(invoice_ids=invoice_ids) if invoice_ids else []
+            if not show_dialog:
+                return []
+            count = service.open_count()
+            if not candidates and count == 0:
+                return []
+            if count == len(candidates) and candidates and not any(case.blocked_reason for case in candidates):
+                return candidates
+            # Include deferred cases and saved drafts, even with no new orders.
+            open_cases = service.list_open_cases()
+            by_id = {case.invoice_id: case for case in open_cases}
+            for case in candidates:
+                by_id.setdefault(case.invoice_id, case)
+            return sorted(by_id.values(), key=lambda case: case.invoice_id not in invoice_ids)
 
         worker = BackgroundWorker(job)
         worker.signals.result.connect(self._on_digital_license_candidates_ready)
-        worker.signals.error.connect(lambda exc: logger.warning("Digital-license reconcile failed: %s", exc))
+        worker.signals.error.connect(self._on_digital_license_error)
         worker.signals.finished.connect(lambda: setattr(self, "_digital_license_offer_worker", None))
         self._digital_license_offer_worker = worker
         worker.start()
+
+    def _on_digital_license_error(self, exc: Exception) -> None:
+        logger.warning("Digital-license reconcile failed: %s", exc)
+        if not self._shutdown_requested:
+            QMessageBox.warning(self, "Digitale Lieferung",
+                                "Digitale Lieferungen konnten nicht geladen werden:\n" + str(exc))
 
     def _on_digital_license_candidates_ready(self, payload: object) -> None:
         if self._shutdown_requested:
@@ -2527,53 +2543,9 @@ class TagesgeschaeftView(QWidget):
             if isinstance(payload, list)
             else []
         )
-        if not cases or self._rechnungen_view is None:
-            return
-        count = len(cases)
-        answer = QMessageBox.question(
-            self,
-            "Digitale Lieferung",
-            f"{count} digitale Bestellung{'en' if count != 1 else ''} wurde vorbereitet. "
-            "Digitale Lieferung jetzt ausfuehren?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            if (
-                self._digital_license_defer_worker is not None
-                and self._digital_license_defer_worker.isRunning()
-            ):
-                return
-            deferred_cases = tuple(cases)
-
-            def job() -> None:
-                service: DigitalLicenseService = self._container.resolve(DigitalLicenseService)
-                for case in deferred_cases:
-                    try:
-                        service.defer(case)
-                    except Exception as exc:  # noqa: BLE001
-                        logger.warning("Deferring digital-license case failed: %s", exc)
-
-            worker = BackgroundWorker(job)
-            worker.signals.error.connect(
-                lambda exc: logger.warning("Digital-license deferral failed: %s", exc)
-            )
-            worker.signals.finished.connect(
-                lambda current=worker: self._on_digital_license_defer_finished(current)
-            )
-            self._digital_license_defer_worker = worker
-            worker.start()
-            return
-        if self._rechnungen_view is None:
-            return
-        self._rechnungen_view.open_digital_licenses_dialog()
+        if cases and self._rechnungen_view is not None:
+            self._rechnungen_view.open_digital_licenses_dialog(initial_cases=cases)
         self._refresh_badges()
-
-    def _on_digital_license_defer_finished(self, worker: BackgroundWorker) -> None:
-        if self._digital_license_defer_worker is worker:
-            self._digital_license_defer_worker = None
-        if not self._shutdown_requested:
-            self._refresh_badges()
 
     def _on_start_preflight_error(self, exc: Exception) -> None:
         self._close_start_shipping_dialog()

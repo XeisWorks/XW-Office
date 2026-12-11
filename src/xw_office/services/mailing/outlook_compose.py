@@ -28,6 +28,10 @@ class OutlookComposeError(RuntimeError):
     """Raised when Outlook cannot prepare the requested draft."""
 
 
+class OutlookDraftNotCreatedError(OutlookComposeError):
+    """A pre-compose failure, where it is safe to retry."""
+
+
 class _OutlookNotRunningError(OutlookComposeError):
     """Raised by the attach-only probe when Classic is not registered in the ROT."""
 
@@ -97,6 +101,8 @@ def open_classic_outlook_draft(
         body_after_signature=body_after_signature,
         attachments=attachments,
     )
+    if compose_result is None:
+        raise OutlookComposeError("Outlook-Entwurf konnte nicht erstellt werden.")
     return {**result, **compose_result}
 
 
@@ -232,6 +238,7 @@ def compose_outlook_mail(
     wait_for_startup: bool = False,
     active_only: bool = False,
     wait_seconds: float = 30,
+    display_after_save: bool = False,
 ) -> dict[str, str]:
     """Open an editable Outlook mail draft from *sender_smtp*."""
     sender = str(sender_smtp or "").strip()
@@ -252,22 +259,24 @@ def compose_outlook_mail(
             except Exception as exc:
                 raise _OutlookNotRunningError("Keine laufende Outlook-Classic-Instanz erreichbar.") from exc
         elif wait_for_startup:
-            outlook = _wait_for_running_outlook(win32, wait_seconds=wait_seconds)
+            try:
+                outlook = _wait_for_running_outlook(win32, wait_seconds=wait_seconds)
+            except OutlookComposeError as exc:
+                raise OutlookDraftNotCreatedError(str(exc)) from exc
         else:
             outlook = win32.Dispatch("Outlook.Application")
         account = _find_account(outlook.Session.Accounts, sender)
         if account is None:
-            raise OutlookComposeError(f"Outlook-Konto nicht gefunden: {sender}")
+            raise OutlookDraftNotCreatedError(f"Outlook-Konto nicht gefunden: {sender}")
 
         mail = _create_mail_item(outlook, account)
         mail.To = recipient
         mail.Subject = str(subject or "").strip()
         _apply_sender(mail, account)
-        mail.Display(False)
-        # Some Outlook builds reset the From account while creating the
-        # inspector/signature. Re-apply after Display so the visible From
-        # selector is forced to the configured account.
-        _apply_sender(mail, account)
+        if not display_after_save:
+            mail.Display(False)
+            # Outlook can reset the sender when initializing the inspector.
+            _apply_sender(mail, account)
         if body_after_signature:
             _apply_body_around_signature(mail, body, body_after_signature)
         else:
@@ -276,6 +285,14 @@ def compose_outlook_mail(
         save = getattr(mail, "Save", None)
         if callable(save):
             save()
+        if display_after_save:
+            # Explicit HTML body includes the complete XeisWorks signature.
+            # The operator must never see a sendable window until ALL
+            # attachments and the body have been saved.
+            mail.Display(False)
+            _apply_sender(mail, account)
+            if callable(save):
+                save()
         inspector = mail.GetInspector
         try:
             inspector.WindowState = 2  # olNormalWindow
@@ -476,6 +493,7 @@ def main() -> int:
             wait_for_startup=bool(payload.get("wait_for_startup") or payload.get("attach_only")),
             active_only=bool(payload.get("active_only")),
             wait_seconds=float(payload.get("wait_seconds") or 30),
+            display_after_save=bool(payload.get("display_after_save")),
         )
         print(json.dumps({"ok": True, **result}))
         return 0

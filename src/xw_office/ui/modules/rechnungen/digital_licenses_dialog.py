@@ -3,11 +3,10 @@ from __future__ import annotations
 
 from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
 
-import os
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QDialog,
@@ -18,13 +17,15 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
-    QPlainTextEdit,
+    QAbstractItemView,
     QSplitter,
     QVBoxLayout,
     QWidget,
 )
 
 from xw_office.core.container import Container
+from xw_office.core.onedrive_paths import resolve_account_path
+from xw_office.ui.modules.layout.sample_page_preview import SamplePagePreview
 from xw_office.core.worker import BackgroundWorker
 from xw_office.services.digital_licenses import (
     DigitalLicenseCase,
@@ -36,18 +37,24 @@ from xw_office.services.digital_licenses import (
 class DigitalLicensesDialog(QDialog):
     """Paid digital sheet-music license fulfillment queue."""
 
-    def __init__(self, container: Container, parent: QWidget | None = None) -> None:
+    def __init__(self, container: Container, parent: QWidget | None = None, *,
+                 initial_cases: list[DigitalLicenseCase] | None = None) -> None:
         super().__init__(parent)
         self._container = container
+        self._initial_cases = initial_cases
+        self._auto_prepare = initial_cases is not None
+        self._open_case_count = len(initial_cases or [])
         self._service: DigitalLicenseService | None = None
         self._cases: list[DigitalLicenseCase] = []
-        self._open_case_count = 0
         self._load_worker: BackgroundWorker | None = None
         self._action_worker: BackgroundWorker | None = None
-        self._prepared_files: list[Path] = []
+        self._prepared_files: dict[str, list[Path]] = {}
+        self._previewed: dict[str, set[int]] = {}
         self._draft_worker: BackgroundWorker | None = None
         self._license_preparing = False
+        self._prepare_after_mapping = False
         self._closing = False
+        self._loading = True
         self._build_ui()
         QTimer.singleShot(0, self._load_cases)
 
@@ -71,11 +78,13 @@ class DigitalLicensesDialog(QDialog):
 
     def _build_ui(self) -> None:
         self.setWindowTitle("Digitale Lieferung")
-        self.setMinimumSize(1020, 650)
+        self.setMinimumSize(850, 620)
+        self.resize(1120, 700)
 
         root = QVBoxLayout(self)
         top = QHBoxLayout()
-        self._status = QLabel("-")
+        self._status = QLabel("Digitale Bestellungen werden geladen …")
+        self._status.setWordWrap(True)
         top.addWidget(self._status, stretch=1)
         self._btn_refresh = ActionButton("Aktualisieren", "refresh")
         self._btn_refresh.clicked.connect(self._load_cases)
@@ -86,18 +95,35 @@ class DigitalLicensesDialog(QDialog):
         left = QWidget()
         left_lay = QVBoxLayout(left)
         self._list = QListWidget()
-        self._list.currentRowChanged.connect(self._show_selected_case)
+        self._list.currentRowChanged.connect(self._on_case_selection_changed)
+        left_lay.addWidget(QLabel("Offene Bestellungen"))
+        self._list.setWordWrap(True)
+        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._list.setResizeMode(QListWidget.ResizeMode.Adjust)
         left_lay.addWidget(self._list)
         splitter.addWidget(left)
 
         right = QWidget()
         right_lay = QVBoxLayout(right)
-        self._meta = QLabel("Keine externe Bestellung ausgewaehlt")
+        self._meta = QLabel("Keine Bestellung ausgewählt")
         self._meta.setWordWrap(True)
         right_lay.addWidget(self._meta)
-        self._details = QPlainTextEdit()
-        self._details.setReadOnly(True)
-        right_lay.addWidget(self._details, stretch=1)
+        self._details = QListWidget()
+        self._details.setWordWrap(True)
+        self._details.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self._details.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self._details.setMaximumHeight(145)
+        self._details.setMinimumHeight(96)
+        self._details.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._details.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self._details.currentRowChanged.connect(self._show_selected_pdf)
+        right_lay.addWidget(self._details)
+        self._preview = SamplePagePreview(
+            show_selection_actions=False,
+            empty_text="Lizenz-PDFs erstellen, dann die Noten hier kontrollieren.",
+            minimum_view_height=220,
+        )
+        right_lay.addWidget(self._preview, stretch=1)
 
         row = QHBoxLayout()
         self._btn_pick_missing = ActionButton("PDF zuordnen", "file")
@@ -105,21 +131,25 @@ class DigitalLicensesDialog(QDialog):
         row.addWidget(self._btn_pick_missing)
         self._btn_prepare = ActionButton("PDFs prüfen", "eye")
         self._btn_prepare.clicked.connect(self._prepare_selected)
-        row.addWidget(self._btn_prepare)
-        row.addStretch(1)
-        self._btn_done = ActionButton("E-Mail gesendet", "check")
-        self._btn_done.clicked.connect(self._mark_selected_done)
-        row.addWidget(self._btn_done)
+        row.addWidget(self._btn_prepare, stretch=1)
         right_lay.addLayout(row)
+        self._btn_done = ActionButton("Versand bestätigen · Wix abschließen", "check")
+        self._btn_done.clicked.connect(self._mark_selected_done)
         splitter.addWidget(right)
-        splitter.setStretchFactor(0, 2)
-        splitter.setStretchFactor(1, 4)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 3)
         root.addWidget(splitter)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         style_dialog_buttons(buttons)
+        buttons.button(QDialogButtonBox.StandardButton.Close).setText("Später / Schließen")
         buttons.rejected.connect(self.reject)
-        root.addWidget(buttons)
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        footer.addWidget(self._btn_done)
+        footer.addWidget(buttons)
+        root.addLayout(footer)
+        self._show_selected_case(-1)
 
     def open_count(self) -> int:
         return self._open_case_count
@@ -127,13 +157,18 @@ class DigitalLicensesDialog(QDialog):
     def _load_cases(self) -> None:
         if self._load_worker is not None and self._load_worker.isRunning():
             return
+        self._loading = True
+        self._btn_refresh.setEnabled(False)
+        self._show_selected_case(self._list.currentRow())
         self._status.setText("Lade externe Bestellungen...")
         container = self._container
         current_service = self._service
+        initial_cases = self._initial_cases
+        self._initial_cases = None
 
         def job() -> tuple[DigitalLicenseService, list[DigitalLicenseCase]]:
             service = current_service or container.resolve(DigitalLicenseService)
-            return service, service.list_open_cases()
+            return service, initial_cases if initial_cases is not None else service.list_open_cases()
 
         worker = BackgroundWorker(job)
         self._load_worker = worker
@@ -146,6 +181,25 @@ class DigitalLicensesDialog(QDialog):
         if self._load_worker is not worker:
             return
         self._load_worker = None
+        self._loading = False
+        self._btn_refresh.setEnabled(not self._has_active_write())
+        self._show_selected_case(self._list.currentRow())
+        if self._auto_prepare and not self._closing:
+            QTimer.singleShot(0, self._auto_prepare_selected)
+
+    def _auto_prepare_selected(self) -> None:
+        """START already asked to process this queue; generate, but never send."""
+        case = self._selected_case()
+        if (
+            not self._closing
+            and not self._loading
+            and not self._has_active_write()
+            and case is not None
+            and case.state not in {"DRAFT_READY", "COMPLETING", "COMPLETED"}
+            and case.invoice_id not in self._prepared_files
+            and self._btn_prepare.isEnabled()
+        ):
+            self._prepare_selected()
 
     def _on_cases_loaded(self, payload: object) -> None:
         if self._closing:
@@ -157,11 +211,13 @@ class DigitalLicensesDialog(QDialog):
             return
         self._service = service
         self._cases = cases
+        self._prepared_files.clear()
+        self._previewed.clear()
         self._open_case_count = len(self._cases)
         self._list.clear()
         for case in self._cases:
             item = QListWidgetItem(f"{case.order_reference or '-'} | {case.customer_name or '-'}")
-            item.setToolTip(case.invoice_number or case.invoice_id)
+            item.setToolTip(f"{case.customer_name}\n{case.invoice_number or case.invoice_id}")
             self._list.addItem(item)
         self._status.setText(f"Offen: {len(self._cases)}")
         if self._cases:
@@ -181,43 +237,118 @@ class DigitalLicensesDialog(QDialog):
             raise RuntimeError("Service fuer digitale Lieferungen ist noch nicht geladen")
         return service
 
+    def _on_case_selection_changed(self, row: int) -> None:
+        self._show_selected_case(row)
+        if not self._loading and not self._has_active_write():
+            self._update_case_hint()
+            if self._auto_prepare:
+                QTimer.singleShot(0, self._auto_prepare_selected)
+
+    def _update_case_hint(self) -> None:
+        case = self._selected_case()
+        prefix = f"Offen: {self._open_case_count} · "
+        if case is None:
+            return
+        if case.blocked_reason:
+            hint = "Fall kann noch nicht bearbeitet werden."
+        elif case.state == "DRAFT_READY":
+            hint = "Outlook-Entwurf prüfen und senden, danach Versand bestätigen."
+        elif case.state == "COMPLETING":
+            hint = "Mailversand bestätigt · nur Wix-Abschluss noch offen."
+        elif any(line.missing_print_file for line in case.lines):
+            hint = "Fehlende Noten auswählen und PDF zuordnen."
+        elif case.invoice_id in self._prepared_files:
+            viewed = len(self._previewed.get(case.invoice_id, set()))
+            hint = f"{viewed}/{len(case.lines)} PDF-Vorschauen geöffnet · Noten und Wasserzeichen prüfen."
+        else:
+            hint = "Lizenz-PDFs erstellen und kontrollieren."
+        self._status.setText(prefix + hint)
+
     def _show_selected_case(self, _row: int) -> None:
         case = self._selected_case()
-        enabled = case is not None and not self._license_preparing
-        self._btn_pick_missing.setEnabled(enabled)
-        self._btn_prepare.setEnabled(enabled)
-        self._btn_done.setEnabled(enabled)
+        enabled = case is not None and not self._loading and not self._has_active_write()
+        self._list.setEnabled(not self._loading and not self._has_active_write())
+        self._btn_pick_missing.setEnabled(False)
+        self._btn_prepare.setEnabled(False)
+        self._btn_done.setEnabled(False)
+        self._details.blockSignals(True)
+        self._details.clear()
+        self._preview.clear()
         if case is None:
-            self._meta.setText("Keine externe Bestellung ausgewaehlt")
-            self._details.clear()
+            self._meta.setText("Keine Bestellung ausgewählt")
+            self._details.blockSignals(False)
             return
+        self._meta.setTextFormat(Qt.TextFormat.PlainText)
         self._meta.setText(
-            f"Order: {case.order_reference or '-'} | Rechnung: {case.invoice_number or case.invoice_id}\n"
-            f"Kunde: {case.customer_name or '-'} | E-Mail: {case.customer_email or '-'}"
+            f"Bestellung {case.order_reference or '-'} · Rechnung {case.invoice_number or case.invoice_id}\n"
+            f"Lizenz: {case.customer_name or '-'}\nAn: {case.customer_email or '-'}"
+            + (f"\n{case.blocked_reason}" if case.blocked_reason else "")
+            + ("\nKundenname oder E-Mail fehlt." if not case.customer_name or not case.customer_email else "")
         )
-        self._btn_done.setEnabled(enabled and case.state == "DRAFT_READY")
+        draft = case.state == "DRAFT_READY"
+        completing = case.state == "COMPLETING"
+        ready = bool(self._prepared_files.get(case.invoice_id))
+        can_prepare = enabled and not case.blocked_reason and bool(case.customer_name and case.customer_email)
+        missing = any(line.missing_print_file for line in case.lines)
         self._btn_prepare.setText(
-            "Outlook-Entwurf oeffnen" if enabled and case.state == "DRAFT_READY" else "PDFs erstellen und pruefen"
+            "Mailversand bereits bestätigt" if completing else
+            "Outlook-Entwurf erneut öffnen" if draft else
+            "Geprüft · Outlook-Entwurf erstellen" if ready else "Lizenz-PDFs erstellen"
         )
-        lines = []
+        self._btn_prepare.setEnabled(bool(
+            can_prepare and not completing and (draft or (case.lines and not missing and (
+                not ready or len(self._previewed.get(case.invoice_id, set())) == len(case.lines)
+            )))
+        ))
+        self._btn_done.setText("Wix-Abschluss erneut prüfen" if completing else "Versand bestätigen · Wix abschließen")
+        self._btn_done.setEnabled(bool(enabled and (draft or completing) and not case.blocked_reason))
+        self._btn_pick_missing.setEnabled(bool(enabled and not draft and not completing and case.lines))
         for line in case.lines:
-            status = "FEHLT" if line.missing_print_file else "OK"
-            lines.append(
-                f"{status} | {line.quantity}x {line.name}\n"
-                f"SKU: {line.sku or '-'}\n"
-                f"Druckpfad: {line.print_file_path or '-'}"
-            )
-        self._details.setPlainText("\n\n".join(lines))
+            status = "PDF fehlt" if line.missing_print_file else ("Lizenz-PDF" if ready or draft or completing else "Quelle gefunden")
+            item = QListWidgetItem(f"{status} · {line.quantity}× {line.name} ({line.sku or 'ohne SKU'})")
+            item.setToolTip(line.output_path or line.print_file_path or "PDF zuordnen")
+            self._details.addItem(item)
+        self._details.blockSignals(False)
+        if case.lines:
+            self._details.setCurrentRow(next((i for i, line in enumerate(case.lines) if line.missing_print_file), 0))
+
+    def _show_selected_pdf(self, row: int) -> None:
+        case = self._selected_case()
+        if case is None or not 0 <= row < len(case.lines):
+            self._preview.clear()
+            return
+        line = case.lines[row]
+        path = line.output_path if case.state in {"DRAFT_READY", "COMPLETING"} or case.invoice_id in self._prepared_files else ""
+        if path:
+            loaded = self._preview.load(path)
+            if loaded and case.invoice_id in self._prepared_files:
+                self._previewed.setdefault(case.invoice_id, set()).add(row)
+                if not self._has_active_write() and not self._loading and not case.blocked_reason:
+                    self._btn_prepare.setEnabled(len(self._previewed[case.invoice_id]) == len(case.lines))
+                    self._update_case_hint()
+            elif not loaded and case.state != "DRAFT_READY":
+                self._btn_prepare.setEnabled(False)
+                self._status.setText("PDF-Vorschau fehlgeschlagen. Bitte PDF erneut zuordnen oder aktualisieren.")
+        else:
+            self._preview.clear()
 
     def _pick_missing_pdf(self) -> None:
         case = self._selected_case()
         if case is None:
             return
-        missing = next((line for line in case.lines if line.missing_print_file), None)
-        if missing is None:
-            QMessageBox.information(self, "Druck-PDF", "Alle Produkte haben bereits einen gueltigen Druckpfad.")
+        if self._loading or self._has_active_write() or case.state in {"DRAFT_READY", "COMPLETING", "COMPLETED"}:
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Druck-PDF zuordnen", "", "PDF (*.pdf)")
+        row = self._details.currentRow()
+        if not 0 <= row < len(case.lines):
+            return
+        missing = case.lines[row]
+        try:
+            directory = resolve_account_path(r"OneDrive - XeisWorks\02 XeisWorks\05 Noten")
+        except ValueError:
+            directory = str(Path.home())
+        if missing.print_file_path:
+            directory = str(Path(missing.print_file_path).parent)
+        path, _ = QFileDialog.getOpenFileName(self, f"PDF zuordnen – {missing.name}", directory, "PDF (*.pdf)")
         if not path:
             return
         self._status.setText("Druck-PDF-Zuordnung wird gespeichert...")
@@ -225,7 +356,10 @@ class DigitalLicensesDialog(QDialog):
         def save_print_path() -> None:
             if not Path(path).is_file():
                 raise FileNotFoundError("Die ausgewaehlte Druck-PDF wurde nicht gefunden.")
-            self._require_service().apply_print_path(missing.sku, path)
+            if missing.case_specific_source or not missing.sku or not missing.missing_print_file:
+                self._require_service().assign_case_pdf(case, missing, path)
+            else:
+                self._require_service().apply_print_path(missing.sku, path)
 
         self._start_draft_job(
             save_print_path,
@@ -239,20 +373,39 @@ class DigitalLicensesDialog(QDialog):
     ) -> None:
         line.print_file_path = path
         line.missing_print_file = False
+        line.output_path = line.source_sha256 = line.output_sha256 = line.licensed_to = ""
+        case = self._selected_case()
+        if case is not None:
+            self._prepared_files.pop(case.invoice_id, None)
+            self._previewed.pop(case.invoice_id, None)
         self._status.setText("Druck-PDF-Zuordnung gespeichert.")
+        self._prepare_after_mapping = self._auto_prepare
 
     def _prepare_selected(self) -> None:
-        if self._license_preparing or (
-            self._action_worker is not None and self._action_worker.isRunning()
-        ):
+        if self._loading or self._has_active_write():
             return
         case = self._selected_case()
         if case is None:
             return
+        if case.blocked_reason or not case.customer_email or not case.customer_name:
+            return
+        if case.state in {"COMPLETING", "COMPLETED"}:
+            return
         if case.state == "DRAFT_READY":
             self._run_action(
                 lambda: self._require_service().reopen_outlook_draft(case),
-                "Outlook-Entwurf wird geoeffnet...",
+                "Outlook-Entwurf wird geöffnet...",
+                lambda _result: self._status.setText("Entwurf in Outlook prüfen und senden."),
+            )
+            return
+        files = self._prepared_files.get(case.invoice_id)
+        if files:
+            if len(self._previewed.get(case.invoice_id, set())) != len(case.lines):
+                return
+            self._status.setText("Outlook-Entwurf mit Rechnung und Lizenz-PDFs wird erstellt …")
+            self._start_draft_job(
+                lambda: self._require_service().create_outlook_draft(case, files),
+                lambda payload: self._on_draft_created(payload, case),
             )
             return
         missing = [line for line in case.lines if line.missing_print_file]
@@ -272,27 +425,10 @@ class DigitalLicensesDialog(QDialog):
         if not files:
             self._on_error(RuntimeError("Keine Lizenz-PDF erzeugt"))
             return
-        self._prepared_files = files
-        for path in files:
-            try:
-                if hasattr(os, "startfile"):
-                    os.startfile(str(path))
-            except OSError as exc:
-                self._on_error(RuntimeError(f"PDF konnte nicht geoeffnet werden: {path}: {exc}"))
-                return
-        if QMessageBox.question(
-            self,
-            "PDF-Kontrolle",
-            "Die personalisierten PDFs wurden geoeffnet. Sind Name, Seiten und Vollstaendigkeit korrekt?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes,
-        ) != QMessageBox.StandardButton.Yes:
-            self._status.setText("PDF-Kontrolle zurueckgestellt – Fall bleibt offen.")
-            return
-        self._status.setText("Outlook-Entwurf wird gespeichert...")
-        self._start_draft_job(
-            lambda: self._require_service().create_outlook_draft(case, files),
-            lambda payload: self._on_draft_created(payload, case),
+        self._prepared_files[case.invoice_id] = files
+        self._previewed[case.invoice_id] = set()
+        self._status.setText(
+            f"{len(files)} Lizenz-PDF(s) erstellt. Bitte alle Noten, Seiten und Wasserzeichen kontrollieren."
         )
 
     def _start_draft_job(
@@ -319,33 +455,38 @@ class DigitalLicensesDialog(QDialog):
         self._list.setEnabled(True)
         self._btn_refresh.setEnabled(True)
         self._show_selected_case(self._list.currentRow())
+        if self._prepare_after_mapping:
+            self._prepare_after_mapping = False
+            QTimer.singleShot(0, self._auto_prepare_selected)
 
     def _on_draft_created(self, _payload: object, case: DigitalLicenseCase) -> None:
         case.state = "DRAFT_READY"
         self._status.setText("Outlook-Entwurf gespeichert. Bitte in Outlook pruefen und senden.")
-        QMessageBox.information(
-            self,
-            "Outlook-Entwurf",
-            "Der Entwurf wurde gespeichert und geoeffnet. Sende ihn in Outlook und bestaetige danach hier den Versand.",
-        )
+        if isinstance(_payload, dict):
+            case.outlook_entry_id = str(_payload.get("entry_id") or "")
+            case.outlook_store_id = str(_payload.get("store_id") or "")
 
     def _mark_selected_done(self) -> None:
-        if self._license_preparing:
+        if self._loading or self._has_active_write():
             return
         case = self._selected_case()
         if case is None:
             return
-        if case.state != "DRAFT_READY":
+        if case.blocked_reason:
+            return
+        if case.state not in {"DRAFT_READY", "COMPLETING"}:
             QMessageBox.warning(
                 self,
                 "Externe Bestellung",
                 "Bitte zuerst die PDFs kontrollieren und den Outlook-Entwurf speichern.",
             )
             return
-        if QMessageBox.question(
+        if case.state == "DRAFT_READY" and QMessageBox.question(
             self,
             "Externe Bestellung",
             "Hast du die E-Mail mit Rechnung und allen Noten-PDFs gesendet?\n\nDanach wird Wix-Fulfillment abgeschlossen.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
         ) != QMessageBox.StandardButton.Yes:
             return
 
@@ -381,6 +522,11 @@ class DigitalLicensesDialog(QDialog):
         self._status.setText(message)
         worker = BackgroundWorker(job)  # type: ignore[arg-type]
         self._action_worker = worker
+        self._list.setEnabled(False)
+        self._btn_refresh.setEnabled(False)
+        self._btn_pick_missing.setEnabled(False)
+        self._btn_prepare.setEnabled(False)
+        self._btn_done.setEnabled(False)
         result_handler = on_result or (lambda _payload: self._load_cases())
         worker.signals.result.connect(result_handler)
         worker.signals.error.connect(self._on_error)
@@ -391,9 +537,18 @@ class DigitalLicensesDialog(QDialog):
         if self._action_worker is not worker:
             return
         self._action_worker = None
+        self._btn_refresh.setEnabled(not self._loading)
+        self._show_selected_case(self._list.currentRow())
 
     def _on_error(self, exc: Exception) -> None:
         if self._closing:
             return
-        self._status.setText("Fehler")
+        if self._loading:
+            self._cases = []
+            self._list.clear()
+        case = self._selected_case()
+        if case is not None and case.state != "DRAFT_READY":
+            self._prepared_files.pop(case.invoice_id, None)
+            self._previewed.pop(case.invoice_id, None)
+        self._status.setText("Fehler – Fall bleibt offen.")
         QMessageBox.warning(self, "Externe Bestellung", str(exc))
