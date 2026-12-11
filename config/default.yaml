@@ -179,7 +179,7 @@ sku_rules:
   unreleased_prefixes: ["XW-600"]
 
 digital_licenses:
-  output_dir: "C:\\Users\\XeisWorks\\OneDrive - XeisWorks\\02 XeisWorks\\24 Digitale Lizensierung"
+  output_dir: 'OneDrive - XeisWorks\02 XeisWorks\24 Digitale Lizensierung'
   alarm_label: "DIGITALE LIEFERUNG OFFEN"
 
 transfers:

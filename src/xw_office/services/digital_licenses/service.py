@@ -13,10 +13,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from xw_office.core.config import DigitalLicensesSection
+from xw_office.core.onedrive_paths import resolve_account_path
 from xw_office.services.layout.service import LayoutToolsService
 from xw_office.services.invoice_processing.operation_claims import InvoiceOperationClaimStore
 from xw_office.services.sevdesk.invoice_client import InvoiceSummary
-from xw_office.core.shared_paths import resolve_shared_path
 
 if TYPE_CHECKING:
     from xw_office.repositories.settings_kv import SettingKvRepository
@@ -30,7 +31,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _COMPLETED_KEY = "digital_licenses.completed"
-_DEFAULT_OUTPUT_DIR = r"C:\Users\bernh\OneDrive - XeisWorks\02 XeisWorks\24 Digitale Lizensierung"
 _HANDLING_TOKENS = ("digital delivery handling",)
 # 100 = draft, 200 = finalized/sent, 1000 = paid.  Finalized invoices must
 # remain discoverable because a license case can be deferred or recovered
@@ -77,7 +77,7 @@ class DigitalLicenseService:
         settings_repo: "SettingKvRepository | None" = None,
         inventory: "InventoryService | None" = None,
         fulfillment_repo: "DigitalLicenseFulfillmentRepository | None" = None,
-        output_dir: str = _DEFAULT_OUTPUT_DIR,
+        output_dir: str = DigitalLicensesSection.output_dir,
     ) -> None:
         self._invoices = invoices
         self._wix_orders = wix_orders
@@ -88,7 +88,7 @@ class DigitalLicenseService:
         self._operation_claims = InvoiceOperationClaimStore(settings_repo)
         self._inventory = inventory
         self._fulfillment_repo = fulfillment_repo
-        self._output_dir = resolve_shared_path(output_dir) or output_dir
+        self._output_dir = output_dir
 
     def open_count(self, *, limit: int = 30, use_cache: bool = True) -> int:
         """Return a lightweight badge count for open external digital orders.
@@ -363,7 +363,7 @@ class DigitalLicenseService:
             raise RuntimeError((completed.stderr or completed.stdout or "Outlook draft reopen failed").strip())
 
     def _prepare_invoice_attachment(self, case: DigitalLicenseCase) -> Path:
-        directory = Path(self._output_dir) / ".xw-office-invoices" / str(case.invoice_id)
+        directory = Path(resolve_account_path(self._output_dir)) / ".xw-office-invoices" / str(case.invoice_id)
         path = self._invoices.export_final_invoice_pdf(case.invoice_id, directory)
         case.invoice_attachment_path = str(path)
         return path

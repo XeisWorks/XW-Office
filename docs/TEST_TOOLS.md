@@ -1,5 +1,17 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Wasserzeichen und OneDrive (11.12.2026)
+
+- 54 gezielte pytest-/pytest-qt-Tests unter Windows mit `QT_SCALE_FACTOR=1.25`
+  bestanden, einschließlich PDF-Ausgabe, konto-relativer Pfade, fehlendem
+  OneDrive-Konto und digitalem Rechnungsanhang. Native Dark-Gold-Ansicht bei
+  1060 × 680 logischen Pixeln kontrolliert. Ruff erfolgreich.
+- Doppler `xw-office-desktop/dev` und die lesende Auflösung des vorhandenen
+  OneDrive-Zielordners erfolgreich; kein produktiver PDF-Export. Der optionale
+  Pfad-Override ist in `dev` nicht gesetzt. Mypy für die vier Quelldateien
+  erfolgreich mit Python 3.14; die konfigurierte Prüfung für Python 3.11
+  scheitert zuvor an einer installierten NumPy-Stubdatei mit Python-3.12-Syntax.
+
 ## Rechnungssuche und Wix-Bestellungen (11.12.2026)
 
 - Das Desktop-Log zeigt nach einem START-Lauf einen Reload mit zwei Entwürfen. Die neueren Rechnungen wurden erst beim späteren manuellen Nachladen angehängt. Die native Regression prüft das automatische Nachladen während der Suche, das Zurücksetzen über das X, verspätete Ergebnisse und die Wiederholung nach Ladefehlern. Der Cache für die erste Seite bleibt auch bei zusätzlich angezeigten Vorkassefällen nutzbar.

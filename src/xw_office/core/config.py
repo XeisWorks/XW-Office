@@ -237,9 +237,7 @@ class SkuRulesSection:
 class DigitalLicensesSection:
     """Configuration for manually controlled licensed sheet-music delivery."""
 
-    output_dir: str = (
-        r"C:\Users\XeisWorks\OneDrive - XeisWorks\02 XeisWorks\24 Digitale Lizensierung"
-    )
+    output_dir: str = r"OneDrive - XeisWorks\02 XeisWorks\24 Digitale Lizensierung"
     alarm_label: str = "DIGITALE LIEFERUNG OFFEN"
 
 
@@ -382,6 +380,10 @@ def load_config(config_path: str | Path | None = None) -> AppConfig:
     yaml_data.setdefault("wix", {})["api_key"] = os.getenv("WIX_API_KEY", "")
     yaml_data.setdefault("wix", {})["site_id"] = os.getenv("WIX_SITE_ID", "")
     yaml_data.setdefault("wix", {})["account_id"] = os.getenv("WIX_ACCOUNT_ID", "")
+    if "XW_DIGITAL_LICENSES_OUTPUT_DIR" in os.environ:
+        yaml_data.setdefault("digital_licenses", {})["output_dir"] = os.environ[
+            "XW_DIGITAL_LICENSES_OUTPUT_DIR"
+        ]
     yaml_data.setdefault("flow_api", {})["base_url"] = os.getenv(
         "XW_FLOW_API_BASE_URL",
         yaml_data.setdefault("flow_api", {}).get("base_url", ""),

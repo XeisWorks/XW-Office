@@ -5,15 +5,18 @@ import os
 from pathlib import Path
 
 import pytest
+import fitz
 from PIL import Image
 from PySide6.QtWidgets import QTabWidget
 
 from xw_office.bootstrap import register_default_services
 from xw_office.core.config import AppConfig
+from xw_office.core import onedrive_paths
 from xw_office.core.container import Container
 from xw_office.services.layout import cover_designer as cover
 from xw_office.ui.modules.layout import cover_designer_panel as ui
 from xw_office.ui.modules.layout.view import LayoutView
+from xw_office.ui.theme import apply_app_theme
 
 
 def test_layout_registers_cover_without_replacing_deckblatt(qtbot):
@@ -26,6 +29,49 @@ def test_layout_registers_cover_without_replacing_deckblatt(qtbot):
     tab_names = [tabs.tabText(i) for i in range(tabs.count())]
     assert "Cover" in tab_names and "Deckblatt" in tab_names
     assert view.findChild(ui.CoverDesignerPanel) is not None
+
+
+def test_watermark_tab_uses_portable_output_and_creates_pdf(qtbot, qapp, tmp_path, monkeypatch, request):
+    previous = qapp.styleSheet(), qapp.palette(), qapp.property("xwDesktopTheme")
+    def restore_theme():
+        qapp.setStyleSheet(previous[0])
+        qapp.setPalette(previous[1])
+        qapp.setProperty("xwDesktopTheme", previous[2])
+    request.addfinalizer(restore_theme)
+    apply_app_theme(qapp, "dark_gold")
+    root = tmp_path / "custom sync"
+    root.mkdir()
+    monkeypatch.setattr(onedrive_paths, "_account_roots", lambda: [("OneDrive - XeisWorks", root)])
+    container = Container(AppConfig())
+    register_default_services(container)
+    view = LayoutView(container)
+    qtbot.addWidget(view)
+    tabs = view.findChild(QTabWidget)
+    tabs.setCurrentIndex(tabs.count() - 1)
+    view.resize(1060, 680)
+    view.show()
+    qtbot.waitExposed(view)
+    assert view._watermark_output_lbl.text() == r"OneDrive - XeisWorks\02 XeisWorks\24 Digitale Lizensierung"
+    assert view.grab().save(str(tmp_path / "watermark.png"))
+    chosen = root / "selected"
+    chosen.mkdir()
+    monkeypatch.setattr("xw_office.ui.modules.layout.view.QFileDialog.getExistingDirectory", lambda *_: str(chosen))
+    view._pick_watermark_output_dir()
+    assert view._watermark_output_lbl.text() == r"OneDrive - XeisWorks\selected"
+    source = tmp_path / "Piece GESAMT.pdf"
+    with fitz.open() as document:
+        document.new_page()
+        document.save(source)
+    errors = []
+    monkeypatch.setattr("xw_office.ui.modules.layout.view.QMessageBox.information", lambda *_: None)
+    monkeypatch.setattr("xw_office.ui.modules.layout.view.QMessageBox.critical", lambda *args: errors.append(args))
+    view._watermark_source_path = str(source)
+    view._watermark_name.setText("Anna Example")
+    view._run_watermark()
+    qtbot.waitUntil(lambda: view._worker is None, timeout=10000)
+    assert not errors
+    assert (chosen / "Piece - Anna Example.pdf").is_file()
+    assert view._watermark_status.text().startswith("Gespeichert:")
 
 
 def test_cover_preview_and_export(qtbot, tmp_path, monkeypatch):

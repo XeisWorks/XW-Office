@@ -8,6 +8,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from xw_office.core.onedrive_paths import resolve_account_path
+
 logger = logging.getLogger(__name__)
 _INVALID_FILENAME_CHARS_RE = re.compile(r'[<>:"/\\|?*]+')
 _DEFAULT_WATERMARK_TEXT = "Licensed Copy for {user_name} - Redistribution Prohibited"
@@ -303,7 +305,7 @@ class LayoutToolsService:
         if source_path.suffix.lower() != ".pdf":
             raise ValueError("Bitte eine PDF-Datei auswaehlen.")
 
-        target_dir = _clean_pdf_path(output_dir).resolve(strict=False)
+        target_dir = Path(resolve_account_path(str(_clean_pdf_path(output_dir)))).resolve(strict=False)
         target_dir.mkdir(parents=True, exist_ok=True)
         output_path = _watermark_output_path(source_path, target_dir, cleaned_name)
         if output_path.resolve(strict=False) == source_path.resolve(strict=False):

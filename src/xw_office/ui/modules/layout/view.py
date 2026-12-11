@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from xw_office.core.onedrive_paths import portable_onedrive_path, resolve_account_path
 from xw_office.core.worker import BackgroundWorker
 from xw_office.repositories.settings_kv import SettingKvRepository
 from xw_office.services.filename_generator.models import (
@@ -75,7 +76,8 @@ class LayoutView(QWidget):
         self._landscape_source_path: str | None = None
         self._landscape_output_path: str | None = None
         self._watermark_source_path: str | None = None
-        self._watermark_output_dir: str = r"C:\Users\bernh\OneDrive - XeisWorks\02 XeisWorks\24 Digitale Lizensierung"
+        configured_output = container.config.digital_licenses.output_dir
+        self._watermark_output_dir = portable_onedrive_path(configured_output) or configured_output
         self._worker: BackgroundWorker | None = None
 
         root = QVBoxLayout(self)
@@ -775,11 +777,16 @@ class LayoutView(QWidget):
         self._watermark_status.setText("Bereit")
 
     def _pick_watermark_output_dir(self) -> None:
-        path = QFileDialog.getExistingDirectory(self, "Ausgabeordner waehlen", self._watermark_output_dir)
+        try:
+            initial_dir = resolve_account_path(self._watermark_output_dir)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Ausgabeordner", str(exc))
+            initial_dir = ""
+        path = QFileDialog.getExistingDirectory(self, "Ausgabeordner waehlen", initial_dir)
         if not path:
             return
-        self._watermark_output_dir = path
-        self._watermark_output_lbl.setText(path)
+        self._watermark_output_dir = portable_onedrive_path(path) or path
+        self._watermark_output_lbl.setText(self._watermark_output_dir)
 
     def _run_watermark(self) -> None:
         if self._worker is not None and self._worker.isRunning():

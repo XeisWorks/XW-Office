@@ -50,6 +50,17 @@ Die Desktop-Starts verwenden `--no-fallback`: Sie lesen die aktuelle Doppler-
 Konfiguration bei jedem Start und schlagen bei fehlendem API-Zugriff fehl.
 Die Doppler-Anmeldung pro PC ist weiterhin erforderlich.
 
+## Wasserzeichen und digitale Lizenzen
+
+Der gemeinsame Ausgabeordner steht konto-relativ in `digital_licenses.output_dir`,
+z. B. `OneDrive - XeisWorks\02 XeisWorks\24 Digitale Lizensierung`. Optional
+überschreibt `XW_DIGITAL_LICENSES_OUTPUT_DIR` aus der beim Start geladenen
+Doppler-Umgebung diesen Wert. Keine PC-spezifischen `C:\Users\...`-Pfade in
+Doppler hinterlegen. Das angegebene OneDrive-Konto muss auf jedem PC
+synchronisiert sein; fehlt es, wird ein Fehler angezeigt statt ein fremdes
+Profil oder einen Ordner im Programmverzeichnis anzulegen. Ein im Dialog
+ausgewählter lokaler Ordner gilt nur für die aktuelle Sitzung.
+
 ## FinanzOnline (Steuern)
 
 In `xw-office-desktop/prd` werden für UVA (U30) und ZM (U13) die folgenden

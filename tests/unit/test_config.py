@@ -40,6 +40,19 @@ def test_load_config_does_not_read_local_env_under_doppler(
     assert load_config("nonexistent.yaml").app.name == "XeisWorks Office"
 
 
+def test_digital_license_output_from_doppler_overrides_yaml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text("digital_licenses:\n  output_dir: 'OneDrive - XeisWorks\\yaml'\n", encoding="utf-8")
+    monkeypatch.setenv("DOPPLER_PROJECT", "xw-office-desktop")
+    monkeypatch.setenv("XW_DIGITAL_LICENSES_OUTPUT_DIR", r"OneDrive - XeisWorks\doppler")
+    assert load_config(config_path).digital_licenses.output_dir == r"OneDrive - XeisWorks\doppler"
+
+    monkeypatch.delenv("XW_DIGITAL_LICENSES_OUTPUT_DIR")
+    assert load_config(config_path).digital_licenses.output_dir == r"OneDrive - XeisWorks\yaml"
+
+
 @pytest.mark.parametrize("yaml_content", ["[]", "true", "'scalar'"])
 def test_load_config_rejects_non_mapping_yaml_root(
     tmp_path: Path,

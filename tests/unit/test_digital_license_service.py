@@ -7,6 +7,8 @@ from threading import Event, Lock, Thread
 import pytest
 
 from xw_office.services.digital_licenses import DigitalLicenseService
+from xw_office.services.digital_licenses.service import DigitalLicenseCase
+from xw_office.core import onedrive_paths
 from xw_office.services.sevdesk.invoice_client import InvoiceSummary
 from xw_office.services.wix.client import WixOrderItem
 
@@ -166,6 +168,24 @@ def _service(settings: _Settings, pdf: Path, wix: object | None = None) -> Digit
         secret_service=_Secrets(),  # type: ignore[arg-type]
         settings_repo=settings,  # type: ignore[arg-type]
     )
+
+
+def test_invoice_attachment_uses_local_onedrive_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "business"
+    root.mkdir()
+    monkeypatch.setattr(onedrive_paths, "_account_roots", lambda: [("OneDrive - XeisWorks", root)])
+    service = _service(_Settings(), tmp_path / "source.pdf")
+    directories: list[Path] = []
+    monkeypatch.setattr(
+        service._invoices, "export_final_invoice_pdf",  # noqa: SLF001
+        lambda invoice_id, directory: directories.append(directory) or directory / "invoice.pdf",
+        raising=False,
+    )
+    case = DigitalLicenseCase("inv-1", "RE-1", "123", "Test", "test@example.test", [])
+
+    service._prepare_invoice_attachment(case)  # noqa: SLF001
+
+    assert directories == [root / "02 XeisWorks" / "24 Digitale Lizensierung" / ".xw-office-invoices" / "inv-1"]
 
 
 def test_manual_license_wix_fulfillment_claim_prevents_duplicate_across_services(
