@@ -37,7 +37,7 @@ class _UnclearDraftError(RuntimeError):
 
 _COMPLETED_KEY = "digital_licenses.completed"
 _HANDLING_TOKENS = ("digital delivery handling",)
-_WATERMARK_REVISION = "unicode-side-v1"
+_WATERMARK_REVISION = "license-id-side-v2"
 _FULFILLMENT_OPERATION = "digital_license_fulfillment"
 # 100 = draft, 200 = finalized/sent, 1000 = paid.  Finalized invoices must
 # remain discoverable because a license case can be deferred or recovered
@@ -59,6 +59,7 @@ class DigitalLicenseLine:
     case_specific_source: bool = False
     source_override: str = ""
     watermark_revision: str = ""
+    license_id: str = ""
 
 
 @dataclass(slots=True)
@@ -230,6 +231,7 @@ class DigitalLicenseService:
                 line.output_sha256 = str(stored.get("output_sha256") or "")
                 line.licensed_to = str(stored.get("licensed_to") or "")
                 line.watermark_revision = str(stored.get("watermark_revision") or "")
+                line.license_id = str(stored.get("license_id") or "")
                 line.source_override = str(stored.get("source_override") or "")
                 if line.source_override:
                     line.print_file_path = DigitalLicenseService._local_path(line.source_override)
@@ -357,6 +359,7 @@ class DigitalLicenseService:
                         "output_sha256": line.output_sha256,
                         "licensed_to": line.licensed_to,
                         "watermark_revision": line.watermark_revision,
+                        "license_id": line.license_id,
                     }
                     for line in case.lines
                 ],
@@ -376,6 +379,13 @@ class DigitalLicenseService:
         self.create_outlook_draft(case, output_files)
         return output_files
 
+    @staticmethod
+    def _license_id(case: DigitalLicenseCase, line: DigitalLicenseLine) -> str:
+        reference = case.order_reference.strip() or case.invoice_id.strip()
+        identity = json.dumps((reference, line.sku.strip().casefold(), line.name.strip().casefold()))
+        fingerprint = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:12].upper()
+        return f"XW-{reference}-{fingerprint}"
+
     def prepare_license_files(self, case: DigitalLicenseCase) -> list[Path]:
         self._validate_case(case)
         if case.state in {"DRAFT_READY", "COMPLETING", "COMPLETED"}:
@@ -387,6 +397,7 @@ class DigitalLicenseService:
         seen: set[str] = set()
         by_key: dict[str, DigitalLicenseLine] = {}
         for line in case.lines:
+            license_id = self._license_id(case, line)
             line_key = f"{line.sku}:{line.name}".casefold()
             if line_key in seen:
                 previous = by_key[line_key]
@@ -395,6 +406,7 @@ class DigitalLicenseService:
                 line.output_sha256 = previous.output_sha256
                 line.licensed_to = previous.licensed_to
                 line.watermark_revision = previous.watermark_revision
+                line.license_id = previous.license_id
                 continue
             seen.add(line_key)
             by_key[line_key] = line
@@ -402,7 +414,7 @@ class DigitalLicenseService:
             if not source:
                 raise RuntimeError(f"Druck-PDF fehlt für {line.sku or line.name}")
             source_hash = self._sha256(Path(source))
-            path = self._reuse_or_watermark(source, name, line)
+            path = self._reuse_or_watermark(source, name, line, license_id)
             if not source_hash or self._sha256(Path(source)) != source_hash:
                 raise RuntimeError(f"Quelldatei wurde während der Erstellung geändert: {line.name}")
             line.output_path = str(path)
@@ -410,6 +422,7 @@ class DigitalLicenseService:
             line.output_sha256 = self._sha256(path)
             line.licensed_to = name
             line.watermark_revision = _WATERMARK_REVISION
+            line.license_id = license_id
             output_files.append(path)
         self._persist_files(case)
         return output_files
@@ -432,6 +445,7 @@ class DigitalLicenseService:
             not line.output_path
             or line.licensed_to != self._license_name(case.customer_name)
             or line.watermark_revision != _WATERMARK_REVISION
+            or line.license_id != self._license_id(case, line)
             or not line.output_sha256
             or self._sha256(Path(line.output_path)) != line.output_sha256
             or self._sha256(Path(line.print_file_path)) != line.source_sha256
@@ -518,6 +532,7 @@ class DigitalLicenseService:
         source: str,
         license_name: str,
         line: DigitalLicenseLine,
+        license_id: str,
     ) -> Path:
         source_path = Path(source).resolve(strict=False)
         fingerprint = self._sha256(source_path)
@@ -529,6 +544,7 @@ class DigitalLicenseService:
             and line.source_sha256 == fingerprint
             and line.licensed_to == license_name
             and line.watermark_revision == _WATERMARK_REVISION
+            and line.license_id == license_id
             and line.output_sha256
             and line.output_sha256 == self._sha256(existing)
             and existing.resolve() != source_path
@@ -538,6 +554,7 @@ class DigitalLicenseService:
             source_path,
             output_dir=self._output_dir,
             user_name=license_name,
+            license_id=license_id,
         )
 
     @staticmethod

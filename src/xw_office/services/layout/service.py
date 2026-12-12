@@ -127,8 +127,11 @@ def _insert_side_watermark(
     side_margin_mm: float = 6.0,
     opacity: float = 0.5,
     text_template: str = _DEFAULT_WATERMARK_TEXT,
+    license_id: str = "",
 ) -> None:
     watermark_text = text_template.format(user_name=user_name.strip())
+    if license_id:
+        watermark_text += f" - License ID: {license_id}"
     x_offset = _mm_to_points(side_margin_mm)
     try:
         watermark_text.encode("cp1252")
@@ -316,6 +319,7 @@ class LayoutToolsService:
         font_size: float = 11.0,
         side_margin_mm: float = 6.0,
         opacity: float = 0.5,
+        license_id: str = "",
     ) -> Path:
         """Create a side-watermarked licensed PDF without overwriting existing files."""
         try:
@@ -335,9 +339,6 @@ class LayoutToolsService:
 
         target_dir = Path(resolve_account_path(str(_clean_pdf_path(output_dir)))).resolve(strict=False)
         target_dir.mkdir(parents=True, exist_ok=True)
-        output_path = _watermark_output_path(source_path, target_dir, cleaned_name)
-        if output_path.resolve(strict=False) == source_path.resolve(strict=False):
-            raise ValueError("Ausgabe darf die Quelldatei nicht ueberschreiben.")
 
         with fitz.open(source_path) as document:
             if document.needs_pass:
@@ -351,10 +352,24 @@ class LayoutToolsService:
                 font_size=font_size,
                 side_margin_mm=side_margin_mm,
                 opacity=opacity,
+                license_id=license_id,
             )
-            document.save(output_path)
+            pdf_bytes = document.tobytes()
 
-        return output_path
+        while True:
+            output_path = _watermark_output_path(source_path, target_dir, cleaned_name)
+            try:
+                output_file = output_path.open("xb")
+            except FileExistsError:
+                # Another order may have reserved the same name during PDF preparation.
+                continue
+            try:
+                with output_file:
+                    output_file.write(pdf_bytes)
+            except OSError:
+                output_path.unlink(missing_ok=True)
+                raise
+            return output_path
 
     # ------------------------------------------------------------------
     # Split landscape pages into portrait pages

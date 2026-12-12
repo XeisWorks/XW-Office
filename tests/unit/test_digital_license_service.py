@@ -3,6 +3,7 @@ import types
 from collections.abc import Callable
 from pathlib import Path
 from threading import Event, Lock, Thread
+from unittest.mock import Mock
 
 import pytest
 
@@ -511,7 +512,8 @@ def test_reviewed_output_is_bound_to_name_source_and_content_and_draft_is_unique
 
     source = tmp_path / "source.pdf"
     with pymupdf.open() as document:
-        document.new_page().insert_text((55, 55), "Synthetic score")
+        for _ in range(2):
+            document.new_page().insert_text((55, 55), "Synthetic score")
         document.save(source)
     invoice = tmp_path / "invoice.pdf"
     invoice.write_bytes(b"%PDF-test")
@@ -519,17 +521,48 @@ def test_reviewed_output_is_bound_to_name_source_and_content_and_draft_is_unique
     service = _service(settings, source)
     service._layout = LayoutToolsService()
     service._output_dir = str(tmp_path / "licenses")
+    fulfillment_repo = Mock()
+    fulfillment_repo.get.return_value.state = "AWAITING_PDF_REVIEW"
+    service._fulfillment_repo = fulfillment_repo
     case = DigitalLicenseCase("inv-1", "RE-1", "123", "Anna Example", "anna@example.test",
-                              [DigitalLicenseLine("XW-1", "Piece", 1, str(source))])
+                              [DigitalLicenseLine("XW-1", "First piece", 1, str(source)),
+                               DigitalLicenseLine("XW-1", "Second piece", 1, str(source))])
     files = service.prepare_license_files(case)
+    license_ids = [line.license_id for line in case.lines]
+    assert len(set(license_ids)) == 2
+    assert all(license_id.startswith("XW-123-") for license_id in license_ids)
+    stored_invoice_id, stored_files = fulfillment_repo.set_files.call_args.args
+    assert stored_invoice_id == case.invoice_id
+    assert [entry["license_id"] for entry in stored_files] == license_ids
+    for line in case.lines:
+        line.output_path = line.license_id = ""
+    service._hydrate_case(case, types.SimpleNamespace(licensed_files_json=json.dumps(stored_files)))
+    assert [line.license_id for line in case.lines] == license_ids
     assert service.prepare_license_files(case) == files
-    with pymupdf.open(files[0]) as document:
-        assert "Anna Example" in document[0].get_text()
+    for path, license_id in zip(files, license_ids, strict=True):
+        with pymupdf.open(path) as document:
+            for page in document:
+                assert page.get_text().count(f"License ID: {license_id}") == 2
+                assert page.get_text().count("Anna Example") == 2
+    case.order_reference = "124"
+    with pytest.raises(RuntimeError, match="geändert"):
+        service.create_outlook_draft(case, files)
+    other_order_files = service.prepare_license_files(case)
+    assert not set(other_order_files).intersection(files)
+    assert {line.license_id for line in case.lines}.isdisjoint(license_ids)
+    case.order_reference = "123"
     case.customer_name = "Other Customer"
     with pytest.raises(RuntimeError, match="geändert"):
         service.create_outlook_draft(case, files)
     replacement = service.prepare_license_files(case)
     assert replacement != files
+    assert [line.license_id for line in case.lines] == license_ids
+    # Previously prepared PDFs lack the ID, even when both file hashes are still valid.
+    case.lines[0].watermark_revision = "unicode-side-v1"
+    regenerated = service.prepare_license_files(case)
+    assert regenerated[0] != replacement[0]
+    assert regenerated[1] == replacement[1]
+    replacement = regenerated
     replacement[0].write_bytes(b"changed")
     with pytest.raises(RuntimeError, match="geändert"):
         service.create_outlook_draft(case, replacement)

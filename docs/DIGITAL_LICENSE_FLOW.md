@@ -62,11 +62,14 @@ Die Lizenzwarteschlange liest Titel und Empfänger direkt aus Wix. Für
    eine PDF zu. Generische/individuell korrigierte Quellen werden nur für
    diesen Fall gespeichert. Die OneDrive-Notenablage ist der Startordner.
 5. Sind alle Quellen vorhanden, erstellt das START-Popup die personalisierten
-   PDFs im Hintergrund automatisch. Die integrierte Vorschau zeigt die
+   PDFs im Hintergrund automatisch. Auf beiden Seitenrändern steht neben dem
+   Lizenznehmer die Lizenz-ID. Sie enthält die Wix-Bestellnummer und eine
+   Kennung für den Titel und bleibt bei einer Neugenerierung für dieselbe
+   Bestellung und denselben Titel gleich. Die integrierte Vorschau zeigt die
    tatsächlich erzeugte PDF mit Seitenwechsel, Zoom und Scrollen. Jede
    Position muss einmal in der Vorschau geöffnet sein; anschließend
    **Geprüft · Outlook-Entwurf erstellen**. Die Dateien werden anhand von
-   Quell- und Ausgabehash und Lizenznehmer geprüft. Geänderte oder nicht
+   Quell- und Ausgabehash, Lizenznehmer und Lizenz-ID geprüft. Geänderte oder nicht
    lesbare Dateien können nicht als unverändert geprüfte Anhänge verwendet
    werden. Originale bleiben unverändert.
 6. Outlook Classic erhält Empfänger, Betreff, vorhandenen englischen

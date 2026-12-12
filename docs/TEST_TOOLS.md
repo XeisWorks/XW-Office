@@ -1,5 +1,18 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Lizenz-ID im Wasserzeichen (12.12.2026)
+
+- 98 gezielte pytest-/pytest-qt-Tests, Ruff und gezieltes mypy bestanden.
+  Die PDF-Prüfung liest die Lizenz-ID an beiden Rändern jeder Seite aus,
+  auch bei langen und internationalen Namen. Die ID bleibt nach erneutem
+  Laden und Generieren gleich, variiert je Titel und Bestellung und wird
+  in den gespeicherten Dateidaten des Lizenzfalls mitgeführt. Die Prüfung deckt
+  ältere Ausgaben, konkurrierende Dateinamen und veränderte PDFs ab.
+- Native Windows-Sichtprüfung bei 1040 × 680 und 850 × 620 logischen Pixeln
+  (DPR 2,5). Im Outlook-Mock enthielt der Entwurf die Rechnung und beide
+  geprüften Noten-PDFs. Die Originale blieben unverändert. Screenshots in
+  `.tmp/digital-license-id/`. Keine produktive Mail ausgelöst.
+
 ## Digital-Alternative – erneute Abnahme (12.12.2026)
 
 - Wix Pay Links ergab lesend drei historische, bezahlte Digitalnoten-Bestellungen.

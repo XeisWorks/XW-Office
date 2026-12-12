@@ -4,6 +4,7 @@ import fitz
 import pytest
 
 from xw_office.core import onedrive_paths
+from xw_office.services.layout import service as layout_service
 from xw_office.services.layout.service import LayoutToolsService, _insert_side_watermark, _watermark_output_path
 
 
@@ -51,12 +52,38 @@ def test_watermark_keeps_the_complete_license_name_on_both_sides(tmp_path: Path,
         document.new_page()
         document.save(source)
 
-    output = LayoutToolsService().watermark_side_a4_pdf(source, output_dir=tmp_path, user_name=name)
+    output = LayoutToolsService().watermark_side_a4_pdf(
+        source, output_dir=tmp_path, user_name=name, license_id="XW-12345-AB0123456789"
+    )
 
     with fitz.open(output) as document:
         assert document[0].get_text().count(name) == 2
+        assert document[0].get_text().count("XW-12345-AB0123456789") == 2
     with fitz.open(source) as document:
         assert document[0].get_text() == ""
+
+
+def test_watermark_retries_a_filename_reserved_by_another_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "Score.pdf"
+    with fitz.open() as document:
+        document.new_page()
+        document.save(source)
+    first_choice = tmp_path / "Score - Anna Example.pdf"
+
+    def choose_path(source_pdf: Path, target_dir: Path, user_name: str) -> Path:
+        selected = _watermark_output_path(source_pdf, target_dir, user_name)
+        if selected == first_choice:
+            first_choice.write_bytes(b"another order reserved this output")
+        return selected
+
+    monkeypatch.setattr(layout_service, "_watermark_output_path", choose_path)
+    output = LayoutToolsService().watermark_side_a4_pdf(source, output_dir=tmp_path, user_name="Anna Example")
+
+    assert first_choice.read_bytes() == b"another order reserved this output"
+    assert output.name == "Score - Anna Example (2).pdf"
+    with fitz.open(output) as document:
+        assert "Anna Example" in document[0].get_text()
+        assert "License ID" not in document[0].get_text()
 
 
 def test_watermark_resolves_account_relative_output_on_this_pc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
