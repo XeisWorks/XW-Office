@@ -5,13 +5,18 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
 from xw_office.core.config import AppConfig, InventorySection
+from xw_office.models.digital_license_fulfillment import DigitalLicenseFulfillment
+from xw_office.repositories.digital_license_fulfillment import DigitalLicenseFulfillmentRepository
 from xw_office.services.invoice_processing.service import (
     FulfillmentFlags,
     InvoiceProcessingService,
@@ -1316,7 +1321,10 @@ def test_fullflow_ignores_stale_digital_resume_journal() -> None:
 
 
 @pytest.mark.parametrize("legacy_cart", [False, True])
-def test_fullflow_routes_manual_license_before_generic_digital_only(legacy_cart: bool) -> None:
+@pytest.mark.parametrize("full_mode", [False, True])
+def test_fullflow_routes_manual_license_before_generic_digital_only(
+    legacy_cart: bool, full_mode: bool, tmp_path: Path,
+) -> None:
     config = AppConfig()
     invoice_client = _InvoiceClientE2E()
     repo = _SettingsRepoE2E()
@@ -1336,7 +1344,14 @@ def test_fullflow_routes_manual_license_before_generic_digital_only(legacy_cart:
             }
             return WixOrdersClient.order_requires_manual_license(raw)
     wix_orders = Wix()
-    service = InvoiceProcessingService(config, invoice_client, repo, wix_orders, mailer)
+    engine = create_engine(f"sqlite:///{(tmp_path / 'licenses.sqlite').as_posix()}")
+    DigitalLicenseFulfillment.__table__.create(engine)
+    sessions = sessionmaker(bind=engine, expire_on_commit=False)
+    license_queue = DigitalLicenseFulfillmentRepository(sessions)
+    service = InvoiceProcessingService(
+        config, invoice_client, repo, wix_orders, mailer,
+        digital_license_fulfillment=license_queue,
+    )
     summary = InvoiceSummary.from_api_object({
         "id": "INV-LICENSE-001",
         "invoiceNumber": "R-LICENSE-001",
@@ -1347,27 +1362,31 @@ def test_fullflow_routes_manual_license_before_generic_digital_only(legacy_cart:
     })
     invoice_client.list_invoice_summaries = lambda **_: [summary]
 
-    with (
-        patch.object(
-            service,
-            "finalize_invoice_without_delivery",
-            side_effect=lambda current: current,
-        ) as finalize,
-        patch.object(
-            service,
-            "_run_payment_step",
-            side_effect=lambda _summary, flags: flags,
-        ),
-    ):
-        result = service.run_start_fullflow(full_mode=True)
+    finalized = []
+
+    def finalize(current: InvoiceSummary) -> InvoiceSummary:
+        # A new repository can find the case even if START stops during finalization.
+        reopened_queue = DigitalLicenseFulfillmentRepository(sessions)
+        row = reopened_queue.get(current.id)
+        assert row is not None and row.order_reference == "21222"
+        finalized.append(current)
+        return current.model_copy(update={"status_code": 200})
+
+    try:
+        with (
+            patch.object(service, "finalize_invoice_without_delivery", side_effect=finalize),
+            patch.object(service, "_run_payment_step", side_effect=lambda _summary, flags: flags),
+        ):
+            result = service.run_start_fullflow(full_mode=full_mode)
+
+        assert license_queue.count_open() == 1
+    finally:
+        engine.dispose()
 
     assert result["failures"] == 0
     assert result["successful"] == 1
     assert result["pending_digital_license_case_ids"] == ["INV-LICENSE-001"]
-    finalize.assert_called_once()
-    finalized_summary = finalize.call_args.args[0]
-    assert finalized_summary.id == "INV-LICENSE-001"
-    assert finalized_summary.order_reference == "21222"
+    assert [item.id for item in finalized] == ["INV-LICENSE-001"]
     assert invoice_client.mail_calls == []
     assert result["invoice_print_ids"] == []
     assert result["label_print_ids"] == []

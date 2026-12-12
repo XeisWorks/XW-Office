@@ -27,7 +27,9 @@ Bestellungsmöglichkeit.
 `wix-sevdesk-api` lädt nach dem Wix-Webhook die aktuelle Bestellung per ID.
 Bei einem offenen Digitalnoten-Zahlungslink wartet der Worker auf `PAID`.
 Danach erstellt er aus Rechnungsadresse, Noten und Handlingpositionen einen
-einzigen sevDesk-Entwurf. Bei Wiederholung findet er den vorhandenen Entwurf
+einzigen sevDesk-Entwurf. Die Positionen übernehmen die bestellten Wix-Titel
+und SKUs auch bei einem zugeordneten sevDesk-Artikel mit anderem Namen.
+Bei Wiederholung findet der Worker den vorhandenen Entwurf
 über die Wix-Bestellnummer in `customerInternalNote`. XW-Office verwendet
 dieses Feld für die Wix-Zuordnung auch bei einer separaten Kundenreferenz.
 Die Lizenzwarteschlange liest Titel und Empfänger direkt aus Wix. Für
@@ -45,11 +47,12 @@ Die Lizenzwarteschlange liest Titel und Empfänger direkt aus Wix. Für
    XW-010/XW-033-Warenkörbe. Gemischte Altbestellungen müssen bewusst
    manuell geklärt werden, bevor START sie verarbeitet. Normale physische
    und automatisch gelieferte Wix-Digitalartikel bleiben getrennt.
-3. START finalisiert die Rechnungen ohne Papier- oder automatischen
-   Mailversand. Die exakten Rechnungs-IDs werden in die persistente
-   Lizenzwarteschlange übernommen; bestehende offene Fälle und Entwürfe
-   erscheinen ebenfalls. Ein Datenladefehler bleibt als gesperrter
-   Fall sichtbar. Das Popup erscheint direkt, ohne separate Ja/Nein-Frage.
+3. START speichert den Lizenzfall mit der Rechnungs-ID und der Wix-Referenz
+   vor der Rechnungsfreigabe. Damit bleibt er nach einem unterbrochenen START
+   in der Lizenzwarteschlange auffindbar. START finalisiert die Rechnung ohne
+   Papier- oder automatischen Mailversand und öffnet direkt das Popup.
+   Bestehende offene Fälle und Entwürfe erscheinen ebenfalls. Ein Datenladefehler
+   bleibt als gesperrter Fall sichtbar.
 4. Das Popup zeigt Bestellnummer, Rechnung, Lizenznehmer, Mailadresse und
    alle Notenpositionen. Nur eindeutig bestätigte Zahlung (Wix PAID/APPROVED
    oder sevDesk bezahlt) und finalisierte Rechnung erlauben die Erstellung.

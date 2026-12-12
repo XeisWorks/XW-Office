@@ -74,6 +74,7 @@ from xw_office.services.shipping.countries import country_label_for_address
 from xw_office.services.wix.client import WixOrdersClient
 
 if TYPE_CHECKING:
+    from xw_office.repositories.digital_license_fulfillment import DigitalLicenseFulfillmentRepository
     from xw_office.services.inventory.service import InventoryService
     from xw_office.services.product_hub.invoice_inventory import InvoiceInventoryBookingService
 
@@ -316,6 +317,7 @@ class InvoiceProcessingService:
         print_decision: Any | None = None,
         invoice_inventory: InvoiceInventoryBookingService | None = None,
         prepayment: PrepaymentService | None = None,
+        digital_license_fulfillment: DigitalLicenseFulfillmentRepository | None = None,
     ) -> None:
         self._invoices = invoice_client
         self.prepayment = prepayment
@@ -356,6 +358,7 @@ class InvoiceProcessingService:
         self._offene_sendungen = offene_sendungen
         self._print_decision = print_decision
         self._invoice_inventory = invoice_inventory
+        self._digital_license_fulfillment = digital_license_fulfillment
         self._invoice_work_context_cache: OrderedDict[str, InvoiceWorkContext] = OrderedDict()
         self._invoice_work_context_cache_updated_at: dict[str, float] = {}
 
@@ -1063,7 +1066,7 @@ class InvoiceProcessingService:
                 if manual_licensed:
                     summary = run_phase(
                         "manual_license_finalize",
-                        lambda: self.finalize_invoice_without_delivery(summary),
+                        lambda: self._finalize_manual_license_invoice(summary),
                     )
                     pending_manual_license_ids.append(str(summary.id))
                     flags = run_phase("payment", lambda: self._run_payment_step(summary, flags))
@@ -1417,7 +1420,7 @@ class InvoiceProcessingService:
                         progress_callback(
                             f"START: {label} wird als digitale Lieferung vorbereitet..."
                         )
-                    summary = self.finalize_invoice_without_delivery(summary)
+                    summary = self._finalize_manual_license_invoice(summary)
                     if summary.status_code in {200, 300, 750, 1000}:
                         with persist_lock:
                             finalized_summaries[str(summary.id)] = summary
@@ -1995,6 +1998,16 @@ class InvoiceProcessingService:
         except Exception as exc:  # noqa: BLE001
             logger.warning("Wix manual digital-license resolve failed ref=%s: %s", ref, exc)
             return False
+
+    def _finalize_manual_license_invoice(self, summary: InvoiceSummary) -> InvoiceSummary:
+        # Record the handoff before the draft can disappear from the START scope.
+        if self._digital_license_fulfillment is not None:
+            self._digital_license_fulfillment.upsert_candidate(
+                invoice_id=summary.id,
+                invoice_number=summary.invoice_number,
+                order_reference=summary.order_reference,
+            )
+        return self.finalize_invoice_without_delivery(summary)
 
     def finalize_invoice_without_delivery(self, summary: InvoiceSummary) -> InvoiceSummary:
         """Finalize a sevDesk invoice without printing or sending an email."""

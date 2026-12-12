@@ -294,6 +294,11 @@ def register_default_services(container: Container) -> None:
             print_decision=c.resolve(PrintDecisionEngine),
             prepayment=(PrepaymentService(PrepaymentStore(c.resolve(SettingKvRepository)), c.resolve(InvoiceClient), c.resolve(WixOrdersClient))
                         if (c.config.database_url or "").strip() else None),
+            digital_license_fulfillment=(
+                c.resolve(DigitalLicenseFulfillmentRepository)
+                if (c.config.database_url or "").strip()
+                else None
+            ),
             invoice_inventory=(
                 c.resolve(InvoiceInventoryBookingService)
                 if (c.config.database_url or "").strip()

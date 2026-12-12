@@ -1,5 +1,27 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Digital-Alternative – erneute Abnahme (12.12.2026)
+
+- Wix Pay Links ergab lesend drei historische, bezahlte Digitalnoten-Bestellungen.
+  Alle drei enthielten nicht versendbare CUSTOM-Positionen, `XW-033` und eine
+  Rechnungsadresse. Der bereits dokumentierte Bridge- und sevDesk-Abgleich
+  deckt dieselben historischen Bestellungen ab. Der Checkout-Einstieg wurde
+  lokal mit synthetischen Daten geprüft (436 Vitest-Tests, ein Skip, und zehn
+  Playwright-Fälle auf Windows-Chromium und mit Android-Viewport).
+- Die Bridge verarbeitet denselben Webhook vor und nach Zahlung. Der Test
+  prüft genau einen Entwurf, Titel und SKU trotz zugeordneter sevDesk-Artikel,
+  beide Handlingpositionen und den Wiederholungsfall. 139 Node-Tests bestanden,
+  ein optionaler MySQL-Test war in diesem Lauf deaktiviert. Biome-Lint bestand.
+  Railway übernahm `d7ccc01` von `main`. Liveness und Readiness meldeten HTTP 200.
+- In beiden START-Modi wurde der Fall aus einer zweiten Datenbanksitzung
+  gelesen, bevor die Freigabe begann. 257 gezielte Python- und Qt-Tests,
+  Ruff und gezieltes mypy bestanden. Die native Sichtprüfung bei 1040 × 680 und
+  850 × 620 logischen Pixeln (DPR 2,5) prüfte lange Titel und Namen, die scrollbare
+  Vorschau und die Aktionen. Zwei synthetische, mehrseitige Noten-PDFs trugen
+  den Lizenznamen auf jeder Seite. Der Outlook-Mock erhielt beide Noten und
+  die Rechnung. Screenshots liegen in `.tmp/digital-alternative-recheck/`.
+  Für die Abnahme wurden keine echten Zahlungen und E-Mails ausgelöst.
+
 ## Digital-Alternative über Wix, sevDesk und START (12.12.2026)
 
 - Die Website-Suite (436 Vitest-Tests, ein vorhandener Skip) und sieben
