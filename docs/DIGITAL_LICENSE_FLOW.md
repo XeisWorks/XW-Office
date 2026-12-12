@@ -1,6 +1,6 @@
 # Digitale Noten – START und Lizenzversand
 
-Stand: 11.12.2026. Website-Code: `XeisWorks/XW-Website_v2`; Desktop-Code:
+Stand: 12.12.2026. Website-Code: `XeisWorks/XW-Website_v2`. Desktop-Code:
 `XeisWorks/XW-Office`.
 
 ## Analyse des Ausgangsstands
@@ -64,7 +64,10 @@ nicht zwingend mit dem nächsten START wieder angeboten.
    zusätzliche Kundenbenachrichtigung erfüllt. Ist das Ergebnis unklar
    oder fehlen erfüllbare Positionen, bleibt der Fall nach bestätigtem
    Versand im Wix-Abschlussstatus offen, nicht im Mailversandstatus.
-   Bei weiteren Fällen folgt der nächste; sonst schließt das Popup.
+   Wenn Wix den Abschluss später bestätigt, übernimmt **Wix-Abschluss erneut
+   prüfen** den bestätigten Status. Der Statusabgleich bleibt lesend und
+   erzeugt keinen weiteren Fulfillment-Aufruf. Bei weiteren Fällen folgt der
+   nächste, sonst schließt das Popup.
 8. **Später / Schließen** belässt offene Fälle in der Warteschlange.
    Der Digital-Button und ein späterer START ermöglichen Wiederaufnahme.
 
@@ -77,8 +80,24 @@ Die Abnahme verwendet synthetische PDFs, simulierte Wix/sevDesk-Antworten
 und Outlook-COM-Mocks. Keine echten Bestellungen, Mail-, Zahlungs-,
 Druck- oder Fulfillment-Aktionen zur Prüfung.
 
-Unverändert bleibt die bestehende serverseitige Sortimentfreigabe für
-veröffentlichte Noten (Blechhauf'n und Mnozil Brass). Die bestehende Seite
-sucht zusätzlich in Artist Collection, deren digitale Verkaufserlaubnis
-nicht aus dem Code abgeleitet werden kann; keine unbestätigte
-Sortimentserweiterung vorgenommen.
+Die Suche, die Checkout-Übernahme und der Abschluss verwenden die gleichen
+Freigaberegeln für Blechhauf'n und Mnozil Brass. Der Checkout prüft auch
+Warenkörbe mit mehr als 25 unterschiedlichen Artikeln in Gruppen. Die
+Bestellseite übernimmt bis zu 25 digital verfügbare Titel und zeigt die
+Handlinggebühr bei der Übernahme an.
+
+## Nachprüfung am 12.12.2026
+
+- Ein synthetischer Wix-Timeout mit später bestätigtem Status schließt den
+  offenen Fall beim nächsten Statusabgleich. Das ist auch nach Aufbau eines
+  neuen Services mit derselben persistenten Vorgangskennung getestet.
+- Personalisierte PDFs erhalten jetzt vollständige internationale Namen.
+  Die Prüfung liest beide Wasserzeichen aus einer echten PDF aus. Lange
+  Namen werden an die Seitenhöhe angepasst. Bereits vorbereitete Dateien
+  aus früheren Versionen werden bei erneuter Vorbereitung regeneriert.
+- Der Outlook-Helfer erhält Namen und Dateipfade als JSON, das sich über die
+  Windows-Codepage verlustfrei übertragen lässt. COM wurde mit synthetischen
+  Anhängen und Rückgabewerten geprüft.
+- Native Qt-Sichtprüfung im Dark-Gold-Theme bei 1040 × 680 und 850 × 620
+  logischen Pixeln, gemessenes DPR 2,5. Die PDF-Vorschau ist scrollbar und
+  die Aktionen bleiben sichtbar. Screenshots in `.tmp/digital-licenses-audit/`.

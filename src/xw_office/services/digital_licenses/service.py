@@ -22,6 +22,7 @@ from xw_office.services.sevdesk.invoice_client import InvoiceSummary
 if TYPE_CHECKING:
     from xw_office.repositories.settings_kv import SettingKvRepository
     from xw_office.services.inventory.service import InventoryService
+    from xw_office.services.invoice_processing.operation_claims import OperationClaim
     from xw_office.services.invoice_processing.service import InvoiceProcessingService
     from xw_office.services.products.catalog import ProductCatalogService
     from xw_office.services.secrets.service import SecretService
@@ -36,6 +37,8 @@ class _UnclearDraftError(RuntimeError):
 
 _COMPLETED_KEY = "digital_licenses.completed"
 _HANDLING_TOKENS = ("digital delivery handling",)
+_WATERMARK_REVISION = "unicode-side-v1"
+_FULFILLMENT_OPERATION = "digital_license_fulfillment"
 # 100 = draft, 200 = finalized/sent, 1000 = paid.  Finalized invoices must
 # remain discoverable because a license case can be deferred or recovered
 # after the ordinary invoice flow has already advanced the sevDesk status.
@@ -55,6 +58,7 @@ class DigitalLicenseLine:
     licensed_to: str = ""
     case_specific_source: bool = False
     source_override: str = ""
+    watermark_revision: str = ""
 
 
 @dataclass(slots=True)
@@ -225,6 +229,7 @@ class DigitalLicenseService:
                 line.source_sha256 = str(stored.get("source_sha256") or "")
                 line.output_sha256 = str(stored.get("output_sha256") or "")
                 line.licensed_to = str(stored.get("licensed_to") or "")
+                line.watermark_revision = str(stored.get("watermark_revision") or "")
                 line.source_override = str(stored.get("source_override") or "")
                 if line.source_override:
                     line.print_file_path = DigitalLicenseService._local_path(line.source_override)
@@ -334,6 +339,7 @@ class DigitalLicenseService:
         line.print_file_path = local
         line.missing_print_file = False
         line.output_path = line.source_sha256 = line.output_sha256 = line.licensed_to = ""
+        line.watermark_revision = ""
         self._persist_files(case)
 
     def _persist_files(self, case: DigitalLicenseCase) -> None:
@@ -350,6 +356,7 @@ class DigitalLicenseService:
                         "source_sha256": line.source_sha256,
                         "output_sha256": line.output_sha256,
                         "licensed_to": line.licensed_to,
+                        "watermark_revision": line.watermark_revision,
                     }
                     for line in case.lines
                 ],
@@ -387,6 +394,7 @@ class DigitalLicenseService:
                 line.source_sha256 = previous.source_sha256
                 line.output_sha256 = previous.output_sha256
                 line.licensed_to = previous.licensed_to
+                line.watermark_revision = previous.watermark_revision
                 continue
             seen.add(line_key)
             by_key[line_key] = line
@@ -394,13 +402,14 @@ class DigitalLicenseService:
             if not source:
                 raise RuntimeError(f"Druck-PDF fehlt für {line.sku or line.name}")
             source_hash = self._sha256(Path(source))
-            path = self._reuse_or_watermark(source, name, line, case)
+            path = self._reuse_or_watermark(source, name, line)
             if not source_hash or self._sha256(Path(source)) != source_hash:
                 raise RuntimeError(f"Quelldatei wurde während der Erstellung geändert: {line.name}")
             line.output_path = str(path)
             line.source_sha256 = source_hash
             line.output_sha256 = self._sha256(path)
             line.licensed_to = name
+            line.watermark_revision = _WATERMARK_REVISION
             output_files.append(path)
         self._persist_files(case)
         return output_files
@@ -422,6 +431,7 @@ class DigitalLicenseService:
         if set(files) != expected or any(
             not line.output_path
             or line.licensed_to != self._license_name(case.customer_name)
+            or line.watermark_revision != _WATERMARK_REVISION
             or not line.output_sha256
             or self._sha256(Path(line.output_path)) != line.output_sha256
             or self._sha256(Path(line.print_file_path)) != line.source_sha256
@@ -479,7 +489,6 @@ class DigitalLicenseService:
                 "entry_id": entry_id,
                 "store_id": str(case.outlook_store_id or "").strip(),
             },
-            ensure_ascii=False,
         )
         env = dict(os.environ)
         src_path = str(Path(__file__).resolve().parents[3])
@@ -509,7 +518,6 @@ class DigitalLicenseService:
         source: str,
         license_name: str,
         line: DigitalLicenseLine,
-        case: DigitalLicenseCase,
     ) -> Path:
         source_path = Path(source).resolve(strict=False)
         fingerprint = self._sha256(source_path)
@@ -520,6 +528,7 @@ class DigitalLicenseService:
             and line.source_sha256
             and line.source_sha256 == fingerprint
             and line.licensed_to == license_name
+            and line.watermark_revision == _WATERMARK_REVISION
             and line.output_sha256
             and line.output_sha256 == self._sha256(existing)
             and existing.resolve() != source_path
@@ -556,7 +565,9 @@ class DigitalLicenseService:
             self._fulfillment_repo.transition(case.invoice_id, "COMPLETING", error="")
         case.state = "COMPLETING"
         if ref:
-            claim = self._operation_claims.acquire(case.invoice_id, "digital_license_fulfillment")
+            claim = self._operation_claims.acquire(case.invoice_id, _FULFILLMENT_OPERATION)
+            if not claim.acquired and claim.state == "unknown":
+                claim = self._reconcile_confirmed_fulfillment(case, claim.operation_id)
             if not claim.acquired and claim.state != "succeeded":
                 raise RuntimeError(
                     "Wix-Fulfillment ist bereits in Bearbeitung oder sein Ergebnis ist unklar. "
@@ -628,6 +639,25 @@ class DigitalLicenseService:
         }
         self._save_completed(completed)
         case.state = "COMPLETED"
+
+    def _reconcile_confirmed_fulfillment(self, case: DigitalLicenseCase, operation_id: str) -> OperationClaim:
+        # A previous response may have been lost. Only a fresh, positive Wix
+        # readback clears the claim. This path never repeats the external write.
+        status = self._wix_orders.fulfillment_status(case.order_reference).strip().upper()
+        if status != "FULFILLED":
+            raise RuntimeError(
+                "Das Ergebnis ist unklar. Sobald Wix den Abschluss bestätigt, kann der Status erneut geprüft werden."
+            )
+        try:
+            return self._operation_claims.reconcile_unknown(
+                case.invoice_id, _FULFILLMENT_OPERATION, operation_id, "succeeded",
+                reconciled_by="Wix-Statusabgleich", evidence="Wix-Bestellstatus: FULFILLED",
+            )
+        except ValueError:
+            current = self._operation_claims.get(case.invoice_id, _FULFILLMENT_OPERATION)
+            if current is None or current.operation_id != operation_id or current.state != "succeeded":
+                raise
+            return current
 
     def _build_case(self, summary: InvoiceSummary) -> DigitalLicenseCase:
         ref = str(summary.order_reference or "").strip()
@@ -759,7 +789,6 @@ class DigitalLicenseService:
                 "display_after_save": True,
                 "attachments": [str(path) for path in attachments],
             },
-            ensure_ascii=False,
         )
         env = dict(os.environ)
         src_path = str(Path(__file__).resolve().parents[3])

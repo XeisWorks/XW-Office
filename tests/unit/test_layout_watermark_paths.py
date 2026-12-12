@@ -44,6 +44,21 @@ def test_side_watermark_default_font_size_is_eleven_points() -> None:
     assert [call["fontsize"] for call in calls] == [11.0, 11.0]
 
 
+@pytest.mark.parametrize("name", ["Łukasz Černý & 田中 太郎", "Test Ensemble " + "A" * 120])
+def test_watermark_keeps_the_complete_license_name_on_both_sides(tmp_path: Path, name: str) -> None:
+    source = tmp_path / "Score.pdf"
+    with fitz.open() as document:
+        document.new_page()
+        document.save(source)
+
+    output = LayoutToolsService().watermark_side_a4_pdf(source, output_dir=tmp_path, user_name=name)
+
+    with fitz.open(output) as document:
+        assert document[0].get_text().count(name) == 2
+    with fitz.open(source) as document:
+        assert document[0].get_text() == ""
+
+
 def test_watermark_resolves_account_relative_output_on_this_pc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     root = tmp_path / "custom sync root"

@@ -1,5 +1,21 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Nachprüfung digitaler Lizenzversand (12.12.2026)
+
+- 2878 Tests der vollständigen Unit-/Qt-Suite bestanden. Der einzige Fehler
+  betraf die Prüfung zur Scrollbarkeit des separaten Wasserzeichen-Tabs.
+  Windows begrenzte bei hohem DPI die angeforderte Fenstergröße. Der Test
+  begrenzt jetzt die Controls-Spalte direkt und prüft das tatsächliche Scrollen.
+  Bei der anschließenden gezielten Prüfung bestanden alle 58 Tests.
+- Synthetische Fälle decken den später bestätigten Wix-Abschluss ab. Der
+  Statusabgleich wiederholt die Erfüllungsanfrage nicht. Die PDF- und
+  Outlook-Tests decken lange Namen, polnische und japanische Zeichen sowie
+  die ursprünglichen Dateipfade ab.
+- Windows-Qt-Sichtprüfung bei 1040 × 680 und 850 × 620 logischen Pixeln
+  (DPR 2,5). Screenshots in `.tmp/digital-licenses-audit/`. Ruff und
+  gezieltes mypy bestanden. Outlook-COM und der Wix-Versandabschluss waren
+  simuliert.
+
 
 ## Digitale Noten – Lizenzversand nach START (11.12.2026)
 

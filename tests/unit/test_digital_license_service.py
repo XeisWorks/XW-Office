@@ -252,6 +252,49 @@ def test_manual_license_unclear_fulfillment_blocks_retry(tmp_path: Path) -> None
     ).state == "unknown"
 
 
+def test_manual_license_late_wix_confirmation_closes_case_without_second_write(tmp_path: Path) -> None:
+    settings = _Settings()
+    wix = _WixFulfillment(fail_after_accept=True)
+    wix_status = wix.fulfillment_status
+    wix.fulfillment_status = lambda _ref: ""  # type: ignore[method-assign]
+    service = _service(settings, tmp_path / "piece.pdf", wix=wix)
+    case = service.list_open_cases()[0]
+    case.state = "DRAFT_READY"
+    case.blocked_reason = ""
+    with pytest.raises(RuntimeError, match="automatische Wiederholung ist gesperrt"):
+        service.mark_done(case)
+
+    wix.fulfillment_status = wix_status  # type: ignore[method-assign]
+    restarted = _service(settings, tmp_path / "piece.pdf", wix=wix)
+    restarted.mark_done(case)
+
+    assert case.state == "COMPLETED"
+    assert wix.create_calls == 1
+    assert restarted._operation_claims.get(case.invoice_id, "digital_license_fulfillment").state == "succeeded"
+
+
+def test_outlook_helper_json_keeps_unicode_on_windows_code_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from xw_office.services.digital_licenses import service as module
+
+    service = _service(_Settings(), tmp_path / "piece.pdf")
+    monkeypatch.setattr(service._secrets, "get_secret", lambda _name: "sender@example.test")
+    attachment = tmp_path / "Łukasz 田中.pdf"
+    case = DigitalLicenseCase("inv-1", "RE-1", "12345", "Łukasz 田中", "test@example.test", [])
+    captured = {}
+
+    def run(*_args, **kwargs):
+        transmitted = kwargs["input"].encode("cp1252").decode("cp1252")
+        captured.update(json.loads(transmitted))
+        return types.SimpleNamespace(returncode=0, stdout='{"entry_id":"draft-1","store_id":"store-1"}')
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+    assert service._open_outlook_draft(case, [attachment])["entry_id"] == "draft-1"
+    assert captured["attachments"] == [str(attachment)]
+    assert "Łukasz" in captured["html_body"]
+
+
 def test_manual_license_in_flight_claim_blocks_second_service(tmp_path: Path) -> None:
     pdf = tmp_path / "piece.pdf"
     pdf.write_bytes(b"%PDF-1.4")

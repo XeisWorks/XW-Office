@@ -135,10 +135,12 @@ def test_watermark_tab_uses_portable_output_and_creates_pdf(qtbot, qapp, tmp_pat
     qtbot.wait(100)
     assert view.grab().save(str(screenshot_dir / "dark-gold-1380.png"))
     view.resize(1060, 520)
-    view._watermark_source_lbl.setText(view._watermark_source_lbl.text() + r"\Sehr langer weiterer Unterordner" * 20)
-    qtbot.wait(50)
+    # Windows can clamp the top-level window to a different height at high DPI.
+    # Constrain the actual controls pane so the overflow check is reproducible.
     controls_scroll = tabs.currentWidget().findChild(QScrollArea)
-    assert controls_scroll.verticalScrollBar().maximum() > 0
+    controls_scroll.setMaximumHeight(320)
+    view._watermark_source_lbl.setText(view._watermark_source_lbl.text() + r"\Sehr langer weiterer Unterordner" * 20)
+    qtbot.waitUntil(lambda: controls_scroll.verticalScrollBar().maximum() > 0)
     assert controls_scroll.horizontalScrollBar().maximum() == 0
     controls_scroll.ensureWidgetVisible(view._watermark_run_btn)
     assert controls_scroll.verticalScrollBar().value() > 0

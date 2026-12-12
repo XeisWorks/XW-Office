@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from html import escape
 import io
 import logging
 import re
@@ -129,29 +130,56 @@ def _insert_side_watermark(
 ) -> None:
     watermark_text = text_template.format(user_name=user_name.strip())
     x_offset = _mm_to_points(side_margin_mm)
+    try:
+        watermark_text.encode("cp1252")
+    except UnicodeEncodeError:
+        _insert_unicode_side_watermark(fitz_module, document, watermark_text, font_size, x_offset, opacity)
+        return
     text_width = fitz_module.get_text_length(watermark_text, fontname="helv", fontsize=font_size)
 
     for page in document:
         page_width = page.rect.width
         page_height = page.rect.height
         y_center = page_height / 2.0
+        scale = min(1.0, (page_height - 2 * x_offset) / text_width) if text_width else 1.0
+        if scale <= 0:
+            raise ValueError("Die PDF-Seite ist zu klein für das Lizenzwasserzeichen.")
+        half_text_width = text_width * scale / 2.0
         insert_kwargs = {
-            "fontsize": font_size,
+            "fontsize": font_size * scale,
             "color": (0, 0, 0),
             "fill_opacity": opacity,
         }
         page.insert_text(
-            (x_offset, y_center + (text_width / 2.0)),
+            (x_offset, y_center + half_text_width),
             watermark_text,
             rotate=90,
             **insert_kwargs,
         )
         page.insert_text(
-            (page_width - x_offset, y_center - (text_width / 2.0)),
+            (page_width - x_offset, y_center - half_text_width),
             watermark_text,
             rotate=270,
             **insert_kwargs,
         )
+
+
+def _insert_unicode_side_watermark(
+    fitz_module: Any, document: Any, text: str, font_size: float, margin: float, opacity: float,
+) -> None:
+    # Story uses shaped Unicode text and falls back to fonts that contain its glyphs.
+    html = f"<p>{escape(text)}</p>"
+    css = f"body{{margin:0}}p{{margin:0;text-align:center;font-family:sans-serif;font-size:{font_size}pt}}"
+    half_strip = font_size * 0.8
+    for page in document:
+        width, height = page.rect.width, page.rect.height
+        for inset, rotation in ((margin, 90), (width - margin, 270)):
+            rect = fitz_module.Rect(max(0, inset - half_strip), margin, min(width, inset + half_strip), height - margin)
+            if rect.is_empty:
+                raise ValueError("Die PDF-Seite ist zu klein für das Lizenzwasserzeichen.")
+            spare, _scale = page.insert_htmlbox(rect, html, css=css, rotate=rotation, opacity=opacity, scale_low=0.4)
+            if spare < 0:
+                raise ValueError("Der Lizenzname passt nicht vollständig auf die PDF-Seite.")
 
 
 class LayoutToolsService:
