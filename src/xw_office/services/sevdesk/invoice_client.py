@@ -267,15 +267,15 @@ class InvoiceSummary(BaseModel):
 
         buyer_note = str(raw.get("buyerNote") or "").strip()
 
-        # Wix order reference stored in customerInternalNote or related fields
-        sevdesk_reference = ""
-        for ref_key in ("reference", "customerInternalNote", "customerInternalNoteText",
-                        "referenceNumber", "orderNumber"):
-            val = str(raw.get(ref_key) or "").strip()
-            if val:
-                sevdesk_reference = val
-                break
-        order_reference = extract_wix_order_number(sevdesk_reference)
+        sevdesk_reference = InvoiceClient.invoice_reference(raw)
+        # The Wix bridge writes customerInternalNote. A separate reference can
+        # contain the customer's purchase order number.
+        bridge_reference = str(raw.get("customerInternalNote") or raw.get("customerInternalNoteText") or "")
+        bridge_number = bridge_reference.rsplit("|", 1)[-1].strip()
+        order_reference = (
+            bridge_number if re.fullmatch(r"\d{5}", bridge_number)
+            else extract_wix_order_number(sevdesk_reference)
+        )
 
         payload = {
             **raw,

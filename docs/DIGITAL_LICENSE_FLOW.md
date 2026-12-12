@@ -18,6 +18,21 @@ nicht zwingend mit dem nächsten START wieder angeboten.
 
 ## Neuer Ablauf
 
+Die **Digital-Alternative** im Wix-Checkout öffnet dieselbe veröffentlichte
+Notenseite mit vorausgewählten Titeln. Der Zahlungslink und die daraus
+entstehende Wix-Bestellung verwenden denselben Vertrag wie die manuelle
+Titelauswahl. Der ursprüngliche physische Warenkorb ist eine separate
+Bestellungsmöglichkeit.
+
+`wix-sevdesk-api` lädt nach dem Wix-Webhook die aktuelle Bestellung per ID.
+Bei einem offenen Digitalnoten-Zahlungslink wartet der Worker auf `PAID`.
+Danach erstellt er aus Rechnungsadresse, Noten und Handlingpositionen einen
+einzigen sevDesk-Entwurf. Bei Wiederholung findet er den vorhandenen Entwurf
+über die Wix-Bestellnummer in `customerInternalNote`. XW-Office verwendet
+dieses Feld für die Wix-Zuordnung auch bei einer separaten Kundenreferenz.
+Die Lizenzwarteschlange liest Titel und Empfänger direkt aus Wix. Für
+`XW-033` wird keine Lizenz-PDF erzeugt.
+
 1. Beide Website-Einstiege verwenden den bestehenden Modus
    `digital_sheet_music`. Bei unveröffentlichten Noten übermittelt die Seite
    einen 3–50 Zeichen langen Titel; der Server liest Preis und SKU des

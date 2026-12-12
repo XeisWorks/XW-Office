@@ -1323,6 +1323,7 @@ def test_fullflow_routes_manual_license_before_generic_digital_only(legacy_cart:
     mailer = _MailServiceStub()
     class Wix(_WixOrdersDigitalOnlyStub):
         def is_reference_manual_licensed_delivery(self, reference: str, **_kwargs: object) -> bool:
+            assert reference == "21222"
             raw = {
                 "lineItems": [
                     {"name": "Test score", "physicalProperties": {
@@ -1336,12 +1337,14 @@ def test_fullflow_routes_manual_license_before_generic_digital_only(legacy_cart:
             return WixOrdersClient.order_requires_manual_license(raw)
     wix_orders = Wix()
     service = InvoiceProcessingService(config, invoice_client, repo, wix_orders, mailer)
-    summary = InvoiceSummary(
-        id="INV-LICENSE-001",
-        invoice_number="R-LICENSE-001",
-        contact_name="John Doe",
-        order_reference="21222",
-    )
+    summary = InvoiceSummary.from_api_object({
+        "id": "INV-LICENSE-001",
+        "invoiceNumber": "R-LICENSE-001",
+        "addressName": "John Doe",
+        "status": 100,
+        "reference": "19001",
+        "customerInternalNote": "21222",
+    })
     invoice_client.list_invoice_summaries = lambda **_: [summary]
 
     with (

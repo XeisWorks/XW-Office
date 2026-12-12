@@ -30,6 +30,18 @@ def test_b2c_reference_remains_five_digit_wix_order_number() -> None:
     assert summary.as_table_row()["WIX"] == "20805"
 
 
+def test_internal_memo_does_not_override_wix_reference() -> None:
+    summary = InvoiceSummary.from_api_object(
+        {
+            "id": "82",
+            "reference": "20805",
+            "customerInternalNote": "Contact at extension 16300",
+        }
+    )
+
+    assert summary.order_reference == "20805"
+
+
 def test_manual_invoice_without_reference_shows_dash_in_wix_column() -> None:
     summary = InvoiceSummary.from_api_object(
         {

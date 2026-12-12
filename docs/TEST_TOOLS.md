@@ -1,5 +1,33 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Digital-Alternative über Wix, sevDesk und START (12.12.2026)
+
+- Die Website-Suite (436 Vitest-Tests, ein vorhandener Skip) und sieben
+  lokale Playwright-Fälle für Checkout, Titelauswahl und unveröffentlichte
+  Noten waren erfolgreich. Die Browserfälle verwenden synthetische Daten.
+- Der Bridge-Test führt einen authentifizierten synthetischen Webhook mit
+  zwei Notentiteln, zwei Handlingpositionen und einer US-Rechnungsadresse
+  durch den Rechnungscontroller. Er prüft die Zahlungssperre, sevDesk-Kontakt,
+  Rechnungsentwurf mit Wix-Bestellnummer und Wiederaufnahme ohne Duplikat.
+  Die Bridge-Suite bestand mit 139 Tests. Der optionale Migrationstest
+  bestand separat mit isoliertem MySQL 8.4 auf Windows. Railway übernahm
+  Commit `0f216db` automatisch von `main`. Beide Health-Endpunkte meldeten
+  danach HTTP 200.
+- Die Office-Prüfung liest den sevDesk-Entwurf mit einer abweichenden
+  Kundenreferenz über den regulären Parser und erwartet die Lizenzwarteschlange
+  nach START. Ein Lauf verband Website-Webhook, Bridge-Rechnungsdaten und
+  Office-Import direkt. 236 gezielte Tests, darunter native Qt-Tests bei
+  `QT_SCALE_FACTOR=1.25` zu PDF-Vorschau und Outlook-Entwurf sowie die
+  Wasserzeichenprüfung mit synthetischen PDFs, waren erfolgreich. Ruff und
+  gezieltes mypy bestanden.
+- Ein synthetischer Fall erzeugte im echten Windows-Qt-Dialog zwei
+  personalisierte PDFs und übergab sie mit der Rechnung an den Outlook-Mock.
+  Sichtprüfung bei 1040 × 680 und 850 × 620 logischen Pixeln (DPR 2,5).
+  Screenshots liegen in `.tmp/digital-bridge-audit/`.
+- Die lesende Wix-Stichprobe von 600 genehmigten Bestellungen enthielt keine
+  Bestellung mit dem Digitalnoten-Merkmal. Zahlung und Mailversand waren in
+  der Abnahme simuliert.
+
 ## Nachprüfung digitaler Lizenzversand (12.12.2026)
 
 - 2878 Tests der vollständigen Unit-/Qt-Suite bestanden. Der einzige Fehler
