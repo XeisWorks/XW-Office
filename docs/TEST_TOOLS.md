@@ -24,9 +24,16 @@
   personalisierte PDFs und übergab sie mit der Rechnung an den Outlook-Mock.
   Sichtprüfung bei 1040 × 680 und 850 × 620 logischen Pixeln (DPR 2,5).
   Screenshots liegen in `.tmp/digital-bridge-audit/`.
-- Die lesende Wix-Stichprobe von 600 genehmigten Bestellungen enthielt keine
-  Bestellung mit dem Digitalnoten-Merkmal. Zahlung und Mailversand waren in
-  der Abnahme simuliert.
+- Der gezielte lesende Abgleich über Wix Pay Links fand drei historische
+  bezahlte Digitalnotenbestellungen mit US-Rechnungsadresse, CUSTOM-Noten
+  und `XW-033`. Für alle drei meldete die Railway-Bridge `published` mit
+  `PAID`. In sevDesk war je eine bezahlte Rechnung mit derselben Rechnungs-ID
+  und der exakten Wix-Referenz vorhanden. Der neue Checkout-Einstieg wurde
+  mit synthetischen Daten geprüft. Für die Abnahme wurden keine Zahlungen
+  oder Mails ausgelöst.
+- Der breitere Office-Lauf ergab 2.902 bestandene und acht übersprungene
+  Tests sowie einen Fehler bei der EU-OSS-Layoutprüfung. Alle zehn Tests
+  aus `test_oss_presentation.py` bestanden beim gezielten Wiederholungslauf.
 
 ## Nachprüfung digitaler Lizenzversand (12.12.2026)
 
