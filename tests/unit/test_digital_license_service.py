@@ -505,6 +505,25 @@ def test_paid_final_invoice_is_required_for_preparation(tmp_path: Path) -> None:
         service.prepare_license_files(case)
 
 
+@pytest.mark.parametrize("address", ["shipping", "billing"])
+def test_paid_european_order_cannot_prepare_a_license(tmp_path: Path, address: str) -> None:
+    class EuropeanOrder(_Wix):
+        def resolve_order_summary(self, reference: str) -> dict[str, str]:
+            return {
+                **super().resolve_order_summary(reference),
+                "wix_payment_status": "PAID",
+                f"wix_{address}_country_code": "DE",
+            }
+
+    pdf = tmp_path / "source.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    service = _service(_Settings(), pdf, wix=EuropeanOrder())
+    service._invoices = _FinalizedInvoices()  # type: ignore[assignment]
+    case = service.list_open_cases()[0]
+    with pytest.raises(RuntimeError, match="Zustellung in Europa gesperrt"):
+        service.prepare_license_files(case)
+
+
 def test_reviewed_output_is_bound_to_name_source_and_content_and_draft_is_unique(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

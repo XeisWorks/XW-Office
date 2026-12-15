@@ -454,6 +454,7 @@ def test_order_summary_preserves_billing_company_and_contact_for_licensing() -> 
     assert summary["wix_customer_company"] == "University of Florida"
     assert summary["wix_customer_person_name"] == "Sienamarie Fox"
     assert summary["wix_customer_name"] == "University of Florida / Sienamarie Fox"
+    assert summary["wix_billing_country_code"] == "US"
 
 
 def test_best_address_lines_supports_nested_shipping_address_variants() -> None:

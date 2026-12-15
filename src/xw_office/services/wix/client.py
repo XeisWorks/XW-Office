@@ -2494,6 +2494,16 @@ class WixOrdersClient:
         shipping_parts = cls._shipping_address_parts_from_order(order)
         billing_lines = cls.billing_address_lines_from_order(order)
         billing_parts = cls._billing_address_parts_from_order(order)
+        shipping_country_code = cls._address_field(
+            cls._nested_dict(order, "shippingInfo", "logistics", "shippingDestination", "address"),
+            cls._nested_dict(order, "shippingInfo", "shippingDestination", "address"),
+            cls._nested_dict(order, "shippingInfo", "shippingAddress"),
+            keys=("countryCode", "country", "isoCountry"),
+        ).upper()
+        billing_country_code = cls._address_field(
+            cls._nested_dict(order, "billingInfo", "address"),
+            keys=("countryCode", "country", "isoCountry"),
+        ).upper()
         # Billing data identifies the purchaser most reliably.  Preserve both
         # a company and its named contact for licences, rather than discarding
         # one of them when Wix provides both fields.
@@ -2525,12 +2535,14 @@ class WixOrdersClient:
             "wix_shipping_zip": shipping_parts.get("postal_code", ""),
             "wix_shipping_city": shipping_parts.get("city", ""),
             "wix_shipping_country": shipping_parts.get("country", ""),
+            "wix_shipping_country_code": shipping_country_code,
             "wix_shipping_address": "\n".join(shipping_lines),
             "wix_billing_street": billing_parts.get("street1", ""),
             "wix_billing_street2": billing_parts.get("street2", ""),
             "wix_billing_zip": billing_parts.get("postal_code", ""),
             "wix_billing_city": billing_parts.get("city", ""),
             "wix_billing_country": billing_parts.get("country", ""),
+            "wix_billing_country_code": billing_country_code,
             "wix_billing_address": "\n".join(billing_lines),
             "wix_buyer_note": cls._norm_text(order.get("buyerNote") or order.get("buyerNotes")),
         }

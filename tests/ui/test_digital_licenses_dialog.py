@@ -53,6 +53,16 @@ class _FakeContainer:
         raise KeyError(str(service_type))
 
 
+def test_european_destination_disables_the_outlook_draft_controls(qtbot: QtBot) -> None:
+    service = _FakeDigitalLicenseService()
+    service.case.blocked_reason = "Digitale Zustellung in Europa gesperrt. Bitte Bestellung manuell klären."
+    dialog = DigitalLicensesDialog(_FakeContainer(service))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: "Zustellung in Europa gesperrt" in dialog._meta.text())
+    assert not dialog._btn_prepare.isEnabled()
+    assert not dialog._btn_done.isEnabled()
+
+
 def test_service_resolution_for_initial_load_runs_off_ui_thread(qtbot: object) -> None:
     entered = Event()
     release = Event()

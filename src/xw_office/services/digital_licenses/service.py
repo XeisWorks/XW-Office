@@ -37,6 +37,11 @@ class _UnclearDraftError(RuntimeError):
 
 _COMPLETED_KEY = "digital_licenses.completed"
 _HANDLING_TOKENS = ("digital delivery handling",)
+# Same regional policy as XW-Website_v2/src/public/digitalDeliveryCountries.js.
+_EUROPEAN_COUNTRY_CODES = frozenset((
+    "AD AL AM AT AX AZ BA BE BG BY CH CY CZ DE DK EE ES FI FO FR GB GE GG GI GR HR HU IE IM IS IT JE KZ "
+    "LI LT LU LV MC MD ME MK MT NL NO PL PT RO RS RU SE SI SJ SK SM TR UA VA XK"
+).split())
 _WATERMARK_REVISION = "license-id-side-v2"
 _FULFILLMENT_OPERATION = "digital_license_fulfillment"
 # 100 = draft, 200 = finalized/sent, 1000 = paid.  Finalized invoices must
@@ -731,6 +736,10 @@ class DigitalLicenseService:
             blocked_reason = "Rechnung noch nicht finalisiert. Bitte START ausführen."
         elif summary.status_code != 1000 and payment not in {"PAID", "APPROVED"}:
             blocked_reason = "Zahlung nicht eindeutig bestätigt. Bitte Bestellstatus prüfen und aktualisieren."
+        elif _EUROPEAN_COUNTRY_CODES.intersection((
+            meta.get("wix_shipping_country_code", ""), meta.get("wix_billing_country_code", ""),
+        )):
+            blocked_reason = "Digitale Zustellung in Europa gesperrt. Bitte Bestellung manuell klären."
         return DigitalLicenseCase(
             invoice_id=str(summary.id or "").strip(),
             invoice_number=str(summary.invoice_number or "").strip(),
