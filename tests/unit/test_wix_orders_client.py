@@ -248,6 +248,11 @@ def test_manual_license_contract_covers_both_website_flows_without_mixing_physic
     assert WixOrdersClient.order_is_digital_only(legacy)
     assert WixOrdersClient.order_requires_manual_license(paylink)
     assert WixOrdersClient.order_is_digital_only(paylink)
+    native = {"lineItems": [
+        {**line, "itemType": {"custom": "XW_LICENSED_SHEET_MUSIC"}} for line in paylink["lineItems"]
+    ]}
+    assert WixOrdersClient.order_requires_manual_license(native)
+    assert WixOrdersClient.order_is_digital_only(native)
     assert not WixOrdersClient.order_requires_manual_license(mixed)
     assert not WixOrdersClient.order_is_digital_only(mixed)
     assert not WixOrdersClient.order_requires_manual_license(pure_physical)

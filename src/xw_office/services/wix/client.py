@@ -2062,7 +2062,7 @@ class WixOrdersClient:
             return True
         item_type = _dict_or_empty(raw.get("itemType"))
         custom = str(item_type.get("custom") or "").strip().upper()
-        return custom == "PAYLINK_ITEM"
+        return custom in {"PAYLINK_ITEM", "XW_LICENSED_SHEET_MUSIC"}
 
     def is_reference_manual_digital_license(
         self, reference: str, *, use_cache: bool = True
