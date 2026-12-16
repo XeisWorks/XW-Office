@@ -6,7 +6,9 @@ from datetime import date
 import hashlib
 from pathlib import Path
 import logging
+import os
 import sqlite3
+import subprocess
 from threading import Barrier
 
 import fitz
@@ -249,7 +251,8 @@ def test_windows_local_state_acl_is_private_and_fails_closed(
     assert "*S-1-5-21-1-2-3-1001:(OI)(CI)F" in calls[1]
     assert "*S-1-5-18:(OI)(CI)F" in calls[1]
     assert "*S-1-5-32-544:(OI)(CI)F" in calls[1]
-    assert "/T" in calls[1] and "/C" in calls[1]
+    assert "/T" not in calls[1]
+    assert calls[2] == ["icacls.exe", str(tmp_path / "*"), "/reset", "/T", "/C", "/L", "/Q"]
 
     def failed_icacls(command: list[str], **_kwargs: object) -> object:
         result = type("Result", (), {})()
@@ -263,8 +266,27 @@ def test_windows_local_state_acl_is_private_and_fails_closed(
 
     monkeypatch.setattr(invoice_security.subprocess, "run", failed_icacls)
     with pytest.raises(RuntimeError, match="Could not secure") as error:
-        invoice_security._apply_windows_private_acl(tmp_path)
+        invoice_security._apply_windows_private_acl(tmp_path / "failed")
     assert "private path" not in str(error.value)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows ACL inheritance")
+def test_default_repository_recovers_a_journal_with_legacy_acl(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    path = invoice_security.invoice_collection_dir() / "journal" / "invoice_collection.sqlite3"
+    repository = ConnectionRepository(path)
+    connection = _foundation_connection()
+    repository.save(connection)
+    subprocess.run(
+        ["icacls.exe", str(path), "/inheritance:r", "/Q"],
+        check=True,
+        capture_output=True,
+    )
+
+    assert ConnectionRepository().list_enabled() == [connection]
+    assert InvoiceJournal().path == path
 
 
 def test_global_log_filter_redacts_bearer_token() -> None:

@@ -459,16 +459,17 @@ providers:
     portal_hosts: ["amazon.de", "business.amazon.de"]
     manual_import_supported: true
     guidance: >-
-      Invoices API nur mit tatsächlich gewährtem Zugang. Käufer-, Marketplace- und
-      Gutschriftdokumente einzeln prüfen; bestehenden invoice-fetcher bis zum Paritätsnachweis behalten.
+      PDF-Rechnungen und Gutschriften im Portal einzeln oder als Monats-ZIP aus den
+      Beschaffungsanalysen herunterladen und importieren. Für den automatischen
+      EU-Abruf ist die Rolle Business Purchase Reconciliation erforderlich.
     routes:
       - id: "invoices_api"
         method: "official_api"
-        connector: "amazon_business_invoices_api"
+        connector: "amazon_business_document_api"
         priority: 20
         maturity: "planned"
         auth: "amazon_business_api"
-        allowed_hosts: ["api.business.amazon.com"]
+        allowed_hosts: ["eu.business-api.amazon.com"]
         fallback_on: ["UNSUPPORTED_ACCOUNT"]
         verification: *verification_requirements
       - id: "billing_portal"
@@ -481,7 +482,8 @@ providers:
         fallback_on: []
         verification: *verification_requirements
     official_docs:
-      - "https://docs.business.amazon.com/docs/invoices-api-reference"
+      - "https://docs.business.amazon.com/docs/downloading-invoices-in-eu-and-jp-regions"
+      - "https://business.amazon.de/de/blog/bulk-download"
 
   - id: "figma"
     manifest_version: 1

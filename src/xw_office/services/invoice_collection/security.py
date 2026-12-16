@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+from functools import cache
 import io
 import os
 import re
@@ -31,6 +32,7 @@ def ensure_invoice_collection_dirs() -> dict[str, Path]:
 _WINDOWS_SID_RE = re.compile(r"S-1-\d+(?:-\d+)+\Z")
 
 
+@cache
 def _apply_windows_private_acl(path: Path) -> None:
     """Restrict local collector state to the current user, SYSTEM and administrators."""
     if os.name != "nt":
@@ -44,9 +46,14 @@ def _apply_windows_private_acl(path: Path) -> None:
         f"*{sid}:(OI)(CI)F",
         "*S-1-5-18:(OI)(CI)F",
         "*S-1-5-32-544:(OI)(CI)F",
-        "/T",
-        "/C",
     ]
+    _run_icacls(command)
+    # Earlier versions removed inheritance recursively, which left existing files
+    # without access. Reset descendants to inherit the protected root ACL.
+    _run_icacls(["icacls.exe", str(path / "*"), "/reset", "/T", "/C", "/L", "/Q"])
+
+
+def _run_icacls(command: list[str]) -> None:
     try:
         result = subprocess.run(
             command,

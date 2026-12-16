@@ -4,11 +4,12 @@ from pathlib import Path
 from threading import Event
 from dataclasses import replace
 from datetime import date
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 import fitz
 
-from PySide6.QtCore import QDate
+from PySide6.QtCore import QDate, QSettings
 from PySide6.QtWidgets import QDialog, QFileDialog
 
 from xw_office.core.app_paths import default_invoice_target_dir
@@ -982,3 +983,62 @@ def test_manual_import_displays_out_of_period_documents_as_skipped(
     assert dialog._table.rowCount() == 1
     assert dialog._table.item(0, 4).text() == "Außerhalb des gewählten Zeitraums"
     assert "1 außerhalb Zeitraum" in dialog._status.text()
+
+
+def test_amazon_zip_import_filters_month_and_is_repeatable(
+    qtbot: object, monkeypatch, tmp_path: Path
+) -> None:
+    def invoice(text: str) -> bytes:
+        with fitz.open() as pdf:
+            pdf.new_page().insert_text((72, 72), text)
+            return pdf.tobytes()
+
+    target = tmp_path / "onedrive"
+    target.mkdir()
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    monkeypatch.setattr(dialog_module, "QSettings", lambda *_args: settings)
+    export = tmp_path / "Amazon-Business-November.zip"
+    current = invoice("Rechnungsdatum: 15.11.2026")
+    with ZipFile(export, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("../Rechnung.pdf", current)
+        archive.writestr("Marketplace/Rechnung.pdf", invoice("Rechnungsdatum: 16.11.2026"))
+        archive.writestr("Oktober.pdf", invoice("Rechnungsdatum: 20.10.2026"))
+        archive.writestr("Datum-unklar.pdf", invoice("Rechnung mit unklarem Datum"))
+        archive.writestr("Defekt.pdf", b"Kein PDF")
+        archive.writestr("Bestellungen.csv", b"order,invoice")
+    unreadable = tmp_path / "unlesbar.zip"
+    unreadable.write_bytes(b"Kein ZIP")
+
+    def select_files(*_args: object, filter: str) -> tuple[list[str], str]:
+        assert "*.zip" in filter
+        return [str(unreadable), str(export)], ""
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", select_files)
+    dialog = InvoiceCollectorDialog(
+        tenant_id="xw",
+        connection_repository=ConnectionRepository(tmp_path / "connections.sqlite3"),
+    )
+    qtbot.addWidget(dialog)  # type: ignore[attr-defined]
+    dialog._set_folder(target)
+    dialog._provider.setCurrentIndex(dialog._provider.findData("amazon_business"))
+    assert dialog._selected_document_type() is DocumentType.EXPENSE_INVOICE
+    dialog._period_start.setDate(QDate(2026, 11, 1))
+    dialog._period_end.setDate(QDate(2026, 11, 30))
+    dialog.show()
+    dialog._manual_button.click()
+    qtbot.waitUntil(lambda: dialog._manual_worker is None, timeout=5000)  # type: ignore[attr-defined]
+
+    assert "2 neu, 0 bereits vorhanden, 1 zur Prüfung, 1 außerhalb Zeitraum, 2 fehlgeschlagen" in dialog._status.text()
+    assert dialog._table.rowCount() == 6
+    assert not (tmp_path / "Rechnung.pdf").exists()
+    month = target / "xw" / "2026" / "11" / "amazon_business"
+    assert len(list(month.glob("*.pdf"))) == 2
+    assert current in [path.read_bytes() for path in month.glob("*.pdf")]
+    assert len(list((target / "xw" / "_needs_review" / "amazon_business").glob("*.pdf"))) == 1
+    assert not (target / "xw" / "2026" / "10").exists()
+
+    dialog._manual_button.click()
+    qtbot.waitUntil(lambda: dialog._manual_worker is None, timeout=5000)  # type: ignore[attr-defined]
+    assert "0 neu, 2 bereits vorhanden" in dialog._status.text()
+    assert len(list(target.rglob("*.pdf"))) == 3

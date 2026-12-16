@@ -11,6 +11,8 @@ from xw_office.services.invoice_collection.errors import (
     QuarantinedDocumentError,
 )
 
+MAX_PDF_BYTES = 25 * 1024 * 1024
+
 
 @dataclass(frozen=True)
 class PdfInspection:
@@ -21,7 +23,7 @@ class PdfInspection:
 def inspect_pdf(
     path: Path,
     *,
-    max_bytes: int = 25 * 1024 * 1024,
+    max_bytes: int = MAX_PDF_BYTES,
     max_pages: int = 2_000,
 ) -> PdfInspection:
     """Validate a local artifact using signature, size and a real PDF parser."""

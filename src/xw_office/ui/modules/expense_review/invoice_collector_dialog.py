@@ -6,10 +6,12 @@ from xw_office.ui.widgets.actions import ActionButton
 from pathlib import Path
 import calendar
 from datetime import date, datetime
+from html import escape
 import ipaddress
 import re
 import uuid
 from collections.abc import Callable
+from contextlib import nullcontext
 from typing import TypeVar
 from zoneinfo import ZoneInfo
 
@@ -38,10 +40,14 @@ from PySide6.QtWidgets import (
 from xw_office.core.app_paths import default_invoice_target_dir, find_repo_root
 from xw_office.core.worker import BackgroundWorker
 from xw_office.services.invoice_collection.auth.secrets import KeyringSecretStore, SecretStore
-from xw_office.services.invoice_collection.connectors.manual_import import ManualImportConnector
+from xw_office.services.invoice_collection.connectors.manual_import import (
+    ManualImportConnector,
+    open_invoice_zip,
+)
 from xw_office.services.invoice_collection.connections import ConnectionRepository
 from xw_office.services.invoice_collection.domain import (
     DateRange,
+    DocumentCandidate,
     DocumentType,
     ProviderConnection,
     RouteSettings,
@@ -294,6 +300,8 @@ class InvoiceCollectorDialog(QDialog):
             self._update_provider_portals(())
             return
         self._update_provider_portals(provider.portal_hosts)
+        if provider_id == "amazon_business" and self._selected_document_type() is DocumentType.FEE_INVOICE:
+            self._document_type.setCurrentIndex(self._document_type.findData(DocumentType.EXPENSE_INVOICE))
         for route in provider.routes:
             self._route.addItem(
                 f"{route.route_key} ({route.method}, {route.maturity})", route
@@ -425,7 +433,10 @@ class InvoiceCollectorDialog(QDialog):
         self._mail_test_button = ActionButton("Mailbox testen", "mail")
         self._mail_test_button.clicked.connect(self._test_mailbox_access)
         connection_actions.addWidget(self._mail_test_button)
-        self._manual_button = ActionButton("PDF hinzufügen", "draft")
+        self._manual_button = ActionButton("PDF / ZIP importieren", "draft")
+        self._manual_button.setToolTip(
+            "Einzelne Beleg-PDFs oder einen ZIP-Export mit Rechnungs-PDFs auswählen."
+        )
         self._manual_button.clicked.connect(self._manual_import)
         manual_actions.addWidget(self._manual_button)
         self._manual_cancel_button = ActionButton("Import abbrechen", "stop")
@@ -1278,7 +1289,7 @@ class InvoiceCollectorDialog(QDialog):
             self._status.setText("Das Enddatum muss am oder nach dem Startdatum liegen.")
             return
         files, _ = QFileDialog.getOpenFileNames(
-            self, "PDF-Belege auswählen", filter="PDF-Dateien (*.pdf)"
+            self, "Belege auswählen", filter="Belege (*.pdf *.zip)"
         )
         if not files:
             return
@@ -1321,7 +1332,7 @@ class InvoiceCollectorDialog(QDialog):
             self._fetch_button.setEnabled(False)
             self._manual_button.setEnabled(False)
             self._manual_cancel_button.setEnabled(True)
-            self._status.setText(f"{len(selected_files)} PDF-Datei(en) werden geprüft …")
+            self._status.setText("Ausgewählte Belegdateien werden geprüft …")
             worker.start()
         except Exception as exc:  # noqa: BLE001 - show safe local setup/import error
             self._status.setText(f"Import konnte nicht gestartet werden: {type(exc).__name__}")
@@ -1361,11 +1372,8 @@ class InvoiceCollectorDialog(QDialog):
             for row in result
             if isinstance(row, tuple) and len(row) == 4
         )
-        error_count = sum(
-            str(row[3]).startswith("ERROR:")
-            for row in result
-            if isinstance(row, tuple) and len(row) == 4
-        )
+        total_count = sum(isinstance(row, tuple) and len(row) == 4 for row in result)
+        error_count = total_count - new_count - existing_count - review_count - out_of_period_count
         self._status.setText(
             f"Import abgeschlossen: {new_count} neu, {existing_count} bereits vorhanden, "
             f"{review_count} zur Prüfung, {out_of_period_count} außerhalb Zeitraum, "
@@ -1413,7 +1421,9 @@ class InvoiceCollectorDialog(QDialog):
             outcome,
         ]
         for column, value in enumerate(values):
-            self._table.setItem(row, column, QTableWidgetItem(value))
+            item = QTableWidgetItem(value)
+            item.setToolTip(f"<qt>{escape(value)}</qt>")
+            self._table.setItem(row, column, item)
 
 
 _ResultT = TypeVar("_ResultT")
@@ -1513,14 +1523,9 @@ def _run_manual_import(
     period: DateRange,
     provider_id: str,
     tenant_id: str,
-    cancel: BackgroundWorker,
+    cancel: CancelToken,
 ) -> list[tuple[str, str, str, str]]:
-    """Validate and publish selected PDFs off the UI thread, returning display-only rows."""
-    connector = ManualImportConnector(
-        connection=connection,
-        files=files,
-        document_type=document_type,
-    )
+    """Validate PDFs selected directly or in a provider ZIP export off the UI thread."""
     pipeline = DocumentPipeline(
         sink=OneDriveLocalSink(target_root), journal=InvoiceJournal(), period=period
     )
@@ -1528,28 +1533,22 @@ def _run_manual_import(
     workspace.mkdir(parents=True, exist_ok=False)
     results: list[tuple[str, str, str, str]] = []
     try:
-        for candidate in connector.discover():
+        for path in files:
             if cancel.cancelled:
                 break
             try:
-                artifact = connector.download(candidate, workspace, cancel)
-                result = pipeline.process(artifact)
-                outcome = (
-                    f"NEEDS_REVIEW: {result.receipt.review_reason}"
-                    if result.receipt.review_reason
-                    else result.receipt.outcome.value
-                )
+                source = open_invoice_zip(path) if path.suffix.casefold() == ".zip" else nullcontext()
+                with source as archive:
+                    connector = ManualImportConnector(
+                        connection=connection, files=[path], document_type=document_type, archive=archive
+                    )
+                    for candidate in connector.discover():
+                        if cancel.cancelled:
+                            break
+                        outcome = _import_document(connector, candidate, pipeline, workspace, cancel)
+                        results.append((provider_id, tenant_id, candidate.original_filename, outcome))
             except InvoiceCollectionError as exc:
-                outcome = (
-                    f"{exc.code.value}: {exc}"
-                    if exc.code is InvoiceErrorCode.QUARANTINED
-                    else exc.code.value
-                )
-            except Exception as exc:  # noqa: BLE001 - keep a failed file local to its row
-                outcome = f"ERROR: {type(exc).__name__}"
-            results.append(
-                (provider_id, tenant_id, candidate.original_filename, outcome)
-            )
+                results.append((provider_id, tenant_id, path.name, f"{exc.code.value}: {exc}"))
         return results
     finally:
         for child in workspace.iterdir():
@@ -1557,6 +1556,27 @@ def _run_manual_import(
                 raise RuntimeError("manual import workspace contains an unexpected directory")
             child.unlink(missing_ok=True)
         workspace.rmdir()
+
+
+def _import_document(
+    connector: ManualImportConnector,
+    candidate: DocumentCandidate,
+    pipeline: DocumentPipeline,
+    workspace: Path,
+    cancel: CancelToken,
+) -> str:
+    try:
+        artifact = connector.download(candidate, workspace, cancel)
+        result = pipeline.process(artifact)
+    except InvoiceCollectionError as exc:
+        if exc.code in {InvoiceErrorCode.QUARANTINED, InvoiceErrorCode.INVALID_DOCUMENT}:
+            return f"{exc.code.value}: {exc}"
+        return exc.code.value
+    except Exception as exc:  # noqa: BLE001 - keep a failed file local to its row
+        return f"ERROR: {type(exc).__name__}"
+    if result.receipt.review_reason:
+        return f"NEEDS_REVIEW: {result.receipt.review_reason}"
+    return result.receipt.outcome.value
 
 
 def _is_writable_directory(path: Path) -> bool:

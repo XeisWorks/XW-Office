@@ -11,7 +11,6 @@ from pathlib import PurePosixPath
 from threading import RLock
 from uuid import uuid4
 
-from xw_office.core.app_paths import invoice_collection_dir
 from xw_office.services.invoice_collection.domain import (
     DateRange,
     DocumentType,
@@ -19,6 +18,7 @@ from xw_office.services.invoice_collection.domain import (
     SinkReceipt,
     ValidatedDocument,
 )
+from xw_office.services.invoice_collection.security import ensure_invoice_collection_dirs
 
 
 @dataclass(frozen=True)
@@ -77,7 +77,7 @@ class InvoiceJournal:
     """A local metadata journal; it never stores document bytes or secret values."""
 
     def __init__(self, path: Path | None = None) -> None:
-        self.path = path or (invoice_collection_dir() / "journal" / "invoice_collection.sqlite3")
+        self.path = path or (ensure_invoice_collection_dirs()["journal"] / "invoice_collection.sqlite3")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = RLock()
         self._initialize()

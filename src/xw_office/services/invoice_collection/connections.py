@@ -9,12 +9,12 @@ from threading import RLock
 from uuid import UUID
 import hashlib
 
-from xw_office.core.app_paths import invoice_collection_dir
 from xw_office.services.invoice_collection.domain import (
     ProviderConnection,
     RouteSettings,
     TenantId,
 )
+from xw_office.services.invoice_collection.security import ensure_invoice_collection_dirs
 
 
 @dataclass(frozen=True)
@@ -29,7 +29,7 @@ class ConnectionRepository:
     """Persist connection metadata; secret values remain in the SecretStore/keyring."""
 
     def __init__(self, path: Path | None = None) -> None:
-        self.path = path or (invoice_collection_dir() / "journal" / "invoice_collection.sqlite3")
+        self.path = path or (ensure_invoice_collection_dirs()["journal"] / "invoice_collection.sqlite3")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = RLock()
         self._initialize()

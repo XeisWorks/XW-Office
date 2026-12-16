@@ -1,5 +1,52 @@
 # Anbieter- und Toolabdeckung
 
+## Amazon Business und Monatsabruf (16.12.2026)
+
+Der Dialog **Ausgabenprüfung → Rechnungen abrufen** hat einen Providerkatalog mit
+18 Einträgen, Mandant und Rechnungszeitraum, eine gemeinsame PDF-Prüfung mit
+Duplikaterkennung, lokale OneDrive-Ablage, eine Prüfablage für unklare Daten
+sowie Laufverlauf und Wiederaufnahme für automatische Routen. Microsoft Graph
+und Mollie haben Connector-Implementierungen. Im Katalog gibt es noch keine
+als `verified` freigegebene Abrufroute. Für Graph zuerst ein Rechnungs-Postfach
+mit bestätigten Absendern und echten PDF-Anhängen anbinden. Für Mollie einen
+Zugang mit `invoices.read` prüfen. Danach die jeweils belegte Route für den
+Monatsabruf freigeben.
+
+Für den ersten Amazon-Monat in den **Beschaffungsanalysen → Berichte →
+Bestelldokumente herunterladen** den gewünschten Zeitraum wählen und den
+Export mit Umsatzsteuerrechnungen aus dem Download-Verlauf laden. In XW-Office
+**Amazon Business – Käufe einschließlich Marketplace**, Mandant, Rechnungszeitraum
+und OneDrive-Ziel wählen. Über **PDF / ZIP importieren** das ZIP direkt öffnen.
+Die Anwendung prüft das Rechnungsdatum im PDF, überspringt Datumswerte außerhalb
+des gewählten Monats und legt Belege mit unklarem Datum zur Prüfung ab.
+Gutschriften separat exportieren und als `credit_note` importieren, damit die
+Typzuordnung zur Auswahl passt. Für Einzelbelege stehen der PDF-Download im
+Portal und derselbe Import zur Verfügung. Beim ersten echten Lauf die
+Beleganzahl und Typen mit dem Portal abgleichen.
+[Amazon Business zum Massendownload](https://business.amazon.de/de/blog/bulk-download).
+
+Für die Automatisierung zuerst den Amazon-API-Zugang mit der Rolle
+**Business Purchase Reconciliation** für das tatsächliche Konto einrichten.
+Danach Bestellungen und Transaktionen über die Reconciliation API ermitteln
+und deren PDF-Rechnungen und Gutschriften über die EU Document API beziehen.
+Die im älteren Plan genannte Invoices API liefert strukturierte Daten für
+periodisch konsolidierte japanische BCA-Konten. Digitale Bestellungen brauchen
+laut Amazon einen eigenen Belegweg. Erst nach Abgleich am echten Konto
+Marketplace-Rechnungen, Gutschriften, Monatsgrenzen, Wiederholung und
+Zugriffsfehler abnehmen. Danach lässt sich der Abruf monatlich einplanen.
+Dieser Abgleich ist auch Voraussetzung für das Ablösen eines vorhandenen
+separaten Invoice-Fetchers.
+[Amazon EU Document API](https://docs.business.amazon.com/docs/downloading-invoices-in-eu-and-jp-regions),
+[Invoices API](https://docs.business.amazon.com/docs/invoices-api-overview).
+
+`AMAZON_BUSINESS_MAIL` und `AMAZON_BUSINESS_PASSWORD` sind in `xw-office/prd`
+vorhanden. Der Collector verwendet diese Werte derzeit nicht. Für die
+automatische Route fehlen die freigegebene Anwendung und deren
+Autorisierung für das Business-Konto. Die Registry kennzeichnet API- und
+Browserroute weiterhin als `planned`.
+
+## Stand der ursprünglichen Bestandsaufnahme
+
 Stand: 14.11.2026. Diese Matrix erfasst Katalogeinträge und technische Reife. Sie belegt weder, dass der Benutzer alle genannten Konten besitzt, noch, dass ein Anbieter Dokumente für das aktuelle Abrechnungsfenster ausgestellt hat. „Verbindung unbekannt“ bedeutet: Keine nutzbare Konto-/Mailbox-Verbindung wurde aus Repository-Konfiguration oder Tests belegt.
 
 ## Vom Benutzer ausdrücklich genannte Abos

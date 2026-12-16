@@ -1,5 +1,27 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Amazon-Business-Monatsbelege und Doppler (16.12.2026)
+
+- 144 gezielte pytest-/pytest-qt-Tests für den Collector und die Ausgabenprüfung.
+  Der native ZIP-Test deckt zwei gültige Belege mit demselben Dateinamen,
+  Datumsgrenzen, Prüfablage, kaputtes PDF und ZIP sowie Duplikate beim
+  Wiederholen ab. Ein Windows-Test öffnet ein SQLite-Journal mit alter ACL
+  erneut und liest die bestehende Providerverbindung.
+  Ein bestehender Scrolltest des Lieferanten-Dialogs scheiterte in einem
+  gemeinsamen Kurzlauf und bestand im gezielten Wiederholungslauf.
+- Native Dark-Gold-Sichtprüfung bei 900 × 560 und 800 × 490 logischen Pixeln
+  sowie 900 × 620 für die Ergebnisliste. `QT_SCALE_FACTOR=1.25`, gemessene
+  DPR 2,1875. Langer Providername, sichtbare Importaktion, Formularscrollen
+  und Dateiname im Tooltip geprüft. Screenshots in `.tmp/amazon-business-zip/`.
+  PDF- und ZIP-Inhalte waren synthetisch. Die Abnahme mit einem echten
+  Amazon-Konto und echten Belegen steht aus.
+- Ruff, gezieltes mypy und Gitleaks für den vorbereiteten Commit bestanden.
+  Die vier Doppler-Konfigurationen blieben unter `xw-office` erreichbar und
+  enthielten keine leeren Einträge. Der
+  Startvariablen-Test prüfte die vier benötigten Werte in `prd` ohne Ausgabe
+  der Werte. Die BrowserStack-Variablen in `dev` wurden auf Vorhandensein
+  geprüft. 15 Konfigurations- und Desktop-Starttests bestanden.
+
 ## Digitalnoten und aktive Wix-Versandländer (16.12.2026)
 
 - 81 gezielte pytest-/pytest-qt-Tests und Ruff bestanden. Die Fälle prüfen eine
