@@ -53,12 +53,12 @@ class _FakeContainer:
         raise KeyError(str(service_type))
 
 
-def test_european_destination_disables_the_outlook_draft_controls(qtbot: QtBot) -> None:
+def test_active_print_destination_disables_the_outlook_draft_controls(qtbot: QtBot) -> None:
     service = _FakeDigitalLicenseService()
-    service.case.blocked_reason = "Digitale Zustellung in Europa gesperrt. Bitte Bestellung manuell klären."
+    service.case.blocked_reason = "Für dieses Land ist in Wix Druckversand aktiviert. Bitte Bestellung manuell klären."
     dialog = DigitalLicensesDialog(_FakeContainer(service))
     qtbot.addWidget(dialog)
-    qtbot.waitUntil(lambda: "Zustellung in Europa gesperrt" in dialog._meta.text())
+    qtbot.waitUntil(lambda: "Druckversand aktiviert" in dialog._meta.text())
     assert not dialog._btn_prepare.isEnabled()
     assert not dialog._btn_done.isEnabled()
 
