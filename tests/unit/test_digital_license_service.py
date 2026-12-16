@@ -54,12 +54,15 @@ class _FinalizedInvoices:
 
 
 class _Wix:
+    def sheet_music_print_countries(self) -> frozenset[str]:
+        return frozenset({"DE", "AT"})
+
     def is_reference_manual_digital_license(self, reference: str, *, use_cache: bool = True) -> bool:
         assert use_cache is False
         return reference == "12345"
 
-    def resolve_order_summary(self, reference: str) -> dict[str, str]:
-        return {"wix_customer_name": "Anna Example", "wix_customer_email": "anna@example.test"}
+    def resolve_order_summary(self, reference: str, *, use_cache: bool = True) -> dict[str, str]:
+        return {"wix_customer_name": "Anna Example", "wix_customer_email": "anna@example.test", "wix_billing_country_code": "PT"}
 
     def fetch_order_line_items(self, reference: str) -> list[WixOrderItem]:
         return [
@@ -74,8 +77,10 @@ class _WixCustom(_Wix):
 
 
 class _WixCompanyAndContact(_Wix):
-    def resolve_order_summary(self, reference: str) -> dict[str, str]:
+    def resolve_order_summary(self, reference: str, *, use_cache: bool = True) -> dict[str, str]:
         return {
+            **super().resolve_order_summary(reference, use_cache=use_cache),
+            "wix_customer_name": "",
             "wix_customer_company": "University of Florida",
             "wix_customer_person_name": "Sienamarie Fox",
             "wix_customer_email": "sienamarie.fox@example.test",
@@ -506,21 +511,41 @@ def test_paid_final_invoice_is_required_for_preparation(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("address", ["shipping", "billing"])
-def test_paid_european_order_cannot_prepare_a_license(tmp_path: Path, address: str) -> None:
-    class EuropeanOrder(_Wix):
-        def resolve_order_summary(self, reference: str) -> dict[str, str]:
+def test_paid_order_to_an_active_wix_shipping_country_cannot_prepare_a_license(tmp_path: Path, address: str) -> None:
+    class PrintedCountryOrder(_Wix):
+        def resolve_order_summary(self, reference: str, *, use_cache: bool = True) -> dict[str, str]:
             return {
-                **super().resolve_order_summary(reference),
+                **super().resolve_order_summary(reference, use_cache=use_cache),
                 "wix_payment_status": "PAID",
                 f"wix_{address}_country_code": "DE",
             }
 
     pdf = tmp_path / "source.pdf"
     pdf.write_bytes(b"%PDF-1.4")
-    service = _service(_Settings(), pdf, wix=EuropeanOrder())
+    service = _service(_Settings(), pdf, wix=PrintedCountryOrder())
     service._invoices = _FinalizedInvoices()  # type: ignore[assignment]
     case = service.list_open_cases()[0]
-    with pytest.raises(RuntimeError, match="Zustellung in Europa gesperrt"):
+    with pytest.raises(RuntimeError, match="Druckversand aktiviert"):
+        service.prepare_license_files(case)
+
+
+def test_rechecks_wix_shipping_rules_after_opening_a_paid_case(tmp_path: Path) -> None:
+    class PaidOrder(_Wix):
+        print_countries = frozenset({"DE"})
+
+        def sheet_music_print_countries(self) -> frozenset[str]:
+            return self.print_countries
+
+        def resolve_order_summary(self, reference: str, *, use_cache: bool = True) -> dict[str, str]:
+            return {**super().resolve_order_summary(reference, use_cache=use_cache), "wix_payment_status": "PAID"}
+
+    wix = PaidOrder()
+    service = _service(_Settings(), tmp_path / "score.pdf", wix=wix)
+    service._invoices = _FinalizedInvoices()  # type: ignore[assignment]
+    case = service.list_open_cases()[0]
+    assert case.blocked_reason == ""
+    wix.print_countries = frozenset({"DE", "PT"})
+    with pytest.raises(RuntimeError, match="Druckversand aktiviert"):
         service.prepare_license_files(case)
 
 

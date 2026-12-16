@@ -6,12 +6,15 @@ import html
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
+
+import httpx
 
 from xw_office.core.config import DigitalLicensesSection
 from xw_office.core.onedrive_paths import portable_onedrive_path, resolve_account_path
@@ -37,11 +40,6 @@ class _UnclearDraftError(RuntimeError):
 
 _COMPLETED_KEY = "digital_licenses.completed"
 _HANDLING_TOKENS = ("digital delivery handling",)
-# Same regional policy as XW-Website_v2/src/public/digitalDeliveryCountries.js.
-_EUROPEAN_COUNTRY_CODES = frozenset((
-    "AD AL AM AT AX AZ BA BE BG BY CH CY CZ DE DK EE ES FI FO FR GB GE GG GI GR HR HU IE IM IS IT JE KZ "
-    "LI LT LU LV MC MD ME MK MT NL NO PL PT RO RS RU SE SI SJ SK SM TR UA VA XK"
-).split())
 _WATERMARK_REVISION = "license-id-side-v2"
 _FULFILLMENT_OPERATION = "digital_license_fulfillment"
 # 100 = draft, 200 = finalized/sent, 1000 = paid.  Finalized invoices must
@@ -370,14 +368,17 @@ class DigitalLicenseService:
                 ],
             )
 
-    @staticmethod
-    def _validate_case(case: DigitalLicenseCase) -> None:
+    def _validate_case(self, case: DigitalLicenseCase) -> None:
         if case.blocked_reason:
             raise RuntimeError(case.blocked_reason)
         if not case.customer_name.strip() or not case.customer_email.strip():
             raise RuntimeError("Kundenname oder E-Mail-Adresse fehlt.")
         if not case.lines:
             raise RuntimeError("Keine Notenpositionen vorhanden.")
+        meta = self._wix_orders.resolve_order_summary(case.order_reference, use_cache=False)
+        destination_block = self._digital_destination_block(meta)
+        if destination_block:
+            raise RuntimeError(destination_block)
 
     def prepare_license_mail(self, case: DigitalLicenseCase) -> list[Path]:
         output_files = self.prepare_license_files(case)
@@ -499,6 +500,7 @@ class DigitalLicenseService:
 
     def reopen_outlook_draft(self, case: DigitalLicenseCase) -> None:
         """Reopen a previously saved draft without creating a duplicate."""
+        self._validate_case(case)
         entry_id = str(case.outlook_entry_id or "").strip()
         if not entry_id:
             raise RuntimeError("Keine Outlook-Entwurf-ID gespeichert")
@@ -736,10 +738,8 @@ class DigitalLicenseService:
             blocked_reason = "Rechnung noch nicht finalisiert. Bitte START ausführen."
         elif summary.status_code != 1000 and payment not in {"PAID", "APPROVED"}:
             blocked_reason = "Zahlung nicht eindeutig bestätigt. Bitte Bestellstatus prüfen und aktualisieren."
-        elif _EUROPEAN_COUNTRY_CODES.intersection((
-            meta.get("wix_shipping_country_code", ""), meta.get("wix_billing_country_code", ""),
-        )):
-            blocked_reason = "Digitale Zustellung in Europa gesperrt. Bitte Bestellung manuell klären."
+        else:
+            blocked_reason = self._digital_destination_block(meta)
         return DigitalLicenseCase(
             invoice_id=str(summary.id or "").strip(),
             invoice_number=str(summary.invoice_number or "").strip(),
@@ -749,6 +749,21 @@ class DigitalLicenseService:
             lines=lines,
             blocked_reason=blocked_reason,
         )
+
+    def _digital_destination_block(self, meta: Mapping[str, str]) -> str:
+        countries = {meta.get(key, "").strip().upper() for key in (
+            "wix_shipping_country_code", "wix_billing_country_code",
+        )} - {""}
+        if not countries or any(not re.fullmatch(r"[A-Z]{2}", code) for code in countries):
+            return "Für die digitale Zustellung fehlt ein gültiges Adressland. Bitte Wix-Bestellung prüfen."
+        try:
+            printed_countries = self._wix_orders.sheet_music_print_countries()
+        except (OSError, ValueError, httpx.HTTPError) as exc:
+            logger.warning("Wix shipping destinations unavailable: %s", exc)
+            return "Wix-Versandländer konnten nicht geprüft werden. Bitte aktualisieren."
+        if countries & printed_countries:
+            return "Für dieses Land ist in Wix Druckversand aktiviert. Bitte Bestellung manuell klären."
+        return ""
 
     @staticmethod
     def _is_handling_line(sku: str, name: str) -> bool:

@@ -17,6 +17,22 @@ class _Secrets:
         return {"WIX_API_KEY": "key", "WIX_SITE_ID": "site", "WIX_ACCOUNT_ID": ""}.get(key, "")
 
 
+def test_sheet_music_print_countries_reads_the_current_public_country_list() -> None:
+    responses = iter([{"countries": ["DE", "US"]}, {"countries": ["DE", "PT"]}, {"error": "unavailable"}])
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/_functions/xw_sheet_music_print_destinations"
+        assert "Authorization" not in request.headers
+        return httpx.Response(200, json=next(responses))
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as transport:
+        client = WixOrdersClient(secret_service=_Secrets(), http_client=transport)  # type: ignore[arg-type]
+        assert client.sheet_music_print_countries() == {"DE", "US"}
+        assert client.sheet_music_print_countries() == {"DE", "PT"}
+        with pytest.raises(ValueError, match="Invalid sheet music shipping destinations"):
+            client.sheet_music_print_countries()
+
+
 def test_concurrent_cold_resolves_share_one_upstream_lookup() -> None:
     client = WixOrdersClient(secret_service=_Secrets())  # type: ignore[arg-type]
     calls = 0

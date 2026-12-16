@@ -31,6 +31,7 @@ _RETRY_ATTEMPTS = 3
 _RETRY_BACKOFF_SEC = 0.35
 
 _ORDERS_BASE = "https://www.wixapis.com/ecom/v1"
+_SHEET_MUSIC_PRINT_DESTINATIONS = "https://www.xeisworks.at/_functions/xw_sheet_music_print_destinations"
 _UNRELEASED_PREFIXES = ("XW-600", "XW-010")
 _UNRELEASED_TITLE_FIELD = "name des stuckes der stucke"
 _MAIN_CATEGORY_IDS = {
@@ -1283,6 +1284,18 @@ class WixOrdersClient:
             if self._http_client is None:
                 self._http_client = httpx.Client(timeout=_TIMEOUT)
             return self._http_client
+
+    def sheet_music_print_countries(self) -> frozenset[str]:
+        """Read the same current shipping policy used by the digital checkout."""
+        response = self._orders_http_client().get(_SHEET_MUSIC_PRINT_DESTINATIONS, timeout=5.0)
+        response.raise_for_status()
+        payload = _dict_or_empty(response.json())
+        countries = payload.get("countries")
+        if not isinstance(countries, list) or any(
+            not isinstance(code, str) or not re.fullmatch(r"[A-Z]{2}", code) for code in countries
+        ):
+            raise ValueError("Invalid sheet music shipping destinations")
+        return frozenset(countries)
 
     def close(self) -> None:
         """Release the owned HTTP pool during orderly application shutdown."""
@@ -2552,10 +2565,11 @@ class WixOrdersClient:
         reference: str,
         *,
         cancel_token: CancellationToken | None = None,
+        use_cache: bool = True,
     ) -> dict[str, str]:
         """Return normalized customer/order fields used by the details panel."""
         started = time.perf_counter()
-        order = self._resolve_order(reference, cancel_token=cancel_token)
+        order = self._resolve_order(reference, use_cache=use_cache, cancel_token=cancel_token)
         elapsed_ms = int((time.perf_counter() - started) * 1000)
         logger.debug(
             "Wix metric summary_ms=%s ref=%s found=%s",
@@ -2565,7 +2579,7 @@ class WixOrdersClient:
         )
         if not order:
             return {}
-        if self._shipping_address_is_name_only(order):
+        if use_cache and self._shipping_address_is_name_only(order):
             refreshed = self._resolve_order(reference, use_cache=False, cancel_token=cancel_token)
             if refreshed:
                 order = refreshed

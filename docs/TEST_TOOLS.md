@@ -1,5 +1,15 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Digitalnoten und aktive Wix-Versandländer (16.12.2026)
+
+- 81 gezielte pytest-/pytest-qt-Tests und Ruff bestanden. Die Fälle prüfen eine
+  Bestellung nach Portugal, die Sperre bei aktiviertem Druckversand und eine
+  Änderung der Wix-Versandregion während eines geöffneten Falls. Der Clienttest
+  prüft den erneuten Abruf, fehlende Versanddaten und die Anfrage ohne Zugangsdaten.
+- Die native Qt-Suite lief unter Windows mit `QT_SCALE_FACTOR=1.25`. Die
+  Typprüfung der beiden geänderten Module bestand mit Python-3.12-Typregeln,
+  weil die installierten NumPy-Typen Python-3.12-Syntax verwenden.
+
 ## Lizenz-ID im Wasserzeichen (12.12.2026)
 
 - 98 gezielte pytest-/pytest-qt-Tests, Ruff und gezieltes mypy bestanden.
