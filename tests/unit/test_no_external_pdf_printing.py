@@ -24,6 +24,9 @@ class _FakeSpoolerWatcher:
     def __exit__(self, *_args: object) -> None:
         return None
 
+    def watch_for_jobs(self) -> None:
+        return None
+
     def wait(self, *, timeout_seconds: float) -> bool:
         assert timeout_seconds > 0
         return self.confirmed

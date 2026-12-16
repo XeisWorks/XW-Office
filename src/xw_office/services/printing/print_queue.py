@@ -61,9 +61,8 @@ def _execute_brother_lbx_job(job: BrotherLbxLabelJob) -> None:
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
-        stderr = exc.stderr or b""
-        if isinstance(stderr, bytes):
-            stderr = stderr.decode("utf-8", errors="replace")
+        raw_stderr = exc.stderr or b""
+        stderr = raw_stderr.decode("utf-8", errors="replace") if isinstance(raw_stderr, bytes) else raw_stderr
         stages = [line for line in stderr.splitlines() if "Brother bPAC stage=" in line]
         logger.error("Brother bPAC timeout job=%s stages=%s", job.id, stages)
         last_stage = stages[-1].split("stage=", 1)[-1] if stages else "worker_start"
@@ -261,7 +260,7 @@ class _PrintQueueWorker(QThread):
             )
             backend_for_job(job).print(job)
             return
-        with confirm_windows_spooler_dispatch(job.printer_name):
+        with confirm_windows_spooler_dispatch(job.printer_name, readiness_grace_seconds=12.0):
             _execute_brother_lbx_job(job)
 
 

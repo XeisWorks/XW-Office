@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -59,13 +60,21 @@ class QtRasterBackend(PdfPrintBackend):
 
 
 @contextmanager
-def confirm_windows_spooler_dispatch(printer_name: str) -> Iterator[None]:
+def confirm_windows_spooler_dispatch(
+    printer_name: str, *, readiness_grace_seconds: float = 0.0
+) -> Iterator[None]:
     """Do not treat a successful driver call as a confirmed Windows print job."""
     if sys.platform != "win32":
         yield
         return
     with _WindowsSpoolerWatcher(printer_name) as spooler:
-        spooler.check_ready()
+        try:
+            spooler.check_ready(timeout_seconds=readiness_grace_seconds)
+        except RuntimeError as exc:
+            raise RuntimeError(f"Druckauftrag nicht gesendet. {exc}") from exc
+        # Subscribe after the readiness wait so an earlier job cannot satisfy
+        # this job's notification while the printer is recovering.
+        spooler.watch_for_jobs()
         yield
         if not spooler.wait(timeout_seconds=10.0):
             raise RuntimeError(
@@ -73,7 +82,10 @@ def confirm_windows_spooler_dispatch(printer_name: str) -> Iterator[None]:
                 "Bitte Drucker und Windows-Druckwarteschlange pruefen. "
                 "Vor einem erneuten Druckversuch dort nach einem bereits vorhandenen Auftrag suchen."
             )
-        spooler.check_ready()
+        try:
+            spooler.check_ready(timeout_seconds=readiness_grace_seconds)
+        except RuntimeError as exc:
+            raise RuntimeError(f"Windows-Spooler hat den Druckauftrag angenommen. {exc}") from exc
         logger.info("Print confirmed by Windows spooler: printer='%s'", printer_name)
 
 
@@ -115,6 +127,7 @@ class NativePdfCliBackend(PdfPrintBackend):
         copies = max(int(job.copies), 1)
         for copy_number in range(copies):
             with _WindowsSpoolerWatcher(job.printer_name) as spooler:
+                spooler.watch_for_jobs()
                 logger.info(
                     "Native PDF print dispatch: backend=pdf_xchange_printto printer='%s' copy=%s/%s command=%s",
                     job.printer_name,
@@ -374,7 +387,6 @@ class _WindowsSpoolerWatcher:
         self._notification_handle: Any = None
         try:
             import ctypes
-            from ctypes import wintypes
 
             import win32print  # type: ignore[import-untyped]
 
@@ -382,19 +394,30 @@ class _WindowsSpoolerWatcher:
             self._printer_handle = win32print.OpenPrinter(self._printer_name)
             self._winspool = ctypes.WinDLL("winspool.drv", use_last_error=True)
             self._kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        except Exception as exc:  # noqa: BLE001 - converted to a user-facing print failure.
+            self.close()
+            raise RuntimeError(
+                f"Windows-Spooler fuer Drucker '{self._printer_name}' konnte nicht geoeffnet werden: {exc}"
+            ) from exc
+
+    def watch_for_jobs(self) -> None:
+        try:
+            import ctypes
+            from ctypes import wintypes
+
             find_first = self._winspool.FindFirstPrinterChangeNotification
             find_first.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID]
             find_first.restype = wintypes.HANDLE
-            self._notification_handle = find_first(
+            notification = find_first(
                 int(self._printer_handle),
                 0x00000100,  # PRINTER_CHANGE_ADD_JOB
                 0,
                 None,
             )
-            if not self._notification_handle or int(self._notification_handle) == -1:
+            if not notification or notification == ctypes.c_void_p(-1).value:
                 raise ctypes.WinError(ctypes.get_last_error())
+            self._notification_handle = notification
         except Exception as exc:  # noqa: BLE001 - converted to a user-facing print failure.
-            self.close()
             raise RuntimeError(
                 f"Windows-Spooler fuer Drucker '{self._printer_name}' konnte nicht ueberwacht werden: {exc}"
             ) from exc
@@ -405,24 +428,43 @@ class _WindowsSpoolerWatcher:
     def __exit__(self, _exc_type: object, _exc: object, _tb: object) -> None:
         self.close()
 
-    def check_ready(self) -> None:
-        """Reject paused/offline/error queues without deleting or resending jobs."""
+    def _read_printer_info(self) -> dict[str, Any]:
         try:
-            info = self._win32print.GetPrinter(self._printer_handle, 2)
+            info: dict[str, Any] = self._win32print.GetPrinter(self._printer_handle, 2)
         except Exception as exc:
             raise RuntimeError(
                 f"Windows-Druckerstatus fuer '{self._printer_name}' konnte nicht gelesen werden: {exc}"
             ) from exc
+        return info
+
+    def check_ready(self, *, timeout_seconds: float = 0.0) -> None:
+        """Allow transient queue errors to clear by polling status only."""
+        deadline = time.monotonic() + timeout_seconds
+        info = self._read_printer_info()
+        if windows_printer_is_ready(info):
+            return
+        if timeout_seconds > 0:
+            logger.info(
+                "Waiting for Windows printer '%s' to become ready (up to %g s)",
+                self._printer_name,
+                timeout_seconds,
+            )
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(0.5, remaining))
+                info = self._read_printer_info()
+                if windows_printer_is_ready(info):
+                    return
         status = int(info.get("Status", 0))
         attributes = int(info.get("Attributes", 0))
-        # PRINTER_STATUS_PAUSED / ERROR / OFFLINE; PRINTER_ATTRIBUTE_WORK_OFFLINE.
-        if not windows_printer_is_ready(info):
-            raise RuntimeError(
-                f"Drucker '{self._printer_name}' ist angehalten, offline oder meldet einen Fehler "
-                f"(Status=0x{status:08x}, Attribute=0x{attributes:08x}). "
-                "Bitte Drucker einschalten und die Windows-Druckwarteschlange pruefen; "
-                "vorhandene Auftraege nicht nochmals absenden."
-            )
+        raise RuntimeError(
+            f"Drucker '{self._printer_name}' ist angehalten, offline oder meldet einen Fehler "
+            f"(Status=0x{status:08x}, Attribute=0x{attributes:08x}). "
+            "Bitte Drucker einschalten und die Windows-Druckwarteschlange pruefen; "
+            "vorhandene Auftraege nicht nochmals absenden."
+        )
 
     def wait(self, *, timeout_seconds: float) -> bool:
         try:

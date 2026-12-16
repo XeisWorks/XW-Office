@@ -1,5 +1,26 @@
 # Entwicklungs- und Testwerkzeuge
 
+## START bei kurzzeitigem Fehler des Labeldruckers (16.12.2026)
+
+- Das lokale Protokoll zeigt zwei Labeldruckfehler beim Brother QL-800 mit
+  Windows-Status `0x00000002`. Beim ersten hatte bPAC den Druckaufruf
+  abgeschlossen und Windows einen neuen Auftrag gemeldet. Beim zweiten endete
+  der Versuch vor dem Treiberaufruf. Elf Sekunden später bestätigte Windows
+  das nächste Label.
+- Beim Brother-Labeldruck wartet der Druckworker bei einem blockierenden
+  Windows-Status bis zu zwölf Sekunden auf die Druckbereitschaft. Die
+  Benachrichtigung für neue Aufträge startet nach der ersten Statusprüfung.
+  Nach der Spooler-Bestätigung wird nur der Status erneut abgefragt. Die
+  Fehlermeldungen zeigen, ob die Übergabe an Windows erfolgt ist.
+- 311 gezielte pytest-/pytest-qt-Tests und nach den letzten Änderungen
+  40 Tests für Druckwarteschlange und Druck-Backends bei `QT_SCALE_FACTOR=1.25`
+  bestanden. Die Regression prüft die Erholung vor und nach dem Treiberaufruf,
+  bleibende Druckerfehler und die Anzahl der bPAC-Aufrufe. Ruff, gezieltes mypy
+  und die lesende Win32-Abfrage mit Benachrichtigungsregistrierung bestanden.
+  Die beiden nativen Dark-Gold-Fehlermeldungen waren bei 500 × 184 logischen
+  Pixeln (DPR 1,5625) vollständig lesbar. Screenshots unter `.tmp/address-label/`.
+  Für die Prüfung wurde kein Papierdruck ausgelöst.
+
 ## Digitalnoten- und START-Abgleich für Wix-Bestellung 22051 (16.12.2026)
 
 - Wix meldete lesend `APPROVED`, `PAID` und `FULFILLED` mit dem

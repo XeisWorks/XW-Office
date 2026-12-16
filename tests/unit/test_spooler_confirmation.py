@@ -74,3 +74,58 @@ def test_spooler_status_read_failure_is_user_facing() -> None:
     watcher._win32print.GetPrinter.side_effect = OSError("Spooler stopped")
     with pytest.raises(RuntimeError, match="Spooler stopped"):
         watcher.check_ready()
+
+
+@pytest.mark.parametrize(
+    ("before_dispatch", "after_dispatch", "expected_error"),
+    [(11.0, 0.0, ""), (0.0, 11.0, ""),
+     (13.0, 0.0, "Druckauftrag nicht gesendet"),
+     (0.0, 13.0, "Windows-Spooler hat den Druckauftrag angenommen")],
+)
+def test_brother_waits_for_status_recovery_without_resending(
+    monkeypatch: pytest.MonkeyPatch,
+    before_dispatch: float,
+    after_dispatch: float,
+    expected_error: str,
+) -> None:
+    now = 0.0
+    dispatch_times: list[float] = []
+    notification_times: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    def printer_info(*_args: object) -> dict[str, int]:
+        ready_at = dispatch_times[0] + after_dispatch if dispatch_times else before_dispatch
+        return {"Status": 0x02 if now < ready_at else 0, "Attributes": 0x0A40}
+
+    watcher = object.__new__(pdf_backends._WindowsSpoolerWatcher)
+    watcher._printer_name = "Brother QL-800"
+    watcher._printer_handle = object()
+    watcher._notification_handle = None
+    watcher._win32print = MagicMock()
+    watcher._win32print.GetPrinter.side_effect = printer_info
+    monkeypatch.setattr(watcher, "watch_for_jobs", lambda: notification_times.append(now))
+    confirmation = MagicMock(return_value=True)
+    monkeypatch.setattr(watcher, "wait", confirmation)
+    monkeypatch.setattr(pdf_backends, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(pdf_backends, "time", SimpleNamespace(monotonic=lambda: now, sleep=sleep))
+    monkeypatch.setattr(pdf_backends, "_WindowsSpoolerWatcher", lambda _: watcher)
+    monkeypatch.setattr(print_queue, "_execute_brother_lbx_job", lambda _job: dispatch_times.append(now))
+    job = BrotherLbxLabelJob(printer_name="Brother QL-800", template_path="label.lbx", lines=["Test"])
+
+    if expected_error:
+        with pytest.raises(RuntimeError, match=expected_error):
+            print_queue._PrintQueueWorker._execute(job)
+    else:
+        print_queue._PrintQueueWorker._execute(job)
+
+    if before_dispatch > 12:
+        assert notification_times == dispatch_times == []
+        confirmation.assert_not_called()
+        assert now == 12
+    else:
+        assert notification_times == dispatch_times == [before_dispatch]
+        confirmation.assert_called_once_with(timeout_seconds=10.0)
+        assert now == before_dispatch + min(after_dispatch, 12.0)
