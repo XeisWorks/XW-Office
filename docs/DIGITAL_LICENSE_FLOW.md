@@ -1,6 +1,6 @@
 # Digitale Noten – START und Lizenzversand
 
-Stand: 12.12.2026. Website-Code: `XeisWorks/XW-Website_v2`. Desktop-Code:
+Stand: 16.12.2026. Website-Code: `XeisWorks/XW-Website_v2`. Desktop-Code:
 `XeisWorks/XW-Office`.
 
 ## Analyse des Ausgangsstands
@@ -58,9 +58,19 @@ Die Lizenzwarteschlange liest Titel und Empfänger direkt aus Wix. Für
    oder sevDesk bezahlt) und finalisierte Rechnung erlauben die Erstellung.
    Unveröffentlichte Titel werden einzeln über die Titel-/Alias-Auflösung
    gesucht; ein generischer XW-010-Druckpfad wird nie blind verwendet.
+   Für veröffentlichte Noten übernimmt der Dialog den PDF-Pfad aus der
+   Druckkonfiguration für SKU und bestellten Titel. Eine im Product Hub für
+   die Variante hinterlegte Druck-PDF hat Vorrang vor der Produktdatei.
+   Fehlt eine ausdrücklich
+   hinterlegte Titel-PDF, bleibt die Position bis zur neuen Zuordnung offen.
+   Das Original ist als Quell-PDF in der Vorschau gekennzeichnet. Die
+   Lizenzprüfung beginnt erst mit den erzeugten personalisierten PDFs.
    Bei Ambiguität oder fehlender Quelle wählt man die Position und ordnet
    eine PDF zu. Generische/individuell korrigierte Quellen werden nur für
    diesen Fall gespeichert. Die OneDrive-Notenablage ist der Startordner.
+   Bei einem in Wix für Druckversand vorgesehenen Adressland zeigt das
+   Popup das Länderkürzel und sperrt die Erstellung. **Wix-Bestellung öffnen**
+   führt zur manuellen Klärung direkt zur Bestellung.
 5. Sind alle Quellen vorhanden, erstellt das START-Popup die personalisierten
    PDFs im Hintergrund automatisch. Auf beiden Seitenrändern steht neben dem
    Lizenznehmer die Lizenz-ID. Sie enthält die Wix-Bestellnummer und eine
@@ -89,6 +99,9 @@ Die Lizenzwarteschlange liest Titel und Empfänger direkt aus Wix. Für
    prüfen** den bestätigten Status. Der Statusabgleich bleibt lesend und
    erzeugt keinen weiteren Fulfillment-Aufruf. Bei weiteren Fällen folgt der
    nächste, sonst schließt das Popup.
+   Bei bereits bestätigtem Wix-Status **Erfüllt** zeigt das Popup
+   **Mailversand bestätigen**. Die Bestätigung dokumentiert den separaten
+   Mailversand, und ein erneuter Statusabruf prüft den Wix-Abschluss.
 8. **Später / Schließen** belässt offene Fälle in der Warteschlange.
    Der Digital-Button und ein späterer START ermöglichen Wiederaufnahme.
 

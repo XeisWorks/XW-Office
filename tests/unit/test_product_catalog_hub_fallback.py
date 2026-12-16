@@ -11,7 +11,11 @@ class _HubClient:
                 "min_stock_target": 7, "reprint_batch_qty": 9,
                 "print_profile_id": "noten_duplex", "print_plan": [{"range": "Alle Seiten"}],
             }}],
-            [{"role": "PRINT_PDF", "storage_kind": "NETWORK_PATH", "variant_id": "variant-1", "uri": "C:/scores/piece.pdf", "sort_order": 0}],
+            [
+                {"role": "PRINT_PDF", "storage_kind": "NETWORK_PATH", "uri": "C:/scores/parent.pdf", "sort_order": 0},
+                {"role": "PRINT_PDF", "storage_kind": "NETWORK_PATH", "variant_id": "variant-1",
+                 "uri": "C:/scores/piece.pdf", "sort_order": 1},
+            ],
         )
 
 

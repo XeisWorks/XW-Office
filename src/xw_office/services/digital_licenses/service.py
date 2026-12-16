@@ -78,6 +78,7 @@ class DigitalLicenseCase:
     outlook_entry_id: str = ""
     outlook_store_id: str = ""
     blocked_reason: str = ""
+    wix_already_fulfilled: bool = False
 
 
 class DigitalLicenseService:
@@ -713,12 +714,20 @@ class DigitalLicenseService:
             for title, quantity, exact_title in requested:
                 path = ""
                 product = None
+                title_override = False
                 if sku == "XW-010" and exact_title:
                     config = self._catalog.resolve_print_config(sku, title=title)
                     path = str(config.get("path") or "")
                 elif not generic:
+                    # Hydrate the SKU before reading its print configuration, including Hub assets.
                     product = self._catalog.resolve_sku(sku)
-                    path = str(getattr(product, "print_file_path", "") or "")
+                    config = self._catalog.resolve_print_config(sku, title=title)
+                    if not config and product is not None and product.sku != sku:
+                        config = self._catalog.resolve_print_config(product.sku, title=title)
+                    title_override = bool(config.get("resolved_title"))
+                    path = str(config.get("path") or "")
+                    if not path and not title_override and product is not None:
+                        path = product.print_file_path
                 if not generic and product is None:
                     generic = True
                 local_path = self._local_path(path)
@@ -729,7 +738,7 @@ class DigitalLicenseService:
                         quantity=quantity,
                         print_file_path=local_path,
                         missing_print_file=not bool(local_path),
-                        case_specific_source=generic,
+                        case_specific_source=generic or title_override,
                     )
                 )
         blocked_reason = ""
@@ -748,6 +757,7 @@ class DigitalLicenseService:
             customer_email=customer_email,
             lines=lines,
             blocked_reason=blocked_reason,
+            wix_already_fulfilled=str(meta.get("wix_fulfillment_status") or "").upper() == "FULFILLED",
         )
 
     def _digital_destination_block(self, meta: Mapping[str, str]) -> str:
@@ -761,8 +771,10 @@ class DigitalLicenseService:
         except (OSError, ValueError, httpx.HTTPError) as exc:
             logger.warning("Wix shipping destinations unavailable: %s", exc)
             return "Wix-Versandländer konnten nicht geprüft werden. Bitte aktualisieren."
-        if countries & printed_countries:
-            return "Für dieses Land ist in Wix Druckversand aktiviert. Bitte Bestellung manuell klären."
+        blocked_countries = countries & printed_countries
+        if blocked_countries:
+            codes = ", ".join(sorted(blocked_countries))
+            return f"In Wix ist Druckversand aktiviert ({codes}). Bitte Bestellung manuell klären."
         return ""
 
     @staticmethod

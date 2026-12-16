@@ -100,7 +100,7 @@ class SamplePagePreview(QWidget):
         self._selection.clear()
         self._set_controls(False)
 
-    def load(self, path: str) -> bool:
+    def load(self, path: str, *, title: str = "PDF-Vorschau") -> bool:
         self.clear()
         error = self._document.load(path)
         if error != QPdfDocument.Error.None_ or self.page_count < 1:
@@ -113,7 +113,7 @@ class SamplePagePreview(QWidget):
             self._title.setText(f"Vorschau nicht verfügbar: {reason}")
             self._document.close()
             return False
-        self._title.setText("PDF-Vorschau")
+        self._title.setText(title)
         self._page.setRange(1, self.page_count)
         self._count.setText(f"/ {self.page_count}")
         self._go_to_page(1)

@@ -6,8 +6,8 @@ from xw_office.ui.widgets.actions import ActionButton, style_dialog_buttons
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -32,6 +32,7 @@ from xw_office.services.digital_licenses import (
     DigitalLicenseLine,
     DigitalLicenseService,
 )
+from xw_office.services.wix.client import WixOrdersClient
 
 
 class DigitalLicensesDialog(QDialog):
@@ -98,6 +99,7 @@ class DigitalLicensesDialog(QDialog):
         self._list.currentRowChanged.connect(self._on_case_selection_changed)
         left_lay.addWidget(QLabel("Offene Bestellungen"))
         self._list.setWordWrap(True)
+        self._list.setTextElideMode(Qt.TextElideMode.ElideNone)
         self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._list.setResizeMode(QListWidget.ResizeMode.Adjust)
         left_lay.addWidget(self._list)
@@ -120,8 +122,8 @@ class DigitalLicensesDialog(QDialog):
         right_lay.addWidget(self._details)
         self._preview = SamplePagePreview(
             show_selection_actions=False,
-            empty_text="Lizenz-PDFs erstellen, dann die Noten hier kontrollieren.",
-            minimum_view_height=220,
+            empty_text="Für die ausgewählte Position ist keine PDF-Vorschau verfügbar.",
+            minimum_view_height=200,
         )
         right_lay.addWidget(self._preview, stretch=1)
 
@@ -145,6 +147,9 @@ class DigitalLicensesDialog(QDialog):
         buttons.button(QDialogButtonBox.StandardButton.Close).setText("Später / Schließen")
         buttons.rejected.connect(self.reject)
         footer = QHBoxLayout()
+        self._btn_open_wix = ActionButton("Wix-Bestellung öffnen", "wix")
+        self._btn_open_wix.clicked.connect(self._open_selected_wix_order)
+        footer.addWidget(self._btn_open_wix)
         footer.addStretch(1)
         footer.addWidget(self._btn_done)
         footer.addWidget(buttons)
@@ -183,6 +188,7 @@ class DigitalLicensesDialog(QDialog):
         self._load_worker = None
         self._loading = False
         self._btn_refresh.setEnabled(not self._has_active_write())
+        self._update_case_hint()
         self._show_selected_case(self._list.currentRow())
         if self._auto_prepare and not self._closing:
             QTimer.singleShot(0, self._auto_prepare_selected)
@@ -271,6 +277,7 @@ class DigitalLicensesDialog(QDialog):
         self._btn_pick_missing.setEnabled(False)
         self._btn_prepare.setEnabled(False)
         self._btn_done.setEnabled(False)
+        self._btn_open_wix.setEnabled(bool(enabled and case and case.order_reference))
         self._details.blockSignals(True)
         self._details.clear()
         self._preview.clear()
@@ -282,6 +289,7 @@ class DigitalLicensesDialog(QDialog):
         self._meta.setText(
             f"Bestellung {case.order_reference or '-'} · Rechnung {case.invoice_number or case.invoice_id}\n"
             f"Lizenz: {case.customer_name or '-'}\nAn: {case.customer_email or '-'}"
+            + ("\nWix-Status: Erfüllt" if case.wix_already_fulfilled else "")
             + (f"\n{case.blocked_reason}" if case.blocked_reason else "")
             + ("\nKundenname oder E-Mail fehlt." if not case.customer_name or not case.customer_email else "")
         )
@@ -300,7 +308,12 @@ class DigitalLicensesDialog(QDialog):
                 not ready or len(self._previewed.get(case.invoice_id, set())) == len(case.lines)
             )))
         ))
-        self._btn_done.setText("Wix-Abschluss erneut prüfen" if completing else "Versand bestätigen · Wix abschließen")
+        if completing:
+            self._btn_done.setText("Wix-Abschluss erneut prüfen")
+        elif case.wix_already_fulfilled:
+            self._btn_done.setText("Mailversand bestätigen")
+        else:
+            self._btn_done.setText("Versand bestätigen · Wix abschließen")
         self._btn_done.setEnabled(bool(enabled and (draft or completing) and not case.blocked_reason))
         self._btn_pick_missing.setEnabled(bool(enabled and not draft and not completing and case.lines))
         for line in case.lines:
@@ -318,16 +331,20 @@ class DigitalLicensesDialog(QDialog):
             self._preview.clear()
             return
         line = case.lines[row]
-        path = line.output_path if case.state in {"DRAFT_READY", "COMPLETING"} or case.invoice_id in self._prepared_files else ""
+        licensed_preview = case.state in {"DRAFT_READY", "COMPLETING"} or case.invoice_id in self._prepared_files
+        path = line.output_path if licensed_preview else line.print_file_path
         if path:
-            loaded = self._preview.load(path)
+            loaded = self._preview.load(
+                path, title="Lizenz-PDF" if licensed_preview else "Quell-PDF ohne Lizenzwasserzeichen"
+            )
             if loaded and case.invoice_id in self._prepared_files:
                 self._previewed.setdefault(case.invoice_id, set()).add(row)
                 if not self._has_active_write() and not self._loading and not case.blocked_reason:
                     self._btn_prepare.setEnabled(len(self._previewed[case.invoice_id]) == len(case.lines))
                     self._update_case_hint()
-            elif not loaded and case.state != "DRAFT_READY":
-                self._btn_prepare.setEnabled(False)
+            elif not loaded and not self._has_active_write() and not case.blocked_reason:
+                if licensed_preview and case.state != "DRAFT_READY":
+                    self._btn_prepare.setEnabled(False)
                 self._status.setText("PDF-Vorschau fehlgeschlagen. Bitte PDF erneut zuordnen oder aktualisieren.")
         else:
             self._preview.clear()
@@ -365,6 +382,27 @@ class DigitalLicensesDialog(QDialog):
             save_print_path,
             lambda _payload: self._on_print_path_applied(missing, path),
         )
+
+    def _open_selected_wix_order(self) -> None:
+        case = self._selected_case()
+        if case is None or not case.order_reference or not self._btn_open_wix.isEnabled():
+            return
+        reference = case.order_reference
+
+        def job() -> str:
+            client = self._container.resolve(WixOrdersClient)
+            return client.resolve_order_dashboard_url(reference)
+
+        def open_in_browser(payload: object) -> None:
+            if self._closing:
+                return
+            if not isinstance(payload, str) or not payload:
+                QMessageBox.warning(self, "Wix-Bestellung", "Die Bestellung konnte in Wix nicht gefunden werden.")
+            elif not QDesktopServices.openUrl(QUrl(payload)):
+                QMessageBox.warning(self, "Wix-Bestellung", "Der Standardbrowser konnte nicht geöffnet werden.")
+            self._update_case_hint()
+
+        self._run_action(job, "Wix-Bestellung wird gesucht …", open_in_browser)
 
     def _on_print_path_applied(
         self,
@@ -481,10 +519,13 @@ class DigitalLicensesDialog(QDialog):
                 "Bitte zuerst die PDFs kontrollieren und den Outlook-Entwurf speichern.",
             )
             return
+        confirmation = "Hast du die E-Mail mit Rechnung und allen Noten-PDFs gesendet?"
+        if not case.wix_already_fulfilled:
+            confirmation += "\n\nDanach wird die Bestellung in Wix als erfüllt markiert."
         if case.state == "DRAFT_READY" and QMessageBox.question(
             self,
             "Externe Bestellung",
-            "Hast du die E-Mail mit Rechnung und allen Noten-PDFs gesendet?\n\nDanach wird Wix-Fulfillment abgeschlossen.",
+            confirmation,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         ) != QMessageBox.StandardButton.Yes:
@@ -527,6 +568,7 @@ class DigitalLicensesDialog(QDialog):
         self._btn_pick_missing.setEnabled(False)
         self._btn_prepare.setEnabled(False)
         self._btn_done.setEnabled(False)
+        self._btn_open_wix.setEnabled(False)
         result_handler = on_result or (lambda _payload: self._load_cases())
         worker.signals.result.connect(result_handler)
         worker.signals.error.connect(self._on_error)

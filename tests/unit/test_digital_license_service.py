@@ -10,6 +10,7 @@ import pytest
 from xw_office.services.digital_licenses import DigitalLicenseService
 from xw_office.services.digital_licenses.service import DigitalLicenseCase, DigitalLicenseLine
 from xw_office.services.layout.service import LayoutToolsService
+from xw_office.services.products.catalog import ProductCatalogService
 from xw_office.core import onedrive_paths
 from xw_office.services.sevdesk.invoice_client import InvoiceSummary
 from xw_office.services.wix.client import WixOrderItem
@@ -132,7 +133,10 @@ class _Catalog:
         self.pdf = pdf
 
     def resolve_sku(self, sku: str) -> object:
-        return type("Product", (), {"print_file_path": str(self.pdf)})()
+        return type("Product", (), {"sku": sku, "print_file_path": str(self.pdf)})()
+
+    def resolve_print_config(self, sku: str, *, title: str) -> dict[str, str]:
+        return {}
 
     def set_print_file_path(self, sku: str, path: str) -> None:
         self.pdf = Path(path)
@@ -495,6 +499,37 @@ def test_unpublished_uses_title_specific_resolution_and_never_generic_sku_pdf(tm
     service.assign_case_pdf(case, case.lines[1], str(first))
     assert case.lines[1].source_override == str(first)
     assert service._catalog.pdf == generic
+
+
+@pytest.mark.parametrize("override_exists", [True, False])
+def test_published_paylink_uses_title_specific_print_source(tmp_path: Path, override_exists: bool) -> None:
+    default_pdf = tmp_path / "sku-default.pdf"
+    title_pdf = tmp_path / "title-override.pdf"
+    default_pdf.write_bytes(b"%PDF-1.4")
+    if override_exists:
+        title_pdf.write_bytes(b"%PDF-1.4")
+
+    class PublishedPaylink(_Wix):
+        def fetch_order_line_items(self, reference: str) -> list[WixOrderItem]:
+            return [
+                WixOrderItem(sku="XW-4516", name="Mnoschil", qty=1, is_paylink_custom=True),
+                WixOrderItem(sku="XW-033", name="Digital Delivery Handling", qty=1),
+            ]
+
+    settings = _Settings()
+    settings.set_value_json("inventory.products", json.dumps([{
+        "sku": "XW-4516",
+        "name": "Mnoschil",
+        "print_file_path": str(default_pdf),
+        "title_print_configs": {"Mnoschil": {"path": str(title_pdf)}},
+    }]))
+    service = _service(settings, default_pdf, wix=PublishedPaylink())
+    service._catalog = ProductCatalogService(settings_repo=settings)  # type: ignore[arg-type]
+
+    [line] = service.list_open_cases()[0].lines
+    assert line.print_file_path == (str(title_pdf) if override_exists else "")
+    assert line.missing_print_file is not override_exists
+    assert line.case_specific_source
 
 
 def test_paid_final_invoice_is_required_for_preparation(tmp_path: Path) -> None:

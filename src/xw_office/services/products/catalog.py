@@ -513,14 +513,15 @@ class ProductCatalogService:
             return None
         raw_rule = variant.get("print_rule")
         rule: dict[str, object] = raw_rule if isinstance(raw_rule, dict) else {}
+        variant_id = str(variant.get("id") or "")
         assets = [item for item in snapshot.assets if isinstance(item, dict)]
         print_assets = [
             item for item in assets
             if item.get("role") == "PRINT_PDF"
             and item.get("storage_kind") == "NETWORK_PATH"
-            and item.get("variant_id") in (None, str(variant.get("id") or ""))
+            and item.get("variant_id") in (None, variant_id)
         ]
-        print_assets.sort(key=lambda item: int(item.get("sort_order") or 0))
+        print_assets.sort(key=lambda item: (item.get("variant_id") != variant_id, int(item.get("sort_order") or 0)))
         path = str(print_assets[0].get("uri") or "").strip() if print_assets else ""
         product_data = snapshot.product
         if not isinstance(product_data, dict):

@@ -2542,6 +2542,7 @@ class WixOrdersClient:
             "wix_customer_person_name": person_name,
             "wix_customer_email": email,
             "wix_payment_status": cls._norm_text(order.get("paymentStatus")),
+            "wix_fulfillment_status": cls._norm_text(order.get("fulfillmentStatus")),
             "wix_shipping_name": shipping_parts.get("person_name", ""),
             "wix_shipping_street": shipping_parts.get("street1", ""),
             "wix_shipping_street2": shipping_parts.get("street2", ""),

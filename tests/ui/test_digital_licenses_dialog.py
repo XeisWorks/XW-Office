@@ -6,13 +6,16 @@ from pytest import MonkeyPatch
 from pytestqt.qtbot import QtBot
 
 from PySide6.QtCore import QTimer
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QDialog, QMessageBox
+import pymupdf
 
 from xw_office.services.digital_licenses import (
     DigitalLicenseCase,
     DigitalLicenseLine,
     DigitalLicenseService,
 )
+from xw_office.services.wix.client import WixOrdersClient
 from xw_office.ui.modules.rechnungen.digital_licenses_dialog import DigitalLicensesDialog
 
 
@@ -53,14 +56,49 @@ class _FakeContainer:
         raise KeyError(str(service_type))
 
 
-def test_active_print_destination_disables_the_outlook_draft_controls(qtbot: QtBot) -> None:
+def test_fulfilled_order_to_print_destination_allows_source_and_wix_review(
+    qtbot: QtBot, monkeypatch: MonkeyPatch, tmp_path: Path,
+) -> None:
     service = _FakeDigitalLicenseService()
-    service.case.blocked_reason = "Für dieses Land ist in Wix Druckversand aktiviert. Bitte Bestellung manuell klären."
-    dialog = DigitalLicensesDialog(_FakeContainer(service))
+    case = service.case
+    case.state = "PENDING_DECISION"
+    case.wix_already_fulfilled = True
+    case.blocked_reason = "In Wix ist Druckversand aktiviert (DE). Bitte Bestellung manuell klären."
+    source = tmp_path / "source.pdf"
+    with pymupdf.open() as document:
+        document.new_page()
+        document.save(source)
+    case.lines = [DigitalLicenseLine("XW-4516", "Mnoschil", 1, print_file_path=str(source))]
+    url = "https://manage.wix.com/dashboard/synthetic-site/ecom-platform/order-details/synthetic-order"
+
+    class Wix:
+        def resolve_order_dashboard_url(self, reference: str) -> str:
+            assert reference == case.order_reference
+            return url
+
+    class Container(_FakeContainer):
+        def resolve(self, service_type: object) -> object:
+            if service_type is WixOrdersClient:
+                return Wix()
+            return super().resolve(service_type)
+
+    opened = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda value: opened.append(value.toString()) or True)
+    dialog = DigitalLicensesDialog(Container(service), initial_cases=[case])
     qtbot.addWidget(dialog)
-    qtbot.waitUntil(lambda: "Druckversand aktiviert" in dialog._meta.text())
+    dialog.show()
+    qtbot.waitUntil(dialog._btn_open_wix.isEnabled)
+    assert "Druckversand aktiviert (DE)" in dialog._meta.text()
+    assert "Wix-Status: Erfüllt" in dialog._meta.text()
+    assert dialog._preview._title.text() == "Quell-PDF ohne Lizenzwasserzeichen"
+    assert dialog._preview.page_count == 1
     assert not dialog._btn_prepare.isEnabled()
     assert not dialog._btn_done.isEnabled()
+    dialog._btn_open_wix.click()
+    qtbot.waitUntil(lambda: dialog._action_worker is None)
+    assert opened == [url]
+    assert not dialog._btn_prepare.isEnabled()
+    assert not dialog._previewed
 
 
 def test_service_resolution_for_initial_load_runs_off_ui_thread(qtbot: object) -> None:

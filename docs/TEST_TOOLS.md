@@ -1,5 +1,29 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Digitalnoten- und START-Abgleich für Wix-Bestellung 22051 (16.12.2026)
+
+- Wix meldete lesend `APPROVED`, `PAID` und `FULFILLED` mit dem
+  Rechnungsland `DE`, dem Notentitel Mnoschil (`XW-4516`) und `XW-033` als
+  Handling. Die aktuelle Website-Versandregel enthält `DE`. Der lokale
+  Druckcenter-Cache verweist für `XW-4516` auf `Mnoschil MNO.pdf`, die mit
+  15 Seiten lokal lesbar ist. Für den konkreten sevDesk-Beleg stand kein
+  autorisierter Lesezugang zur Verfügung.
+- 269 gezielte pytest-/pytest-qt-Tests für den Lizenzablauf, Druckkatalog,
+  Rechnungsverarbeitung und native Vorschau bestanden. Weitere 130 Tests
+  für START und den Wix-Cache bestanden im Wiederholungslauf. Im vorherigen
+  breiten Lauf öffnete der Wix-Cache-Nebenläufigkeitstest zwei statt eines
+  Upstream-Abrufs. Ruff und gezieltes mypy bestanden.
+- Nativer Windows-Dark-Gold-Dialog bei 850 × 620 und 1040 × 680 logischen
+  Pixeln, gemessenes DPR 1,5625. Kontrolliert wurden die Ländersperre mit
+  Quell-PDF, der Wix-Button, lange Titel, Zoom und Scrollen sowie der
+  Outlook-Entwurf mit einer Rechnung und zwei lizenzierten Test-PDFs.
+  Screenshots liegen in `.tmp/digital-22051/`. Die Versandaktionen wurden
+  mit synthetischen Testdaten simuliert.
+- `wix-sevdesk-api` auf `a01c304`: 140 Node-Tests bestanden, ein optionaler
+  MySQL-Test war deaktiviert. Biome-Lint bestand. Der Webhook-Test prüft
+  Zahlungssperre, Rechnungspositionen und erneute Ausführung mit demselben
+  Rechnungsentwurf.
+
 ## Kontorelativer OneDrive-Ordner und Amazon-Einzelabruf (16.12.2026)
 
 - 116 gezielte Windows-Tests für den Collector, die CLI und die Desktop-
