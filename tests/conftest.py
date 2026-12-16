@@ -14,13 +14,23 @@ from xw_office.core.container import Container
 
 @pytest.fixture
 def synthetic_plc_customs_pdf_bytes() -> bytes:
-    """Build a geometry-only CN23 sample with no real sender or recipient data."""
+    """Build a CN23 sample with the PLC declaration fields and no shipment data."""
     import fitz
 
     document = fitz.open()
     page = document.new_page(width=595, height=842)
     page.insert_text((30, 40), "SYNTHETIC CN23 TEST DOCUMENT")
-    page.draw_rect(fitz.Rect(20, 20, 575, 822))
+    page.draw_rect(fitz.Rect(20, 20, 575, 500))
+    page.insert_text((237, 412), "Datum + Unterschrift des Absenders", fontsize=7)
+    page.insert_text((237, 419), "Date and sender's signature", fontsize=5)
+    page.insert_text((393, 421), "Return to sender (chargeable)", fontsize=7)
+    page.insert_text((393, 437), "Als preisgegeben behandeln", fontsize=7)
+    with fitz.open() as square:
+        icon = square.new_page(width=16, height=16)
+        icon.draw_rect(fitz.Rect(1, 1, 15, 15), width=1.5)
+        png = icon.get_pixmap().tobytes("png")
+    for top in (413, 429):
+        page.insert_image(fitz.Rect(380, top, 388, top + 8), stream=png)
     result = document.tobytes(garbage=4, deflate=True)
     document.close()
     return result

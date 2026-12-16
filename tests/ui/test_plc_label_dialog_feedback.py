@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 from threading import Event, get_ident
 
-from PySide6.QtCore import QTimer
+import fitz
+import pytest
+from PySide6.QtCore import QPoint, QTimer, Qt
 from PySide6.QtWidgets import QDialog, QHeaderView, QLabel, QMessageBox, QPushButton
 
 from xw_office.bootstrap import register_default_services
@@ -24,6 +27,8 @@ from xw_office.services.plc.partial_fulfillment import PartialFulfillmentStore
 from xw_office.services.plc.polling import ShipmentAddress
 from xw_office.services.plc.service import PlcShipmentService
 from xw_office.services.plc.webservice import PlcWebserviceResult
+from xw_office.services.printing.print_jobs import PdfPrintJob
+from xw_office.services.printing.print_queue import PrintQueueService
 from xw_office.repositories.settings_kv import SettingKvRepository
 from xw_office.services.wix.client import WixOrderItem, WixOrdersClient
 from xw_office.ui.modules.rechnungen import plc_label_dialog as plc_dialog_module
@@ -564,6 +569,77 @@ def test_customs_only_result_creates_and_prints_cn23_without_queuing_label(
     assert dialog._label_archive.find_customs_document(shipment) is not None  # noqa: SLF001
     assert queued == ["customs"]
     assert shown == ["Zollerklärung erstellt"]
+
+
+@pytest.mark.parametrize("abandon", [True, False])
+def test_order_customs_print_uses_checkbox_and_local_signature(
+    qtbot, monkeypatch, tmp_path: Path, synthetic_plc_customs_pdf_bytes: bytes, abandon: bool,
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    signature_path = plc_dialog_module.customs_signature_path()
+    signature_path.parent.mkdir(parents=True)
+    with fitz.open() as signature:
+        mark = signature.new_page(width=40, height=20)
+        mark.draw_line((3, 10), (35, 5), width=2)
+        mark.get_pixmap(alpha=True).save(signature_path)
+
+    class PlcServiceStub:
+        def submit_webservice(self, _settings, shipment, *, packing_contexts):
+            assert shipment.country_group == "NON_EU"
+            assert packing_contexts == ()
+            return PlcWebserviceResult(
+                pdf_bytes=b"%PDF-1.7\nSynthetic unused label", tracking_codes=(),
+                shipment_documents=synthetic_plc_customs_pdf_bytes,
+            )
+
+    queued: list[PdfPrintJob] = []
+
+    class QueueStub:
+        def enqueue(self, job: PdfPrintJob) -> str:
+            queued.append(job)
+            return "customs-job"
+
+    container = _container()
+    container.register(PlcShipmentService, lambda _: PlcServiceStub())  # type: ignore[arg-type,return-value]
+    container.register(PrintQueueService, lambda _: QueueStub())  # type: ignore[arg-type,return-value]
+    monkeypatch.setattr(plc_dialog_module, "webservice_settings_from_secrets", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(PlcLabelPrintDialog, "_load_context", lambda _dialog: None)
+    monkeypatch.setattr(PlcLabelPrintDialog, "_show_success_overlay", lambda _dialog, _message: None)
+    messages: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, message: messages.append(message))
+    monkeypatch.setattr(QMessageBox, "critical", lambda _parent, _title, message: messages.append(message))
+    dialog = PlcLabelPrintDialog(
+        container, plc_dialog_module.InvoiceSummary(id="synthetic", order_reference="20868", invoice_number="RE-TEST"),
+        address_override_lines=["Erika Muster", "Teststrasse 12", "8000 Zürich", "Schweiz"],
+        recipient_email="test@example.invalid", customs_only=True,
+    )
+    qtbot.addWidget(dialog)
+    dialog._label_archive = PlcLabelArchive(tmp_path / "archive")  # noqa: SLF001
+    dialog._weight_edit.setText("0,65")  # noqa: SLF001
+    dialog._populate_customs_table([  # noqa: SLF001
+        WixOrderItem(sku="TEST-400", name="Notenheft", qty=1, unit_weight_kg=0.25, unit_price_gross=19.9, currency="EUR"),
+    ])
+    dialog._sync_product_options()  # noqa: SLF001
+    dialog._update_customs_visibility()  # noqa: SLF001
+    dialog.show()
+    checkbox = dialog._customs_abandon_check  # noqa: SLF001
+    assert checkbox.isVisible() and checkbox.isChecked()
+    if not abandon:
+        qtbot.mouseClick(checkbox, Qt.MouseButton.LeftButton, pos=QPoint(8, checkbox.height() // 2))
+        assert not checkbox.isChecked()
+    qtbot.mouseClick(dialog._send_btn, Qt.MouseButton.LeftButton)  # noqa: SLF001
+    qtbot.waitUntil(lambda: bool(messages) or len(queued) == 1)
+    assert not messages
+    qtbot.waitUntil(lambda: dialog._finalize_worker is None)  # noqa: SLF001
+
+    with fitz.open(queued[0].pdf_path) as printed:
+        page = printed[0]
+        assert page.search_for(date.today().strftime("%d.%m.%Y"))
+        assert any(info["width"] == 40 and info["height"] == 20 for info in page.get_image_info())
+        checkmarks = [drawing for drawing in page.get_drawings() if [item[0] for item in drawing["items"]] == ["l", "l"]]
+        assert len(checkmarks) == int(abandon)
+    originals = list((tmp_path / "archive" / "customs").glob("*.pdf"))
+    assert len(originals) == 1 and originals[0].read_bytes() == synthetic_plc_customs_pdf_bytes
 
 
 def test_customs_result_keeps_both_archives_when_first_print_queue_fails(

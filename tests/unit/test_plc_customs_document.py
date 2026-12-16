@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 import fitz
@@ -10,6 +11,7 @@ import pytest
 from xw_office.services.plc.customs_document import (
     AF_TARGET_RECT,
     PlcCustomsDocumentError,
+    PlcCustomsPrintDetails,
     build_customs_a5_print_pdf,
     customs_a5_print_path,
     ensure_customs_a5_print_file,
@@ -74,6 +76,34 @@ def test_print_ready_file_is_persistent_and_not_transformed_twice(
 def test_invalid_customs_document_is_rejected() -> None:
     with pytest.raises(PlcCustomsDocumentError, match="PDF"):
         build_customs_a5_print_pdf(b"not a pdf")
+
+
+def test_unknown_cn23_layout_cannot_be_filled() -> None:
+    with fitz.open() as source:
+        source.new_page().insert_text((20, 20), "Existing document without recognized fields")
+        raw = source.tobytes()
+    with pytest.raises(PlcCustomsDocumentError, match="nicht gefunden"):
+        build_customs_a5_print_pdf(raw, details=PlcCustomsPrintDetails(date(2026, 12, 16), True))
+
+
+def test_completed_derivative_is_reused_and_preserves_a_continuation_page(
+    tmp_path: Path, synthetic_plc_customs_pdf_bytes: bytes,
+) -> None:
+    original = tmp_path / "CN23.pdf"
+    with fitz.open(stream=synthetic_plc_customs_pdf_bytes, filetype="pdf") as source:
+        source.new_page().insert_text((20, 20), "Additional customs articles")
+        raw = source.tobytes()
+    original.write_bytes(raw)
+    target = ensure_customs_a5_print_file(original, details=PlcCustomsPrintDetails(date(2026, 12, 16), True))
+    completed = target.read_bytes()
+
+    assert original.read_bytes() == raw
+    assert ensure_customs_a5_print_file(original).read_bytes() == completed
+    with fitz.open(target) as document:
+        assert len(document) == 2
+        assert document[0].search_for("16.12.2026")
+        assert not document[1].search_for("16.12.2026")
+        assert document[1].search_for("Additional customs articles")
 
 
 def _content_bbox(page: fitz.Page) -> fitz.Rect:

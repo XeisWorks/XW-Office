@@ -1,5 +1,11 @@
 # Entwicklungs- und Testwerkzeuge
 
+## CN23-Druck mit Datum, Unterschrift und Weisung bei Unzustellbarkeit (16.12.2026)
+
+- Der direkte PLC-Druck ergänzt die A5-Druckfassung mit dem Tagesdatum und einer optionalen PNG aus `%LOCALAPPDATA%\XeisWorks\XW-Office\plc\holl_sign.png`. Die Weisung **Bei Unzustellbarkeit als preisgegeben behandeln** ist pro Dialog vorausgewählt und abwählbar. Das PLC-Original und die fertige A5-Fassung werden getrennt archiviert. Nachdrucke verwenden die vorhandene Druckfassung.
+- 67 gezielte pytest-/pytest-qt-Tests unter Windows bei `QT_SCALE_FACTOR=1.25` sowie Ruff und gezieltes mypy bestanden. Der Test über **Zollerklärung erstellen** prüft beide Checkboxzustände, Datum, Testunterschrift und unveränderte Originaldatei mit simulierter PLC-Antwort und Druckwarteschlange. Weitere Tests prüfen mehrseitige PDFs, unbekannte Formulare und Nachdrucke.
+- 13 vorhandene PLC-PDFs mit unterschiedlich positioniertem Unterschriftsblock im Speicher verarbeitet. Native Sichtprüfung bei 960 × 680 logischen Pixeln (DPR 1,5625) mit ein- und ausgeklappten Artikeldetails. Formularinhalt scrollbar, Druckoption und Druckschaltfläche sichtbar. Screenshots und synthetische A5-Druckansicht unter `.tmp/cn23-review/`. Kein physischer Probedruck und keine produktive PLC-Übermittlung.
+
 ## Digitalnoten-Altfall 22051 (16.12.2026)
 
 - 201 gezielte pytest-/pytest-qt-Tests, Ruff und gezieltes mypy bestanden.

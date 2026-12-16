@@ -10,6 +10,7 @@ import os
 import re
 import time
 from dataclasses import dataclass, replace
+from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -17,6 +18,7 @@ from PySide6.QtCore import QTimer, Qt, QUrl
 from PySide6.QtGui import QBrush, QColor, QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
     QCompleter,
     QDialog,
@@ -30,6 +32,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QStyle,
     QSpinBox,
     QTableWidget,
@@ -59,7 +62,12 @@ from xw_office.services.plc.models import (
     requires_customs_declaration,
 )
 from xw_office.services.plc.pricing import quote_plc_price
-from xw_office.services.plc.customs_document import ensure_customs_a5_print_file
+from xw_office.services.plc.customs_document import (
+    PlcCustomsPrintDetails,
+    customs_signature_path,
+    ensure_customs_a5_print_file,
+    load_customs_signature,
+)
 from xw_office.services.plc.label_archive import PlcLabelArchive
 from xw_office.services.plc.packing_list import PackingListContext, PackingListItem, PackingListService
 from xw_office.services.plc.partial_fulfillment import PartialFulfillmentStore
@@ -243,6 +251,7 @@ class _PlcSendResult:
     reference: str
     webservice_result: PlcWebserviceResult | None = None
     polling_path: str = ""
+    customs_print_details: PlcCustomsPrintDetails | None = None
 
 
 @dataclass(frozen=True)
@@ -371,6 +380,15 @@ class PlcLabelPrintDialog(QDialog):
         price_row.addWidget(self._price_label)
         root.addLayout(price_row)
 
+        self._form_scroll = QScrollArea(self)
+        self._form_scroll.setWidgetResizable(True)
+        self._form_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        body = QWidget()
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        self._form_scroll.setWidget(body)
+        root.addWidget(self._form_scroll, 1)
+
         form = QFormLayout()
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self._plc_form = form
@@ -389,7 +407,7 @@ class PlcLabelPrintDialog(QDialog):
         self._transport_combo = QComboBox()
         self._transport_combo.addItem("Webservice (direkt, Standard)", "webservice")
         self._transport_combo.addItem("Dateiimport (Ondot-Fallback)", "polling")
-        form.addRow("Ãœbertragungsweg:", self._transport_combo)
+        form.addRow("Übertragungsweg:", self._transport_combo)
 
         self._product_combo = QComboBox()
         self._product_combo.currentTextChanged.connect(self._on_product_selected)
@@ -523,7 +541,7 @@ class PlcLabelPrintDialog(QDialog):
         self._main_columns.setSpacing(16)
         self._main_columns.addWidget(self._plc_panel, 0)
         self._main_columns.addWidget(self._parcel_group, 1)
-        root.addLayout(self._main_columns, 1)
+        body_layout.addLayout(self._main_columns, 1)
 
         self._customs_group = QGroupBox("Zollerklärung (CN23)")
         customs_layout = QVBoxLayout(self._customs_group)
@@ -578,8 +596,29 @@ class PlcLabelPrintDialog(QDialog):
         details_layout.addLayout(customs_buttons)
         customs_layout.addWidget(self._customs_details)
         self._set_customs_details_visible(False)
-        root.addWidget(self._customs_group)
+        body_layout.addWidget(self._customs_group)
         self._customs_group.setVisible(False)
+
+        self._customs_print_options = QWidget(self)
+        print_options_layout = QHBoxLayout(self._customs_print_options)
+        print_options_layout.setContentsMargins(0, 0, 0, 0)
+        self._customs_abandon_check = QCheckBox("Bei Unzustellbarkeit als preisgegeben behandeln")
+        self._customs_abandon_check.setChecked(True)
+        print_options_layout.addWidget(self._customs_abandon_check)
+
+        signature_path = customs_signature_path()
+        signature_status = QLabel(
+            "Datum und lokale Unterschrift werden mitgedruckt."
+            if signature_path.is_file()
+            else "Datum wird mitgedruckt. Bitte von Hand unterschreiben."
+        )
+        signature_status.setWordWrap(True)
+        signature_status.setObjectName("desktopMuted")
+        signature_status.setToolTip(str(signature_path))
+        print_options_layout.addSpacing(12)
+        print_options_layout.addWidget(signature_status, 1)
+        root.addWidget(self._customs_print_options)
+        self._customs_print_options.hide()
 
         self._print_actions = QHBoxLayout()
         self._print_actions.addStretch()
@@ -593,6 +632,7 @@ class PlcLabelPrintDialog(QDialog):
         self._send_btn.clicked.connect(self._send_to_plc)
         cancel_button.clicked.connect(self.reject)
         root.addLayout(self._print_actions)
+        self._transport_combo.currentIndexChanged.connect(self._update_customs_visibility)
         self._set_multi_parcel_tools_visible(False)
 
     def _load_context(self) -> None:
@@ -1428,6 +1468,7 @@ class PlcLabelPrintDialog(QDialog):
     def _update_customs_visibility(self) -> None:
         needs_customs = self._current_country_group() == "NON_EU"
         self._customs_group.setVisible(needs_customs)
+        self._customs_print_options.setVisible(needs_customs and self._transport_combo.currentData() == "webservice")
         if self._customs_only:
             self._send_btn.setText("Zollerklärung erstellen")
             self._send_btn.setEnabled(needs_customs)
@@ -2098,16 +2139,26 @@ class PlcLabelPrintDialog(QDialog):
             for context in self._pending_packing_contexts
         )
         packing_contexts = self._pending_packing_contexts
+        treat_as_abandoned = self._customs_abandon_check.isChecked()
         self._send_btn.setEnabled(False)
+        self._customs_abandon_check.setEnabled(False)
         self._status.setText("Sende an PLC-Webservice..." if transport == "webservice" else "Erzeuge PLC-Importdatei...")
 
         def job() -> _PlcSendResult:
             if transport == "webservice":
+                details = None
+                if shipment.country_group == "NON_EU":
+                    details = PlcCustomsPrintDetails(date.today(), treat_as_abandoned, load_customs_signature())
                 secrets: SecretService = self._container.resolve(SecretService)
                 settings = webservice_settings_from_secrets(secrets, mode=shipment.mode)
                 service: PlcShipmentService = self._container.resolve(PlcShipmentService)
                 result = service.submit_webservice(settings, shipment, packing_contexts=packing_contexts)
-                return _PlcSendResult(transport="webservice", reference=shipment.reference, webservice_result=result)
+                return _PlcSendResult(
+                    transport="webservice",
+                    reference=shipment.reference,
+                    webservice_result=result,
+                    customs_print_details=details,
+                )
 
             import_dir = str(
                 os.getenv("PLC_IMPORT_DIR" if shipment.mode == "LIVE" else "TEST_PLC_IMPORT_DIR") or ""
@@ -2143,6 +2194,7 @@ class PlcLabelPrintDialog(QDialog):
             for worker in (self._send_worker, self._finalize_worker, self._archived_reprint_worker)
         )
         self._send_btn.setEnabled(not active)
+        self._customs_abandon_check.setEnabled(not active)
 
     def _on_send_result(self, shipment: PlcShipmentDraft, result: object) -> None:
         if not isinstance(result, _PlcSendResult):
@@ -2195,11 +2247,15 @@ class PlcLabelPrintDialog(QDialog):
                 # Persist both remote documents before starting their print jobs.
                 if shipment.country_group == "NON_EU":
                     customs_path = self._label_archive.save_customs_document(shipment, customs_pdf)
-                    customs_print_path = self._label_archive.ensure_customs_print_document(shipment)
-
-                service: PlcShipmentService | None = None
                 if not customs_only:
                     archive_path = self._label_archive.save(shipment, webservice_result.pdf_bytes)
+                if customs_path is not None:
+                    customs_print_path = self._label_archive.ensure_customs_print_document(
+                        shipment, details=result.customs_print_details
+                    )
+
+                service: PlcShipmentService | None = None
+                if archive_path is not None:
                     label_job_id = self._queue_webservice_label(archive_path, shipment.reference)
                     service = self._container.resolve(PlcShipmentService)
                     service.mark_print_queued(shipment, label_job_id)

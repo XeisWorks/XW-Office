@@ -9,6 +9,7 @@ import tempfile
 from threading import RLock
 
 from xw_office.services.plc.customs_document import (
+    PlcCustomsPrintDetails,
     customs_a5_print_path,
     ensure_customs_a5_print_file,
 )
@@ -83,12 +84,14 @@ class PlcLabelArchive:
         """Return the persistent A5 derivative path without creating it."""
         return customs_a5_print_path(self.customs_path_for(shipment))
 
-    def ensure_customs_print_document(self, shipment: PlcShipmentDraft) -> Path:
+    def ensure_customs_print_document(
+        self, shipment: PlcShipmentDraft, *, details: PlcCustomsPrintDetails | None = None
+    ) -> Path:
         """Create or refresh the calibrated A5 derivative from the PLC original."""
         original = self.find_customs_document(shipment)
         if original is None:
             raise FileNotFoundError(f"Archiviertes PLC-Zollformular fehlt: {self.customs_path_for(shipment)}")
-        return ensure_customs_a5_print_file(original)
+        return ensure_customs_a5_print_file(original, details=details)
 
     def find_customs_print_document(self, shipment: PlcShipmentDraft) -> Path | None:
         candidate = self.customs_print_path_for(shipment)
