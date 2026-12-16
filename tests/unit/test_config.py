@@ -30,7 +30,7 @@ def test_load_config_with_missing_file() -> None:
 def test_load_config_does_not_read_local_env_under_doppler(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("DOPPLER_PROJECT", "xw-office-desktop")
+    monkeypatch.setenv("DOPPLER_PROJECT", "xw-office")
     monkeypatch.setattr(
         config_module,
         "load_dotenv",
@@ -45,7 +45,7 @@ def test_digital_license_output_from_doppler_overrides_yaml(
 ) -> None:
     config_path = tmp_path / "config.yaml"
     config_path.write_text("digital_licenses:\n  output_dir: 'OneDrive - XeisWorks\\yaml'\n", encoding="utf-8")
-    monkeypatch.setenv("DOPPLER_PROJECT", "xw-office-desktop")
+    monkeypatch.setenv("DOPPLER_PROJECT", "xw-office")
     monkeypatch.setenv("XW_DIGITAL_LICENSES_OUTPUT_DIR", r"OneDrive - XeisWorks\doppler")
     assert load_config(config_path).digital_licenses.output_dir == r"OneDrive - XeisWorks\doppler"
 

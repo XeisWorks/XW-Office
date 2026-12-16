@@ -11,7 +11,7 @@ from pathlib import Path
 from xw_desktop_lifecycle import LAUNCH_BUSY, LAUNCH_NOT_READY, log
 
 
-PROJECT = "xw-office-desktop"
+PROJECT = "xw-office"
 CONFIG = "prd"
 ENTRY_POINTS = {
     "office": "xw_office_gui.pyw",

@@ -248,7 +248,7 @@ GitHub-CI-Protokolle enthalten diese lokalen Druckversuche nicht.
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup_windows_shortcuts.ps1 -PrintCenterOnly -IncludeDesktopShortcut
 
 # Alternativ mit Diagnosekonsole
-doppler run --no-fallback --project xw-office-desktop --config prd -- .venv\Scripts\python.exe -m xw_office.print_center
+doppler run --no-fallback --project xw-office --config prd -- .venv\Scripts\python.exe -m xw_office.print_center
 ```
 
 Das Druckcenter startet ohne Office-Navigation, Bestandsbuchung oder Wix/sevDesk-Abgleich.
@@ -300,7 +300,7 @@ zusaetzlich den eingeschraenkten DB-Login `xw_print_center`: nur SELECT auf den 
 Office-Tabellen, SELECT/INSERT/UPDATE/DELETE auf eigenen Artikeln. Die geheime URL wird
 vom Legacy-Provisionierungsskript zunaechst in der lokalen `.env` unter
 `XW_PRINT_CENTER_DATABASE_URL` gespeichert, nicht ins Repo oder in Logs. Fuer den
-regulaeren Desktop-Betrieb die URL nach Doppler `xw-office-desktop/prd` uebertragen;
+regulaeren Desktop-Betrieb die URL nach Doppler `xw-office/prd` uebertragen;
 weitere PCs benoetigen dann keine eigene Kopie. Siehe [Doppler-Anleitung](docs/DOPPLER.md).
 Ein bereits existierendes Konto wird nicht automatisch rotiert. Ohne diese optionale URL
 nutzt das Druckcenter das vorhandene Office-Konto; die readonly-Transaktion bleibt aktiv,
@@ -330,7 +330,7 @@ oder einen vermeintlich erfolgreichen Druck ersetzt.
 With `DATABASE_URL` and `FERNET_MASTER_KEY` supplied by Doppler (see [Doppler setup](docs/DOPPLER.md)):
 
 ```bash
-doppler run --no-fallback --project xw-office-desktop --config prd -- alembic upgrade head
+doppler run --no-fallback --project xw-office --config prd -- alembic upgrade head
 ```
 
 Initial schema covers registry, key-value settings, and encrypted API secrets. Apply migrations before relying on DB-backed features in production.

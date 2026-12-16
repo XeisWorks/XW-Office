@@ -229,7 +229,7 @@ Vor Änderungen prüfen, welche Tools verfügbar und relevant sind. Nach Änderu
 Die versionierten Workspace-Konfigurationen `.vscode/mcp.json` und `.mcp.json` enthalten Figma Remote-MCP, BrowserStack MCP und Playwright MCP. Node.js 22+ sowie die Doppler CLI müssen lokal verfügbar sein. Die npm-Versionen der MCP-Server sind im Repository festgelegt. Bei einer neuen Installation/IDE die Workspace-MCP-Server freigeben und starten. Codex kann die Server alternativ benutzerweit registrieren; niemals Secrets direkt als CLI-Argument in die Konfiguration schreiben.
 
 - **Figma:** OAuth im Client, bestehende Integration siehe [FIGMA.md](FIGMA.md). Für MCP ist kein PAT erforderlich. Nur wenn Code Connect bewusst veröffentlicht wird, ggf. einen separat berechtigten `FIGMA_ACCESS_TOKEN` sicher im Entwicklungs-Doppler hinterlegen; keine OAuth-Sitzungen exportieren.
-- **BrowserStack:** `BROWSERSTACK_USERNAME` und `BROWSERSTACK_ACCESS_KEY` sind bereits in `xw-office-desktop/dev` vorhanden. Der MCP-Start mit `doppler run --project xw-office-desktop --config dev --only-secrets BROWSERSTACK_USERNAME,BROWSERSTACK_ACCESS_KEY --no-fallback` injiziert nur diese beiden Variablen. Kein Kopieren nach `prd`. Der BrowserStack-Account wurde per lesendem API-Aufruf verifiziert; kein Tokenwert, kein Auth-Header und keine privaten Sitzungsdaten in Logs oder Quellen.
+- **BrowserStack:** `BROWSERSTACK_USERNAME` und `BROWSERSTACK_ACCESS_KEY` sind in `xw-office/dev` vorhanden. Der MCP-Start mit `doppler run --project xw-office --config dev --only-secrets BROWSERSTACK_USERNAME,BROWSERSTACK_ACCESS_KEY --no-fallback` injiziert nur diese beiden Variablen. Kein Kopieren nach `prd`. Der BrowserStack-Account wurde per lesendem API-Aufruf verifiziert; kein Tokenwert, kein Auth-Header und keine privaten Sitzungsdaten in Logs oder Quellen.
 - **Playwright:** lokal, Chromium, isolierte Browserkontexte; kein Access Key erforderlich. Die Python-Version (Invoice Collection) und die separat lock-gepinnte Node-Version für Product Hub benötigen jeweils die zugehörigen Browser-Binaries.
 
 ## Lokale Tests ausführen (Windows)
@@ -319,7 +319,7 @@ Aus `web/product-hub` mit exakt zwei Plattformen (Windows 11 Chrome 151, echtes 
 
 ```powershell
 npm ci
-doppler run --project xw-office-desktop --config dev --only-secrets BROWSERSTACK_USERNAME,BROWSERSTACK_ACCESS_KEY --no-fallback -- npm run test:browserstack
+doppler run --project xw-office --config dev --only-secrets BROWSERSTACK_USERNAME,BROWSERSTACK_ACCESS_KEY --no-fallback -- npm run test:browserstack
 ```
 
 SDK/Playwright sind lock-gepinnt; keine Secrets in `browserstack.yml`. BrowserStack Local ist bewusst deaktiviert: das gebaute Bundle und synthetische API-Antworten werden mit Playwright-Routen bereitgestellt; nicht gemockter Verkehr wird blockiert. Keine produktive Anmeldung, kein Kundendatensatz, keine produktive Provideroperation. Die anfängliche SSL-Inspection-Meldung (4004) erforderte somit weder Netzwerk-Ausnahme noch Abschalten von Zertifikatsprüfung. Lokale Tests laufen weiterhin über Vite/localhost. `npx playwright test --config=playwright.browserstack.config.ts` nach `npm run build` validiert den isolierten Aufbau lokal ohne Cloud.

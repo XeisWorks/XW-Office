@@ -54,7 +54,7 @@ if "%DOPPLER_EXE%"=="" (
     popd
     exit /b 1
 )
-call "%DOPPLER_EXE%" run --no-fallback --project xw-office-desktop --config prd -- "%PY_EXE%" %PY_ARGS% "%ENTRYPOINT%" --managed
+call "%DOPPLER_EXE%" run --no-fallback --project xw-office --config prd -- "%PY_EXE%" %PY_ARGS% "%ENTRYPOINT%" --managed
 set "EXIT_CODE=%ERRORLEVEL%"
 
 if "%EXIT_CODE%"=="20" (

@@ -35,7 +35,7 @@ ursprünglichen Outlook-Nachrichtenverlauf steht weiterhin der Link
 1. Auf der gemeinsamen Office-Datenbank die Migration `038_order_mail` über
    `alembic upgrade head` anwenden. Desktop und Webdienst verwenden dieselbe
    Office-Datenbank.
-2. Im Doppler-Projekt `xw-office-desktop/prd` für die Desktop-App
+2. Im Doppler-Projekt `xw-office/prd` für die Desktop-App
    `MS_GRAPH_ORDER_MAILBOX=office@xeisworks.at` setzen. Falls Outlook-Regeln
    neue Mails direkt in andere Ordner verschieben, deren Graph-Ordner-IDs als
    kommagetrennte Liste in `MS_GRAPH_ORDER_MAIL_FOLDERS` ergänzen. Der
