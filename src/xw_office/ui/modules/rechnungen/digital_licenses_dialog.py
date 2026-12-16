@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
 from xw_office.core.container import Container
 from xw_office.core.onedrive_paths import resolve_account_path
@@ -187,20 +188,22 @@ class DigitalLicensesDialog(QDialog):
             return
         self._load_worker = None
         self._loading = False
+        if self._closing or not isValid(self):
+            return
         self._btn_refresh.setEnabled(not self._has_active_write())
         self._update_case_hint()
         self._show_selected_case(self._list.currentRow())
-        if self._auto_prepare and not self._closing:
-            QTimer.singleShot(0, self._auto_prepare_selected)
+        QTimer.singleShot(0, self, self._auto_prepare_selected)
 
     def _auto_prepare_selected(self) -> None:
-        """START already asked to process this queue; generate, but never send."""
+        """Prepare PDFs after START or when opening an explicitly approved legacy case."""
         case = self._selected_case()
         if (
             not self._closing
             and not self._loading
             and not self._has_active_write()
             and case is not None
+            and (self._auto_prepare or case.legacy_delivery_approved)
             and case.state not in {"DRAFT_READY", "COMPLETING", "COMPLETED"}
             and case.invoice_id not in self._prepared_files
             and self._btn_prepare.isEnabled()
@@ -247,8 +250,7 @@ class DigitalLicensesDialog(QDialog):
         self._show_selected_case(row)
         if not self._loading and not self._has_active_write():
             self._update_case_hint()
-            if self._auto_prepare:
-                QTimer.singleShot(0, self._auto_prepare_selected)
+            QTimer.singleShot(0, self, self._auto_prepare_selected)
 
     def _update_case_hint(self) -> None:
         case = self._selected_case()
@@ -290,6 +292,7 @@ class DigitalLicensesDialog(QDialog):
             f"Bestellung {case.order_reference or '-'} · Rechnung {case.invoice_number or case.invoice_id}\n"
             f"Lizenz: {case.customer_name or '-'}\nAn: {case.customer_email or '-'}"
             + ("\nWix-Status: Erfüllt" if case.wix_already_fulfilled else "")
+            + ("\nAltfall für digitale Lieferung freigegeben" if case.legacy_delivery_approved else "")
             + (f"\n{case.blocked_reason}" if case.blocked_reason else "")
             + ("\nKundenname oder E-Mail fehlt." if not case.customer_name or not case.customer_email else "")
         )
@@ -417,7 +420,7 @@ class DigitalLicensesDialog(QDialog):
             self._prepared_files.pop(case.invoice_id, None)
             self._previewed.pop(case.invoice_id, None)
         self._status.setText("Druck-PDF-Zuordnung gespeichert.")
-        self._prepare_after_mapping = self._auto_prepare
+        self._prepare_after_mapping = self._auto_prepare or bool(case and case.legacy_delivery_approved)
 
     def _prepare_selected(self) -> None:
         if self._loading or self._has_active_write():
@@ -495,7 +498,7 @@ class DigitalLicensesDialog(QDialog):
         self._show_selected_case(self._list.currentRow())
         if self._prepare_after_mapping:
             self._prepare_after_mapping = False
-            QTimer.singleShot(0, self._auto_prepare_selected)
+            QTimer.singleShot(0, self, self._auto_prepare_selected)
 
     def _on_draft_created(self, _payload: object, case: DigitalLicenseCase) -> None:
         case.state = "DRAFT_READY"

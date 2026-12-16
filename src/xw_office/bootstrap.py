@@ -626,6 +626,7 @@ def register_default_services(container: Container) -> None:
                 else None
             ),
             output_dir=c.config.digital_licenses.output_dir,
+            approved_legacy_wix_order_ids=c.config.digital_licenses.approved_legacy_wix_order_ids,
         ),
     )
     container.register(

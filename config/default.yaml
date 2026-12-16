@@ -181,6 +181,9 @@ sku_rules:
 digital_licenses:
   output_dir: 'OneDrive - XeisWorks\02 XeisWorks\24 Digitale Lizensierung'
   alarm_label: "DIGITALE LIEFERUNG OFFEN"
+  approved_legacy_wix_order_ids:
+    # 22051: Kauf vor der Ländersperre, digitale Lieferung ausdrücklich freigegeben.
+    - '46bc4aa4-5983-479f-aa94-7aaaa54aedc5'
 
 transfers:
   # Offene Überweisungen ALARM button — disabled because XW-Flow's

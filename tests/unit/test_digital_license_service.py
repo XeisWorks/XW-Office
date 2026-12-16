@@ -170,7 +170,9 @@ class _Settings:
             self._values[key] = mutator(current)
 
 
-def _service(settings: _Settings, pdf: Path, wix: object | None = None) -> DigitalLicenseService:
+def _service(
+    settings: _Settings, pdf: Path, wix: object | None = None, *, approved_legacy_wix_order_ids: tuple[str, ...] = (),
+) -> DigitalLicenseService:
     return DigitalLicenseService(
         invoices=_Invoices(),  # type: ignore[arg-type]
         wix_orders=wix or _Wix(),  # type: ignore[arg-type]
@@ -178,6 +180,7 @@ def _service(settings: _Settings, pdf: Path, wix: object | None = None) -> Digit
         layout=_Layout(),  # type: ignore[arg-type]
         secret_service=_Secrets(),  # type: ignore[arg-type]
         settings_repo=settings,  # type: ignore[arg-type]
+        approved_legacy_wix_order_ids=approved_legacy_wix_order_ids,
     )
 
 
@@ -582,6 +585,70 @@ def test_rechecks_wix_shipping_rules_after_opening_a_paid_case(tmp_path: Path) -
     wix.print_countries = frozenset({"DE", "PT"})
     with pytest.raises(RuntimeError, match="Druckversand aktiviert"):
         service.prepare_license_files(case)
+
+
+def test_approved_legacy_order_uses_existing_draft_and_mail_confirmation_flow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pymupdf
+
+    class LegacyOrder(_WixFulfillment):
+        order_id = "synthetic-approved-wix-id"
+        payment_status = "PAID"
+        order_status = "APPROVED"
+
+        def resolve_order_summary(self, reference: str, *, use_cache: bool = True) -> dict[str, str]:
+            return {
+                **super().resolve_order_summary(reference, use_cache=use_cache),
+                "wix_order_id": self.order_id,
+                "wix_order_status": self.order_status,
+                "wix_payment_status": self.payment_status,
+                "wix_billing_country_code": "DE",
+                "wix_fulfillment_status": "FULFILLED",
+            }
+
+    source = tmp_path / "source.pdf"
+    invoice = tmp_path / "invoice.pdf"
+    for path in (source, invoice):
+        with pymupdf.open() as document:
+            document.new_page().insert_text((55, 55), "Synthetic PDF")
+            document.save(path)
+
+    wix = LegacyOrder()
+    wix.status = "FULFILLED"
+    service = _service(_Settings(), source, wix, approved_legacy_wix_order_ids=(wix.order_id,))
+    service._invoices = _FinalizedInvoices()  # type: ignore[assignment]
+    service._layout = LayoutToolsService()
+    service._output_dir = str(tmp_path / "licensed")
+    drafts = []
+    monkeypatch.setattr(service, "_prepare_invoice_attachment", lambda _case: invoice)
+    monkeypatch.setattr(service, "_open_outlook_draft", lambda _case, paths: drafts.append(paths) or {"entry_id": "draft"})
+
+    [case] = service.list_open_cases()
+    assert case.legacy_delivery_approved and case.wix_already_fulfilled
+    assert not case.blocked_reason
+    [licensed] = service.prepare_license_files(case)
+
+    wix.order_id = "other-order-with-same-number"
+    assert "Druckversand aktiviert" in service.list_open_cases()[0].blocked_reason
+    with pytest.raises(RuntimeError, match="freigegebene Altfall"):
+        service.create_outlook_draft(case, [licensed])
+    wix.order_id = "synthetic-approved-wix-id"
+    wix.payment_status = "FULLY_REFUNDED"
+    with pytest.raises(RuntimeError, match="genehmigt und bezahlt"):
+        service.create_outlook_draft(case, [licensed])
+    wix.payment_status = "PAID"
+    wix.order_status = "CANCELED"
+    with pytest.raises(RuntimeError, match="genehmigt und bezahlt"):
+        service.create_outlook_draft(case, [licensed])
+    assert drafts == []
+
+    wix.order_status = "APPROVED"
+    service.create_outlook_draft(case, [licensed])
+    assert drafts == [[invoice, licensed]]
+    service.mark_done(case)
+    assert wix.create_calls == 0
+    assert service.list_open_cases() == []
 
 
 def test_reviewed_output_is_bound_to_name_source_and_content_and_draft_is_unique(

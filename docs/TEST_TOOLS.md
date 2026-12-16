@@ -1,5 +1,18 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Digitalnoten-Altfall 22051 (16.12.2026)
+
+- 201 gezielte pytest-/pytest-qt-Tests, Ruff und gezieltes mypy bestanden.
+  Der Test mit synthetischen Daten verweigert die Freigabe für eine andere
+  Wix-ID trotz gleicher Bestellnummer und blockiert die Entwurfserstellung
+  bei Storno oder Erstattung. Die bestätigte Testmail schließt den lokalen
+  Vorgang ohne erneuten Wix-Fulfillment-Aufruf ab.
+- Native Sichtprüfung bei 850 × 620 und 1040 × 680 logischen Pixeln
+  (DPR 1,5625) mit Zoom, Seitenwechsel, Freigabehinweis und der Aktion
+  **Mailversand bestätigen**. Der simulierte Outlook-Entwurf erhielt die
+  Testrechnung und die lizenzierte Test-PDF. Screenshots in
+  `.tmp/digital-22051-altfall/`. Der produktive Versand steht aus.
+
 ## START bei kurzzeitigem Fehler des Labeldruckers (16.12.2026)
 
 - Das lokale Protokoll zeigt zwei Labeldruckfehler beim Brother QL-800 mit

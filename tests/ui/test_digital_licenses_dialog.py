@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from threading import Event
 from pathlib import Path
+import pytest
 from pytest import MonkeyPatch
 from pytestqt.qtbot import QtBot
 
@@ -453,13 +454,16 @@ def test_license_pipeline_keeps_original_customer_and_second_worker(
     assert not dialog._btn_done.isEnabled()
 
 
-def test_start_popup_automatically_prepares_and_requires_each_pdf_preview(
-    qtbot: QtBot, monkeypatch: MonkeyPatch, tmp_path: Path,
+@pytest.mark.parametrize(("from_start", "legacy"), [(True, False), (True, True), (False, True)])
+def test_digital_popup_automatically_prepares_and_requires_each_pdf_preview(
+    qtbot: QtBot, monkeypatch: MonkeyPatch, tmp_path: Path, from_start: bool, legacy: bool,
 ) -> None:
     import pymupdf
     service = _FakeDigitalLicenseService()
     case = service.case
     case.state = "PENDING_DECISION"
+    case.wix_already_fulfilled = legacy
+    case.legacy_delivery_approved = legacy
     case.lines = [DigitalLicenseLine("XW-1", "Piece One", 1),
                   DigitalLicenseLine("XW-010", "Piece Two", 1, case_specific_source=True)]
     files = []
@@ -477,11 +481,12 @@ def test_start_popup_automatically_prepares_and_requires_each_pdf_preview(
     monkeypatch.setattr(service, "create_outlook_draft",
                         lambda selected, paths: drafts.append((selected, paths)) or
                         {"entry_id": "entry", "store_id": "store"}, raising=False)
-    dialog = DigitalLicensesDialog(_FakeContainer(service), initial_cases=[case])
+    dialog = DigitalLicensesDialog(_FakeContainer(service), initial_cases=[case] if from_start else None)
     qtbot.addWidget(dialog)
     dialog.show()
     qtbot.waitUntil(lambda: bool(calls) and dialog._draft_worker is None)
     assert calls == [case]
+    assert ("Altfall für digitale Lieferung freigegeben" in dialog._meta.text()) == legacy
     assert dialog._preview.page_count == 2
     assert not dialog._btn_prepare.isEnabled()
     assert not dialog._btn_done.isEnabled()
@@ -493,6 +498,7 @@ def test_start_popup_automatically_prepares_and_requires_each_pdf_preview(
     qtbot.waitUntil(lambda: case.state == "DRAFT_READY" and dialog._draft_worker is None)
     assert drafts == [(case, files)]
     assert dialog._btn_done.isEnabled()
+    assert dialog._btn_done.text() == ("Mailversand bestätigen" if legacy else "Versand bestätigen · Wix abschließen")
     assert not dialog._btn_pick_missing.isEnabled()
 
 

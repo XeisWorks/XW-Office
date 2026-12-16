@@ -79,6 +79,7 @@ class DigitalLicenseCase:
     outlook_store_id: str = ""
     blocked_reason: str = ""
     wix_already_fulfilled: bool = False
+    legacy_delivery_approved: bool = False
 
 
 class DigitalLicenseService:
@@ -96,6 +97,7 @@ class DigitalLicenseService:
         inventory: "InventoryService | None" = None,
         fulfillment_repo: "DigitalLicenseFulfillmentRepository | None" = None,
         output_dir: str = DigitalLicensesSection.output_dir,
+        approved_legacy_wix_order_ids: Sequence[str] = (),
     ) -> None:
         self._invoices = invoices
         self._wix_orders = wix_orders
@@ -107,6 +109,9 @@ class DigitalLicenseService:
         self._inventory = inventory
         self._fulfillment_repo = fulfillment_repo
         self._output_dir = output_dir
+        self._approved_legacy_wix_order_ids = frozenset(
+            order_id.strip().lower() for order_id in approved_legacy_wix_order_ids if order_id.strip()
+        )
 
     def open_count(self, *, limit: int = 30, use_cache: bool = True) -> int:
         """Return a lightweight badge count for open external digital orders.
@@ -377,6 +382,8 @@ class DigitalLicenseService:
         if not case.lines:
             raise RuntimeError("Keine Notenpositionen vorhanden.")
         meta = self._wix_orders.resolve_order_summary(case.order_reference, use_cache=False)
+        if case.legacy_delivery_approved and not self._is_approved_legacy_order(meta):
+            raise RuntimeError("Der freigegebene Altfall konnte in Wix nicht bestätigt werden. Bitte aktualisieren.")
         destination_block = self._digital_destination_block(meta)
         if destination_block:
             raise RuntimeError(destination_block)
@@ -758,14 +765,26 @@ class DigitalLicenseService:
             lines=lines,
             blocked_reason=blocked_reason,
             wix_already_fulfilled=str(meta.get("wix_fulfillment_status") or "").upper() == "FULFILLED",
+            legacy_delivery_approved=not blocked_reason and self._is_approved_legacy_order(meta),
         )
 
+    def _is_approved_legacy_order(self, meta: Mapping[str, str]) -> bool:
+        return meta.get("wix_order_id", "").strip().lower() in self._approved_legacy_wix_order_ids
+
     def _digital_destination_block(self, meta: Mapping[str, str]) -> str:
+        approved_legacy_order = self._is_approved_legacy_order(meta)
+        if approved_legacy_order and (
+            meta.get("wix_order_status", "").strip().upper() != "APPROVED"
+            or meta.get("wix_payment_status", "").strip().upper() != "PAID"
+        ):
+            return "Wix muss den Altfall als genehmigt und bezahlt bestätigen. Bitte Bestellstatus prüfen."
         countries = {meta.get(key, "").strip().upper() for key in (
             "wix_shipping_country_code", "wix_billing_country_code",
         )} - {""}
         if not countries or any(not re.fullmatch(r"[A-Z]{2}", code) for code in countries):
             return "Für die digitale Zustellung fehlt ein gültiges Adressland. Bitte Wix-Bestellung prüfen."
+        if approved_legacy_order:
+            return ""
         try:
             printed_countries = self._wix_orders.sheet_music_print_countries()
         except (OSError, ValueError, httpx.HTTPError) as exc:

@@ -105,6 +105,14 @@ Die Lizenzwarteschlange liest Titel und Empfänger direkt aus Wix. Für
 8. **Später / Schließen** belässt offene Fälle in der Warteschlange.
    Der Digital-Button und ein späterer START ermöglichen Wiederaufnahme.
 
+Für ausdrücklich freigegebene Altbestellungen enthält
+`digital_licenses.approved_legacy_wix_order_ids` die jeweilige Wix-ID.
+Aktuell gilt die Freigabe für Bestellung 22051, die vor der Ländersperre
+gekauft wurde. Wix muss den Auftrag weiterhin als genehmigt und bezahlt
+bestätigen. XW-Office prüft das aktuell vor der PDF-Erstellung und dem
+Outlook-Entwurf. Mit finalisierter Rechnung startet die PDF-Erstellung für
+diesen Fall auch beim Öffnen über **Digital** automatisch.
+
 ## Produktivabnahme
 
 Der Office- und Website-Code werden auf `origin/main` integriert. Die

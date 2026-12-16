@@ -239,6 +239,7 @@ class DigitalLicensesSection:
 
     output_dir: str = r"OneDrive - XeisWorks\02 XeisWorks\24 Digitale Lizensierung"
     alarm_label: str = "DIGITALE LIEFERUNG OFFEN"
+    approved_legacy_wix_order_ids: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
