@@ -95,6 +95,37 @@ def test_open_classic_outlook_draft_uses_an_already_running_instance_without_rel
     assert '"active_only": true' in str(helper_calls[0]["input"])
 
 
+@pytest.mark.parametrize("stage", [b"Outlook: connecting\n", b"Outlook: connecting\nOutlook: composing\n"])
+def test_outlook_probe_only_retries_if_no_draft_could_have_been_created(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stage: bytes,
+) -> None:
+    executable = tmp_path / "OUTLOOK.EXE"
+    executable.touch()
+    launches = []
+
+    def run(command: list[str], **kwargs: object) -> object:
+        if '"active_only": true' in str(kwargs["input"]):
+            raise outlook_compose.subprocess.TimeoutExpired(command, 120, stderr=stage)
+        return types.SimpleNamespace(returncode=0, stdout='{"ok":true,"entry_id":"draft-1"}', stderr="")
+
+    monkeypatch.setattr(outlook_compose.subprocess, "run", run)
+    monkeypatch.setattr(outlook_compose.subprocess, "Popen", lambda args, **_: launches.append(args) or types.SimpleNamespace(pid=1))
+
+    def open_draft() -> dict[str, str]:
+        return outlook_compose.open_classic_outlook_draft(
+            to_email="kunde@example.test", subject="Test", sender_smtp="office@example.test",
+            outlook_executable=executable, save_only=True,
+        )
+
+    if b"composing" in stage:
+        with pytest.raises(outlook_compose.OutlookDraftUncertainError):
+            open_draft()
+        assert launches == []
+    else:
+        assert open_draft()["entry_id"] == "draft-1"
+        assert launches == [[str(executable), "/recycle"]]
+
+
 def test_open_classic_outlook_draft_passes_reply_and_attachment(monkeypatch: object, tmp_path: Path) -> None:
     executable = tmp_path / "OUTLOOK.EXE"
     executable.write_bytes(b"test")
@@ -244,11 +275,11 @@ def test_wait_for_running_outlook_has_a_bounded_timeout(monkeypatch: object) -> 
 
 
 @pytest.mark.parametrize("active_object_available", [True, False])
-@pytest.mark.parametrize("display_after_save", [True, False])
+@pytest.mark.parametrize("mode", ["display_first", "save_first", "save_only"])
 def test_connected_com_draft_sets_requested_sender_before_and_after_display(
     monkeypatch: object,
     active_object_available: bool,
-    display_after_save: bool,
+    mode: str,
     tmp_path: Path,
 ) -> None:
     events: list[str] = []
@@ -311,18 +342,23 @@ def test_connected_com_draft_sets_requested_sender_before_and_after_display(
         sender_smtp="office@xeisworks.at",
         wait_for_startup=True,
         wait_seconds=1,
-        html_body="<p>Test</p>" if display_after_save else "",
-        attachments=[str(pdf)] if display_after_save else [],
-        display_after_save=display_after_save,
+        html_body="<p>Test</p>" if mode != "display_first" else "",
+        attachments=[str(pdf)] if mode != "display_first" else [],
+        display_after_save=mode == "save_first",
+        save_only=mode == "save_only",
     )
 
     assert result == {"entry_id": "draft-1", "store_id": "store-1"}
     assert mail.SendUsingAccount is account
-    if display_after_save:
+    if mode == "save_only":
+        assert events == ["sender", "attachment", "save"]
+        assert inspector.WindowState == 1
+    elif mode == "save_first":
         assert events == ["sender", "attachment", "save", "display", "sender", "save", "activate"]
     else:
         assert events == ["sender", "display", "sender", "save", "activate"]
-    assert inspector.WindowState == 2
+    if mode != "save_only":
+        assert inspector.WindowState == 2
 
 
 def test_create_mail_item_prefers_target_account_drafts_folder() -> None:

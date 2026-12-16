@@ -204,6 +204,7 @@ class DigitalLicensesDialog(QDialog):
             and not self._has_active_write()
             and case is not None
             and (self._auto_prepare or case.legacy_delivery_approved)
+            and not case.outlook_draft_uncertain
             and case.state not in {"DRAFT_READY", "COMPLETING", "COMPLETED"}
             and case.invoice_id not in self._prepared_files
             and self._btn_prepare.isEnabled()
@@ -260,9 +261,14 @@ class DigitalLicensesDialog(QDialog):
         if case.blocked_reason:
             hint = "Fall kann noch nicht bearbeitet werden."
         elif case.state == "DRAFT_READY":
-            hint = "Outlook-Entwurf prüfen und senden, danach Versand bestätigen."
+            hint = (
+                "Entwurf gespeichert. In Outlook unter Entwürfe öffnen oder erneut anzeigen."
+                if case.outlook_display_failed else "Outlook-Entwurf prüfen und senden, danach Versand bestätigen."
+            )
         elif case.state == "COMPLETING":
             hint = "Mailversand bestätigt · nur Wix-Abschluss noch offen."
+        elif case.outlook_draft_uncertain:
+            hint = "Letzter Outlook-Versuch unklar. Bitte Outlook-Entwurf prüfen."
         elif any(line.missing_print_file for line in case.lines):
             hint = "Fehlende Noten auswählen und PDF zuordnen."
         elif case.invoice_id in self._prepared_files:
@@ -304,10 +310,11 @@ class DigitalLicensesDialog(QDialog):
         self._btn_prepare.setText(
             "Mailversand bereits bestätigt" if completing else
             "Outlook-Entwurf erneut öffnen" if draft else
+            "Outlook-Entwurf prüfen" if case.outlook_draft_uncertain else
             "Geprüft · Outlook-Entwurf erstellen" if ready else "Lizenz-PDFs erstellen"
         )
         self._btn_prepare.setEnabled(bool(
-            can_prepare and not completing and (draft or (case.lines and not missing and (
+            can_prepare and not completing and (draft or case.outlook_draft_uncertain or (case.lines and not missing and (
                 not ready or len(self._previewed.get(case.invoice_id, set())) == len(case.lines)
             )))
         ))
@@ -439,6 +446,9 @@ class DigitalLicensesDialog(QDialog):
                 lambda _result: self._status.setText("Entwurf in Outlook prüfen und senden."),
             )
             return
+        if case.outlook_draft_uncertain:
+            self._reconcile_selected_draft(case)
+            return
         files = self._prepared_files.get(case.invoice_id)
         if files:
             if len(self._previewed.get(case.invoice_id, set())) != len(case.lines):
@@ -502,10 +512,36 @@ class DigitalLicensesDialog(QDialog):
 
     def _on_draft_created(self, _payload: object, case: DigitalLicenseCase) -> None:
         case.state = "DRAFT_READY"
-        self._status.setText("Outlook-Entwurf gespeichert. Bitte in Outlook pruefen und senden.")
+        self._status.setText("Outlook-Entwurf gespeichert. Bitte in Outlook prüfen und senden.")
         if isinstance(_payload, dict):
             case.outlook_entry_id = str(_payload.get("entry_id") or "")
             case.outlook_store_id = str(_payload.get("store_id") or "")
+            if _payload.get("display_error"):
+                case.outlook_display_failed = True
+                self._update_case_hint()
+
+    def _reconcile_selected_draft(self, case: DigitalLicenseCase) -> None:
+        if QMessageBox.question(
+            self,
+            "Outlook-Entwurf prüfen",
+            "Outlook sucht nach dem Bestellbetreff in Entwürfe, Postausgang und Gesendet.\n\n"
+            "Soll die Vorbereitung wieder freigegeben werden, falls Outlook keinen Treffer findet?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+
+        def checked(payload: object) -> None:
+            if isinstance(payload, dict) and payload.get("delivery_status") == "draft":
+                self._on_draft_created(payload, case)
+            else:
+                self._status.setText("Kein Outlook-Treffer. Lizenz-PDFs prüfen und Entwurf erneut vorbereiten.")
+
+        self._run_action(
+            lambda: self._require_service().reconcile_outlook_draft(case),
+            "Outlook prüft Entwürfe, Postausgang und Gesendet …",
+            checked,
+        )
 
     def _mark_selected_done(self) -> None:
         if self._loading or self._has_active_write():

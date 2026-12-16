@@ -84,11 +84,19 @@ Die Lizenzwarteschlange liest Titel und Empfänger direkt aus Wix. Für
    werden. Originale bleiben unverändert.
 6. Outlook Classic erhält Empfänger, Betreff, vorhandenen englischen
    Mailtext mit Signatur, finalisierte sevDesk-Rechnung und alle
-   lizenzierten Noten-PDFs. Der vollständige Entwurf wird **vor** Anzeige
-   gespeichert. Die gespeicherte Outlook-ID und ein dauerhafter Claim
-   verhindern einen zweiten Entwurf bei einem erneuten Klick. Ein
-   unklarer Ausgang erfordert Abgleich in Outlook; keine automatische
-   Wiederholung.
+   lizenzierten Noten-PDFs. Die Verbindung verwendet denselben Weg wie
+   **KUNDENMAIL**. XW-Office verbindet sich zunächst mit dem laufenden Classic.
+   Ist die Instanz noch nicht über COM sichtbar, ruft es Outlook mit
+   `/recycle` auf und verbindet sich mit dem bereitstehenden Profil.
+   Der vollständige Entwurf und seine Outlook-ID werden vor dem separaten
+   Öffnen des Fensters gespeichert. Schlägt das Öffnen fehl, bleibt
+   **Outlook-Entwurf erneut öffnen** verfügbar.
+   Bei einem unklaren Speicherversuch sucht **Outlook-Entwurf prüfen** den
+   exakten Bestellbetreff in Entwürfe, Postausgang und Gesendet des
+   Absenderkontos. Ein passender gespeicherter Entwurf wird übernommen.
+   Bei bestätigter Suche ohne Treffer kann der Benutzer die Vorbereitung
+   wieder freigeben. Treffer im Postausgang oder in Gesendet, mehrere
+   Entwürfe und abweichende Anhänge erfordern einen manuellen Abgleich.
 7. In Outlook kontrollieren und **Senden**. Im Popup erst danach
    **Versand bestätigen · Wix abschließen**. Das bleibt eine bewusste
    Bestätigung und löst keinen weiteren Mailversand aus. Wix wird ohne
@@ -143,3 +151,20 @@ Handlinggebühr bei der Übernahme an.
 - Native Qt-Sichtprüfung im Dark-Gold-Theme bei 1040 × 680 und 850 × 620
   logischen Pixeln, gemessenes DPR 2,5. Die PDF-Vorschau ist scrollbar und
   die Aktionen bleiben sichtbar. Screenshots in `.tmp/digital-licenses-audit/`.
+
+## Outlook-Wiederaufnahme für Bestellung 22051 am 16.12.2026
+
+- Das lokale Protokoll enthält um 13:20:17 einen Timeout nach 120 Sekunden.
+  Outlook Classic lief ohne sichtbares Hauptfenster und antwortete weder auf
+  den COM-Zugriff noch auf `/recycle`. Nach dem freigegebenen Neustart war der
+  Outlook-Abgleich erfolgreich. Das Absenderkonto enthielt zum exakten
+  Bestellbetreff keinen Treffer in Entwürfe, Postausgang oder Gesendet.
+  Der Abgleich über `/recycle` nutzte danach erneut denselben Outlook-Prozess.
+- 83 fokussierte pytest-/pytest-qt-Tests und acht Smoke-Tests für Outlook,
+  KUNDENMAIL und START bestanden. Ruff und gezieltes mypy bestanden. Die
+  Tests prüfen die Wiederaufnahme nach einem Timeout, den Schutz vor einem
+  zweiten Entwurf und den gespeicherten Entwurf bei gestörter Fensteranzeige.
+- Durchsicht des nativen Dialogs bei 850 × 620 und 1040 × 680 logischen
+  Pixeln (DPR 1,5625) mit synthetischen Daten, Seitenwechsel, Zoom und
+  Scrollen. Screenshots in `.tmp/outlook-22051/`. Der tatsächliche Test am
+  Outlook-Postfach blieb lesend. Der Kundenversand steht aus.

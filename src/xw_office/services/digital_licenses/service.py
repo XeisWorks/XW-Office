@@ -5,10 +5,7 @@ import hashlib
 import html
 import json
 import logging
-import os
 import re
-import subprocess
-import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +17,13 @@ from xw_office.core.config import DigitalLicensesSection
 from xw_office.core.onedrive_paths import portable_onedrive_path, resolve_account_path
 from xw_office.services.layout.service import LayoutToolsService
 from xw_office.services.invoice_processing.operation_claims import InvoiceOperationClaimStore
+from xw_office.services.mailing.outlook_compose import (
+    OutlookComposeError,
+    OutlookDraftUncertainError,
+    find_classic_outlook_delivery,
+    open_classic_outlook_draft,
+    reopen_classic_outlook_draft,
+)
 from xw_office.services.sevdesk.invoice_client import InvoiceSummary
 
 if TYPE_CHECKING:
@@ -35,13 +39,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class _UnclearDraftError(RuntimeError):
-    """The Outlook helper may have created a draft; do not retry automatically."""
-
 _COMPLETED_KEY = "digital_licenses.completed"
 _HANDLING_TOKENS = ("digital delivery handling",)
 _WATERMARK_REVISION = "license-id-side-v2"
 _FULFILLMENT_OPERATION = "digital_license_fulfillment"
+_OUTLOOK_DRAFT_OPERATION = "digital_license_outlook_draft"
 # 100 = draft, 200 = finalized/sent, 1000 = paid.  Finalized invoices must
 # remain discoverable because a license case can be deferred or recovered
 # after the ordinary invoice flow has already advanced the sevDesk status.
@@ -80,6 +82,8 @@ class DigitalLicenseCase:
     blocked_reason: str = ""
     wix_already_fulfilled: bool = False
     legacy_delivery_approved: bool = False
+    outlook_draft_uncertain: bool = False
+    outlook_display_failed: bool = False
 
 
 class DigitalLicenseService:
@@ -473,37 +477,89 @@ class DigitalLicenseService:
             row = self._fulfillment_repo.get(case.invoice_id)
             if row is None or row.state in {"DRAFT_READY", "COMPLETING", "COMPLETED"}:
                 raise RuntimeError("Fall wurde bereits bearbeitet. Bitte aktualisieren.")
-        claim = self._operation_claims.acquire(case.invoice_id, "digital_license_outlook_draft")
+        claim = self._operation_claims.acquire(case.invoice_id, _OUTLOOK_DRAFT_OPERATION)
         if not claim.acquired:
+            case.outlook_draft_uncertain = claim.state == "unknown"
             raise RuntimeError("Entwurf bereits erstellt oder Ergebnis unklar. Bitte Outlook und Fallstatus prüfen.")
         try:
             result = self._open_outlook_draft(case, [invoice_path, *files])
-            if not result.get("entry_id"):
-                raise _UnclearDraftError("Outlook-Entwurf konnte nicht eindeutig gespeichert werden.")
-            case.outlook_entry_id = result["entry_id"]
-            case.outlook_store_id = result.get("store_id", "")
-            if self._fulfillment_repo is not None:
-                from datetime import datetime, timezone
-
-                self._fulfillment_repo.transition(
-                    case.invoice_id,
-                    "DRAFT_READY",
-                    outlook_entry_id=case.outlook_entry_id,
-                    outlook_store_id=case.outlook_store_id,
-                    draft_created_at=datetime.now(timezone.utc),
-                    invoice_attachment_path=str(invoice_path),
-                    error="",
-                )
-        except (subprocess.TimeoutExpired, _UnclearDraftError) as exc:
+            case.invoice_attachment_path = str(invoice_path)
+            self._record_outlook_draft(case, result)
+        except OutlookDraftUncertainError as exc:
             self._operation_claims.finish(claim, "unknown", error=str(exc))
-            raise RuntimeError("Outlook-Ergebnis unklar. Bitte Entwürfe prüfen; keine automatische Wiederholung.") from exc
+            case.outlook_draft_uncertain = True
+            raise RuntimeError("Outlook-Ergebnis unklar. Bitte Outlook-Entwurf prüfen.") from exc
         except Exception as exc:
             # A saved ID proves the external action already happened, even if
             # the DB update failed. Never create a second draft in that case.
-            self._operation_claims.finish(claim, "unknown" if case.outlook_entry_id else "failed", error=str(exc))
+            case.outlook_draft_uncertain = bool(case.outlook_entry_id)
+            self._operation_claims.finish(claim, "unknown" if case.outlook_draft_uncertain else "failed", error=str(exc))
             raise
         self._operation_claims.finish(claim, "succeeded")
+        self._display_saved_outlook_draft(case, result)
+        return result
+
+    def _record_outlook_draft(self, case: DigitalLicenseCase, result: Mapping[str, str]) -> None:
+        if not result.get("entry_id"):
+            raise OutlookDraftUncertainError("Outlook-Entwurf konnte nicht eindeutig gespeichert werden.")
+        case.outlook_entry_id = result["entry_id"]
+        case.outlook_store_id = result.get("store_id", "")
+        if self._fulfillment_repo is not None:
+            from datetime import datetime, timezone
+
+            self._fulfillment_repo.transition(
+                case.invoice_id,
+                "DRAFT_READY",
+                outlook_entry_id=case.outlook_entry_id,
+                outlook_store_id=case.outlook_store_id,
+                draft_created_at=datetime.now(timezone.utc),
+                invoice_attachment_path=case.invoice_attachment_path,
+                error="",
+            )
         case.state = "DRAFT_READY"
+
+    def _display_saved_outlook_draft(self, case: DigitalLicenseCase, result: dict[str, str]) -> None:
+        try:
+            reopen_classic_outlook_draft(entry_id=case.outlook_entry_id, store_id=case.outlook_store_id)
+        except OutlookComposeError as exc:
+            logger.warning("Saved Outlook draft could not be displayed for invoice %s: %s", case.invoice_id, exc)
+            case.outlook_display_failed = True
+            result["display_error"] = str(exc)
+
+    def reconcile_outlook_draft(self, case: DigitalLicenseCase) -> dict[str, str]:
+        """After operator confirmation, recover a saved draft or unblock a verified retry."""
+        self._validate_case(case)
+        claim = self._operation_claims.get(case.invoice_id, _OUTLOOK_DRAFT_OPERATION)
+        if claim is None or claim.state not in {"unknown", "succeeded"} or case.state in {"DRAFT_READY", "COMPLETING", "COMPLETED"}:
+            raise RuntimeError("Der Status des Outlook-Entwurfs hat sich geändert. Bitte aktualisieren.")
+        sender = str(self._secrets.get_secret("OUTLOOK_SENDER_EMAIL") or "").strip()
+        if not sender or not case.order_reference:
+            raise RuntimeError("Für den Outlook-Abgleich fehlen Absender oder Bestellreferenz.")
+        licensed_files = [Path(line.output_path).name for line in case.lines if line.output_path]
+        result = find_classic_outlook_delivery(
+            subject=self._mail_subject(case), sender_smtp=sender, licensed_files=licensed_files,
+        )
+        status = result.get("delivery_status")
+        if status == "sent_or_outbox":
+            raise RuntimeError("Die Bestellmail liegt in Gesendet oder im Postausgang. Bitte in Outlook prüfen.")
+        if status == "different_attachments" or (status == "draft" and len(licensed_files) != len(case.lines)):
+            raise RuntimeError("Ein Outlook-Entwurf wurde gefunden. Bitte Rechnung und Lizenz-PDFs direkt in Outlook prüfen.")
+        if status not in {"draft", "missing"}:
+            raise RuntimeError("Der Bestellbetreff konnte in Outlook nicht eindeutig abgeglichen werden.")
+        if status == "draft" and not result.get("entry_id"):
+            raise RuntimeError("Outlook hat keine eindeutige Entwurf-ID geliefert.")
+        if claim.state == "unknown":
+            self._operation_claims.reconcile_open(
+                case.invoice_id, _OUTLOOK_DRAFT_OPERATION, claim.operation_id,
+                "succeeded" if status == "draft" else "failed", reconciled_by="XW-Office",
+                evidence="Bestellbetreff in Outlook-Entwürfen, Postausgang und Gesendet des Absenderkontos geprüft.",
+            )
+        elif status == "missing":
+            raise RuntimeError("Ein Entwurf wurde bereits gespeichert. Bitte den Outlook-Ordner manuell prüfen.")
+        if status == "draft":
+            self._record_outlook_draft(case, result)
+            self._display_saved_outlook_draft(case, result)
+        case.outlook_draft_uncertain = False
         return result
 
     def reopen_outlook_draft(self, case: DigitalLicenseCase) -> None:
@@ -512,29 +568,8 @@ class DigitalLicenseService:
         entry_id = str(case.outlook_entry_id or "").strip()
         if not entry_id:
             raise RuntimeError("Keine Outlook-Entwurf-ID gespeichert")
-        payload = json.dumps(
-            {
-                "operation": "reopen",
-                "entry_id": entry_id,
-                "store_id": str(case.outlook_store_id or "").strip(),
-            },
-        )
-        env = dict(os.environ)
-        src_path = str(Path(__file__).resolve().parents[3])
-        existing_pythonpath = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = f"{src_path}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else src_path
-        completed = subprocess.run(
-            [sys.executable, "-m", "xw_office.services.mailing.outlook_compose"],
-            input=payload,
-            text=True,
-            capture_output=True,
-            timeout=120,
-            env=env,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            check=False,
-        )
-        if completed.returncode != 0:
-            raise RuntimeError((completed.stderr or completed.stdout or "Outlook draft reopen failed").strip())
+        reopen_classic_outlook_draft(entry_id=entry_id, store_id=case.outlook_store_id)
+        case.outlook_display_failed = False
 
     def _prepare_invoice_attachment(self, case: DigitalLicenseCase) -> Path:
         directory = Path(resolve_account_path(self._output_dir)) / ".xw-office-invoices" / str(case.invoice_id)
@@ -756,8 +791,10 @@ class DigitalLicenseService:
             blocked_reason = "Zahlung nicht eindeutig bestätigt. Bitte Bestellstatus prüfen und aktualisieren."
         else:
             blocked_reason = self._digital_destination_block(meta)
+        invoice_id = str(summary.id or "").strip()
+        draft_claim = self._operation_claims.get(invoice_id, _OUTLOOK_DRAFT_OPERATION) if invoice_id else None
         return DigitalLicenseCase(
-            invoice_id=str(summary.id or "").strip(),
+            invoice_id=invoice_id,
             invoice_number=str(summary.invoice_number or "").strip(),
             order_reference=ref,
             customer_name=customer_name,
@@ -766,6 +803,7 @@ class DigitalLicenseService:
             blocked_reason=blocked_reason,
             wix_already_fulfilled=str(meta.get("wix_fulfillment_status") or "").upper() == "FULFILLED",
             legacy_delivery_approved=not blocked_reason and self._is_approved_legacy_order(meta),
+            outlook_draft_uncertain=bool(draft_claim and draft_claim.state in {"unknown", "succeeded"}),
         )
 
     def _is_approved_legacy_order(self, meta: Mapping[str, str]) -> bool:
@@ -849,50 +887,15 @@ class DigitalLicenseService:
             raise RuntimeError("OUTLOOK_SENDER_EMAIL fehlt")
         if not case.customer_email:
             raise RuntimeError("Kunden-E-Mail fehlt")
-        payload = json.dumps(
-            {
-                "to": case.customer_email,
-                "subject": self._mail_subject(case),
-                "sender": sender,
-                "body": self._mail_body(case),
-                "html_body": self._mail_html_body(case),
-                "wait_for_startup": True,
-                "wait_seconds": 90,
-                "display_after_save": True,
-                "attachments": [str(path) for path in attachments],
-            },
+        return open_classic_outlook_draft(
+            to_email=case.customer_email,
+            subject=self._mail_subject(case),
+            sender_smtp=sender,
+            body=self._mail_body(case),
+            html_body=self._mail_html_body(case),
+            save_only=True,
+            attachments=[str(path) for path in attachments],
         )
-        env = dict(os.environ)
-        src_path = str(Path(__file__).resolve().parents[3])
-        existing_pythonpath = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = f"{src_path}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else src_path
-        completed = subprocess.run(
-            [sys.executable, "-m", "xw_office.services.mailing.outlook_compose"],
-            input=payload,
-            text=True,
-            capture_output=True,
-            timeout=120,
-            env=env,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            check=False,
-        )
-        if completed.returncode != 0:
-            try:
-                error = json.loads(completed.stdout or "{}")
-            except json.JSONDecodeError:
-                error = {}
-            message = str(error.get("error") or "Outlook-Entwurf konnte nicht erstellt werden.")
-            if error.get("type") in {"_OutlookNotRunningError", "OutlookDraftNotCreatedError"}:
-                raise RuntimeError(message)
-            raise _UnclearDraftError(message)
-        try:
-            decoded = json.loads(completed.stdout or "{}")
-        except json.JSONDecodeError:
-            decoded = {}
-        return {
-            "entry_id": str(decoded.get("entry_id") or "").strip(),
-            "store_id": str(decoded.get("store_id") or "").strip(),
-        }
 
     @staticmethod
     def _mail_subject(case: DigitalLicenseCase) -> str:

@@ -129,7 +129,7 @@ def test_mark_done_closes_dialog_when_queue_is_empty(qtbot: object, monkeypatch)
     service = _FakeDigitalLicenseService()
     dialog = DigitalLicensesDialog(_FakeContainer(service))  # type: ignore[arg-type]
     qtbot.addWidget(dialog)
-    qtbot.waitUntil(lambda: dialog._list.count() == 1, timeout=2000)  # noqa: SLF001
+    qtbot.waitUntil(dialog._btn_done.isEnabled, timeout=2000)  # noqa: SLF001
 
     monkeypatch.setattr(
         QMessageBox,
@@ -141,6 +141,32 @@ def test_mark_done_closes_dialog_when_queue_is_empty(qtbot: object, monkeypatch)
     qtbot.waitUntil(lambda: service.mark_done_calls == 1, timeout=2000)
     qtbot.waitUntil(lambda: dialog.result() == QDialog.DialogCode.Accepted, timeout=2000)
     assert dialog.open_count() == 0
+
+
+def test_unknown_draft_allows_explicit_outlook_readback(qtbot: QtBot, monkeypatch: MonkeyPatch) -> None:
+    service = _FakeDigitalLicenseService()
+    case = service.case
+    case.state = "PENDING_DECISION"
+    case.outlook_draft_uncertain = True
+    calls = []
+
+    def reconcile(selected: DigitalLicenseCase) -> dict[str, str]:
+        calls.append(selected)
+        selected.outlook_draft_uncertain = False
+        return {"delivery_status": "draft", "entry_id": "existing-draft", "store_id": "store"}
+
+    monkeypatch.setattr(service, "reconcile_outlook_draft", reconcile, raising=False)
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
+    dialog = DigitalLicensesDialog(_FakeContainer(service), initial_cases=[case])
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitUntil(dialog._btn_prepare.isEnabled)
+    assert dialog._btn_prepare.text() == "Outlook-Entwurf prüfen"
+    assert calls == []
+    dialog._btn_prepare.click()
+    qtbot.waitUntil(lambda: dialog._btn_done.isEnabled())
+    assert calls == [case]
+    assert case.outlook_entry_id == "existing-draft"
 
 
 def test_dialog_stays_open_until_fulfillment_write_finishes(qtbot: QtBot, monkeypatch) -> None:

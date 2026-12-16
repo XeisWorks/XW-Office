@@ -289,23 +289,60 @@ def test_manual_license_late_wix_confirmation_closes_case_without_second_write(t
 def test_outlook_helper_json_keeps_unicode_on_windows_code_pages(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from xw_office.services.digital_licenses import service as module
+    from xw_office.services.mailing import outlook_compose
 
     service = _service(_Settings(), tmp_path / "piece.pdf")
     monkeypatch.setattr(service._secrets, "get_secret", lambda _name: "sender@example.test")
     attachment = tmp_path / "Łukasz 田中.pdf"
     case = DigitalLicenseCase("inv-1", "RE-1", "12345", "Łukasz 田中", "test@example.test", [])
     captured = {}
+    executable = tmp_path / "OUTLOOK.EXE"
+    executable.touch()
+    monkeypatch.setattr(outlook_compose, "_find_classic_outlook_executable", lambda: executable)
 
     def run(*_args, **kwargs):
         transmitted = kwargs["input"].encode("cp1252").decode("cp1252")
         captured.update(json.loads(transmitted))
-        return types.SimpleNamespace(returncode=0, stdout='{"entry_id":"draft-1","store_id":"store-1"}')
+        return types.SimpleNamespace(returncode=0, stdout='{"ok":true,"entry_id":"draft-1","store_id":"store-1"}')
 
-    monkeypatch.setattr(module.subprocess, "run", run)
+    monkeypatch.setattr(outlook_compose.subprocess, "run", run)
     assert service._open_outlook_draft(case, [attachment])["entry_id"] == "draft-1"
     assert captured["attachments"] == [str(attachment)]
     assert "Łukasz" in captured["html_body"]
+    assert captured["save_only"] is True
+
+
+@pytest.mark.parametrize("status", ["draft", "missing", "sent_or_outbox"])
+def test_unknown_draft_claim_is_reconciled_without_creating_a_second_draft(
+    status: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from xw_office.services.digital_licenses import service as module
+
+    service = _service(_Settings(), tmp_path / "source.pdf")
+    service._invoices = _FinalizedInvoices()  # type: ignore[assignment]
+    service._wix_orders = _WixCompanyAndContact()  # type: ignore[assignment]
+    case = service._build_case(service._invoices.load_invoice_summaries(status=200, limit=1, offset=0)[0])
+    case.blocked_reason = ""
+    case.lines[0].output_path = str(tmp_path / "licensed.pdf")
+    claim = service._operation_claims.acquire(case.invoice_id, module._OUTLOOK_DRAFT_OPERATION)
+    service._operation_claims.finish(claim, "unknown", error="timeout")
+    monkeypatch.setattr(service._secrets, "get_secret", lambda _name: "sender@example.test")
+    opened = []
+    monkeypatch.setattr(module, "reopen_classic_outlook_draft", lambda **ids: opened.append(ids))
+    monkeypatch.setattr(module, "find_classic_outlook_delivery", lambda **_kwargs: {
+        "delivery_status": status, "entry_id": "existing-draft", "store_id": "store",
+    })
+
+    if status == "sent_or_outbox":
+        with pytest.raises(RuntimeError, match="Gesendet oder im Postausgang"):
+            service.reconcile_outlook_draft(case)
+    else:
+        assert service.reconcile_outlook_draft(case)["delivery_status"] == status
+
+    current = service._operation_claims.get(case.invoice_id, module._OUTLOOK_DRAFT_OPERATION)
+    assert current is not None
+    assert current.state == {"draft": "succeeded", "missing": "failed", "sent_or_outbox": "unknown"}[status]
+    assert opened == ([{"entry_id": "existing-draft", "store_id": "store"}] if status == "draft" else [])
 
 
 def test_manual_license_in_flight_claim_blocks_second_service(tmp_path: Path) -> None:
@@ -591,6 +628,7 @@ def test_approved_legacy_order_uses_existing_draft_and_mail_confirmation_flow(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import pymupdf
+    from xw_office.services.digital_licenses import service as module
 
     class LegacyOrder(_WixFulfillment):
         order_id = "synthetic-approved-wix-id"
@@ -623,6 +661,7 @@ def test_approved_legacy_order_uses_existing_draft_and_mail_confirmation_flow(
     drafts = []
     monkeypatch.setattr(service, "_prepare_invoice_attachment", lambda _case: invoice)
     monkeypatch.setattr(service, "_open_outlook_draft", lambda _case, paths: drafts.append(paths) or {"entry_id": "draft"})
+    monkeypatch.setattr(module, "reopen_classic_outlook_draft", lambda **_kwargs: None)
 
     [case] = service.list_open_cases()
     assert case.legacy_delivery_approved and case.wix_already_fulfilled
@@ -655,6 +694,7 @@ def test_reviewed_output_is_bound_to_name_source_and_content_and_draft_is_unique
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import pymupdf
+    from xw_office.services.digital_licenses import service as module
 
     source = tmp_path / "source.pdf"
     with pymupdf.open() as document:
@@ -719,8 +759,15 @@ def test_reviewed_output_is_bound_to_name_source_and_content_and_draft_is_unique
     monkeypatch.setattr(service, "_open_outlook_draft",
                         lambda _case, attachments: drafts.append(attachments) or
                         {"entry_id": "entry", "store_id": "store"})
+    def fail_display(**_kwargs: str) -> None:
+        assert case.state == "DRAFT_READY"
+        assert fulfillment_repo.transition.call_args.kwargs["outlook_entry_id"] == "entry"
+        raise module.OutlookComposeError("Outlook-Fenster reagiert nicht")
+
+    monkeypatch.setattr(module, "reopen_classic_outlook_draft", fail_display)
     result = service.create_outlook_draft(case, reviewed)
     assert result["entry_id"] == case.outlook_entry_id == "entry"
+    assert result["display_error"] == "Outlook-Fenster reagiert nicht"
     assert case.state == "DRAFT_READY"
     assert drafts == [[invoice, *reviewed]]
     case.state = "PENDING_DECISION"  # simulate a stale second workstation
