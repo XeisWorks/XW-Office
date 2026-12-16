@@ -11,8 +11,11 @@ import os
 import sys
 from pathlib import Path
 
+from xw_office.core.onedrive_paths import resolve_account_path
+
 APP_USER_MODEL_ID = "at.xeisworks.xwoffice"
 DEBUG_APP_USER_MODEL_ID = f"{APP_USER_MODEL_ID}.debug"
+DEFAULT_INVOICE_TARGET = r"OneDrive - XeisWorks\00 Finanzmanagement\02 Belege"
 
 
 def office_app_user_model_id(start_mode: str) -> str:
@@ -82,14 +85,8 @@ def invoice_collection_dir() -> Path:
 
 
 def default_invoice_target_dir() -> Path:
-    """Return the conventional local OneDrive Business invoice target.
-
-    The Windows profile name is deliberately resolved from the current user rather
-    than embedded in the path, because the same repository is used on multiple PCs.
-    """
-    profile = str(os.getenv("USERPROFILE") or "").strip()
-    root = Path(profile) if profile else Path.home()
-    return root / "OneDrive - XeisWorks" / "00 Finanzmanagement" / "02 Belege"
+    """Resolve the shared invoice folder from the registered local OneDrive account."""
+    return Path(resolve_account_path(DEFAULT_INVOICE_TARGET))
 
 
 def chrome_user_data_dir() -> Path:

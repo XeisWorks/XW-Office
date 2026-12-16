@@ -12,7 +12,8 @@ import fitz
 from PySide6.QtCore import QDate, QSettings
 from PySide6.QtWidgets import QDialog, QFileDialog
 
-from xw_office.core.app_paths import default_invoice_target_dir
+from xw_office.core import onedrive_paths
+from xw_office.core.app_paths import DEFAULT_INVOICE_TARGET, default_invoice_target_dir
 from xw_office.ui.modules.expense_review import invoice_collector_dialog as dialog_module
 from xw_office.services.invoice_collection.connections import ConnectionRepository
 from xw_office.services.invoice_collection.domain import (
@@ -45,11 +46,56 @@ from xw_office.ui.modules.expense_review.invoice_collector_dialog import (
 )
 
 
-def test_default_invoice_target_uses_current_windows_profile(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("USERPROFILE", str(tmp_path / "Bernhard Holl"))
-    assert default_invoice_target_dir() == (
-        tmp_path / "Bernhard Holl" / "OneDrive - XeisWorks" / "00 Finanzmanagement" / "02 Belege"
+@pytest.fixture(autouse=True)
+def isolate_collector_settings(monkeypatch, tmp_path: Path) -> QSettings:
+    settings = QSettings(str(tmp_path / "collector.ini"), QSettings.Format.IniFormat)
+    monkeypatch.setattr(dialog_module, "QSettings", lambda *_args: settings)
+    monkeypatch.setattr(onedrive_paths, "_account_roots", lambda: [])
+    return settings
+
+
+def test_default_invoice_target_uses_registered_account_folder(monkeypatch, tmp_path: Path) -> None:
+    account_root = tmp_path / "Redirected sync"
+    account_root.mkdir()
+    monkeypatch.setattr(
+        onedrive_paths, "_account_roots", lambda: [("OneDrive - XeisWorks", account_root)]
     )
+    assert default_invoice_target_dir() == account_root / "00 Finanzmanagement" / "02 Belege"
+
+
+def test_collector_migrates_a_saved_onedrive_path_and_requires_the_right_account(
+    qtbot: object, monkeypatch, tmp_path: Path, isolate_collector_settings: QSettings
+) -> None:
+    settings = isolate_collector_settings
+    settings.setValue(
+        "invoice_collection/target_folder",
+        r"C:\Users\Old-PC\OneDrive - XeisWorks\00 Finanzmanagement\02 Belege",
+    )
+    local_account = tmp_path / "Redirected sync"
+    expected = local_account / "00 Finanzmanagement" / "02 Belege"
+    expected.mkdir(parents=True)
+    account_roots = [("OneDrive - XeisWorks", local_account)]
+    monkeypatch.setattr(onedrive_paths, "_account_roots", lambda: account_roots)
+    repository = ConnectionRepository(tmp_path / "connections.sqlite3")
+    dialog = InvoiceCollectorDialog(tenant_id="xw", connection_repository=repository)
+    qtbot.addWidget(dialog)  # type: ignore[attr-defined]
+    assert Path(dialog._folder.text()) == expected
+    assert dialog._folder.toolTip() == DEFAULT_INVOICE_TARGET
+    assert settings.value("invoice_collection/target_folder") == DEFAULT_INVOICE_TARGET
+
+    account_roots[:] = [("OneDrive - Other tenant", tmp_path)]
+    dialog = InvoiceCollectorDialog(tenant_id="xw", connection_repository=repository)
+    qtbot.addWidget(dialog)  # type: ignore[attr-defined]
+    assert not dialog._folder.text()
+    assert dialog._folder.placeholderText() == DEFAULT_INVOICE_TARGET
+    assert "OneDrive-Konto „OneDrive - XeisWorks“" in dialog._status.text()
+
+    def unexpected_dialog(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("A file picker must not open when the invoice target is unavailable")
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", unexpected_dialog)
+    dialog._manual_import()
+    assert settings.value("invoice_collection/target_folder") == DEFAULT_INVOICE_TARGET
 
 
 def test_collection_worker_boundary_redacts_exception_text_before_logging() -> None:
@@ -996,8 +1042,6 @@ def test_amazon_zip_import_filters_month_and_is_repeatable(
     target = tmp_path / "onedrive"
     target.mkdir()
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
-    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
-    monkeypatch.setattr(dialog_module, "QSettings", lambda *_args: settings)
     export = tmp_path / "Amazon-Business-November.zip"
     current = invoice("Rechnungsdatum: 15.11.2026")
     with ZipFile(export, "w", compression=ZIP_DEFLATED) as archive:

@@ -25,6 +25,13 @@ Portal und derselbe Import zur Verfügung. Beim ersten echten Lauf die
 Beleganzahl und Typen mit dem Portal abgleichen.
 [Amazon Business zum Massendownload](https://business.amazon.de/de/blog/bulk-download).
 
+Der Standardordner ist kontorelativ `OneDrive - XeisWorks\00 Finanzmanagement\02 Belege`.
+Der Collector findet den registrierten Syncordner dieses Kontos auf dem aktuellen
+PC. Alte absolute OneDrive-Einstellungen werden beim Öffnen auf das relative
+Format umgestellt. Die Ablage darunter bleibt nach Mandant, Jahr, Monat und
+Anbieter strukturiert. `xw-invoice-collection doctor` zeigt den lokalen Pfad
+und prüft, ob der Ordner verfügbar ist.
+
 Für die Automatisierung zuerst den Amazon-API-Zugang mit der Rolle
 **Business Purchase Reconciliation** für das tatsächliche Konto einrichten.
 Danach Bestellungen und Transaktionen über die Reconciliation API ermitteln
@@ -38,6 +45,37 @@ Dieser Abgleich ist auch Voraussetzung für das Ablösen eines vorhandenen
 separaten Invoice-Fetchers.
 [Amazon EU Document API](https://docs.business.amazon.com/docs/downloading-invoices-in-eu-and-jp-regions),
 [Invoices API](https://docs.business.amazon.com/docs/invoices-api-overview).
+
+### API-Zugang beantragen und ersten PDF-Abruf prüfen
+
+Im [Amazon-Onboarding-Formular](https://pulse.amazon/application/JJBFV1ON?p=0)
+den internen Buchhaltungsfall für **EU / Deutschland** angeben und **Reconciliation
+API** sowie **Invoice / Document API** auswählen. Amazon prüft den Antrag und
+weist die Rolle zu. Nach der Zusage einen privaten App-Client im Solution Provider
+Portal einrichten und den Zugriff durch den Amazon-Business-Administrator
+autorisieren. Das offizielle Amazon-MCP stellt technische Dokumentation bereit.
+[Amazon-Onboarding](https://docs.business.amazon.com/docs/onboarding-overview),
+[Autorisierung](https://docs.business.amazon.com/docs/step-1-authorize-your-amazon-business-api-apps),
+[Amazon-MCP](https://docs.business.amazon.com/docs/amazon-business-integrations-mcp-server).
+
+Nach der Autorisierung in Doppler `xw-office/prd` für den CLI-Abruf
+`AMAZON_BUSINESS_LWA_CLIENT_ID`, `AMAZON_BUSINESS_LWA_CLIENT_SECRET` und
+`AMAZON_BUSINESS_LWA_REFRESH_TOKEN` hinterlegen. Der Auftrag für eine
+deutsche Bestellnummer nutzt direkt die Document API. Das PDF wird über
+dieselbe Pipeline wie ein Portalimport geprüft und in denselben OneDrive-
+Monatsordner geschrieben. `--month JJJJ-MM` begrenzt die Ablage auf den
+angegebenen Rechnungsmonat. `--credits` ruft Gutschriften ab.
+
+```powershell
+doppler run --no-fallback --project xw-office --config prd --only-secrets AMAZON_BUSINESS_LWA_CLIENT_ID,AMAZON_BUSINESS_LWA_CLIENT_SECRET,AMAZON_BUSINESS_LWA_REFRESH_TOKEN -- .\.venv\Scripts\python.exe -m xw_office.services.invoice_collection.cli amazon-invoice --order-id 123-1234567-1234567 --tenant xw --month 2026-11
+```
+
+Der Abruf lässt den in Amazons EU-Dokumentation gezeigten CloudFront-Host zu.
+Falls der produktive Report auf einem anderen Host liegt, muss dessen exakte
+CloudFront-Adresse bestätigt und über `AMAZON_BUSINESS_DOCUMENT_HOST` an den
+CLI-Prozess übergeben werden. Der CLI-Abruf ist mit simulierten Amazon-Antworten
+geprüft. Die Monatsauswahl über alle Bestellungen und der Abruf im Dialog
+setzen die Abnahme am echten Konto voraus.
 
 `AMAZON_BUSINESS_MAIL` und `AMAZON_BUSINESS_PASSWORD` sind in `xw-office/prd`
 vorhanden. Der Collector verwendet diese Werte derzeit nicht. Für die

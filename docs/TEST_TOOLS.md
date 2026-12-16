@@ -1,5 +1,27 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Kontorelativer OneDrive-Ordner und Amazon-Einzelabruf (16.12.2026)
+
+- 116 gezielte Windows-Tests für den Collector, die CLI und die Desktop-
+  Oberfläche bestanden. Der simulierte Amazon-Abruf prüft LWA, die EU-
+  Reportanfrage und den doppelt gepackten PDF-Report, den relativen
+  Syncordner, Wiederholung ohne Duplikate sowie das Sperren fremder
+  Downloadhosts. Der echte Abruf wartet auf Amazon-Freigabe und OAuth-Zugang.
+- Der native Dark-Gold-Dialog wurde bei 900 × 560 und 800 × 490 logischen
+  Pixeln geprüft (DPR 2,1875). Der umgeleitete Syncordner, der lange
+  Anbietername, der fehlende Kontozugang und das Scrollen sind in
+  `.tmp/amazon-onedrive/` dokumentiert. Die lokale Einstellung ist
+  `OneDrive - XeisWorks\00 Finanzmanagement\02 Belege`. Die CLI hat die
+  Existenz des tatsächlichen Zielordners lesend bestätigt.
+- Ein Vorabtest verwechselte einen lokalen Testordner namens `onedrive` mit
+  dem privaten Syncordner. Die drei dabei erzeugten synthetischen PDFs
+  wurden nach SHA-256-Abgleich aus dem privaten Ordner entfernt. Die
+  Auflösung wurde korrigiert, und die Qt-Tests nutzen isolierte Konten.
+- Ruff und gezieltes mypy bestanden. Die vier Amazon-Formularseiten
+  wurden für den Onboarding-Antrag begleitet. Der Antrag wird durch
+  den Kontoinhaber geprüft und eingereicht. 49 weitere Tests für
+  OneDrive-Pfade, Wasserzeichen und digitale Lizenzen bestanden.
+
 ## Amazon-Business-Monatsbelege und Doppler (16.12.2026)
 
 - 144 gezielte pytest-/pytest-qt-Tests für den Collector und die Ausgabenprüfung.

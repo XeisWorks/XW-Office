@@ -37,7 +37,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from xw_office.core.app_paths import default_invoice_target_dir, find_repo_root
+from xw_office.core.app_paths import DEFAULT_INVOICE_TARGET, find_repo_root
+from xw_office.core.onedrive_paths import portable_onedrive_path, resolve_account_path
 from xw_office.core.worker import BackgroundWorker
 from xw_office.services.invoice_collection.auth.secrets import KeyringSecretStore, SecretStore
 from xw_office.services.invoice_collection.connectors.manual_import import (
@@ -261,14 +262,7 @@ class InvoiceCollectorDialog(QDialog):
         self._route_changed()
         self._load_saved_connections()
         saved = str(self._settings.value("invoice_collection/target_folder") or "").strip()
-        if saved:
-            self._set_folder(Path(saved))
-        else:
-            default_target = default_invoice_target_dir()
-            if default_target.is_dir() and _is_writable_directory(default_target):
-                self._set_folder(default_target)
-            else:
-                self._folder.setText(str(default_target))
+        self._set_folder(saved or DEFAULT_INVOICE_TARGET)
 
     def _load_catalog(self) -> None:
         path = (
@@ -484,14 +478,15 @@ class InvoiceCollectorDialog(QDialog):
         )
 
     def _choose_folder(self) -> None:
-        selected = QFileDialog.getExistingDirectory(self, "OneDrive-Business-Ordner auswählen")
+        selected = QFileDialog.getExistingDirectory(
+            self, "OneDrive-Business-Ordner auswählen", self._folder.text()
+        )
         if selected:
             self._set_folder(Path(selected))
 
     def _open_folder(self) -> None:
-        target = Path(self._folder.text().strip()).expanduser()
-        if not target.is_dir():
-            self._status.setText("Der ausgewählte Zielordner ist nicht verfügbar.")
+        target = self._available_target_folder()
+        if target is None:
             return
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(target.resolve()))):
             self._status.setText("Der Zielordner konnte nicht geöffnet werden.")
@@ -513,11 +508,9 @@ class InvoiceCollectorDialog(QDialog):
         )
 
     def _selected_review_folder(self) -> Path | None:
-        folder_text = self._folder.text().strip()
-        if not folder_text:
-            self._status.setText("Bitte zuerst einen Zielordner auswählen.")
+        target_root = self._available_target_folder()
+        if target_root is None:
             return None
-        target_root = Path(folder_text).expanduser()
         tenant_id = str(self._tenant.currentData() or "")
         if tenant_id not in {tenant.value for tenant in TenantId}:
             self._status.setText("Der ausgewählte Mandant ist ungültig.")
@@ -795,10 +788,33 @@ class InvoiceCollectorDialog(QDialog):
                 "Verbindung aktiviert." if enabled else "Verbindung deaktiviert."
             )
 
-    def _set_folder(self, path: Path) -> None:
-        self._folder.setText(str(path))
-        self._settings.setValue("invoice_collection/target_folder", str(path))
-        self._status.setText("OneDrive-Ordner ausgewählt; Cloudstatus wird erst remote bestätigt.")
+    def _set_folder(self, path: Path | str) -> None:
+        value = str(path)
+        setting = portable_onedrive_path(value) or value
+        try:
+            target = Path(resolve_account_path(setting))
+        except ValueError as exc:
+            self._folder.clear()
+            self._folder.setPlaceholderText(setting)
+            self._status.setText(str(exc))
+            return
+        self._folder.setPlaceholderText("")
+        self._folder.setText(str(target))
+        self._folder.setToolTip(setting)
+        self._settings.setValue("invoice_collection/target_folder", setting)
+        if self._available_target_folder() is not None:
+            self._status.setText("OneDrive-Ordner ausgewählt; Cloudstatus wird erst remote bestätigt.")
+
+    def _available_target_folder(self) -> Path | None:
+        value = self._folder.text().strip()
+        if value:
+            target = Path(value)
+            if target.is_absolute() and target.is_dir():
+                return target
+            self._status.setText("Der ausgewählte Zielordner ist nicht verfügbar.")
+        elif not self._folder.placeholderText():
+            self._status.setText("Bitte zuerst einen Zielordner auswählen.")
+        return None
 
     def _fetch_active(self) -> None:
         route_targets = self._pending_retry_targets
@@ -807,8 +823,7 @@ class InvoiceCollectorDialog(QDialog):
             return
         if self._manual_worker is not None and self._manual_worker.isRunning():
             return
-        if not self._folder.text().strip():
-            self._status.setText("Bitte zuerst einen Zielordner auswählen.")
+        if self._available_target_folder() is None:
             return
         connections, invalid_records = self._connection_repository.list_enabled_with_issues()
         if route_targets is not None:
@@ -830,7 +845,7 @@ class InvoiceCollectorDialog(QDialog):
         if not connections and not invalid_records:
             self._status.setText(
                 "Keine aktiven Provider-Verbindungen eingerichtet. "
-                "Nutzen Sie zunächst „PDF manuell hinzufügen“."
+                "Nutzen Sie zunächst „PDF / ZIP importieren“."
             )
             return
         if not any(route.enabled for connection in connections for route in connection.route_settings) and not invalid_records:
@@ -1280,8 +1295,8 @@ class InvoiceCollectorDialog(QDialog):
             or (self._review_worker is not None and self._review_worker.isRunning())
         ):
             return
-        if not self._folder.text().strip():
-            self._status.setText("Bitte zuerst einen Zielordner auswählen.")
+        target_root = self._available_target_folder()
+        if target_root is None:
             return
         try:
             period = self._selected_period()
@@ -1303,7 +1318,6 @@ class InvoiceCollectorDialog(QDialog):
             )
             selected_files = [Path(item) for item in files]
             document_type = self._selected_document_type()
-            target_root = Path(self._folder.text())
             provider_id = str(self._provider.currentData() or "manual")
             tenant_id = str(self._tenant.currentData())
             worker: BackgroundWorker
@@ -1577,14 +1591,6 @@ def _import_document(
     if result.receipt.review_reason:
         return f"NEEDS_REVIEW: {result.receipt.review_reason}"
     return result.receipt.outcome.value
-
-
-def _is_writable_directory(path: Path) -> bool:
-    """Check the selected target without creating probe files in OneDrive."""
-    try:
-        return path.is_dir() and bool(path.stat().st_mode & 0o200)
-    except OSError:
-        return False
 
 
 def _date_edit(value: date) -> QDateEdit:

@@ -157,7 +157,6 @@ def test_phase3_finance_dialogs(qtbot, qapp, monkeypatch, tmp_path):
     suffix = os.environ.get("XW_INVOICE_SCREENSHOT_SUFFIX", "")
     monkeypatch.setattr("xw_office.ui.modules.expense_review.invoice_collector_dialog.QSettings", lambda *_: QSettings(
         str(tmp_path / "collector.ini"), QSettings.Format.IniFormat))
-    monkeypatch.setattr("xw_office.ui.modules.expense_review.invoice_collector_dialog.default_invoice_target_dir", lambda: tmp_path / "dummy-target")
     collector = InvoiceCollectorDialog(tenant_id="xw", connection_repository=ConnectionRepository(tmp_path / "connections.sqlite3"))
     collector._folder.setText(r"C:\Testdaten\Belege")
     client = MagicMock(spec=XwFlowExpenseClient)

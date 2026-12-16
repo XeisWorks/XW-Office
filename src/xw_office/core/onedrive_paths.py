@@ -56,7 +56,12 @@ def _relative_to_root(value: str) -> tuple[str, tuple[str, ...]] | None:
         return account, relative.parts
     # Legacy absolute settings and account-relative settings share this format.
     for index, part in enumerate(path.parts):
-        if part.casefold() == "onedrive" or part.casefold().startswith("onedrive - "):
+        label = part.casefold()
+        personal_root = label == "onedrive" and (
+            (not path.anchor and index == 0)
+            or (index == 3 and path.parts[1].casefold() == "users")
+        )
+        if personal_root or label.startswith("onedrive - "):
             return part, path.parts[index + 1:]
     return None
 

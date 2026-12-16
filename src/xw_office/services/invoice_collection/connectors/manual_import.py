@@ -45,11 +45,13 @@ class ManualImportConnector:
         files: list[Path],
         document_type: DocumentType = DocumentType.UNKNOWN,
         archive: ZipFile | None = None,
+        archive_source_id: str | None = None,
     ) -> None:
         self.connection = connection
         self.files = tuple(path.expanduser() for path in files)
         self.document_type = document_type
         self.archive = archive
+        self.archive_source_id = archive_source_id
 
     def discover(self) -> list[DocumentCandidate]:
         if self.archive is None:
@@ -69,7 +71,7 @@ class ManualImportConnector:
         if pdf_bytes > _MAX_ZIP_PDF_BYTES:
             raise DocumentValidationError("PDF-Dateien im ZIP überschreiten die zulässige Gesamtgröße")
         return [
-            self._candidate(f"{self.archive.filename}#{index}", name)
+            self._candidate(f"{self.archive_source_id or self.archive.filename}#{index}", name)
             for index, _, name in pdfs
         ]
 

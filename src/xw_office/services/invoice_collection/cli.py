@@ -2,23 +2,36 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
+import calendar
+from datetime import date, datetime, timezone
 import json
+import logging
+import os
 from pathlib import Path
 import re
 import sys
 from urllib.parse import urlparse
+
+import httpx
 
 from xw_office.core.app_paths import (
     chrome_user_data_dir,
     default_invoice_target_dir,
     find_repo_root,
 )
-from xw_office.services.invoice_collection.domain import TenantId
-from xw_office.services.invoice_collection.errors import InvoiceCollectionError
+from xw_office.services.invoice_collection.connectors.amazon_documents import (
+    AmazonDocumentsClient,
+    AmazonReportImport,
+)
+from xw_office.services.invoice_collection.domain import DateRange, DocumentType, ProviderConnection, TenantId
+from xw_office.services.invoice_collection.errors import InvoiceCollectionError, InvoiceErrorCode
+from xw_office.services.invoice_collection.journal import InvoiceJournal
+from xw_office.services.invoice_collection.orchestrator import CollectionOrchestrator
+from xw_office.services.invoice_collection.pipeline import DocumentPipeline
 from xw_office.services.invoice_collection.playwright_session import PlaywrightPersistentSession
 from xw_office.services.invoice_collection.registry import ProviderCatalog, ProviderManifest, RouteManifest
 from xw_office.services.invoice_collection.security import ensure_invoice_collection_dirs
+from xw_office.services.invoice_collection.sinks.onedrive_local import OneDriveLocalSink
 
 
 _SAFE_PART = re.compile(r"[^A-Za-z0-9._-]+")
@@ -74,12 +87,17 @@ def command_doctor(_: argparse.Namespace) -> int:
         import playwright  # noqa: F401
     except ImportError:
         playwright_ok = False
-    target = default_invoice_target_dir()
     print(f"registry={registry_path()}")
     print(f"browser_routes={browser_count}")
     print(f"playwright={'ok' if playwright_ok else 'missing'}")
-    print(f"chromium_target={target}")
-    print(f"default_target_exists={target.is_dir()}")
+    try:
+        target = default_invoice_target_dir()
+    except ValueError as exc:
+        print(f"onedrive_target_error={exc}")
+        print("default_target_exists=False")
+    else:
+        print(f"onedrive_target={target}")
+        print(f"default_target_exists={target.is_dir()}")
     return 0 if playwright_ok else 2
 
 
@@ -90,6 +108,60 @@ def command_catalog(_: argparse.Namespace) -> int:
             if route.method == "browser":
                 print(f"{provider.provider_id}\t{route.connector}\t{','.join(route.allowed_hosts)}")
     return 0
+
+
+def command_amazon_invoice(args: argparse.Namespace) -> int:
+    try:
+        sink = OneDriveLocalSink(default_invoice_target_dir())
+    except ValueError as exc:
+        raise InvoiceCollectionError(InvoiceErrorCode.DESTINATION_UNAVAILABLE, str(exc)) from None
+    # httpx otherwise logs request URLs at INFO or DEBUG, including signed downloads.
+    for logger in ("httpx", "httpcore"):
+        logging.getLogger(logger).setLevel(logging.WARNING)
+    with httpx.Client(timeout=20) as client:
+        amazon = AmazonDocumentsClient(client, os.environ)
+        sink.preflight()
+        report_id, archive = amazon.invoice_archive(args.order_id, credits=args.credits)
+    with archive:
+        connection = ProviderConnection.create(
+            provider_id="amazon_business", tenant_id=TenantId(args.tenant), account_alias="amazon-de"
+        )
+        connector = AmazonReportImport(
+            connection=connection,
+            files=[],
+            document_type=DocumentType.CREDIT_NOTE if args.credits else DocumentType.EXPENSE_INVOICE,
+            archive=archive,
+            archive_source_id=report_id,
+        )
+        pipeline = DocumentPipeline(sink=sink, journal=InvoiceJournal(), period=args.month)
+        summary = CollectionOrchestrator(
+            pipeline, ensure_invoice_collection_dirs()["tmp"], max_workers=1
+        ).collect([connector])
+    print(
+        f"Amazon-PDFs: {summary.new_count} neu, {summary.existing_count} bereits vorhanden, "
+        f"{summary.review_count} zur Prüfung, {summary.out_of_period_count} außerhalb Zeitraum, "
+        f"{summary.error_count} fehlgeschlagen."
+    )
+    for item in summary.items:
+        if item.error and not item.error.startswith("OUT_OF_PERIOD:"):
+            print(item.error, file=sys.stderr)
+    return 2 if summary.error_count else 0
+
+
+def _amazon_order(value: str) -> str:
+    if not re.fullmatch(r"[0-9]{3}-[0-9]{7}-[0-9]{7}", value):
+        raise argparse.ArgumentTypeError("Bitte eine Amazon-Bestellnummer wie 123-1234567-1234567 angeben.")
+    return value
+
+
+def _calendar_month(value: str) -> DateRange:
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}", value):
+        try:
+            start = date.fromisoformat(f"{value}-01")
+            return DateRange(start, start.replace(day=calendar.monthrange(start.year, start.month)[1]))
+        except ValueError:
+            pass
+    raise argparse.ArgumentTypeError("Bitte einen Monat im Format JJJJ-MM angeben.")
 
 
 def command_login(args: argparse.Namespace) -> int:
@@ -245,6 +317,12 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     doctor = subparsers.add_parser("doctor", help="validate local runtime and registry")
     doctor.set_defaults(handler=command_doctor)
+    amazon = subparsers.add_parser("amazon-invoice", help="retrieve PDF invoices for a German Amazon Business order")
+    amazon.add_argument("--order-id", required=True, type=_amazon_order)
+    amazon.add_argument("--tenant", required=True, choices=[tenant.value for tenant in TenantId])
+    amazon.add_argument("--month", type=_calendar_month, help="optionally restrict filing to this invoice month")
+    amazon.add_argument("--credits", action="store_true", help="retrieve credit notes instead of invoices")
+    amazon.set_defaults(handler=command_amazon_invoice)
     catalog = subparsers.add_parser("catalog", help="list registry browser routes")
     catalog.set_defaults(handler=command_catalog)
     login = subparsers.add_parser("login", help="open one visible persistent browser login")
@@ -272,8 +350,12 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return int(args.handler(args))
-    except Exception as exc:  # noqa: BLE001 - CLI boundary emits actionable setup errors
+    except InvoiceCollectionError as exc:
         print(f"invoice-collection: {exc}", file=sys.stderr)
+        return 2
+    except Exception as exc:  # noqa: BLE001 - CLI boundary emits actionable setup errors
+        detail = type(exc).__name__ if args.command == "amazon-invoice" else str(exc)
+        print(f"invoice-collection: {detail}", file=sys.stderr)
         return 2
 
 

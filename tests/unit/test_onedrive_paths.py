@@ -50,3 +50,13 @@ def test_foreign_non_onedrive_path_is_rejected(monkeypatch):
     monkeypatch.setattr(onedrive_paths, "_account_roots", lambda: [])
     with pytest.raises(ValueError, match="anderen Windows-Profil"):
         onedrive_paths.resolve_account_path(r"C:\Users\Other\Desktop")
+
+
+def test_unregistered_folder_named_onedrive_stays_local(tmp_path, monkeypatch):
+    personal = tmp_path / "PersonalSync"
+    local_folder = tmp_path / "fixture" / "onedrive"
+    personal.mkdir()
+    local_folder.mkdir(parents=True)
+    monkeypatch.setattr(onedrive_paths, "_account_roots", lambda: [("OneDrive", personal)])
+    assert onedrive_paths.portable_onedrive_path(str(local_folder)) is None
+    assert Path(onedrive_paths.resolve_account_path(str(local_folder))) == local_folder
