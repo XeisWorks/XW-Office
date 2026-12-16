@@ -10,7 +10,7 @@
       "args": [
         "run",
         "--project",
-        "xw-office-desktop",
+        "xw-office",
         "--config",
         "dev",
         "--only-secrets",
