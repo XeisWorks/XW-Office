@@ -46,8 +46,8 @@ tasks:
   - T02
   - T03
   evidence:
-  - Eigene Regression am aktuellen Ausgangsstand mit 5 von 20 bestandenen Fällen. Nach Absicherung 20 von 20 sowie ein zusätzlicher Test für gespeicherte Entwürfe.
-  - 40 Vitest-Tests, 12 Chromium-Tests einschließlich Doppelklick, später Office.js-Rückmeldung und Mailwechsel, Lint, Typprüfung, Build und Manifestvalidierung erfolgreich.
+  - Eigene Regression am aktuellen Ausgangsstand mit 5 von 20 bestandenen Fällen. Nach Absicherung 20 von 20 sowie zusätzliche Fälle für gespeicherte Entwürfe und unbekanntes Postfach.
+  - 41 Vitest-Tests, 12 Chromium-Tests einschließlich Doppelklick, später Office.js-Rückmeldung und Mailwechsel, Lint, Typprüfung, Build und Manifestvalidierung erfolgreich.
   blocker: Host-Abnahme in OWA und klassischem sowie neuem Outlook unter Windows mit synthetischen Mails und mehreren Fenstern steht aus.
 - id: XWC-03
   title: Anmeldung und Hoststart
@@ -108,7 +108,7 @@ tasks:
   - T11
   evidence:
   - Editierbare Figma-Frames für drei Konzepte, fünf Zielbreiten in beiden Farbschemata und sieben zusätzliche Zustände je Farbschema erstellt. Vergleichsansicht visuell kontrolliert.
-  - Lokaler Chromium-Vergleich bei 640 px Höhe. Die Hauptaktion ist im Bestand an keiner der fünf Zielbreiten vollständig im ersten Sichtbereich und im Pilot an allen fünf, jeweils hell und dunkel. Bei 480 px Höhe bleibt sie beim Öffnen der Zusatzansichten sichtbar.
+  - Lokaler Chromium-Vergleich bei 640 px Höhe. Die Hauptaktion ist im Bestand an keiner der fünf Zielbreiten vollständig im ersten Sichtbereich und im Pilot an allen fünf, jeweils hell und dunkel. Der Editor bleibt dabei mindestens 270 px hoch. Bei 480 px Höhe bleibt die Hauptaktion beim Öffnen der Zusatzansichten sichtbar.
   - Synthetischer BrowserStack-Check unter Windows 11. Chrome und Edge bestanden je 10 Breiten-/Farbschema-Kombinationen. Pilotlayout per Build-Flag aktivierbar.
   blocker: Bedienmessung und visuelle Freigabe im echten Outlook-Host stehen aus.
 - id: XWC-06
@@ -153,6 +153,7 @@ tasks:
   - T15
   evidence:
   - Pilot prüft die tatsächlich zu übergebende Textfassung serverseitig. Nach Übersetzung erscheinen Zieltext und Freigabe. Kanonische Signatur bleibt bei der Übersetzung erhalten.
+  - Kürzen und freundlicher formulieren verwenden den bestehenden Revisionsdienst. Eine in der Zwischenzeit manuell bearbeitete Fassung bleibt erhalten.
   - 7 Golden-Mail-Fälle bei 50 lokalen Wiederholungen vollständig bestanden. Heuristische Laufzeit je Gesamtsatz p50 0,41 ms und p95 0,50 ms ohne HTTP-, Provider- oder Modellaufrufe.
   blocker: Erweiterter Golden-Mail-Satz für mehrere Pflichtfragen und geprüfte Fachquellen sowie Live-Modell-, Latenz- und Kostenvergleich mit zugelassenen Dev-APIs fehlen.
 - id: XWC-08
