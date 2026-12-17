@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import logging
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from time import time
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, Signal
 
 from xw_office.core.worker import BackgroundWorker
-from xw_office.services.xw_copilot.security import verify_hmac_signature
+from xw_office.services.xw_copilot.security import is_within_replay_window, verify_hmac_signature
 
 if TYPE_CHECKING:
     from xw_office.services.xw_copilot.dry_run import XWCopilotDryRunService
@@ -22,6 +23,8 @@ logger = logging.getLogger(__name__)
 
 _PATH = "/api/xw-copilot"
 _MAX_BODY = 256 * 1024  # 256 KB
+_REPLAY_WINDOW_SECONDS = 300
+_MAX_RECENT_REQUESTS = 4096
 
 
 class XWCopilotIngressSignals(QObject):
@@ -35,7 +38,7 @@ class XWCopilotIngress:
 
     Usage::
 
-        ingress = XWCopilotIngress(dry_run_service, hmac_secret="â€¦")
+        ingress = XWCopilotIngress(dry_run_service, config_service, hmac_secret="…")
         ingress.start(port=8765)
         # later:
         ingress.stop()
@@ -78,6 +81,7 @@ class XWCopilotIngress:
             raise ValueError("Für den lokalen Eingang ist ein HMAC-Schlüssel erforderlich.")
         signals = self.signals
         get_config = self._config_service.load_config
+        recent_signatures: dict[str, float] = {}
 
         class _Handler(BaseHTTPRequestHandler):
             timeout = 5
@@ -102,9 +106,17 @@ class XWCopilotIngress:
                     return
 
                 body = self.rfile.read(length)
+                if len(body) != length:
+                    self.send_error(400, "Incomplete request body")
+                    return
 
                 sig = self.headers.get("X-XW-Signature", "")
-                if not verify_hmac_signature(body, sig, secret):
+                timestamp = self.headers.get("X-XW-Timestamp", "")
+                if (
+                    not timestamp.isascii()
+                    or not is_within_replay_window(timestamp, _REPLAY_WINDOW_SECONDS)
+                    or not verify_hmac_signature(timestamp.encode() + b"\n" + body, sig, secret)
+                ):
                     self.send_error(401, "Invalid signature")
                     return
                 config = get_config()
@@ -117,6 +129,16 @@ class XWCopilotIngress:
                 except UnicodeDecodeError:
                     self.send_error(400, "Invalid UTF-8")
                     return
+                now = time()
+                for expired in [key for key, until in recent_signatures.items() if until < now]:
+                    del recent_signatures[expired]
+                if sig in recent_signatures:
+                    self.send_error(409, "Request already processed")
+                    return
+                if len(recent_signatures) >= _MAX_RECENT_REQUESTS:
+                    self.send_error(429, "Too many recent requests")
+                    return
+                recent_signatures[sig] = float(timestamp) + _REPLAY_WINDOW_SECONDS
                 result = dry_run.simulate_raw_request(raw)
                 response_json = result.model_dump_json().encode("utf-8")
                 self.send_response(200 if result.accepted else 422)

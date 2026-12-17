@@ -29,6 +29,7 @@ tasks:
   evidence:
   - Beide aktiven main-Stände per Fast-Forward aktualisiert. Add-in-Manifeste mit lokalen und synthetischen HTTPS-Zielen validiert.
   - Main-basierter automatischer Rollout des Sicherheitsupdates in Railway beobachtet.
+  - Klassisches und neues Outlook sind auf der Windows-Prüfmaschine installiert. Für OWA und die beiden Desktop-Hosts wurde kein freigegebenes synthetisches Testpostfach gefunden.
   blocker: Installationsquelle, Manifestversion, Kontotyp und Host-Build eines autorisierten Outlook-Testpostfachs müssen vor Ort abgeglichen werden.
 - id: XWC-02
   title: Mail und Zieltext binden
@@ -46,12 +47,12 @@ tasks:
   - T03
   evidence:
   - Eigene Regression am aktuellen Ausgangsstand mit 5 von 20 bestandenen Fällen. Nach Absicherung 20 von 20 sowie ein zusätzlicher Test für gespeicherte Entwürfe.
-  - 39 Vitest-Tests, zwei Chromium-Tests mit simuliertem Outlook-Host, Lint, Typprüfung, Build und Manifestvalidierung erfolgreich.
+  - 40 Vitest-Tests, 12 Chromium-Tests einschließlich Doppelklick, später Office.js-Rückmeldung und Mailwechsel, Lint, Typprüfung, Build und Manifestvalidierung erfolgreich.
   blocker: Host-Abnahme in OWA und klassischem sowie neuem Outlook unter Windows mit synthetischen Mails und mehreren Fenstern steht aus.
 - id: XWC-03
   title: Anmeldung und Hoststart
   priority: P0
-  status: planned
+  status: in_progress
   repositories:
   - Mail
   - Office
@@ -63,12 +64,14 @@ tasks:
   test_ids:
   - T05
   - T03
-  evidence: []
-  blocker: null
+  evidence:
+  - Office.js vom Microsoft-CDN und Hoststart mit ausdrücklicher Outlook-Prüfung. Chromium prüft gesperrte Aktionen ohne Host.
+  - Signierte synthetische Entra-v2-Tokens prüfen eigene Audience, Tenant, Tokenversion und delegierten Scope. Bestehende Sitzungsregressionen bestanden.
+  blocker: Freigegebenes Entra-Testkonto und ein zweites delegiertes Postfach für echten NAA- und Office.js-Nachweis fehlen. START-Abgleich beschränkt sich auf das angemeldete Postfach.
 - id: XWC-04
   title: Vorschau und Live-Lesen trennen
   priority: P0
-  status: in_progress
+  status: verified
   repositories:
   - Office
   components: services/xw_copilot, ui/modules/xw_copilot
@@ -81,9 +84,10 @@ tasks:
   - T09
   - T13
   evidence:
-  - Lokaler Loopback-Eingang prüft Signatur und Freigabe. Vorschau ohne Live-Dispatcher, Vertragsversion 1.0, transaktionale Audit-Aktualisierung.
-  - 35 Python- und native Qt-Tests bei QT_SCALE_FACTOR=1.25, gezielte Typprüfung und Sichtkontrolle des Einstellungen- und Dry-Run-Tabs.
-  blocker: Paralleler Audit-Vertragstest benötigt eine isolierte PostgreSQL-Testdatenbank.
+  - Lokaler Loopback-Eingang prüft Signatur, Zeitstempel, Wiederholung innerhalb derselben Dienstlaufzeit und Freigabe. Vorschau ohne Live-Dispatcher und mit Vertragsversion 1.0. Transaktionale Audit-Aktualisierung.
+  - 51 fokussierte Python- und native Qt-Tests bei QT_SCALE_FACTOR=1.25, gezielte Typprüfung und Sichtkontrolle des Einstellungen- und Dry-Run-Tabs. Zwei ergänzende Node-Tests zur Bestellmail-Zuordnung bestanden.
+  - Zwei unabhängige Repository-Sitzungen behalten alle 40 parallelen Audit-Einträge auf einer isolierten PostgreSQL-17.12-Instanz.
+  blocker: null
 - id: XWC-05
   title: Entwurf im Mittelpunkt
   priority: P1
@@ -104,11 +108,13 @@ tasks:
   - T11
   evidence:
   - Editierbare Figma-Frames für drei Konzepte, fünf Zielbreiten in beiden Farbschemata und sieben zusätzliche Zustände je Farbschema erstellt. Vergleichsansicht visuell kontrolliert.
-  blocker: null
+  - Lokaler Chromium-Vergleich bei 640 px Höhe. Die Hauptaktion ist im Bestand an keiner der fünf Zielbreiten vollständig im ersten Sichtbereich und im Pilot an allen fünf, jeweils hell und dunkel. Bei 480 px Höhe bleibt sie beim Öffnen der Zusatzansichten sichtbar.
+  - Synthetischer BrowserStack-Check unter Windows 11. Chrome und Edge bestanden je 10 Breiten-/Farbschema-Kombinationen. Pilotlayout per Build-Flag aktivierbar.
+  blocker: Bedienmessung und visuelle Freigabe im echten Outlook-Host stehen aus.
 - id: XWC-06
   title: Verifizierte Fachauskünfte
   priority: P1
-  status: planned
+  status: in_progress
   repositories:
   - Office
   - Mail
@@ -123,12 +129,14 @@ tasks:
   - T05
   - T06
   - T09
-  evidence: []
-  blocker: null
+  evidence:
+  - Im Pilot werden verspätete Fachabfragen verworfen. Numerische Bestellsuche verlangt einen exakten Treffer, zeigt Zahlung und Erfüllung getrennt und meldet Mehrdeutigkeit oder fehlende Angaben.
+  - Steuerbare Fachaktionen bleiben im Pilot gesperrt. Vorhandene Bestellmail-Verknüpfungen werden lesend über einen authentifizierten Vertrag abgefragt.
+  blocker: Schnittstellenabnahme mit isolierten Daten für Zahlung, belegten Versand und Lizenzansprüche sowie erweiterter CRM- und Produktkontext stehen aus.
 - id: XWC-07
   title: Fragen und Endfassung prüfen
   priority: P1
-  status: planned
+  status: in_progress
   repositories:
   - Mail
   components: KI-Vertrag, Prüfer und Editor
@@ -143,12 +151,14 @@ tasks:
   - T03
   - T07
   - T15
-  evidence: []
-  blocker: null
+  evidence:
+  - Pilot prüft die tatsächlich zu übergebende Textfassung serverseitig. Nach Übersetzung erscheinen Zieltext und Freigabe. Kanonische Signatur bleibt bei der Übersetzung erhalten.
+  - 7 Golden-Mail-Fälle bei 50 lokalen Wiederholungen vollständig bestanden. Heuristische Laufzeit je Gesamtsatz p50 0,41 ms und p95 0,50 ms ohne HTTP-, Provider- oder Modellaufrufe.
+  blocker: Erweiterter Golden-Mail-Satz für mehrere Pflichtfragen und geprüfte Fachquellen sowie Live-Modell-, Latenz- und Kostenvergleich mit zugelassenen Dev-APIs fehlen.
 - id: XWC-08
   title: Privates Profil mit Revisionen
   priority: P1
-  status: planned
+  status: in_progress
   repositories:
   - Mail
   - Office
@@ -161,12 +171,14 @@ tasks:
   - T08
   - T13
   - T15
-  evidence: []
-  blocker: null
+  evidence:
+  - Persönliche Anweisungen, Ton und explizit freigegebene Beispiele sind kontogebunden und optional zentral speicherbar. Änderungen prüfen die erwartete Revision. Gelöschte Beispiele stehen der Stilableitung nicht mehr zur Verfügung.
+  - Migration vor/zurück/vor auf SQLite und isoliertem PostgreSQL 17.12 erfolgreich. Vitest und Chromium prüfen Speichern, Sichtbarkeit des Konflikts und Neuladen. Baustein- und Vorlagenrevisionen sind in der Datenbank abgesichert.
+  blocker: Pilotfreigabe des Profils im Testmandanten, Abnahme aus zwei Clients und Bedienung älterer Revisionen stehen aus.
 - id: XWC-09
   title: Bestellkontext und START verbinden
   priority: P1
-  status: planned
+  status: in_progress
   repositories:
   - Office
   - Mail
@@ -181,12 +193,14 @@ tasks:
   - T09
   - T10
   - T13
-  evidence: []
-  blocker: null
+  evidence:
+  - Outlook-Pilot liest bestätigte Bestellmail-Zuordnung und START-Prüfstatus über einen separaten Leseschlüssel. Der Statusabruf speichert nichts und überträgt zwischen den Diensten nur den Nachrichtenschlüssel.
+  - Synthetische Schnittstellentests prüfen getrennte Schlüssel, Postfachabgleich und die Anzeige des offenen Prüfstands nach neuer Revision. Native START-Kundennotiz- und Bestellmail-Tests bestanden.
+  blocker: Für den Integrationslauf fehlt die Dev-Konfiguration des Leseschlüssels mit synthetischer Bestellmail und freigegebenem Postfach.
 - id: XWC-10
   title: Pilot und Rückweg
   priority: P1
-  status: planned
+  status: blocked
   repositories:
   - Office
   - Mail
@@ -217,8 +231,9 @@ tasks:
   - T14
   - T15
   - T16
-  evidence: []
-  blocker: null
+  evidence:
+  - Pilotlayout und persönliche Profile sind separat abschaltbar. Synthetische Browser- und Datenbankprüfungen liefen ohne E-Mail-Versand, Buchung oder Versandoperation.
+  blocker: Ausstehende P0-/P1-Abnahmen, isolierte Testdaten und Testkonten für echte Hosts sowie Staging-Rückfallprüfung und anschließende Pilotfreigabe.
 - id: XWC-11
   title: Lizenz und Nachlieferung anzeigen
   priority: P2

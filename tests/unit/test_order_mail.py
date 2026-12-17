@@ -28,6 +28,7 @@ from xw_office.web.routers.order_mail import build_order_mail_router
 
 MAIL_URL = "https://outlook.office.com/mail/deeplink/read/example"
 TOKEN = "fixture-scoped-token-only-for-offline-tests"
+STATUS_TOKEN = "fixture-read-access-only-for-offline-tests"
 ORDER_ID = "test-wix-order-id"
 INVOICE = InvoiceSummary(id="1", invoiceNumber="RE-262433", order_reference="21427")
 OTHER = InvoiceSummary(id="2", invoiceNumber="RE-262434", order_reference="21428")
@@ -166,12 +167,17 @@ def test_outlook_assignment_uses_same_message_and_rejects_stale_review(stores):
     app = FastAPI()
     app.include_router(build_order_mail_router(
         stores[0], wix, invoices, token=TOKEN, mailbox=ORDER_MAILBOX,
-        public_url="https://office.example.org",
+        public_url="https://office.example.org", status_read_token=STATUS_TOKEN,
     ))
     client = TestClient(app)
     headers = {"Authorization": f"Bearer {TOKEN}"}
 
     assert client.post("/api/v1/order-mail/lookup", json={}).status_code == 401
+    status_path = "/api/v1/order-mail/assignment-status"
+    status_headers = {"Authorization": f"Bearer {STATUS_TOKEN}"}
+    status_query = {"message_key": detected.id}
+    assert client.post(status_path, headers=headers, json=status_query).status_code == 401
+    assert client.post(status_path, headers=status_headers, json=status_query).json() is None
     lookup = client.post(
         "/api/v1/order-mail/lookup", headers=headers, json={"thread": "Von: Shop\nRE-262433"},
     )
@@ -190,6 +196,7 @@ def test_outlook_assignment_uses_same_message_and_rejects_stale_review(stores):
         "/api/v1/order-mail/assign", headers=headers, json={**assignment, "wix_id": "stale"},
     ).status_code == 409
     assert client.post("/api/v1/order-mail/assign", headers=headers, json=assignment).status_code == 200
+    assert client.post("/api/v1/order-mail/assign", headers=status_headers, json=assignment).status_code == 401
 
     service.mark_reviewed({(detected.id, detected.revision)})
     (updated,) = service.check([INVOICE]).by_invoice["1"]
@@ -197,6 +204,9 @@ def test_outlook_assignment_uses_same_message_and_rejects_stale_review(stores):
     assert updated.revision > detected.revision
     assert updated.outlook_url == MAIL_URL
     assert updated.note == assignment["note"]
+    assert client.post(status_path, headers=status_headers, json=status_query).json() == {
+        "wix_number": "21427", "revision": updated.revision, "review_pending": True,
+    }
     case = BuyerNoteCase("1", "RE-262433", "21427", "Kundin", sources=(
         BuyerNoteSource("wix_order", "Wix", "Bitte klingeln"),
     ), order_mail=(updated,))
@@ -205,6 +215,9 @@ def test_outlook_assignment_uses_same_message_and_rejects_stale_review(stores):
     service.mark_reviewed({(updated.id, updated.revision)})
     assert client.post("/api/v1/order-mail/assign", headers=headers, json=assignment).status_code == 200
     assert service.check([INVOICE]).by_invoice == {}
+    assert client.post(status_path, headers=status_headers, json=status_query).json() == {
+        "wix_number": "21427", "revision": updated.revision, "review_pending": False,
+    }
 
     manifest = client.get("/outlook/bestellmail/manifest.xml")
     assert manifest.status_code == 200

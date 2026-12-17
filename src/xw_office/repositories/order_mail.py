@@ -38,7 +38,12 @@ class OrderMailRepository:
         with session_scope(self._sessions) as session:
             stmt = self._insert(session, values)
             new = stmt.excluded
-            changed = or_(OrderMail.wix_id != new.wix_id, OrderMail.note != new.note)
+            changed = or_(
+                OrderMail.wix_id != new.wix_id,
+                OrderMail.wix_number != new.wix_number,
+                OrderMail.invoice_number != "",
+                OrderMail.note != new.note,
+            )
             session.execute(stmt.on_conflict_do_update(
                 index_elements=[OrderMail.id],
                 set_={
@@ -50,6 +55,14 @@ class OrderMailRepository:
                     "reviewed_at": case((changed, None), else_=OrderMail.reviewed_at),
                 },
             ))
+
+    def assignment_status(self, mailbox: str, message_key: str) -> tuple[str, int, bool] | None:
+        with session_scope(self._sessions) as session:
+            row = session.execute(
+                select(OrderMail.wix_number, OrderMail.revision, OrderMail.reviewed_at)
+                .where(OrderMail.mailbox == mailbox, OrderMail.id == message_key, OrderMail.wix_id != "")
+            ).one_or_none()
+            return (row.wix_number, row.revision, row.reviewed_at is None) if row else None
 
     def pending(self, mailbox: str, wix_numbers: set[str], invoice_numbers: set[str]) -> list[OrderMail]:
         if not wix_numbers and not invoice_numbers:

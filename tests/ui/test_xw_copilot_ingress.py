@@ -3,6 +3,7 @@ from dataclasses import replace
 from http.client import HTTPConnection
 import json
 import secrets
+from time import time
 
 import pytest
 
@@ -39,9 +40,16 @@ def test_ingress_requires_signature_and_returns_only_preview(qtbot) -> None:
             connection.close()
 
     body = b'{"tenant":"example","mailbox":"demo@example.test","action":"crm.lookup_contact"}'
-    signed = {"X-XW-Signature": generate_hmac_signature(body, secret)}
+    def sign(timestamp: str) -> dict[str, str]:
+        return {
+            "X-XW-Timestamp": timestamp,
+            "X-XW-Signature": generate_hmac_signature(timestamp.encode() + b"\n" + body, secret),
+        }
+
+    signed = sign(str(int(time())))
     try:
         assert post(body, {})[0] == 401
+        assert post(body, sign(str(int(time()) - 360)))[0] == 401
         config.config = replace(config.config, allowed_ips="192.0.2.1")
         assert post(body, signed)[0] == 403
         config.config = replace(config.config, allowed_ips="127.0.0.1", enabled=False)
@@ -52,6 +60,7 @@ def test_ingress_requires_signature_and_returns_only_preview(qtbot) -> None:
         payload = json.loads(response)
         assert payload["mode"] == "dry_run"
         assert "dry_run_note" in payload["preview"]
+        assert post(body, signed)[0] == 409
     finally:
         ingress.stop()
         qtbot.waitUntil(lambda: not ingress.is_running)

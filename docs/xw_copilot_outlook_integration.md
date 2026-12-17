@@ -57,7 +57,13 @@ Ja, das ist sinnvoll, weil:
 
 2. Dry-Run Endpoint bauen
 - DONE: Dry-Run Service validiert Request und liefert strukturierte Vorschauantwort.
-- Der optionale HTTP-Eingang bindet an Loopback. Er verarbeitet UTF-8-JSON mit HMAC-SHA256 im Header `X-XW-Signature`, wenn die Integration aktiviert ist. Eine konfigurierte IP-Allowlist gilt zusätzlich. Browsercode erhält keinen HMAC-Schlüssel.
+- Der optionale HTTP-Eingang bindet an Loopback. Er verarbeitet UTF-8-JSON, wenn die Integration aktiviert ist. Der Aufrufer setzt den Unix-Zeitstempel in `X-XW-Timestamp` und signiert Zeitstempel, LF und unveränderte Request-Bytes in dieser Reihenfolge per HMAC-SHA256. Die Hex-Signatur steht in `X-XW-Signature`. Identische signierte Anfragen werden innerhalb des Zeitfensters während der Laufzeit des Dienstes abgewiesen. Eine konfigurierte IP-Allowlist gilt zusätzlich. Browsercode erhält keinen HMAC-Schlüssel.
+
+## Lesender START-Abgleich
+
+Die optionale CoPilot-Pilotansicht fragt über ihren Server den Bestellmail-Status ab. Der Outlook-Client übergibt die Internet-Message-ID seiner aktuellen Nachricht. Zwischen den Servern wird nur deren SHA-256-Schlüssel übertragen, gebildet aus dem normalisierten Postfach, einem Zeilenumbruch und der Message-ID ohne spitze Klammern. Der Endpunkt liefert Bestellnummer, Revision und Prüfstatus einer bestätigten Zuordnung. Die Aktion erfordert ein mit der Anmeldung übereinstimmendes Postfach.
+
+XW-Office aktiviert die Schnittstelle mit `XW_ORDER_MAIL_STATUS_READ_TOKEN`. Das Gegenstück benötigt die HTTPS-Basisadresse und denselben Leseschlüssel in seiner Serverkonfiguration. Der Schlüssel für die Bestellmail-Zuordnung bleibt separat. START markiert weiterhin die geprüfte Revision. Ein wiederholter Abruf verändert weder Zuordnung noch Prüfstatus.
 
 3. Live-Aktionen schrittweise aktivieren
 - Start mit risikoarmen Aktionen (z. B. CRM Lookup, Rechnung lesen).

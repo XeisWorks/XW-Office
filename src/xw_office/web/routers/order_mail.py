@@ -53,6 +53,16 @@ class OrderCandidate(BaseModel):
     invoice_numbers: list[str]
 
 
+class AssignmentStatusRequest(BaseModel):
+    message_key: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class AssignmentStatus(BaseModel):
+    wix_number: str
+    revision: int
+    review_pending: bool
+
+
 def build_order_mail_router(
     repo: OrderMailRepository | None,
     wix: WixOrdersClient,
@@ -61,6 +71,7 @@ def build_order_mail_router(
     token: str,
     public_url: str,
     mailbox: str,
+    status_read_token: str = "",
 ) -> APIRouter:
     router = APIRouter()
 
@@ -142,6 +153,24 @@ def build_order_mail_router(
         except (httpx.HTTPError, RuntimeError):
             raise HTTPException(502, "Wix oder sevDesk war beim Suchen nicht erreichbar.") from None
         return choices
+
+    @router.post("/api/v1/order-mail/assignment-status", response_model=AssignmentStatus | None)
+    def assignment_status(
+        payload: AssignmentStatusRequest, authorization: str = Header(default="")
+    ) -> AssignmentStatus | None:
+        if len(status_read_token) < 32 or status_read_token == token or repo is None or not mailbox:
+            raise HTTPException(503, "Bestellmail-Status ist nicht eingerichtet.")
+        expected = f"Bearer {status_read_token}".encode()
+        if not secrets.compare_digest(authorization.encode(), expected):
+            raise HTTPException(401, "Zugangsschlüssel fehlt oder ist ungültig.")
+        try:
+            status = repo.assignment_status(mailbox, payload.message_key)
+        except SQLAlchemyError:
+            raise HTTPException(503, "Bestellmail-Status ist derzeit nicht verfügbar.") from None
+        if status is None:
+            return None
+        wix_number, revision, review_pending = status
+        return AssignmentStatus(wix_number=wix_number, revision=revision, review_pending=review_pending)
 
     @router.post("/api/v1/order-mail/assign", dependencies=[Depends(authorize)])
     def assign(payload: MailAssignment) -> dict[str, str]:

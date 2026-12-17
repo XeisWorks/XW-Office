@@ -161,6 +161,7 @@ class ContentWebSettings:
     flow_clearing_read_enabled: bool = False
     flow_clearing_write_enabled: bool = False
     order_mail_token: str = ""
+    order_mail_status_read_token: str = ""
     order_mail_mailbox: str = ORDER_MAILBOX
 
     @classmethod
@@ -198,6 +199,7 @@ class ContentWebSettings:
             flow_clearing_read_enabled=_env_flag("XW_FLOW_CLEARING_READ_ENABLED", default=False),
             flow_clearing_write_enabled=_env_flag("XW_FLOW_CLEARING_WRITE_ENABLED", default=False),
             order_mail_token=os.getenv("XW_ORDER_MAIL_ADDIN_TOKEN", "").strip(),
+            order_mail_status_read_token=os.getenv("XW_ORDER_MAIL_STATUS_READ_TOKEN", "").strip(),
             order_mail_mailbox=os.getenv("MS_GRAPH_ORDER_MAILBOX", ORDER_MAILBOX).strip().lower(),
         )
 
@@ -781,7 +783,7 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
         read_enabled=resolved.flow_clearing_read_enabled,
         write_enabled=resolved.flow_clearing_write_enabled,
     ))
-    if resolved.order_mail_token:
+    if resolved.order_mail_token or resolved.order_mail_status_read_token:
         app.include_router(build_order_mail_router(
             OrderMailRepository(_session_factory) if _session_factory is not None else None,
             WixOrdersClient(secret_service=_EnvSecretSource()),  # type: ignore[arg-type]
@@ -789,6 +791,7 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
             token=resolved.order_mail_token,
             public_url=resolved.public_url,
             mailbox=resolved.order_mail_mailbox,
+            status_read_token=resolved.order_mail_status_read_token,
         ))
 
     return app
