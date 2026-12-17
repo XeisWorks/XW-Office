@@ -1,0 +1,133 @@
+schema_version: 1
+features:
+- id: F01
+  task_id: XWC-01
+  baseline: Getrennte Oberflächen und unterschiedliche Nachweise
+  recommendation: Aktive Builds, Installation und passende Ausgangswerte getrennt erfassen
+  benefit: Vermeidet Änderungen am falschen Artefakt
+  alternative: Nur anhand des Namens zuordnen
+  risk: Veraltete Belege
+  effort_person_days:
+  - 1
+  - 2
+- id: F02
+  task_id: XWC-02
+  baseline: Wechsel und Übersetzung sind asynchron
+  recommendation: Operation entwerten, nach jedem await und vor Übergabe neu binden, Fehler blockieren
+  benefit: Verhindert Fremdtext im neuen Entwurf
+  alternative: Bei schwacher Identität nur manuell kopieren
+  risk: Ungespeicherte Inline-Entwürfe
+  effort_person_days:
+  - 2
+  - 3
+- id: F03
+  task_id: XWC-03
+  baseline: Host, API und Graph haben verschiedene Rechte
+  recommendation: Hostbereitschaft und Entra-Grenzen prüfen, Interaktion nur nutzergesteuert
+  benefit: Zuverlässiger Login und saubere Delegation
+  alternative: Bestehende abgesicherte Sitzung mit unabhängiger Rechteprüfung
+  risk: Consent und Hostversion
+  effort_person_days:
+  - 2
+  - 4
+- id: F04
+  task_id: XWC-04
+  baseline: Simulations- und Lesepfade teilen die Konfiguration
+  recommendation: Modus einmal auflösen, Demo markieren, Policy und Version prüfen, lokales Audit atomar aktualisieren
+  benefit: Keine Vorschau als Kundenfakt
+  alternative: Lokalen Eingang deaktiviert lassen
+  risk: Regression lokaler Vorschauen
+  effort_person_days:
+  - 1
+  - 3
+- id: F05
+  task_id: XWC-05
+  baseline: Viele Aufgaben beanspruchen Platz
+  recommendation: Variante A entwickeln, seltene Befehle auslagern und lokalen Verlauf behalten
+  benefit: Weniger Suchen und Scrollen
+  alternative: B bei komplexen Fällen, C bei großen Details
+  risk: Schmale Hostfenster und Zoom
+  effort_person_days:
+  - 2
+  - 4
+- id: F06
+  task_id: XWC-06
+  baseline: Verschiedene Quellen und lokale Caches
+  recommendation: Versionierte Leseantwort mit Herkunft, Alter und Unklarheiten
+  benefit: Reduziert manuelle Systemwechsel
+  alternative: Geprüfter Verweis in die Fachanwendung
+  risk: Veralteter oder fremder Treffer
+  effort_person_days:
+  - 3
+  - 5
+- id: F07
+  task_id: XWC-07
+  baseline: Ein flüssiger Text kann Fragen auslassen
+  recommendation: Frage-zu-Fakt-Zuordnung und Prüfung auf finaler Version, No-reply schützen
+  benefit: Weniger Korrekturen und Fehlzusagen
+  alternative: Rein manuelle Checkliste bei Ausfall
+  risk: Falsche Sicherheit durch ein grünes Signal
+  effort_person_days:
+  - 2
+  - 4
+- id: F08
+  task_id: XWC-08
+  baseline: Vorlagen und fallbezogene Vorgaben können auseinanderlaufen
+  recommendation: Eine private Quelle, Einzelfall-Override, geprüfte Beispiele mit Widerruf
+  benefit: Wiedererkennbarer Stil über mehrere Geräte
+  alternative: Nur manuell gewählte Vorlagen
+  risk: Datenabfluss und konkurrierende Änderungen
+  effort_person_days:
+  - 2
+  - 4
+- id: F09
+  task_id: XWC-09
+  baseline: Besondere Zuordnungsaktion und separater Faktenbedarf
+  recommendation: Gemeinsame Kontextzeile, getrennt bestätigte Zuordnung, Vergleich der Revision
+  benefit: Direkter Zugang ohne doppeltes System
+  alternative: Bisherigen Bestellmail-Einstieg parallel behalten
+  risk: Konflikt bei zwei Bearbeitern
+  effort_person_days:
+  - 2
+  - 4
+- id: F10
+  task_id: XWC-10
+  baseline: Teststufen liefern unterschiedliche Belege
+  recommendation: Abnahme getrennt nach Client, Regression, Datenbank, Kosten und Rückweg
+  benefit: Nachweisbare Freigabe mit abschaltbaren Funktionen
+  alternative: Pilot bleibt isoliert
+  risk: Fehlender Testtenant oder Altfehler
+  effort_person_days:
+  - 2
+  - 4
+- id: F11
+  task_id: XWC-11
+  baseline: Download und Nachlieferung sind unterschiedliche Prozesse
+  recommendation: Berechtigung und offenen Fall nur lesen, Fachdialog anbieten
+  benefit: Weniger falsche Auskünfte
+  alternative: Manuelle Übergabe
+  risk: Unberechtigte Dateiausgabe
+  effort_person_days:
+  - 2
+  - 3
+- id: F12
+  task_id: XWC-12
+  baseline: Nacharbeit kann übersehen werden
+  recommendation: Strukturierter Vorschlag mit Frist und separater Bestätigung. Finanzpfade ausschließlich
+    simulieren
+  benefit: Weniger verlorene Aufgaben
+  alternative: Lokaler Hinweis
+  risk: Doppelausführung
+  effort_person_days:
+  - 2
+  - 4
+- id: F13
+  task_id: XWC-13
+  baseline: Qualität und Kosten zusätzlicher Quellen sind unbekannt
+  recommendation: Auf Wunsch sichere Extraktion oder zweite Modellstufe isoliert vergleichen
+  benefit: Belegbarer Mehrwert vor Ausbau
+  alternative: Textmodus beibehalten
+  risk: Kosten, Datenschutz und Fehlinterpretation
+  effort_person_days:
+  - 2
+  - 5

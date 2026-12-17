@@ -1,0 +1,97 @@
+schema_version: 1
+tests:
+- id: T01
+  title: Betriebsinventar
+  procedure: Repository, Deployment und installiertes Manifest separat erfassen.
+  expected: Quell-SHA, Buildmarker, Clientversion und App-ID stimmen überein oder Differenz geklärt.
+  tools: GitHub, Railway, Microsoft 365
+- id: T02
+  title: Wechsel
+  procedure: A → B → A, Null-Item, Postfachwechsel und Doppelklick vor, während und nach jedem asynchronen
+    Schritt.
+  expected: Nur aktueller Vorgang darf einmal schreiben. Alte Ergebnisse ändern weder Text noch Freigabe.
+  tools: Vitest, Office.js-Mock, Playwright
+- id: T03
+  title: Schreibpfade
+  procedure: Read und Compose, leerer Inline-Entwurf, Zitat, Signatur, Auswahl, Übersetzung leer oder fehlgeschlagen,
+    API nicht verfügbar.
+  expected: Zieltext stimmt. Kein falscher Empfänger, kein Versand, bestehender Inhalt bleibt erhalten. Kopieren
+    nur bewusst.
+  tools: Office.js-Mock und native Clients
+- id: T04
+  title: Lokaler Dienst
+  procedure: Vorschau und Live getrennt, Moduswechsel, unbekannte Version, Signaturfehler, abgelaufene oder
+    wiederholte Anfrage, Auditparallelität.
+  expected: Abgewiesene Anfrage ohne Dispatch, Simulation ohne Netz, eindeutige Herkunft und atomarer Verlauf.
+  tools: pytest, isolierter Loopback
+- id: T05
+  title: Zugriff
+  procedure: Falscher Aussteller, Audience, Tenant, Scope, Nutzer und Postfach. Sitzung abgelaufen, CSRF, NAA
+    nicht verfügbar, Anmeldung abgebrochen.
+  expected: 401 oder 403 ohne Fachdaten. Erlaubter Fall funktioniert mit korrektem Token. Keine stillen Rechteerweiterungen.
+  tools: Schnittstellentests im Entra-Testmandanten
+- id: T06
+  title: Fachvertrag
+  procedure: Mehrdeutige Nummer, gleiche Nummer bei anderer ID, Teilzahlung, ausstehender Versand, Produktvariante,
+    fehlende Lizenz, veralteter Cache, 429 und 503.
+  expected: Nur nachgewiesene Fakten, gezielte Rückfrage bei Unklarheit. Keine erfundenen Links oder Status.
+  tools: pytest, HTTP-Doubles, Vertragsvergleich
+- id: T07
+  title: Textprüfung
+  procedure: Mehrteilige Fragen, unklare Zitate, No-reply, Platzhalter und manuelle Änderung nach Prüfung.
+  expected: Jede wesentliche Frage geklärt oder offen benannt. Geänderte Fassung neu prüfen.
+  tools: Golden-Mail, Vitest
+- id: T08
+  title: Profil
+  procedure: Zwei gleichzeitige Änderungen, Wiederherstellung, Beispiel löschen, Mandantenwechsel, offline.
+  expected: Eine Änderung gewinnt, die andere meldet Konflikt. Gelöschte Beispiele nicht mehr abrufbar.
+  tools: API und PostgreSQL
+- id: T09
+  title: START
+  procedure: Zwei Sitzungen, erneute Zuordnung vor Abschluss, Graph-Ausfall, Wiederholung, parallele Wasserzeichen.
+  expected: Keine doppelte Meldung, keine verlorene Änderung, alter Prüfstand entwertet. Keine Buchung oder
+    Ausgabe.
+  tools: pytest, PostgreSQL, pytest-qt
+- id: T10
+  title: Hostsimulation
+  procedure: Je 280/320/360/400/480 px, 480/640 px Höhe, Read und Compose, hell und dunkel, lange Bezeichnungen,
+    Tab, Escape, Zoom.
+  expected: Primäraktion erreichbar, kein horizontaler Überlauf, Vorher-/Nachherwerte für Textfläche und Klicks
+    dokumentiert.
+  tools: Figma und Playwright Chromium
+- id: T11
+  title: BrowserStack
+  procedure: Mit dev-Zugang nur Windows 11 Edge und Chrome gegen isoliertes Bundle und Mock. Vor Start Plattform
+    prüfen.
+  expected: Beide Sitzungen erfolgreich, Beleg ohne Geheimnisse. Keine Einstufung als Outlook-Host.
+  tools: BrowserStack Automate
+- id: T12
+  title: Aktionen
+  procedure: Simulierte Vorschau, geändertes Ziel, abgelaufene Freigabe, fehlende Rolle, Doppelklick, Timeout
+    nach Annahme.
+  expected: Keine unautorisierte Ausführung. Höchstens eine simulierte Buchung, ungeklärte Fälle bleiben gesperrt.
+  tools: pytest, Provider-Doubles
+- id: T13
+  title: Desktop
+  procedure: Echte Dialoge mit langen Beschriftungen, hell und dunkel, 100/125/150 Prozent DPI, START abbrechen.
+  expected: Kein verdeckter Knopf, lokal gerendertes Bild geprüft, keine Seiteneffekte.
+  tools: Windows, pytest-qt
+- id: T14
+  title: Echte Hosts
+  procedure: OWA, Classic und neues Outlook jeweils separat mit Testpostfach, XML, Pinning, Wechsel und Delegation
+    testen.
+  expected: Pro Host eigener Beleg für Anmeldung, richtige Antwort und korrektes Einfügen. Kein Versand.
+  tools: Sideload, Edge, UIA, manuelle Endkontrolle
+- id: T15
+  title: Evaluation
+  procedure: Pflichtkorpus plus Varianten aus Kapitel 08. Preise, Modell, Wiederholungen und Blindbewertung
+    protokollieren.
+  expected: Keine unbelegte Zusage, kein Datenleck. p50/p95, Nacharbeit und Kosten je akzeptiertem Entwurf
+    getrennt erfasst.
+  tools: Offline-Runner und autorisiertes Testprojekt
+- id: T16
+  title: Auslieferung
+  procedure: Isoliertes Staging starten, Web-Import ohne Qt, Auth- und Healthchecks, Schema-Kompatibilität,
+    alte Clients, Flag zurücknehmen.
+  expected: Vorherige Version nutzbar. Keine Kundendaten in Logs. CI und Geheimnisprüfung dokumentiert.
+  tools: Railway, GitHub Actions, Gitleaks, Ruff, mypy

@@ -1,0 +1,270 @@
+schema_version: 1
+initiative: XW-CoPilot
+state_file: implementation_plan.yaml
+status_values:
+- planned
+- in_progress
+- blocked
+- verified
+- deferred
+repositories:
+  Office: XeisWorks/XW-Office
+  Mail: Privates Ziel laut freigegebener Übergabe, vor Änderungen verifizieren
+tasks:
+- id: XWC-01
+  title: Inventar und Baseline
+  priority: P0
+  status: planned
+  repositories:
+  - Office
+  - Mail
+  components: Betrieb, Manifeste, CI
+  depends_on: []
+  acceptance:
+  - Artefakt, Umgebung, Kontoart, Datum, SHA und tatsächliche Installationsquelle getrennt dokumentiert. Fehlende
+    Live-Belege bleiben ein offenes Release-Gate.
+  test_ids:
+  - T01
+  - T14
+  evidence: []
+  blocker: null
+- id: XWC-02
+  title: Mail und Zieltext binden
+  priority: P0
+  status: planned
+  repositories:
+  - Mail
+  components: Hostadapter und Editor
+  depends_on: []
+  acceptance:
+  - Wechsel vor und während Vorbereitung oder Übersetzung erzeugt null Übergaben. Keine stille Rückfallsprache,
+    kein Versand.
+  test_ids:
+  - T02
+  - T03
+  evidence: []
+  blocker: null
+- id: XWC-03
+  title: Anmeldung und Hoststart
+  priority: P0
+  status: planned
+  repositories:
+  - Mail
+  - Office
+  components: Office.js, Auth, API
+  depends_on: []
+  acceptance:
+  - Fehlender Host und fremde Audience bleiben gesperrt. Berechtigter Testnutzer funktioniert einschließlich
+    freigegebenem Postfach oder explizit dokumentierter Einschränkung.
+  test_ids:
+  - T05
+  - T03
+  evidence: []
+  blocker: null
+- id: XWC-04
+  title: Vorschau und Live-Lesen trennen
+  priority: P0
+  status: planned
+  repositories:
+  - Office
+  components: services/xw_copilot, ui/modules/xw_copilot
+  depends_on: []
+  acceptance:
+  - Unbekannte Verträge und ungültige Signaturen abgewiesen. Demo bleibt offline. Zwei PCs überschreiben keine
+    Audit-Einträge.
+  test_ids:
+  - T04
+  - T09
+  - T13
+  evidence: []
+  blocker: null
+- id: XWC-05
+  title: Entwurf im Mittelpunkt
+  priority: P1
+  status: planned
+  repositories:
+  - Mail
+  components: Taskpane, Host und Figma
+  depends_on:
+  - XWC-02
+  - XWC-03
+  acceptance:
+  - In jeder Breite ist die Hauptaktion erreichbar und es gibt keinen horizontalen Überlauf. Gegen passende
+    Baseline belegt.
+  test_ids:
+  - T02
+  - T03
+  - T10
+  - T11
+  evidence: []
+  blocker: null
+- id: XWC-06
+  title: Verifizierte Fachauskünfte
+  priority: P1
+  status: planned
+  repositories:
+  - Office
+  - Mail
+  components: web/routers, Wix, sevdesk, Product Hub
+  depends_on:
+  - XWC-03
+  - XWC-04
+  acceptance:
+  - Nur eindeutige berechtigte Fakten erscheinen. Bei Teilfehler bleibt die fehlende Information ausdrücklich
+    offen.
+  test_ids:
+  - T05
+  - T06
+  - T09
+  evidence: []
+  blocker: null
+- id: XWC-07
+  title: Fragen und Endfassung prüfen
+  priority: P1
+  status: planned
+  repositories:
+  - Mail
+  components: KI-Vertrag, Prüfer und Editor
+  depends_on:
+  - XWC-02
+  - XWC-06
+  acceptance:
+  - Alle Pflichtfragen beantwortet oder konkret zurückgefragt. Unbelegte Aussagen, leere Entwürfe und ungültige
+    Revisionen bleiben gesperrt.
+  test_ids:
+  - T02
+  - T03
+  - T07
+  - T15
+  evidence: []
+  blocker: null
+- id: XWC-08
+  title: Privates Profil mit Revisionen
+  priority: P1
+  status: planned
+  repositories:
+  - Mail
+  - Office
+  components: Profil und Verwaltungsansicht
+  depends_on:
+  - XWC-03
+  acceptance:
+  - Keine stille Übernahme aus Mails. Konflikt sichtbar. Gelöschtes Beispiel erscheint in keiner Auswahl.
+  test_ids:
+  - T08
+  - T13
+  - T15
+  evidence: []
+  blocker: null
+- id: XWC-09
+  title: Bestellkontext und START verbinden
+  priority: P1
+  status: planned
+  repositories:
+  - Office
+  - Mail
+  components: order_mail, invoice_processing, Kontextansicht
+  depends_on:
+  - XWC-05
+  - XWC-06
+  acceptance:
+  - Ein einziger Hinweis in START. Alte Revision markiert geänderte Zuordnung nie als geprüft. Rückweg getestet.
+  test_ids:
+  - T06
+  - T09
+  - T10
+  - T13
+  evidence: []
+  blocker: null
+- id: XWC-10
+  title: Pilot und Rückweg
+  priority: P1
+  status: planned
+  repositories:
+  - Office
+  - Mail
+  components: Staging, CI und Hostmatrix
+  depends_on:
+  - XWC-01
+  - XWC-05
+  - XWC-07
+  - XWC-08
+  - XWC-09
+  acceptance:
+  - Alle relevanten Belege liegen vor. Kein offener P0, geprüfter Rollback, keine Produktivaktion. Pilotfreigabe
+    getrennt einholen.
+  test_ids:
+  - T01
+  - T02
+  - T03
+  - T04
+  - T05
+  - T06
+  - T07
+  - T08
+  - T09
+  - T10
+  - T11
+  - T12
+  - T13
+  - T14
+  - T15
+  - T16
+  evidence: []
+  blocker: null
+- id: XWC-11
+  title: Lizenz und Nachlieferung anzeigen
+  priority: P2
+  status: deferred
+  repositories:
+  - Office
+  - Mail
+  components: digital_licenses, customer_aftercare
+  depends_on:
+  - XWC-06
+  - XWC-09
+  acceptance:
+  - Keine PDF oder URL bei nicht belegtem Anspruch. Kein neuer Fachfall beim Lesen.
+  test_ids:
+  - T06
+  - T09
+  - T12
+  evidence: []
+  blocker: null
+- id: XWC-12
+  title: Wiedervorlage und Aktionsvorschau
+  priority: P2
+  status: deferred
+  repositories:
+  - Mail
+  - Office
+  components: Aufgabenadapter und Fachvorschau
+  depends_on:
+  - XWC-07
+  - XWC-09
+  acceptance:
+  - Berechtigungen, abgelaufene Vorschau, Doppelklick und unklarer Providerstatus getestet. Kein Live-Schreibzugriff
+    im Pilot.
+  test_ids:
+  - T05
+  - T12
+  evidence: []
+  blocker: null
+- id: XWC-13
+  title: Anhänge und Modellvarianten
+  priority: P3
+  status: deferred
+  repositories:
+  - Mail
+  components: Extraktion und Evaluationsrunner
+  depends_on:
+  - XWC-07
+  - XWC-10
+  acceptance:
+  - Mehrwert auf zurückgehaltenen Fällen gemessen, kein kritischer Fehler und kein unkontrollierter Toolaufruf.
+  test_ids:
+  - T07
+  - T15
+  - T16
+  evidence: []
+  blocker: null
