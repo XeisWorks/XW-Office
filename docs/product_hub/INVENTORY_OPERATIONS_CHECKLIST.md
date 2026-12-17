@@ -72,22 +72,12 @@ railway run --service XW-Product-Hub --environment production -- `
 aktiviertem `XW_PRODUCT_HUB_INVENTORY_MASTER_ENABLED=true` verwendet werden. Der
 Worker ruft diesen Schreibpfad nur nach einem fehlerfreien sevDesk-Sync auf.
 
-Der separate Railway-Service `xw-inventory-worker` ist im Produktionsprojekt angelegt und
-aktiv. Er verwendet Repository/Branch `XeisWorks/XW-Office`/`main` und wurde zuletzt mit
-der zuletzt validierte Start war Deployment `6978341f-0087-49bb-bb04-a567397f6914`.
-Aktuelles
-Startkommando:
-
-```text
-python -u -m xw_office.services.product_hub.inventory_worker_cli --interval-seconds 86400
-```
+Der Railway-Service `xw-inventory-worker` im Produktionsprojekt verwendet
+`XeisWorks/XW-Office`/`main` und startet täglich um 12:35 UTC als Einmallauf.
+Startkommando, Run-Historie und manuelle Wiederholung stehen in [Inventory-Worker](INVENTORY_WORKER.md).
 
 Die Variablen `DATABASE_URL`, `SEVDESK_API_TOKEN` sowie die Graph-Grundkonfiguration sind
-als Railway-Referenzen auf Postgres bzw. `XW-Product-Hub` gesetzt. Der Worker meldet sich
-als aktives Deployment; ein manueller SSH-Zugriff ist in diesem Railway-Konto nicht
-freigeschaltet. Für einen einmaligen Lauf kann bei Bedarf ein kontrolliertes
-`railway up` mit temporärem `--once`-Startkommando verwendet werden; der Dauerbetrieb
-bleibt danach wiederherzustellen:
+als Railway-Referenzen auf Postgres bzw. `XW-Product-Hub` gesetzt.
 
 Zusätzlich ist `XW_INVENTORY_WORKER_ACTIVE=true` als nicht-geheimer Betriebsmarker in
 `XW-Product-Hub` und `xw-inventory-worker` gesetzt. Dadurch kann der Readiness-CLI den
@@ -95,6 +85,7 @@ bereits nachgewiesenen Worker-Service als `ready` statt pauschal als `manual` au
 
 ```powershell
 railway deployment list --service xw-inventory-worker --environment production --json
+railway cron list --service xw-inventory-worker --environment production --json
 railway logs --service xw-inventory-worker --environment production --latest --json --lines 100
 ```
 
