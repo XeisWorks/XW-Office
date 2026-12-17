@@ -8,7 +8,7 @@
 | B · Zuerst die Fragen | Zahlung und Versand einzeln klären, dann Text | Gut für Reklamationen und widersprüchliche Quellen | Bei einfachen Antworten nimmt die Liste dem Editor Höhe |
 | C · Text, Fakten und Stil | Drei Reiter über einem Arbeitsbereich | Klare Trennung bei langen Details | Fakten können aus dem Blick geraten, zusätzlicher Wechsel |
 
-**A als Standard.** Bei mehrdeutigen Treffern die betroffenen Fragen aus B einblenden. Bei langen Belegen eine Detailansicht wie in C öffnen. Nach dem Schließen Cursor, Auswahl und Text erhalten. Die Arbeitsfläche ist auch ohne KI benutzbar. Die editierbare Referenz bzw. der isolierte Prototyp werden getrennt bereitgestellt.
+**A als Standard.** Bei mehrdeutigen Treffern die betroffenen Fragen aus B einblenden. Bei langen Belegen eine Detailansicht wie in C öffnen. Nach dem Schließen Cursor, Auswahl und Text erhalten. Die Arbeitsfläche ist auch ohne KI benutzbar. Zum Vergleich stehen die [isolierte HTML-Demo](XW-CoPilot_Prototyp.html) und das [Vektorblatt mit 16 Ansichten](XW-CoPilot_Taskpanes.svg) bereit. Die HTML-Demo simuliert alle Aktionen. Die native Figma-Abnahme steht aus.
 
 ## Konkreter Fall
 

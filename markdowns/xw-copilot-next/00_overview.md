@@ -22,6 +22,7 @@ XW-Office besitzt heute eine Desktop-Verwaltung und ein eigenes Add-in für Best
 | Was wurde geprüft? | [10 · Teststrategie](10_test_strategy.md) |
 | Was zuerst? | [11 · Reihenfolge und Abnahme](11_implementation_roadmap.md) |
 | Was soll Codex ausführen? | [12 · Goal](12_implementation_goal.md) |
+| Wo sind Research-Ergebnisse und Design-Dateien? | [13 · Übergabe](13_research_results.md) |
 
 [Arbeitsplan](implementation_plan.yaml) ist die einzige Statusquelle für diese Initiative. [Backlog](feature_backlog.yaml) beschreibt Nutzen, Alternativen und Risiken. [Testmatrix](test_matrix.yaml) enthält reproduzierbare Prüffälle. Die Kennungen verknüpfen die drei Dateien.
 
