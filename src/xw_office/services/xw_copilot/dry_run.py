@@ -13,7 +13,6 @@ from xw_office.services.xw_copilot.contracts import (
     XWCopilotRequest,
     XWCopilotResponse,
 )
-from xw_office.services.xw_copilot.live_dispatch import XWCopilotLiveDispatcher
 from xw_office.services.xw_copilot.service import AuditEntry, XWCopilotService
 
 logger = logging.getLogger(__name__)
@@ -24,13 +23,9 @@ class XWCopilotDryRunService:
 
     def __init__(
         self,
-        config_service: XWCopilotService,
         audit_service: XWCopilotService | None = None,
-        live_dispatcher: XWCopilotLiveDispatcher | None = None,
     ) -> None:
-        self._config_service = config_service
         self._audit_service = audit_service
-        self._live = live_dispatcher
 
     def simulate_raw_request(self, raw_json: str) -> XWCopilotResponse:
         """Parse and validate JSON, then execute a no-side-effect preview."""
@@ -78,7 +73,7 @@ class XWCopilotDryRunService:
                     XWCopilotError(
                         code="validation_error",
                         message="Request validation failed.",
-                        hint=exc.json(),
+                        hint=exc.json(include_input=False),
                     )
                 ],
             )
@@ -88,14 +83,22 @@ class XWCopilotDryRunService:
     def simulate(self, request: XWCopilotRequest) -> XWCopilotResponse:
         """Simulate business action execution based on the request action key."""
         correlation_id = request.correlation_id or self._new_correlation_id()
-        mode = self._resolved_mode()
         action = request.action.strip().lower()
-        preview = self._build_preview(action, request.payload)
+        try:
+            preview = self._build_preview(action, request.payload)
+        except (ValueError, TypeError, OverflowError):
+            return XWCopilotResponse(
+                accepted=False,
+                mode="dry_run",
+                action=action,
+                correlation_id=correlation_id,
+                errors=[XWCopilotError(code="invalid_payload", message="Invalid action parameters.")],
+            )
 
         if preview is None:
             response = XWCopilotResponse(
                 accepted=False,
-                mode=mode,
+                mode="dry_run",
                 action=action,
                 correlation_id=correlation_id,
                 errors=[
@@ -109,7 +112,7 @@ class XWCopilotDryRunService:
         else:
             response = XWCopilotResponse(
                 accepted=True,
-                mode=mode,
+                mode="dry_run",
                 action=action,
                 correlation_id=correlation_id,
                 preview=preview,
@@ -134,15 +137,6 @@ class XWCopilotDryRunService:
             logger.warning("Failed to write audit entry: %s", exc)
 
     def _build_preview(self, action: str, payload: dict[str, object]) -> dict[str, object] | None:
-        # In live mode, try real dispatch first before falling back to preview.
-        if self._resolved_mode() == "live" and self._live is not None:
-            try:
-                result = self._live.dispatch(action, payload)
-                if result is not None:
-                    return result
-            except Exception as exc:
-                logger.warning("Live dispatch error for %s: %s", action, exc)
-
         if action == "crm.lookup_contact":
             query = str(payload.get("query") or "")
             return {
@@ -172,12 +166,6 @@ class XWCopilotDryRunService:
                 "dry_run_note": "Would evaluate stock and decide print/no-print (+3 buffer policy).",
             }
         return None
-
-    def _resolved_mode(self) -> str:
-        cfg = self._config_service.load_config()
-        if cfg.mode == "live":
-            logger.info("Dry-run simulator executed while config mode is live.")
-        return cfg.mode or "dry_run"
 
     @staticmethod
     def _new_correlation_id() -> str:

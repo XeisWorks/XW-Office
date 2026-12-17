@@ -540,14 +540,12 @@ def register_default_services(container: Container) -> None:
     container.register(
         XWCopilotDryRunService,
         lambda c: XWCopilotDryRunService(
-            c.resolve(XWCopilotService),
             audit_service=c.resolve(XWCopilotService),
-            live_dispatcher=c.resolve(XWCopilotLiveDispatcher),
         ),
     )
     container.register(
         XWCopilotIngress,
-        lambda c: XWCopilotIngress(c.resolve(XWCopilotDryRunService)),
+        lambda c: XWCopilotIngress(c.resolve(XWCopilotDryRunService), c.resolve(XWCopilotService)),
     )
     container.register(
         CrmService,

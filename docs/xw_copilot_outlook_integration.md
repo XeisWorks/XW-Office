@@ -39,10 +39,10 @@ Ja, das ist sinnvoll, weil:
 - Mapping: Action -> Service-Aufruf (Rechnungen, CRM, Produkte, etc).
 - Modus-Schalter:
   - `dry_run`: nur Vorschau + Logging
-  - `live`: schreibt in Zielsysteme
+  - `live`: gespeicherte Option für eine spätere authentifizierte Fachschnittstelle. Lokale Vorschau und Loopback-Eingang bleiben im Modus `dry_run`.
 
 3. Audit & Nachvollziehbarkeit
-- Jede Add-in Aktion erzeugt Audit-Log mit Correlation-ID.
+- Unterstützte und unbekannte Vorschauaktionen erzeugen einen Audit-Eintrag mit Korrelations-ID. PostgreSQL serialisiert Änderungen an der gemeinsamen Liste pro Schlüssel und hält die letzten 100 Einträge.
 - Fehlerantworten strukturiert (code/message/hint).
 
 4. Prompt-Bausteine
@@ -57,7 +57,7 @@ Ja, das ist sinnvoll, weil:
 
 2. Dry-Run Endpoint bauen
 - DONE: Dry-Run Service validiert Request und liefert strukturierte Vorschauantwort.
-- Offen: optionaler HTTP-Eingangspunkt fuer Add-in (lokal/remote).
+- Der optionale HTTP-Eingang bindet an Loopback. Er verarbeitet UTF-8-JSON mit HMAC-SHA256 im Header `X-XW-Signature`, wenn die Integration aktiviert ist. Eine konfigurierte IP-Allowlist gilt zusätzlich. Browsercode erhält keinen HMAC-Schlüssel.
 
 3. Live-Aktionen schrittweise aktivieren
 - Start mit risikoarmen Aktionen (z. B. CRM Lookup, Rechnung lesen).

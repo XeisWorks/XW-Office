@@ -1,7 +1,7 @@
 """Typed request/response contract for Outlook add-in integration."""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -14,7 +14,7 @@ class XWCopilotRequest(BaseModel):
     tenant: str = Field(min_length=1)
     mailbox: str = Field(min_length=1)
     action: str = Field(min_length=1)
-    payload_version: str = Field(default="1.0", min_length=1)
+    payload_version: Literal["1.0"] = "1.0"
     payload: dict[str, Any] = Field(default_factory=dict)
     correlation_id: str | None = None
 

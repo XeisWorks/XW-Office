@@ -1,8 +1,7 @@
 """Optional local HTTP ingress for Outlook add-in requests.
 
 Runs a minimal HTTPServer in a BackgroundWorker (QThread) so the UI stays
-responsive. The server handles POST /api/xw-copilot, validates HMAC when a
-secret is configured and forwards the request to XWCopilotDryRunService.
+responsive. The server accepts signed POST requests for dry-run previews.
 """
 from __future__ import annotations
 
@@ -17,6 +16,7 @@ from xw_office.services.xw_copilot.security import verify_hmac_signature
 
 if TYPE_CHECKING:
     from xw_office.services.xw_copilot.dry_run import XWCopilotDryRunService
+    from xw_office.services.xw_copilot.service import XWCopilotService
 
 logger = logging.getLogger(__name__)
 
@@ -41,8 +41,14 @@ class XWCopilotIngress:
         ingress.stop()
     """
 
-    def __init__(self, dry_run_service: "XWCopilotDryRunService", hmac_secret: str = "") -> None:
+    def __init__(
+        self,
+        dry_run_service: XWCopilotDryRunService,
+        config_service: XWCopilotService,
+        hmac_secret: str = "",
+    ) -> None:
         self._dry_run = dry_run_service
+        self._config_service = config_service
         self._hmac_secret = hmac_secret
         self._server: HTTPServer | None = None
         self._worker: BackgroundWorker | None = None
@@ -68,10 +74,14 @@ class XWCopilotIngress:
 
         dry_run = self._dry_run
         secret = self._hmac_secret
+        if not secret.strip():
+            raise ValueError("Für den lokalen Eingang ist ein HMAC-Schlüssel erforderlich.")
         signals = self.signals
-        get_config = self._dry_run._config_service.load_config
+        get_config = self._config_service.load_config
 
         class _Handler(BaseHTTPRequestHandler):
+            timeout = 5
+
             def log_message(self, fmt: str, *args: object) -> None:
                 logger.debug("Ingress: " + fmt, *args)
 
@@ -80,31 +90,34 @@ class XWCopilotIngress:
                     self.send_error(404, "Not found")
                     return
 
-                    # IP-allowlist check (skip when list is empty)
-                    allowed_ips_raw = get_config().allowed_ips.strip()
-                    if allowed_ips_raw:
-                        allowed = {ip.strip() for ip in allowed_ips_raw.split(",") if ip.strip()}
-                        client_ip = self.client_address[0]
-                        if client_ip not in allowed:
-                            logger.warning("Ingress: rejected request from %s (not in allowlist)", client_ip)
-                            self.send_error(403, "Forbidden")
-                            return
-
-                length = int(self.headers.get("Content-Length") or 0)
+                try:
+                    length = int(self.headers.get("Content-Length", ""))
+                except ValueError:
+                    length = 0
+                if length <= 0:
+                    self.send_error(400, "Invalid content length")
+                    return
                 if length > _MAX_BODY:
                     self.send_error(413, "Payload too large")
                     return
 
                 body = self.rfile.read(length)
 
-                # HMAC check (skip if no secret configured)
-                if secret:
-                    sig = self.headers.get("X-XW-Signature", "")
-                    if not verify_hmac_signature(body, sig, secret):
-                        self.send_error(401, "Invalid signature")
-                        return
-
-                result = dry_run.simulate_raw_request(body.decode("utf-8", errors="replace"))
+                sig = self.headers.get("X-XW-Signature", "")
+                if not verify_hmac_signature(body, sig, secret):
+                    self.send_error(401, "Invalid signature")
+                    return
+                config = get_config()
+                allowed = {ip.strip() for ip in config.allowed_ips.split(",") if ip.strip()}
+                if not config.enabled or (allowed and self.client_address[0] not in allowed):
+                    self.send_error(403, "Forbidden")
+                    return
+                try:
+                    raw = body.decode("utf-8")
+                except UnicodeDecodeError:
+                    self.send_error(400, "Invalid UTF-8")
+                    return
+                result = dry_run.simulate_raw_request(raw)
                 response_json = result.model_dump_json().encode("utf-8")
                 self.send_response(200 if result.accepted else 422)
                 self.send_header("Content-Type", "application/json")
@@ -116,7 +129,7 @@ class XWCopilotIngress:
 
         server = HTTPServer(("127.0.0.1", port), _Handler)
         self._server = server
-        self._port = port
+        self._port = server.server_port
 
         def _serve() -> None:
             logger.info("XW-Copilot ingress listening on 127.0.0.1:%d", port)

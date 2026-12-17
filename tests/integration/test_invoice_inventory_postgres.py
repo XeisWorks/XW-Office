@@ -26,6 +26,7 @@ from xw_office.models.product_hub_inventory import InventoryMovement
 from xw_office.repositories.product_hub import ProductHubRepository
 from xw_office.repositories.product_hub_inventory import InventoryRepository
 from xw_office.repositories.settings_kv import SettingKvRepository
+from xw_office.services.xw_copilot.service import AuditEntry, XWCopilotService
 from xw_office.services.sevdesk.part_client import PartClient
 from xw_office.services.invoice_processing.operation_claims import (
     InvoiceOperationClaimStore,
@@ -76,6 +77,30 @@ def _seed_stock(factory: sessionmaker[Session]) -> uuid.UUID:
         idempotency_key=f"baseline:{uuid.uuid4()}",
     )
     return variant.id
+
+
+def test_copilot_audit_retains_parallel_appends(
+    postgres_factory: sessionmaker[Session],
+) -> None:
+    start = threading.Barrier(2)
+
+    def append(client: int) -> None:
+        service = XWCopilotService(SettingKvRepository(postgres_factory))
+        start.wait(timeout=10)
+        for index in range(20):
+            service.append_audit_entry(
+                AuditEntry(service.utc_now(), "crm.lookup_contact", f"{client}-{index}", True, "dry_run")
+            )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        writers = [pool.submit(append, client) for client in range(2)]
+        for writer in writers:
+            writer.result(timeout=30)
+
+    shared = XWCopilotService(SettingKvRepository(postgres_factory))
+    assert {entry.correlation_id for entry in shared.load_audit_entries()} == {
+        f"{client}-{index}" for client in range(2) for index in range(20)
+    }
 
 
 def _postgres_process_claim(

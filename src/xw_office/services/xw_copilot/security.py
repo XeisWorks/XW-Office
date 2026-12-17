@@ -9,7 +9,7 @@ import time
 def generate_hmac_signature(payload_bytes: bytes, secret: str) -> str:
     """Return a hex-encoded HMAC-SHA256 signature for *payload_bytes*.
 
-    Use this on the Outlook add-in side to sign outgoing requests.
+    Sign only in a trusted process with access to the shared secret.
     """
     return hmac.new(
         secret.encode("utf-8"),
@@ -23,7 +23,7 @@ def verify_hmac_signature(payload_bytes: bytes, signature: str, secret: str) -> 
 
     Uses ``hmac.compare_digest`` to prevent timing attacks.
     """
-    if not secret:
+    if not secret or not signature.isascii():
         return False
     expected = generate_hmac_signature(payload_bytes, secret)
     return hmac.compare_digest(expected, signature)

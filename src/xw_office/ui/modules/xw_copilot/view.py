@@ -184,7 +184,7 @@ class XWCopilotView(QWidget):
         ingress_form.addRow("Port:", self._ingress_port)
 
         self._ingress_secret = QLineEdit()
-        self._ingress_secret.setPlaceholderText("HMAC-Secret (leer = keine Signaturpruefung)")
+        self._ingress_secret.setPlaceholderText("HMAC-Schlüssel eingeben")
         self._ingress_secret.setEchoMode(QLineEdit.EchoMode.Password)
         ingress_form.addRow("HMAC-Secret:", self._ingress_secret)
 
@@ -255,9 +255,9 @@ class XWCopilotView(QWidget):
         txt.setReadOnly(True)
         txt.setPlainText(
             "XW-Copilot Integrationshinweise:\n\n"
-            "1) Outlook Add-in spricht per Webhook/API mit XW-Office.\n"
-            "2) Modus dry_run: nur Vorschau/Logging, keine Live-Aktionen.\n"
-            "3) Modus live: Aktionen gegen produktive Endpunkte aktiv.\n"
+            "1) Der lokale HTTP-Eingang prüft signierte Vorschauanfragen.\n"
+            "2) Dry-Run wertet Beispieldaten aus und protokolliert das Ergebnis.\n"
+            "3) Fachabfragen benötigen eine eigene authentifizierte Schnittstelle.\n"
             "4) Bausteine werden zentral in DB gehalten (mehrere PCs).\n"
             "5) Tokens weiterhin ueber Settings/SecretService pflegen."
         )
@@ -531,6 +531,9 @@ class XWCopilotView(QWidget):
         self._ingress.update_secret(secret)
         try:
             self._ingress.start(port=port)
+        except ValueError as exc:
+            self._ingress_status.setText(str(exc))
+            return
         except OSError as exc:
             QMessageBox.warning(self, "Ingress", f"Port {port} nicht verfuegbar: {exc}")
             return

@@ -14,7 +14,7 @@ tasks:
 - id: XWC-01
   title: Inventar und Baseline
   priority: P0
-  status: planned
+  status: in_progress
   repositories:
   - Office
   - Mail
@@ -26,12 +26,14 @@ tasks:
   test_ids:
   - T01
   - T14
-  evidence: []
-  blocker: null
+  evidence:
+  - Beide aktiven main-Stände per Fast-Forward aktualisiert. Add-in-Manifeste mit lokalen und synthetischen HTTPS-Zielen validiert.
+  - Main-basierter automatischer Rollout des Sicherheitsupdates in Railway beobachtet.
+  blocker: Installationsquelle, Manifestversion, Kontotyp und Host-Build eines autorisierten Outlook-Testpostfachs müssen vor Ort abgeglichen werden.
 - id: XWC-02
   title: Mail und Zieltext binden
   priority: P0
-  status: planned
+  status: in_progress
   repositories:
   - Mail
   components: Hostadapter und Editor
@@ -42,8 +44,10 @@ tasks:
   test_ids:
   - T02
   - T03
-  evidence: []
-  blocker: null
+  evidence:
+  - Eigene Regression am aktuellen Ausgangsstand mit 5 von 20 bestandenen Fällen. Nach Absicherung 20 von 20 sowie ein zusätzlicher Test für gespeicherte Entwürfe.
+  - 39 Vitest-Tests, zwei Chromium-Tests mit simuliertem Outlook-Host, Lint, Typprüfung, Build und Manifestvalidierung erfolgreich.
+  blocker: Host-Abnahme in OWA und klassischem sowie neuem Outlook unter Windows mit synthetischen Mails und mehreren Fenstern steht aus.
 - id: XWC-03
   title: Anmeldung und Hoststart
   priority: P0
@@ -64,7 +68,7 @@ tasks:
 - id: XWC-04
   title: Vorschau und Live-Lesen trennen
   priority: P0
-  status: planned
+  status: in_progress
   repositories:
   - Office
   components: services/xw_copilot, ui/modules/xw_copilot
@@ -76,12 +80,14 @@ tasks:
   - T04
   - T09
   - T13
-  evidence: []
-  blocker: null
+  evidence:
+  - Lokaler Loopback-Eingang prüft Signatur und Freigabe. Vorschau ohne Live-Dispatcher, Vertragsversion 1.0, transaktionale Audit-Aktualisierung.
+  - 35 Python- und native Qt-Tests bei QT_SCALE_FACTOR=1.25, gezielte Typprüfung und Sichtkontrolle des Einstellungen- und Dry-Run-Tabs.
+  blocker: Paralleler Audit-Vertragstest benötigt eine isolierte PostgreSQL-Testdatenbank.
 - id: XWC-05
   title: Entwurf im Mittelpunkt
   priority: P1
-  status: planned
+  status: in_progress
   repositories:
   - Mail
   components: Taskpane, Host und Figma
@@ -96,7 +102,8 @@ tasks:
   - T03
   - T10
   - T11
-  evidence: []
+  evidence:
+  - Editierbare Figma-Frames für drei Konzepte, fünf Zielbreiten in beiden Farbschemata und sieben zusätzliche Zustände je Farbschema erstellt. Vergleichsansicht visuell kontrolliert.
   blocker: null
 - id: XWC-06
   title: Verifizierte Fachauskünfte

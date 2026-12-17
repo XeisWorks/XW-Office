@@ -137,15 +137,16 @@ class XWCopilotService:
         """Append one audit entry and keep at most _MAX_AUDIT_ENTRIES entries."""
         if self._repo is None:
             return
-        entries = self._load_raw_audit()
-        entries.append(asdict(entry))
-        if len(entries) > _MAX_AUDIT_ENTRIES:
-            entries = entries[-_MAX_AUDIT_ENTRIES:]
-        self._repo.set_value_json(_AUDIT_KEY, json.dumps(entries, ensure_ascii=False))
+        def append(raw: str | None) -> str:
+            entries = self._parse_audit(raw)
+            entries.append(asdict(entry))
+            return json.dumps(entries[-_MAX_AUDIT_ENTRIES:], ensure_ascii=False)
+
+        self._repo.mutate_value_json(_AUDIT_KEY, append)
 
     def load_audit_entries(self) -> list[AuditEntry]:
         """Return stored audit entries, newest first."""
-        raw = self._load_raw_audit()
+        raw = self._parse_audit(self._repo.get_value_json(_AUDIT_KEY)) if self._repo else []
         result: list[AuditEntry] = []
         for item in reversed(raw):
             if not isinstance(item, dict):
@@ -164,12 +165,10 @@ class XWCopilotService:
     def clear_audit_log(self) -> None:
         if self._repo is None:
             return
-        self._repo.set_value_json(_AUDIT_KEY, "[]")
+        self._repo.mutate_value_json(_AUDIT_KEY, lambda _raw: "[]")
 
-    def _load_raw_audit(self) -> list[dict[str, object]]:
-        if self._repo is None:
-            return []
-        raw = self._repo.get_value_json(_AUDIT_KEY)
+    @staticmethod
+    def _parse_audit(raw: str | None) -> list[dict[str, object]]:
         if not raw:
             return []
         try:

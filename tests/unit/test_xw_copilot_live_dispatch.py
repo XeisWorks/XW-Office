@@ -110,30 +110,3 @@ def test_missing_crm_service_returns_error() -> None:
     result = dispatcher.dispatch("crm.lookup_contact", {"query": "test"})
     assert result is not None
     assert "error" in result
-
-
-def test_live_mode_used_in_dry_run_service() -> None:
-    """When mode is live and live dispatcher is available, it takes priority."""
-    from xw_office.services.xw_copilot.dry_run import XWCopilotDryRunService
-    from xw_office.services.xw_copilot.service import XWCopilotConfig
-
-    class _CfgStub:
-        def load_config(self) -> XWCopilotConfig:
-            return XWCopilotConfig(enabled=True, mode="live")
-
-    dispatcher = XWCopilotLiveDispatcher(crm_service=_FakeCrm())  # type: ignore[arg-type]
-    svc = XWCopilotDryRunService(
-        _CfgStub(),  # type: ignore[arg-type]
-        live_dispatcher=dispatcher,
-    )
-
-    response = svc.simulate_raw_request(
-        '{"tenant":"x","mailbox":"y","action":"crm.lookup_contact",'
-        '"payload_version":"1.0","payload":{"query":"Mustermann"}}'
-    )
-
-    assert response.accepted is True
-    assert response.mode == "live"
-    # Live result contains real contacts list, not dry_run_note
-    assert "dry_run_note" not in response.preview
-    assert "contacts" in response.preview
