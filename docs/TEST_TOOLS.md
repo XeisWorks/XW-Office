@@ -1,5 +1,10 @@
 # Entwicklungs- und Testwerkzeuge
 
+## XW-CoPilot-Fallabgleich (18.12.2026)
+
+- Die fehlenden Lesekonfigurationen für Fallabgleich und START auf XW-Product-Hub sowie XW-Flow ergänzt und die Dienste erfolgreich neu ausgerollt. Autorisierter lesender Abgleich einer vom Benutzer gemeldeten Bestellnummer ergab exakt einen Wix-Treffer, `matched` und Artikeldaten. Die Prüfung mit synthetischem fremdem Absender ergab `conflict` ohne Zuordnung oder Kundendaten; der unautorisierte Zugriff meldete HTTP 401. Die synthetische START-Statusanfrage ergab HTTP 200 ohne Zuordnung. Die verbundene Graph-Identität stimmt mit der konfigurierten Office-Mailbox überein. Keine produktive Mail gelesen oder versendet, kein Geschäftsdatensatz geändert.
+- Sechs Office- und 20 Flow-Backend-Tests bestanden. Die eigentliche Outlook-Nachricht des Nutzers bleibt eine Betriebsprüfung beim erneuten Öffnen des Falls.
+
 ## CI- und Railway-Fehleranalyse (18.12.2026)
 
 - Fünf wiederholt fehlgeschlagene Windows-UI-Tests auf feste logische Testgrößen, tatsächliche Scrollbereiche und abgeschlossene Qt-Layoutberechnungen abgestimmt. 38 gezielte pytest-/pytest-qt-Tests unter Windows bei `QT_SCALE_FACTOR=1.25` bestanden. Native Screenshots der Rechnungsansicht in `.tmp/invoice-desktop-*.png` und der Wasserzeichenansicht in `.tmp/watermark-preview/` mit synthetischen Testdaten kontrolliert. Die breite Rechnungsansicht zeigt die vier Aktionsspalten bei 1600 × 1000 logischen Pixeln.

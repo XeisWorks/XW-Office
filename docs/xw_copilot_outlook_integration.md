@@ -65,6 +65,20 @@ Die optionale CoPilot-Pilotansicht fragt über ihren Server den Bestellmail-Stat
 
 XW-Office aktiviert die Schnittstelle mit `XW_ORDER_MAIL_STATUS_READ_TOKEN`. Das Gegenstück benötigt die HTTPS-Basisadresse und denselben Leseschlüssel in seiner Serverkonfiguration. Der Schlüssel für die Bestellmail-Zuordnung bleibt separat. START markiert weiterhin die geprüfte Revision. Ein wiederholter Abruf verändert weder Zuordnung noch Prüfstatus.
 
+## Lesender Fallabgleich
+
+Der produktive Office-Webdienst `XW-Product-Hub` beantwortet den Fallabgleich unter `/api/v1/copilot/case`. Der Flow-Server bestätigt die Nachricht über sein verbundenes Microsoft-Graph-Postfach und übermittelt die Bestell- oder Rechnungsnummer, den bestätigten Absender und den Nachrichtenschlüssel. Der Office-Dienst liefert bei eindeutig bestätigtem Kundenbezug Bestell-, Artikel- und verfügbare Versanddaten zurück.
+
+Die folgenden Variablen werden dienstbezogen in Railway gepflegt. Schreibende CoPilot-Aktionen benötigen eigene Freigaben.
+
+| XW-Product-Hub | XW-Flow Backend |
+| --- | --- |
+| `XW_COPILOT_CASE_READ_TOKEN` | `XW_MAIL_ASSISTANT_OFFICE_CASE_READ_TOKEN` |
+| `XW_ORDER_MAIL_STATUS_READ_TOKEN` | `XW_MAIL_ASSISTANT_OFFICE_STATUS_READ_TOKEN` |
+| Öffentliche HTTPS-Basisadresse | `XW_MAIL_ASSISTANT_OFFICE_BASE_URL` |
+
+Die zwei Schlüsselpaare sind unabhängig, zufällig erzeugt und ausschließlich serverseitig hinterlegt. Das verbundene Graph-Postfach muss mit der konfigurierten Office-Mailbox übereinstimmen. Seit 18.12.2026 sind beide lesenden Schnittstellen produktiv aktiviert. Benutzer müssen für den Fallabgleich keine Schlüssel im Add-in eintragen.
+
 3. Live-Aktionen schrittweise aktivieren
 - Start mit risikoarmen Aktionen (z. B. CRM Lookup, Rechnung lesen).
 - Danach schreibende Aktionen freischalten.
