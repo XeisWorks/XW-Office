@@ -3,7 +3,7 @@ datum: "2026-12-18"
 status: teilabgenommen
 staende:
   office: &office 61a5e39bfbb7d8e5dba5ec28fee3768f424d0add
-  flow: &flow f9ac01912006de8615cd72c317515f19916cdaa8
+  flow: &flow 10ca3bf337fc854b89be12fff17629d6f7863dc7
   flow_mengenprojektion: 6bf8bb04e83a98dd790e838c2b890bdfd5789bc0
   flow_umfangstest: 40e728a09939a30455e0c28ea4cb00420266a02b
   office_druck: 67f0ae567f016cebed895f5037cb28804209829f
@@ -27,8 +27,8 @@ nachweise:
     host_build: Chromium unter Windows
     befehl: npm run test:e2e -- --workers=1
     soll: Wechsel, kein Item, Fenster, Pop-out und späte Rückmeldungen ohne alte Übergabe.
-    ist: A-B-C, kein Item, falsches Konto, späte Übersetzung/Schreibbestätigung und Doppelklick geprüft; ein einziger Writeback.
-    beleg: outlook-addin/tests/e2e/reply-safety.spec.ts
+    ist: A-B-C, kein Item, falsches Konto, späte Übersetzung/Schreibbestätigung und Doppelklick geprüft. Zwei synthetische Browserfenster mit gemeinsamem Origin, je eine Handlerregistrierung, nur Fenster B übergibt nach leerer Auswahl in A.
+    beleg: outlook-addin/tests/e2e/reply-safety.spec.ts; checks/rollback-and-host-fixtures.cjs
     blocker: Echtes Anheften, Pop-out, zwei Outlook-Fenster und Eventregistrierung im Host ausstehend.
   - id: A03
     status: teilweise
@@ -38,7 +38,7 @@ nachweise:
     host_build: Chromium unter Windows
     befehl: pytest test_entra_signed_token.py test_entra_token.py test_auth.py test_business_actions_api.py; npm test
     soll: Fremde Audience, unberechtigtes Postfach, fehlende Anmeldung und manipulierte Referenz sperren.
-    ist: Audience/Tenant/Scope, serverseitige primäre Mailbox, Graph-InternetMessage-ID, Falltoken, falscher Kunde und Profil-Kontoübereinstimmung geprüft. Shared-Properties sperren delegierte Zugriffe im Hostadapter.
+    ist: Audience/Tenant/Scope, serverseitige primäre Mailbox, Graph-InternetMessage-ID, Falltoken, falscher Kunde und Profil-Kontoübereinstimmung geprüft. Shared-Properties sperren delegierte Zugriffe im Hostadapter und im synthetischen Fenster C.
     beleg: backend/tests/test_entra_signed_token.py; tests/unit/test_copilot_case_router.py
     blocker: NAA und echtes Shared-Mailbox-Testkonto fehlen.
   - id: A04
@@ -93,8 +93,8 @@ nachweise:
     host_build: entfällt
     befehl: pytest tests/unit/test_copilot_case_router.py
     soll: Zwei Pakete, drei Stück, eines offen, digitale Position, Sommer/Winter, keine Versandzusage aus Labels.
-    ist: Erfüllte 2, offene 1, belegte Post-Übergabe 1; digitaler Entwurfsstatus separat. AVI, fremder Trackingcode und Scan vor Bestellung zählen nicht. Zeit Europe/Vienna, DST-Überlappung ohne erfundenen Offset.
-    beleg: test_post_acceptance_requires_matching_physical_scan_after_order; test_case_distinguishes_handed_over_quantity_and_digital_workflow
+    ist: Erfüllte 2, offene 1, belegte Post-Übergabe 1 und digitaler Entwurfsstatus separat. AVI, fremder Trackingcode und Scan vor Bestellung zählen nicht. Zeit Europe/Vienna, Sommer +02:00, Winter +01:00 und DST-Überlappung ohne erfundenen Offset.
+    beleg: test_post_acceptance_requires_matching_physical_scan_after_order; test_case_distinguishes_handed_over_quantity_and_digital_workflow; checks/office-provider-fixtures.py
     blocker: Freigegebene echte Post-Feed-Testdaten und Wix-Fulfillments fehlen.
   - id: B05
     status: teilweise
@@ -104,8 +104,8 @@ nachweise:
     host_build: entfällt
     befehl: pytest tests/unit/test_copilot_case_router.py tests/unit/test_wix_orders_client.py
     soll: 401/429, Timeout, unvollständige Seiten und fehlende Trackingdaten fail closed.
-    ist: Provider-Ausnahme ergibt unavailable, fehlendes Fulfillment liefert unbekannte Mengen/Datum; Entwurf bleibt unabhängig. Paginierungsvertrag synthetisch geprüft.
-    beleg: test_provider_failure_distinguished_from_missing_and_partial_context
+    ist: Provider-Ausnahmen HTTP 401, 429 und Timeout ergeben unavailable. Fehlendes Fulfillment liefert unbekannte Mengen/Datum, Entwurf bleibt unabhängig. Paginierungsvertrag synthetisch geprüft.
+    beleg: test_provider_failure_distinguished_from_missing_and_partial_context; checks/office-provider-fixtures.py
     blocker: Echte isolierte 401/429-Providerantworten und Feedabnahme fehlen.
   - id: C01
     status: teilweise
@@ -126,7 +126,7 @@ nachweise:
     host_build: Chromium unter Windows
     befehl: pytest test_mail_assistant_analysis.py test_mail_assistant_translation.py; npm test
     soll: Kurze/gemischte/unsupported Sprache oder Zitat erzwingt explizite Wahl.
-    ist: Unbekannt statt DE-Fallback, manuelle Sprachwahl und Neuberechnung der Lesefassung; Zitatfilter und Konfliktprüfung.
+    ist: Unbekannt statt DE-Fallback, manuelle Sprachwahl und Neuberechnung der Lesefassung bei unverändertem deutschem Entwurf im synthetischen Fenster A. Zitatfilter und Konfliktprüfung.
     beleg: backend/tests/test_mail_assistant_translation.py
     blocker: null
   - id: C03
@@ -137,8 +137,8 @@ nachweise:
     host_build: entfällt
     befehl: pytest test_mail_assistant_translation.py; npm test
     soll: Providerfehler, leere/falsche Antwort, geänderter Betrag/URL/Referenz sperren.
-    ist: Fallback auf konfigurierten Anbieter, sonst untranslated; falsche Sprachquelle, unveränderte Zielantwort, Negationsverlust, geänderte Referenz, Zahlen, Währung und URL führen zur Sperre.
-    beleg: test_mail_assistant_translation.py; reply-engine.test.ts
+    ist: Fallback auf konfigurierten Anbieter, sonst untranslated. Synthetischer HTTP 429 und ReadTimeout, falsche Sprachquelle, unveränderte Zielantwort und Negationsverlust sowie geänderte Referenz, Zahlen, Währung und URL führen zur Sperre.
+    beleg: test_mail_assistant_translation.py; reply-engine.test.ts; checks/flow-provider-fixtures.py
     blocker: Live-DeepL-429/Timeout und tatsächliche Übersetzungsqualität mit Dev-Schlüsseln nicht verfügbar.
   - id: C04
     status: synthetisch_bestanden
@@ -181,8 +181,8 @@ nachweise:
     host_build: Chromium unter Windows
     befehl: npm run test:e2e -- --workers=1
     soll: Zahnrad, Verbindungskonfiguration, fehlende Rechte, Offlinefall und Escape.
-    ist: Status von OpenAI/DeepL/Graph/Fall/Auftrag/Druck/Nachlieferung im Overlay, 403 verständlich, keine Rohfehlermeldungen oder Schlüssel, Escape mit Fokus zurück. Verbindungsverwaltung bleibt über Flow.
-    beleg: smoke.spec.ts
+    ist: Status von OpenAI/DeepL/Graph/Fall/Auftrag/Druck/Nachlieferung im Overlay, synthetischer 403 und Offlinefall verständlich, keine Rohfehlermeldungen oder Schlüssel, Escape mit Fokus zurück. Verbindungsverwaltung über Flow; Ziel und Stationswahl stehen direkt an den jeweiligen Aktionen.
+    beleg: smoke.spec.ts; checks/rollback-and-host-fixtures.cjs
     blocker: Echte Integration verbinden/trennen/Provider-Lesetest nur mit freigegebenem Dev-Konto.
   - id: D03
     status: teilweise
@@ -214,8 +214,8 @@ nachweise:
     host_build: entfällt
     befehl: pytest test_copilot_orders.py test_microsoft_graph_client.py
     soll: Drei interne Wege, Originalabsender, PDF, 202 wartet, korrelierte ID und 3-s-Haken.
-    ist: Druck/Versand/Überweisung separate Tests, festes Ziel, Originalabsender im neu aufgebauten Text, ausschließlich ausgewählte PDFs. Status bis korrelierter Fall-ID wartend, dauerhaft Link auf Auftragsübersicht.
-    beleg: test_internal_order_durable_dispatch_and_case_correlation; screenshots/internal-order.png
+    ist: Druck/Versand/Überweisung separate Tests, festes Ziel, Originalabsender im neu aufgebauten Text, ausschließlich ausgewählte PDFs. Status bis korrelierter Fall-ID wartend, dauerhafter Link auf exakten Flow-Fachfall außerhalb der Liste funktionsfähig.
+    beleg: test_internal_order_durable_dispatch_and_case_correlation; screenshots/internal-order.png; screenshots/linked-print-case.png
     blocker: Isolierte Graph-Mail.Send- und echte Office-Mailbox-Ingestion fehlen.
   - id: E02
     status: synthetisch_bestanden
@@ -236,8 +236,8 @@ nachweise:
     host_build: entfällt
     befehl: pytest test_copilot_orders.py test_microsoft_graph_client.py
     soll: Fremdes Ziel/Anhang, Schutz, Größenlimit, fehlende Rechte und keine Zahlung.
-    ist: Unerlaubte Felder und fremde Anhänge abgewiesen, Größen-/PDF-Prüfung serverseitig, normale ungeschützte Nachricht erforderlich. Keine Zahlungsoperation im Pfad.
-    beleg: test_disabled_and_protected_source_never_dispatch
+    ist: Unerlaubte Felder und fremde Anhänge abgewiesen, Größen-/PDF-Prüfung serverseitig, normale ungeschützte Nachricht erforderlich. Adapter-Fake prüft Originalabsender, ausgewählte PDF-Bytes, ungültiges PDF und Graph-HTTP-403. Keine Zahlungsoperation im Pfad.
+    beleg: test_disabled_and_protected_source_never_dispatch; checks/flow-provider-fixtures.py
     blocker: Echter Graph-Consent ohne Mail.Send und geschützte Testnachricht ausstehend.
   - id: E04
     status: teilweise
@@ -247,7 +247,7 @@ nachweise:
     host_build: entfällt
     befehl: pytest tests/unit/test_customer_aftercare_redelivery.py; pytest test_copilot_orders.py
     soll: Teilmenge, genau eine Lieferkorrektur und Versandfall, kein paralleler Mailauftrag/Label.
-    ist: Repository reserviert, schreibt Position und triggert in einer Transaktion. Teilmenge 2, identische Wiederholung liefert gleiche ID; ensure_asap_dispatches einmal, Flow-Snapshot korreliert. Versandmailreservierung und Nachlieferung teilen Unique-Schlüssel.
+    ist: Repository reserviert, schreibt Position und triggert in einer Transaktion. Teilmenge 2, identische Wiederholung liefert gleiche ID. ensure_asap_dispatches einmal, Flow-Snapshot korreliert. Versandmailreservierung und Nachlieferung teilen Unique-Schlüssel. Status wird im bestehenden Live-Auftragspanel aktualisiert, danach grüner 3-s-Haken und direkter Link zum exakten Fall.
     beleg: test_copilot_partial_redelivery_is_atomic_and_dispatches_once; screenshots/redelivery.png
     blocker: Freigegebene Office-/Flow-Teststation und echte Mirror-Abnahme fehlen.
   - id: F01
@@ -281,7 +281,7 @@ nachweise:
     befehl: pytest tests/unit/test_copilot_remote_print.py; synthetischer Win32-GDI-Spooler-Watcher
     soll: Abbruch/Verbindungsverlust nach Annahme ohne zweiten Druck, virtueller Beleg.
     ist: Durable Receipt und Retry nur für Statusupload; Fake-Spooler verhindert zweiten Druck. Echter virtueller Spoolerjob 84 angenommen, einseitiges Test-PDF verifiziert; Job 85 abgebrochen, kein fertiges PDF. Kein physischer Druck.
-    beleg: .tmp/copilot-next/virtual-*.pdf (lokal), .tmp/copilot-virtual-print.py
+    beleg: .tmp/copilot-next/virtual-*.pdf (lokal), checks/virtual-print-check.py
     blocker: End-to-end Remote-Agent mit echter freigegebener Station und physischem Gerät fehlt. Bestehende Office-Receipts enthalten lokale Queue-IDs, keine numerische Windows-Spooler-ID.
   - id: G01
     status: teilweise
@@ -311,7 +311,7 @@ nachweise:
     sha: *flow
     umgebung: Caddy 2.11.9 lokal, Playwright, Railway public health/build
     host_build: Chromium unter Windows
-    befehl: npm run build; .tmp/copilot-rollback-check.cjs; smoke.spec.ts
+    befehl: npm run build; checks/rollback-and-host-fixtures.cjs; smoke.spec.ts
     soll: Stabile URL/Manifest, v1-v2-v1, Eingaben schützen, Cache und alte Assets.
     ist: Zwei unterschiedliche Build-SHAs/Asset-Hashes auf gleichem Origin, Rückweg erfolgreich. Alte Assets bei retention verfügbar, sauberer Imagewechsel liefert für wirklich fehlenden alten Hash 404. HTML/build.json no-cache, Assets immutable. Tatsächlich geöffneter synthetischer Browserentwurf bleibt beim Wechsel erhalten, Reload gesperrt. Nach Abschluss Reload auf v2, dann gleicher Origin zurück auf v1. Update während ungespeichertem Profil ebenfalls gesperrt.
     beleg: Abschluss.md
