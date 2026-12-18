@@ -15,7 +15,7 @@ class CopilotPrintStation(Base):
 
     station_id: Mapped[str] = mapped_column(String(128), primary_key=True)
     heartbeat_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    catalog: Mapped[list[dict]] = mapped_column(JSON, nullable=False)
+    catalog: Mapped[list[dict[str, object]]] = mapped_column(JSON, nullable=False)
     profiles: Mapped[list[str]] = mapped_column(JSON, nullable=False)
 
 

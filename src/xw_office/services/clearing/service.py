@@ -435,9 +435,9 @@ class PaymentClearingService:
             candidates.append(candidate)
 
         refund_usage: dict[str, int] = {}
-        for row in candidates:
-            if row.kind == TransactionKind.REFUND and row.selected and row.wix_refund_id:
-                refund_usage[row.wix_refund_id] = refund_usage.get(row.wix_refund_id, 0) + 1
+        for refund_candidate in candidates:
+            if refund_candidate.kind == TransactionKind.REFUND and refund_candidate.selected and refund_candidate.wix_refund_id:
+                refund_usage[refund_candidate.wix_refund_id] = refund_usage.get(refund_candidate.wix_refund_id, 0) + 1
         candidates = [
             replace(
                 row, status=MatchStatus.REFUND_REVIEW, selected=False,

@@ -23,8 +23,7 @@ def upgrade() -> None:
     )
     for name, type_, default in additions:
         if name not in columns:
-            kwargs = {"nullable": True} if default is None else {"nullable": False, "server_default": default}
-            op.add_column("inventory_stock", sa.Column(name, type_, **kwargs))
+            op.add_column("inventory_stock", sa.Column(name, type_, nullable=default is None, server_default=default))
 
 
 def downgrade() -> None:

@@ -4,6 +4,7 @@
 
 - Fünf wiederholt fehlgeschlagene Windows-UI-Tests auf feste logische Testgrößen, tatsächliche Scrollbereiche und abgeschlossene Qt-Layoutberechnungen abgestimmt. 38 gezielte pytest-/pytest-qt-Tests unter Windows bei `QT_SCALE_FACTOR=1.25` bestanden. Native Screenshots der Rechnungsansicht in `.tmp/invoice-desktop-*.png` und der Wasserzeichenansicht in `.tmp/watermark-preview/` mit synthetischen Testdaten kontrolliert. Die breite Rechnungsansicht zeigt die vier Aktionsspalten bei 1600 × 1000 logischen Pixeln.
 - Railway behandelte normale Katalog-Worker-Meldungen auf stderr als Fehler. Der Worker schreibt strukturierte JSON-Protokolle auf stdout mit expliziter Stufe und meldet fehlgeschlagene Zyklen als Fehler. 29 gezielte Tests für Worker, sevDesk-Projektion und Content-Web, Ruff und gezieltes mypy bestanden. Die Prüfung verwendet isolierte Datenbanken und simulierte Provider.
+- Die CI-Typprüfung verwendet Python-3.12-Typregeln passend zur installierten NumPy-Version. Die Callback-, Clearing-, Katalog- und Migrations-Typen sind präzisiert. Vollständiges mypy für 555 Quelldateien, Ruff und 102 gezielte Tests im Windows-Projektvenv einschließlich der fünf UI-Regressionen und der nachgezogenen Remote-Druck-Tests bestanden.
 
 ## CN23-Druck mit Datum, Unterschrift und Weisung bei Unzustellbarkeit (16.12.2026)
 

@@ -23,7 +23,7 @@ jobs:
       - name: Pytest
         run: pytest tests/ -v
       - name: mypy (type check)
-        run: mypy src/
+        run: mypy --python-version 3.12 src/
 
   web-e2e:
     runs-on: windows-latest

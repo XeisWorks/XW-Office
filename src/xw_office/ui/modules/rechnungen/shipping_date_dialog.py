@@ -1,6 +1,7 @@
 """One-click dispatch planning at the start of an invoice run."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -47,7 +48,7 @@ class ShippingDateDialog(QDialog):
         for button in self._abroad_buttons:
             button.hide()
 
-    def _calendar_row(self, layout: QVBoxLayout, callback: object) -> list[QPushButton]:
+    def _calendar_row(self, layout: QVBoxLayout, callback: Callable[[date], None]) -> list[QPushButton]:
         row = QHBoxLayout()
         buttons: list[QPushButton] = []
         for offset in range(5):
