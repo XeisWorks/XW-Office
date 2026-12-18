@@ -94,6 +94,8 @@ def test_row_actions_target_their_article_without_selection(
     actions.findChild(QToolButton, "article_details").click()
     details.assert_called_once_with(second)
     actions.findChild(QSpinBox, "article_copies").setValue(7)
+    copies_widget = actions.findChild(QSpinBox, "article_copies")
+    assert copies_widget.lineEdit().width() >= copies_widget.fontMetrics().horizontalAdvance("999")
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
     actions.findChild(QToolButton, "article_print").click()
     qtbot.waitUntil(lambda: window._worker is None)

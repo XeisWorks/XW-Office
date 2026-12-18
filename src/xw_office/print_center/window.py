@@ -101,7 +101,7 @@ class PrintCenterWindow(QMainWindow):
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
         self.table.setColumnWidth(0, 48)
         self.table.setColumnWidth(2, 110)
-        self.table.setColumnWidth(4, 320)
+        self.table.setColumnWidth(4, 350)
         self.table.verticalHeader().setDefaultSectionSize(40)
         self.table.verticalHeader().hide()
         self.table.setAlternatingRowColors(True)
@@ -374,7 +374,7 @@ class PrintCenterWindow(QMainWindow):
         copies.valueChanged.connect(
             lambda value: self._copy_counts.__setitem__(article.id, value)
         )
-        copies.setFixedWidth(60)
+        copies.setFixedWidth(90)
         copies.setToolTip("Anzahl Exemplare")
         copies.setAccessibleName(copies.toolTip())
         layout.addWidget(copies)
