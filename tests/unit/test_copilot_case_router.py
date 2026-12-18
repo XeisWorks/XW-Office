@@ -7,10 +7,12 @@ import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from xw_office.services.sevdesk.invoice_client import InvoiceSummary
 from xw_office.models.plc_shipment import PlcTrackingEvent
+from xw_office.models.digital_license_fulfillment import DigitalLicenseFulfillment
 from xw_office.web.routers.copilot_case import CasePackage, _read_post_acceptance, build_copilot_case_router
 
 
@@ -21,7 +23,7 @@ REQUEST = {
 }
 
 
-def fixture():
+def fixture(session_factory=None):
     wix, invoices, repo = Mock(), Mock(), Mock()
     order = {
         "id": "order-1", "number": "00123", "buyerInfo": {"email": "customer@example.test"},
@@ -43,7 +45,8 @@ def fixture():
     repo.assignment_status.return_value = None
     app = FastAPI()
     app.include_router(build_copilot_case_router(wix, invoices, repo, token=TOKEN,
-                                               mailbox=REQUEST["mailbox"], invoice_base_url="https://my.sevdesk.de/api/v1"))
+                                               mailbox=REQUEST["mailbox"], invoice_base_url="https://my.sevdesk.de/api/v1",
+                                               session_factory=session_factory))
     return TestClient(app), wix, invoices, repo, order
 
 
@@ -125,3 +128,21 @@ def test_post_acceptance_requires_matching_physical_scan_after_order():
         assert _read_post_acceptance(session, package, "2026-07-01T06:00:00Z") == "2026-07-02T10:00:00+02:00"
         assert _read_post_acceptance(session, package, "2026-07-03T06:00:00Z") is None
         assert _read_post_acceptance(session, package, None) is None
+
+
+def test_case_distinguishes_handed_over_quantity_and_digital_workflow():
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    PlcTrackingEvent.__table__.create(engine)
+    DigitalLicenseFulfillment.__table__.create(engine)
+    factory = sessionmaker(bind=engine)
+    with factory.begin() as session:
+        session.add(PlcTrackingEvent(tracking_code="TEST1", event_id="1", event_type="ANA", event_reason="AO",
+                                     occurred_at=datetime(2026, 7, 2, 10), source_sha256="a" * 64))
+        session.add(DigitalLicenseFulfillment(invoice_id="demo", order_reference="00123", state="DRAFT_READY"))
+    client, _, _, _, order = fixture(factory)
+    order["createdDate"] = "2026-07-01T06:00:00Z"
+    result = read(client).json()
+    assert result["articles"][0]["fulfilled_quantity"] == 2
+    assert result["articles"][0]["handed_over_quantity"] == 1
+    assert result["articles"][1]["handed_over_quantity"] is None
+    assert result["digital_license_state"] == "DRAFT_READY"

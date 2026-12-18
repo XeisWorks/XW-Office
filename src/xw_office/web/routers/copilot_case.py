@@ -42,6 +42,7 @@ class CaseArticle(BaseModel):
     digital: bool
     fulfilled_quantity: int | None = None
     open_quantity: int | None = None
+    handed_over_quantity: int | None = None
 
 
 class CasePackage(BaseModel):
@@ -223,6 +224,18 @@ def build_copilot_case_router(
                 with session_factory() as session:
                     for package in packages:
                         package.handed_over_at = _read_post_acceptance(session, package, order.get("createdDate"))
+                    accepted_items: dict[str, int] = {}
+                    for package, fulfillment in zip(packages, fulfillments or [], strict=True):
+                        if package.handed_over_at:
+                            for line in fulfillment.get("lineItems") or []:
+                                if isinstance(line, dict) and type(line.get("quantity")) is int and line["quantity"] > 0:
+                                    identity = str(line.get("id") or "")
+                                    accepted_items[identity] = accepted_items.get(identity, 0) + line["quantity"]
+                    for article in articles:
+                        accepted = accepted_items.get(article.id)
+                        if (not article.digital and accepted is not None and article.fulfilled_quantity is not None
+                                and accepted <= article.fulfilled_quantity):
+                            article.handed_over_quantity = accepted
                     if any(item.digital for item in articles):
                         query = select(DigitalLicenseFulfillment.state).where(
                             DigitalLicenseFulfillment.invoice_id == invoice.id if invoice else
