@@ -8,7 +8,8 @@ import fitz  # type: ignore[import-untyped]
 
 from xw_office.core.config import PrintingSection
 from xw_office.core.shared_paths import resolve_shared_path
-from xw_office.print_center.models import ArticleInput, PrintArticle, PrintReceipt
+from xw_office.print_center.models import ArticleInput, PrintArticle, PrintReceipt, article_version
+from xw_office.core.printer_detect import printer_is_ready
 from xw_office.print_center.official import OfficialCatalogue
 from xw_office.print_center.repository import OwnArticleRepository
 from xw_office.services.printing.planned_pdf_printer import (
@@ -105,17 +106,22 @@ class PrintCenterService:
                 "Druckprofile werden ausschliesslich in XW-Office gepflegt."
             )
 
-    def print_article(self, selection: PrintArticle, copies: int) -> PrintReceipt:
+    def _prepare_article(
+        self, selection: PrintArticle, copies: int, expected_version: str | None,
+    ) -> tuple[PrintArticle, str, PrintingSection, list[dict[str, str]], int]:
         if not 1 <= copies <= 999:
             raise ValueError("Die Druckmenge muss zwischen 1 und 999 liegen.")
         if selection.source in {"official", "unreleased"}:
             article = next(
-                (item for item in self._official.list_articles() if item.id == selection.id), None
+                (item for item in self._official.list_articles(force_refresh=expected_version is not None)
+                 if item.id == selection.id), None
             )
             if article is None:
                 raise ValueError("Das offizielle Produkt ist nicht mehr im Katalog. Bitte neu laden.")
         else:
             article = self._own.get(selection.id)
+        if expected_version is not None and article_version(article) != expected_version:
+            raise ValueError("Katalogversion wurde geändert. Bitte den Artikel erneut auswählen.")
         path = resolve_shared_path(article.pdf_path)
         if not path or not Path(path).is_file():
             raise ValueError("Die zugeordnete PDF ist auf diesem PC nicht erreichbar.")
@@ -123,6 +129,8 @@ class PrintCenterService:
         plan = [step.model_dump() for step in article.print_plan]
         targets = resolve_plan_targets(printing, print_plan=plan, profile_id=article.profile_id)
         self._require_native(targets)
+        if expected_version is not None and any(not printer_is_ready(target.printer_name) for target in targets):
+            raise ValueError("Drucker ist derzeit nicht bereit.")
         # Preflight every row before dispatching the first page.
         with fitz.open(path) as document:
             if document.needs_pass or len(document) == 0:
@@ -130,6 +138,14 @@ class PrintCenterService:
             page_count = len(document)
             for target in targets:
                 page_indices_from_range_text(target.range_text, page_count=page_count)
+        return article, path, printing, plan, page_count
+
+    def validate_remote_print(self, selection: PrintArticle, copies: int, expected_version: str) -> None:
+        """Repeat selection and printer checks before the remote job becomes irreversible."""
+        self._prepare_article(selection, copies, expected_version)
+
+    def print_article(self, selection: PrintArticle, copies: int, *, expected_version: str | None = None) -> PrintReceipt:
+        article, path, printing, plan, page_count = self._prepare_article(selection, copies, expected_version)
         job_ids = print_pdf_by_plan(
             path, printing, print_plan=plan, profile_id=article.profile_id,
             copies=copies, page_count=page_count, print_queue=self._queue,

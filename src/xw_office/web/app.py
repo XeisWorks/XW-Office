@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import os
+import json
 import secrets
 import tempfile
 import uuid
 from collections.abc import Generator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, status
@@ -87,6 +88,7 @@ from xw_office.web.routers.sync import build_sync_router
 from xw_office.web.routers.payment_clearing import ClearingRunCoordinator, build_clearing_router
 from xw_office.web.routers.order_mail import build_order_mail_router
 from xw_office.web.routers.copilot_case import build_copilot_case_router
+from xw_office.web.routers.copilot_print import build_copilot_print_router
 from xw_office.services.invoice_processing.order_mail import ORDER_MAILBOX
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
@@ -112,6 +114,14 @@ def _env_flag(name: str, *, default: bool) -> bool:
     if raw is None or not raw.strip():
         return default
     return raw.strip().lower() in {"1", "true", "yes", "ja", "on"}
+
+
+def _print_station_tokens() -> dict[str, str]:
+    try:
+        value = json.loads(os.getenv("XW_COPILOT_PRINT_STATION_TOKENS", "{}"))
+        return {key: token for key, token in value.items() if isinstance(token, str)} if isinstance(value, dict) else {}
+    except ValueError:
+        return {}
 
 
 @dataclass(frozen=True)
@@ -164,6 +174,9 @@ class ContentWebSettings:
     order_mail_token: str = ""
     order_mail_status_read_token: str = ""
     copilot_case_read_token: str = ""
+    copilot_print_enabled: bool = False
+    copilot_print_user_token: str = field(default="", repr=False)
+    copilot_print_station_tokens: dict[str, str] = field(default_factory=dict, repr=False)
     order_mail_mailbox: str = ORDER_MAILBOX
 
     @classmethod
@@ -203,6 +216,9 @@ class ContentWebSettings:
             order_mail_token=os.getenv("XW_ORDER_MAIL_ADDIN_TOKEN", "").strip(),
             order_mail_status_read_token=os.getenv("XW_ORDER_MAIL_STATUS_READ_TOKEN", "").strip(),
             copilot_case_read_token=os.getenv("XW_COPILOT_CASE_READ_TOKEN", "").strip(),
+            copilot_print_enabled=_env_flag("XW_COPILOT_PRINT_ENABLED", default=False),
+            copilot_print_user_token=os.getenv("XW_COPILOT_PRINT_USER_TOKEN", "").strip(),
+            copilot_print_station_tokens=_print_station_tokens(),
             order_mail_mailbox=os.getenv("MS_GRAPH_ORDER_MAILBOX", ORDER_MAILBOX).strip().lower(),
         )
 
@@ -803,6 +819,11 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
             OrderMailRepository(_session_factory) if _session_factory is not None else None,
             token=resolved.copilot_case_read_token, mailbox=resolved.order_mail_mailbox,
             invoice_base_url=_runtime_config.sevdesk.base_url,
+        ))
+    if resolved.copilot_print_user_token or resolved.copilot_print_station_tokens:
+        app.include_router(build_copilot_print_router(
+            _session_factory, enabled=resolved.copilot_print_enabled, user_token=resolved.copilot_print_user_token,
+            station_tokens=resolved.copilot_print_station_tokens,
         ))
 
     return app

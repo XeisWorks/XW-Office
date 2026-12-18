@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 from datetime import datetime
+from hashlib import sha256
+from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import JSON, DateTime, Integer, MetaData, String, Text, Uuid, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from xw_office.core.shared_paths import resolve_shared_path
 
 
 class PrintCenterBase(DeclarativeBase):
@@ -73,3 +76,20 @@ class PrintReceipt(BaseModel):
     name: str
     copies: int
     job_ids: tuple[str, ...]
+
+
+def article_version(article: PrintArticle) -> str:
+    """Version the local selection, PDF assignment and complete print plan."""
+    metadata = "unavailable"
+    try:
+        path = resolve_shared_path(article.pdf_path)
+        if path and Path(path).is_file():
+            stat = Path(path).stat()
+            metadata = f"{stat.st_size}:{stat.st_mtime_ns}"
+    except OSError:
+        pass
+    return sha256(f"{article.model_dump_json()}\n{metadata}".encode()).hexdigest()
+
+
+def article_profiles(article: PrintArticle) -> list[str]:
+    return sorted({step.profile_id for step in article.print_plan} or ({article.profile_id} if article.profile_id else set()))

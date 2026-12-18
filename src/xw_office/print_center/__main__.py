@@ -22,6 +22,7 @@ from xw_office.print_center.cache import CatalogueCache
 from xw_office.print_center.central_settings import PrintCenterSettingsRepository
 from xw_office.print_center.icons import printer_icon
 from xw_office.print_center.repository import OwnArticleRepository
+from xw_office.print_center.remote_agent import start_configured_agent
 from xw_office.print_center.service import PrintCenterService
 from xw_office.print_center.window import PrintCenterWindow
 from xw_office.services.printing.print_queue import PrintQueueService
@@ -77,7 +78,12 @@ def create_print_center_application() -> QApplication:
             c.resolve(InventoryService),
         ),
     )
-    window = PrintCenterWindow(container.resolve(PrintCenterService))
+    service = container.resolve(PrintCenterService)
+    window = PrintCenterWindow(service)
+    journal = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)) / "copilot-print-receipts"
+    agent_stop = start_configured_agent(service, journal)
+    if agent_stop is not None:
+        app.aboutToQuit.connect(agent_stop.set)
     window.setWindowIcon(printer_icon())
     _retain_main_window(app, window)
     window.show()
