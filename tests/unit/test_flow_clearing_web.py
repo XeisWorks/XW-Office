@@ -12,7 +12,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from xw_office.models.settings_kv import SettingKV
 from xw_office.repositories.settings_kv import SettingKvRepository
@@ -66,10 +65,10 @@ class FakeService:
 
 
 @pytest.fixture()
-def setup():
-    engine = create_engine(
-        "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool,
-    )
+def setup(tmp_path):
+    # Polling and the worker need independent database connections. A shared
+    # in-memory SQLite connection can roll back the worker's pending update.
+    engine = create_engine(f"sqlite:///{tmp_path / 'clearing.db'}")
     SettingKV.__table__.create(engine)
     repo = SettingKvRepository(sessionmaker(bind=engine))
     try:
@@ -82,6 +81,7 @@ def _wait(coordinator: ClearingRunCoordinator, run_id: str):
     for _ in range(100):
         result = coordinator.get(run_id)
         if result and result["state"] != "running":
+            coordinator._executor.shutdown(wait=True)
             return result
         time.sleep(0.01)
     pytest.fail("Clearing job did not finish")
@@ -151,3 +151,4 @@ def test_web_route_requires_machine_secret(setup):
             headers={"X-XW-Flow-Secret": "synthetic-test-secret"},
         )
         assert result.status_code == 200
+        _wait(coordinator, str(response.json()["run_id"]))
