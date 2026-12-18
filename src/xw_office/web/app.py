@@ -86,6 +86,7 @@ from xw_office.web.routers.sharing_admin import build_sharing_admin_router
 from xw_office.web.routers.sync import build_sync_router
 from xw_office.web.routers.payment_clearing import ClearingRunCoordinator, build_clearing_router
 from xw_office.web.routers.order_mail import build_order_mail_router
+from xw_office.web.routers.copilot_case import build_copilot_case_router
 from xw_office.services.invoice_processing.order_mail import ORDER_MAILBOX
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
@@ -162,6 +163,7 @@ class ContentWebSettings:
     flow_clearing_write_enabled: bool = False
     order_mail_token: str = ""
     order_mail_status_read_token: str = ""
+    copilot_case_read_token: str = ""
     order_mail_mailbox: str = ORDER_MAILBOX
 
     @classmethod
@@ -200,6 +202,7 @@ class ContentWebSettings:
             flow_clearing_write_enabled=_env_flag("XW_FLOW_CLEARING_WRITE_ENABLED", default=False),
             order_mail_token=os.getenv("XW_ORDER_MAIL_ADDIN_TOKEN", "").strip(),
             order_mail_status_read_token=os.getenv("XW_ORDER_MAIL_STATUS_READ_TOKEN", "").strip(),
+            copilot_case_read_token=os.getenv("XW_COPILOT_CASE_READ_TOKEN", "").strip(),
             order_mail_mailbox=os.getenv("MS_GRAPH_ORDER_MAILBOX", ORDER_MAILBOX).strip().lower(),
         )
 
@@ -792,6 +795,14 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
             public_url=resolved.public_url,
             mailbox=resolved.order_mail_mailbox,
             status_read_token=resolved.order_mail_status_read_token,
+        ))
+    if resolved.copilot_case_read_token:
+        app.include_router(build_copilot_case_router(
+            WixOrdersClient(secret_service=_EnvSecretSource()),  # type: ignore[arg-type]
+            InvoiceClient(build_sevdesk_connection(_runtime_config)),
+            OrderMailRepository(_session_factory) if _session_factory is not None else None,
+            token=resolved.copilot_case_read_token, mailbox=resolved.order_mail_mailbox,
+            invoice_base_url=_runtime_config.sevdesk.base_url,
         ))
 
     return app

@@ -10,6 +10,7 @@ import unicodedata
 from dataclasses import dataclass
 from threading import Event, RLock
 from typing import TYPE_CHECKING, Any, Protocol
+from urllib.parse import quote
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
@@ -1670,6 +1671,49 @@ class WixOrdersClient:
             logger.warning("WixOrdersClient search %s=%s failed: %s", field, value, exc)
             return {}
 
+    def search_exact_orders(self, number: str) -> list[dict[str, Any]]:
+        """Strict, uncached CoPilot lookup, including every cursor page."""
+        if not re.fullmatch(r"[0-9]{4,12}", number) or not self.has_credentials():
+            raise ValueError("Invalid order search or missing Wix credentials")
+        orders: dict[str, dict[str, Any]] = {}
+        seen_cursors: set[str] = set()
+        cursor = ""
+        for _ in range(25):
+            paging: dict[str, Any] = {"limit": 25}
+            search: dict[str, Any] = {"cursorPaging": paging}
+            if cursor:
+                paging["cursor"] = cursor
+            else:
+                search["filter"] = {"number": {"$eq": number}}
+            response = self._orders_http_client().post(
+                f"{self._orders_base}/orders/search", headers=self._headers(), json={"search": search}
+            )
+            response.raise_for_status()
+            payload = response.json()
+            rows = payload.get("orders") if isinstance(payload, dict) else None
+            metadata = payload.get("metadata") if isinstance(payload, dict) else None
+            if not isinstance(rows, list) or not isinstance(metadata, dict):
+                raise RuntimeError("Invalid Wix order search response")
+            if metadata.get("count", len(rows)) != len(rows):
+                raise RuntimeError("Inconsistent Wix order page")
+            for row in rows:
+                if not isinstance(row, dict) or not row.get("id") or str(row.get("number")) != number:
+                    raise RuntimeError("Unexpected Wix order identity")
+                order_id = str(row["id"])
+                if order_id in orders:
+                    raise RuntimeError("Duplicate Wix order identity across pages")
+                orders[order_id] = row
+            next_cursor = _dict_or_empty(metadata.get("cursors")).get("next")
+            if not next_cursor:
+                if metadata.get("hasNext") is True or (len(rows) >= 25 and metadata.get("hasNext") is not False):
+                    raise RuntimeError("Missing Wix order continuation cursor")
+                return list(orders.values())
+            if not isinstance(next_cursor, str) or next_cursor in seen_cursors or not rows:
+                raise RuntimeError("Invalid Wix order continuation cursor")
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
+        raise RuntimeError("Wix order search page budget exceeded")
+
     @staticmethod
     def _normalize_order_number(value: str) -> str:
         text = str(value or "").strip()
@@ -2667,28 +2711,43 @@ class WixOrdersClient:
         logger.info("Wix dashboard: no matching order for ref=%s after 3 attempts", ref)
         return ""
 
+    def verified_order_dashboard_url(self, order_id: str) -> str:
+        """Build the dashboard URL from an ID already returned by a successful search."""
+        site_id = self._site_id().strip()
+        if not site_id or not order_id:
+            return ""
+        return f"https://manage.wix.com/dashboard/{quote(site_id, safe='')}/ecom-platform/order-details/{quote(order_id, safe='')}"
+
     def list_fulfillments(self, reference: str) -> list[dict[str, Any]]:
         order_id = self._resolve_order_id(reference)
         if not order_id or not self.has_credentials():
             return []
-        with httpx.Client(timeout=_TIMEOUT) as client:
-            try:
-                resp = client.get(
-                    f"{self._orders_base}/fulfillments/orders/{order_id}",
-                    headers=self._headers(),
-                )
-                resp.raise_for_status()
-                payload = resp.json()
-                if isinstance(payload, dict):
-                    data = payload.get("fulfillments")
-                    if isinstance(data, list):
-                        return [item for item in data if isinstance(item, dict)]
-                if isinstance(payload, list):
-                    return [item for item in payload if isinstance(item, dict)]
-                return []
-            except httpx.HTTPError as exc:
-                logger.warning("WixOrdersClient list fulfillments failed: %s", exc)
-                return []
+        try:
+            return self.read_order_fulfillments(order_id)
+        except (httpx.HTTPError, ValueError, RuntimeError):
+            logger.warning("WixOrdersClient list fulfillments failed")
+            return []
+
+    def read_order_fulfillments(self, order_id: str) -> list[dict[str, Any]]:
+        """Read an already verified ID. Provider failure remains distinguishable from an empty list."""
+        if not order_id or not self.has_credentials():
+            raise ValueError("Missing order ID or Wix credentials")
+        response = self._orders_http_client().get(
+            f"{self._orders_base}/fulfillments/orders/{quote(order_id, safe='')}", headers=self._headers()
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if isinstance(payload, dict):
+            nested = payload.get("orderWithFulfillments")
+            if isinstance(nested, dict):
+                if nested.get("orderId") != order_id:
+                    raise RuntimeError("Unexpected Wix fulfillment order identity")
+                payload = nested.get("fulfillments")
+            else:
+                payload = payload.get("fulfillments")
+        if not isinstance(payload, list) or not all(isinstance(item, dict) for item in payload):
+            raise RuntimeError("Invalid Wix fulfillment response")
+        return payload
 
     def fetch_order_payment_details(self, order_id: str) -> dict[str, Any]:
         real_id = str(order_id or "").strip()

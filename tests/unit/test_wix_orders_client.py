@@ -17,6 +17,48 @@ class _Secrets:
         return {"WIX_API_KEY": "key", "WIX_SITE_ID": "site", "WIX_ACCOUNT_ID": ""}.get(key, "")
 
 
+def test_copilot_exact_order_search_visits_all_pages_and_preserves_numbers() -> None:
+    import json
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/ecom/v1/orders/search"
+        assert request.headers["wix-site-id"] == "site"
+        search = json.loads(request.content)["search"]
+        if "cursor" not in search["cursorPaging"]:
+            assert search["filter"] == {"number": {"$eq": "00123"}}
+            return httpx.Response(200, json={"orders": [{"id": "one", "number": "00123"}],
+                "metadata": {"count": 1, "cursors": {"next": "next"}, "hasNext": True}})
+        assert search["cursorPaging"]["cursor"] == "next"
+        return httpx.Response(200, json={"orders": [{"id": "two", "number": "00123"}],
+            "metadata": {"count": 1, "hasNext": False}})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as transport:
+        client = WixOrdersClient(secret_service=_Secrets(), http_client=transport)  # type: ignore[arg-type]
+        assert [row["id"] for row in client.search_exact_orders("00123")] == ["one", "two"]
+
+
+def test_copilot_exact_order_search_rejects_missing_second_page() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"orders": [{"id": "one", "number": "12345"}],
+            "metadata": {"count": 1, "hasNext": True}})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as transport:
+        client = WixOrdersClient(secret_service=_Secrets(), http_client=transport)  # type: ignore[arg-type]
+        with pytest.raises(RuntimeError, match="cursor"):
+            client.search_exact_orders("12345")
+
+
+def test_copilot_fulfillments_use_documented_nested_response() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/ecom/v1/fulfillments/orders/order-1"
+        return httpx.Response(200, json={"orderWithFulfillments": {"orderId": "order-1",
+            "fulfillments": [{"id": "f-1", "lineItems": [{"id": "line-1", "quantity": 2}]}]}})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as transport:
+        client = WixOrdersClient(secret_service=_Secrets(), http_client=transport)  # type: ignore[arg-type]
+        assert client.read_order_fulfillments("order-1")[0]["id"] == "f-1"
+
+
 def test_sheet_music_print_countries_reads_the_current_public_country_list() -> None:
     responses = iter([{"countries": ["DE", "US"]}, {"countries": ["DE", "PT"]}, {"error": "unavailable"}])
 
