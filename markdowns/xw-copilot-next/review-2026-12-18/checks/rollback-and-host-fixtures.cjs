@@ -156,13 +156,15 @@ async function check(expected) {
     });
     await page.goto(root + "/?layout=pilot");
     await page.locator("#reply-draft").fill("Unfertige Testeingabe");
-    await page.getByRole("button", { name: "Einstellungen" }).click();
+    await page.getByRole("tab", { name: "Einstellungen" }).click();
+    if (!(await page.locator("#build-info").isVisible())) await page.locator("summary").filter({ hasText: "Diagnose & Version" }).click();
     await page.waitForFunction(() =>
       document.querySelector("#build-info").textContent.includes("111111111111")
     );
-    await page.keyboard.press("Escape");
+    await page.getByRole("tab", { name: "Antwort" }).click();
     await start(v2);
-    await page.getByRole("button", { name: "Einstellungen" }).click();
+    await page.getByRole("tab", { name: "Einstellungen" }).click();
+    if (!(await page.locator("#build-info").isVisible())) await page.locator("summary").filter({ hasText: "Diagnose & Version" }).click();
     await page.waitForFunction(() =>
       document
         .querySelector("#build-info")
@@ -174,18 +176,21 @@ async function check(expected) {
         "Unfertige Testeingabe"
     )
       throw Error("dirty draft not protected");
-    await page.keyboard.press("Escape");
+    await page.getByRole("tab", { name: "Antwort" }).click();
     await page.locator("#reply-draft").fill("");
-    await page.getByRole("button", { name: "Einstellungen" }).click();
+    await page.getByRole("tab", { name: "Einstellungen" }).click();
+    if (!(await page.locator("#build-info").isVisible())) await page.locator("summary").filter({ hasText: "Diagnose & Version" }).click();
     await page.locator("#build-reload").click();
     await page.waitForLoadState("domcontentloaded");
-    await page.getByRole("button", { name: "Einstellungen" }).click();
+    await page.getByRole("tab", { name: "Einstellungen" }).click();
+    if (!(await page.locator("#build-info").isVisible())) await page.locator("summary").filter({ hasText: "Diagnose & Version" }).click();
     await page.waitForFunction(() =>
       document.querySelector("#build-info").textContent.includes("222222222222")
     );
-    await page.keyboard.press("Escape");
+    await page.getByRole("tab", { name: "Antwort" }).click();
     await start(v1);
-    await page.getByRole("button", { name: "Einstellungen" }).click();
+    await page.getByRole("tab", { name: "Einstellungen" }).click();
+    if (!(await page.locator("#build-info").isVisible())) await page.locator("summary").filter({ hasText: "Diagnose & Version" }).click();
     await page.waitForFunction(() =>
       document
         .querySelector("#build-info")
@@ -193,7 +198,8 @@ async function check(expected) {
     );
     await page.locator("#build-reload").click();
     await page.waitForLoadState("domcontentloaded");
-    await page.getByRole("button", { name: "Einstellungen" }).click();
+    await page.getByRole("tab", { name: "Einstellungen" }).click();
+    if (!(await page.locator("#build-info").isVisible())) await page.locator("summary").filter({ hasText: "Diagnose & Version" }).click();
     await page.waitForFunction(() =>
       document.querySelector("#build-info").textContent.includes("111111111111")
     );
@@ -260,20 +266,17 @@ async function check(expected) {
       }));
       if (metrics.overflow || !metrics.footer || metrics.dpr !== scale)
         throw Error("DPI bounds failed");
-      await dpiPage.getByRole("button", { name: "Antwortwissen" }).focus();
-      await dpiPage.keyboard.press("Enter");
-      await dpiPage.getByRole("dialog", { name: "Einstellungen" }).waitFor();
-      await dpiPage.keyboard.press("Escape");
-      if (
-        !(await dpiPage
-          .getByRole("button", { name: "Antwortwissen" })
-          .evaluate((el) => el === document.activeElement))
-      )
-        throw Error("focus did not return");
+      await dpiPage.getByRole("tab", { name: "Antwort" }).focus();
+      await dpiPage.keyboard.press("End");
+      await dpiPage.getByRole("tabpanel", { name: "Einstellungen" }).waitFor();
+      await dpiPage.keyboard.press("Home");
+      await dpiPage.getByRole("tabpanel", { name: "Antwort" }).waitFor();
+      if (!(await dpiPage.getByRole("tab", { name: "Antwort" }).evaluate(el => el === document.activeElement)))
+        throw Error("keyboard focus did not return to answer tab");
       console.log(
         "PASS emulated DPR",
         scale,
-        "no overflow, footer, keyboard dialog"
+        "no overflow, footer, keyboard navigation"
       );
       if (scale === 2)
         await dpiPage.screenshot({ path: path.join(dir, "dpi200.png") });
@@ -429,7 +432,8 @@ async function check(expected) {
       "**/api/v1/business-actions/diagnostics",
       (route) => route.abort()
     );
-    await sharedMailbox.getByRole("button", { name: "Einstellungen" }).click();
+    await sharedMailbox.getByRole("tab", { name: "Einstellungen" }).click();
+    await sharedMailbox.locator("summary").filter({ hasText: "Diagnose & Version" }).click();
     await sharedMailbox
       .getByRole("button", { name: "Integrationen prüfen" })
       .click();

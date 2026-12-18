@@ -106,3 +106,47 @@ Der Outlook-Entwurf endet mit „Mit musikalischen Grüßen“ und dem passenden
 Der gewählte Name bleibt bei Revision und Übersetzung erhalten. Outlook übernimmt den Firmen-Signaturblock. Bei einer passenden vertrauten Absage ist auch „Sorry für die schlechten Nachrichten!“ vorgesehen; im Sie-Kontext wird das Bedauern höflich formuliert.
 
 Flow-Commit `a694ebc1915f63922e91740b5e14813adace6608`. 219 fokussierte Backendtests bestanden, danach nochmals 57 gezielte Ton-/Prompt-/Übersetzungstests und 56 Ton-/Übersetzungs-/Signaturtests nach der abschließenden Normalisierung. 52 Vitest und 2 gezielte Playwright-Journeys bestanden. Vier Namensvarianten, rechtliche Begründung im passenden Fall, lizenziertes Digitalprodukt ohne pauschale Begründung, wärmere Formulierung, Namensbeibehaltung bei Revision und exakte fremdsprachige Übergabe sind mit synthetischen Testdaten belegt. Ruff und Geheimnisprüfung bestanden. Live-Modellprüfung in einer autorisierten Dev-Umgebung bleibt offen.
+
+## Folgeauftrag zu Absatzstruktur, Navigation und gemeinsamem Antwortwissen
+
+Der Benutzer meldet zusammengefallene Absätze in der freigegebenen englischen Antwort, wirkungslose Revisionsbuttons, eine zu harte Abgrenzung zum hellen Outlook und ein inaktives Stil-Labor. Diese Beobachtungen führen zu einem überarbeiteten Standardlayout und einer durchgängigen Formatprüfung.
+
+- **Antwort:** Blaugrauer Hintergrund, leicht abgesetzte Lesefassung und gedämpfte violette Hauptaktion. Optionales dunkles Schieferschema unter Einstellungen. Übersetzung oben, Stichwörter und Entwurf direkt darunter. Der Editor wächst und schrumpft mit seinem Text; die Antwortaktion und die vier Navigationstabs bleiben erreichbar.
+- **Überarbeitung:** `−` kürzt, `+` führt aus, 🙂 erhöht die Freundlichkeit und 😐 formuliert sachlicher. Beschriftung für Screenreader und Tooltip. Jede Aktion fordert eine neue Revision an. Bei ausgebliebener Modelländerung greift eine konservative Überarbeitung von Dank, Bedauern und Höflichkeitsformeln. Der Dialog meldet, wenn eine weitere sinnvolle Änderung ausbleibt. Du/Sie, Aussage, persönliche Grußformel und Entwurfsbearbeitung bleiben geschützt.
+- **Übersetzung und Outlook-Übergabe:** Absätze und einzelne Zeilen werden getrennt übersetzt und anschließend mit den ursprünglichen Zeilentrennern zusammengesetzt. DeepL erhält den Gesamtzusammenhang und bis zu 50 Textsegmente je Request. Der alternative OpenAI-Pfad erwartet dieselbe Segmentanzahl. Eine Formatabweichung sperrt die Freigabe. Der Vorschautext erhält `white-space: pre-wrap`. HTML-Entwürfe verwenden maskierten Text und `<br>`; Reintext-Entwürfe verwenden CRLF. Direkt vor dem asynchronen Schreibvorgang wird die Empfänger-/Nachrichtenbindung erneut überprüft. Quellen: [DeepL Textübersetzung](https://developers.deepl.com/api-reference/translate/request-translation), [Microsoft Body-API](https://learn.microsoft.com/en-us/office/dev/add-ins/outlook/insert-data-in-the-body).
+- **Vorgang:** Fall und Aktionen zusammengeführt. Fünf Icon-Kacheln für Fall, Druck, Vorlage, To-dos und Termin. Beim Öffnen der Druckansicht lädt die Druckstation automatisch. Die Fachabläufe verwenden ihre vorhandenen Schnittstellen und Freigaben.
+- **Info:** Suchbare, einzeln editierbare Wissensbausteine mit Titel, Kategorie, Tags, Inhalt und Aktivstatus. Strukturierte Bausteine ermöglichen gezielte Wissensauswahl und unabhängige Revisionen. Allgemeingültige Anweisungen gehören in das persönliche Profil. Die vorhandenen zentralen Snippet-Endpunkte werden von XW-Flow und Outlook gemeinsam verwendet. Gleichzeitige Änderungen werden erkannt; lokale Eingaben bleiben beim Konflikt erhalten.
+- **Einstellungen:** Allgemeine Anweisungen, Tonregeln, verbotene Formulierungen, Übersetzungsglossar und freigegebene Beispiele sind in beiden Clients editierbar. Ein Profil gehört zur angemeldeten Identität. Das Stil-Labor analysiert auch ungespeicherte Eingaben nach Klick auf „Analysieren“, zeigt die erkannte Anrede und Grußformel sowie Satzstil und Handlungsweise und speichert erst nach ausdrücklichem Speichern. Beispielantworten durch eine Zeile `---` trennen. Beide Oberflächen laden die gemeinsamen Daten erneut bei Rückkehr bzw. Fokus. Die Migration ergänzt zwei nullable Felder in Profil und Revisionshistorie. Ältere Clients dürfen diese Felder auslassen; vorhandene Werte bleiben erhalten. Die Flagged-Mail-Antworten der Flow-PWA nutzen ebenfalls das persönliche Profil.
+
+Flow-Code `e2a9328891581f0e9341b0fa9d9205cc747caec6` auf `origin/main`.
+
+### Gerenderte Ansichten mit synthetischen Daten
+
+| Ansicht | Screenshot |
+|---|---|
+| Antwort, 360 CSS-px | [Standard](ux-2026-12-18/absatz-und-navigation/antwort-360.png) · [Dunkle Option](ux-2026-12-18/absatz-und-navigation/option-dunkel.png) |
+| Übersetzungsfreigabe | [Französisch mit Absätzen](ux-2026-12-18/absatz-und-navigation/uebersetzungsfreigabe-360.png) |
+| Vorgang | [Druckcenter](ux-2026-12-18/absatz-und-navigation/vorgang-druck.png) |
+| Info | [Liste](ux-2026-12-18/absatz-und-navigation/info-liste.png) · [Ausgewählter Baustein](ux-2026-12-18/absatz-und-navigation/info-editor.png) |
+| Einstellungen | [Stil-Labor](ux-2026-12-18/absatz-und-navigation/stil-labor.png) |
+| BrowserStack Windows 11 / Edge | [320 CSS-px, helles Hostschema](ux-2026-12-18/absatz-und-navigation/edge-320.png) |
+| Öffentliche Railway-Taskpane | [320 CSS-px, produktiver Build mit synthetischen API- und Office-Fixtures](ux-2026-12-18/absatz-und-navigation/production-320.png) |
+
+### Abnahmebefunde
+
+| Prüfung | Tatsächliches Ergebnis |
+|---|---|
+| Backend | 217 fokussierte Tests bestanden. Unter anderem zusammengefallene DeepL-Segmente mit strukturiertem Fallback, manuell gesetzter einfacher Umbruch vor dem Namen, vier Revisionsaktionen, Profilrevision und gemeinsame PWA-Profilverwendung. |
+| Add-in | 54 Vitest und 18 Playwright-Journeys bestanden. 10 Breiten-/Hostschema-Kombinationen (280–480 CSS-px), dynamische Editorhöhe, vier tatsächlich geänderte Entwürfe mit korrektem Revisionsauftrag, Info-Konflikt, Stilvorschau, Fall-/Druckintegration, Übersetzungsfreigabe und exakter HTML-/Reintext-Writeback. TypeScript, ESLint, Vite und lokale/produktive Manifest-Validierung bestanden. |
+| PWA | 7 Settings-Vitest, ein Playwright-Profilkonflikt, TypeScript, Produktionsbuild und PWA-Assetcheck bestanden. |
+| BrowserStack | Windows 11/Edge, vier Breiten 280/320/360/420 CSS-px mit zwei Hostschemata, 8/8. Keine horizontale Überbreite, sichtbare Navigation und Antwortaktion, neuer Standard. Tunnel beendet. |
+| Migration/Update | Isolierte SQLite-Historie upgrade/downgrade/upgrade bis `copilot_profile_rules_20261218`. Isoliertes PostgreSQL mit vorhandenen synthetischen Profil- und Historienzeilen ebenfalls vor/zurück/vor erfolgreich; die bestehenden Inhalte bleiben erhalten. Caddy-/Host-Fixture erneut bestanden: stabile URL, Hashwechsel, Rückweg, Eingabeschutz, DPR 1/1,25/1,5/2, Tastaturnavigation, Fenster- und Shared-Mailbox-Sicherheit, Offline-Diagnose. |
+| Repository | Ruff, OpenAPI-/Frontend-Vertragsprüfung (5 Interfaces), Markdown-/Quellencheck und staged Gitleaks erfolgreich. |
+
+Der erste parallele Browserlauf hatte drei Zeitüberschreitungen und einen erkannten Druckstations-Ladefehler. Der Ladefehler wurde behoben. Der vollständige serielle Lauf war anschließend zweimal erfolgreich. Der PWA-Profiltest wurde nach einer Zeitüberschreitung mit erzeugtem Dev-Bundle erneut erfolgreich ausgeführt. Die Testdaten und Providerantworten waren synthetisch; es wurden keine realen Mails, Bestell- oder Druckaufträge ausgelöst. Die produktive Classic-Installation und die tatsächliche LLM-/DeepL-Ausgabe im autorisierten Testpostfach bleiben eigene Abnahmeschritte. Die bestehenden Dev-Schlüssel für BrowserStack standen zur Verfügung; die autorisierten Dev-Modellschlüssel fehlten in der vorherigen Prüfung.
+
+### Auslieferung des Folgeauftrags
+
+- Railway-Backend, Flow-PWA und XW-CoPilot jeweils `SUCCESS` für `e2a9328891581f0e9341b0fa9d9205cc747caec6`. Öffentliche Add-in-Buildinformation identisch. HTTP 200 für beide Health-Endpunkte und die PWA. Die unautorisierte Profil-Konfigurationsabfrage liefert HTTP 401. Die neue Migration ist im Backend-Deploylog nachweisbar. Ein produktiver Flag-Override für persönliche Profile ist nicht gesetzt; der neue Standard aktiviert sie für authentifizierte Nutzer.
+- Die öffentlich ausgelieferte Taskpane wurde mit synthetischen API- und Office.js-Fixtures erneut im Browser geöffnet. Blaugraues Schema, alle vier Fußnavigationselemente, automatische Sprache und sichtbare Antwortöffnung bestätigt. Die vorhandene Manifest-ID und HTTPS-URLs sind unverändert. Taskpane schließen und wieder öffnen. In `Einstellungen > Diagnose & Version` erscheint `Build e2a932889158`.
+- [GitHub CI zum Code-Commit](https://github.com/XeisWorks/XW-Flow/actions/runs/50311534092).

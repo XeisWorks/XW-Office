@@ -117,6 +117,7 @@ tasks:
   - Synthetischer BrowserStack-Check unter Windows 11. Chrome und Edge bestanden je 10 Breiten-/Farbschema-Kombinationen. Pilotlayout per Build-Flag aktivierbar.
   - Review D03/D04. 10 lokale und 8 Windows-11-Edge-Breite-/Schema-Kombinationen bestanden; Editor 275 px in BrowserStack. Figma-Flow-Referenz und synthetische Screenshots archiviert.
   - UX-Folgeauftrag 18.12.2026. Dunkles kompaktes Standardlayout im aktiven Build d32fcd2, drei Tabs, automatische Lesefassung oben und fixierte Antwortaktion. Identischer 320-x-640-Vergleich verschiebt Stichwörter von Y=725 auf 245 px und den Editor von Y=809 auf 328 px. 10 lokale Breite-/Hostschema-Fälle und 8 finale Windows-11-Edge-Fälle bestanden; bei langer Lesefassung mindestens 175 px Editorhöhe.
+  - Absatz-/Bedienungs-Folgeauftrag 18.12.2026. Blaugrauer Standard mit dunkler Option, vier Fußnavigationstabs, automatisch wachsende und schrumpfende Editorhöhe, aufgeräumtes Vorgangsmenü. 10 lokale Breite-/Hostschema-Fälle, 8 BrowserStack-Windows-Edge-Fälle und 4 DPR-Stufen bestanden. Gerenderte Ansichten in UX_und_Antwortqualitaet_2026-12-18.md.
   blocker: Bedienmessung und visuelle Freigabe im echten Outlook-Host stehen aus.
 - id: XWC-06
   title: Verifizierte Fachauskünfte
@@ -166,6 +167,7 @@ tasks:
   - Review C01-C05/G01. 32 Golden Mails, 50 Wiederholungen bestanden, p50 3,707 ms und p95 5,707 ms heuristisch. Sieben Sprachen, FR-Workflow, Negations-/Referenzschutz und servergeprüfte Fachfakten ergänzt.
   - UX-Folgeauftrag 18.12.2026. Expliziter Outlook-Signaturmodus ohne Firmenblock bei Prepare, Revise und Check; Web-/Graph-Signaturvertrag erhalten. Kontextgerechte Anrede, Du/Sie-Prüfung, kurze Negation und automatische Sprache mit Provider-Vorrang. 212 fokussierte Backendtests einschließlich 33 neuer Ton-/Anrede-Testfälle, 52 Vitest und 17 Playwright-Journeys bestanden.
   - Stil-Folgeauftrag 18.12.2026. Freundlicher Dank bei passender Anfrage, aufrichtiges Bedauern bei Absage und musikalische Grußformel mit vier kontextgerechten persönlichen Namensvarianten. Namensbeibehaltung bei Revision und Übersetzung, 219 fokussierte Backendtests und zwei gezielte Browserjourneys bestanden. Die vom Betreiber vorgegebene rechtliche PDF-Auskunft ist auf den passenden Notenversand-Fall begrenzt.
+  - Absatz-/Bedienungs-Folgeauftrag 18.12.2026. Strukturerhaltende Übersetzung, exakte Absatzfreigabe und sichere HTML-/Reintext-Übergabe. Vier Revisionsaktionen mit sichtbarer Überarbeitung, 217 fokussierte Backendtests, 54 Add-in-Vitest und 18 Playwright-Journeys bestanden.
   blocker: Live-Modell-, Latenz- und Kostenvergleich mit zugelassenen Dev-APIs sowie semantische Blindbewertung fehlen.
 - id: XWC-08
   title: Privates Profil mit Revisionen
@@ -187,6 +189,7 @@ tasks:
   - Persönliche Anweisungen, Ton und explizit freigegebene Beispiele sind kontogebunden und optional zentral speicherbar. Änderungen prüfen die erwartete Revision. Gelöschte Beispiele stehen der Stilableitung nicht mehr zur Verfügung.
   - Migration vor/zurück/vor auf SQLite und isoliertem PostgreSQL 17.12 erfolgreich. Vitest und Chromium prüfen Speichern, Sichtbarkeit des Konflikts und Neuladen. Baustein- und Vorlagenrevisionen sind in der Datenbank abgesichert.
   - Review D01/D02. Gemeinsame Flow-Kachel und Buch; kontogebundene Revisionen, Vergleich und Wiederherstellung, History-Migration vor/zurück/vor auf PostgreSQL 17.12.
+  - Absatz-/Bedienungs-Folgeauftrag 18.12.2026. Zentrale editierbare Antwortregeln, Glossar, verbotene Formulierungen sowie analysierbare freigegebene Beispiele in beiden Clients. Gemeinsamer versionierter Info-Bausteineditor. PWA-Profilverwendung serverseitig geprüft; 7 Settings-Vitest, PWA-Konflikt-Journey und Add-in-Konflikt-/Stil-Labor-Journeys bestanden. Profilerweiterung vor/zurück/vor auf SQLite und isoliertem PostgreSQL mit Bestandsprofil und Historienzeile geprüft.
   blocker: Pilotfreigabe im Testmandanten und echte Abnahme aus zwei Clients stehen aus.
 - id: XWC-09
   title: Bestellkontext und START verbinden
