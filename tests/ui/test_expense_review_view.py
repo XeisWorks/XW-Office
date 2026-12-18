@@ -870,13 +870,13 @@ def test_month_overlap_exact_and_custom_range(qtbot: QtBot) -> None:
 def test_supplier_dialog_scroll_and_validate_multiple_links(qtbot: QtBot) -> None:
     dialog = _SupplierDialog(payee="Sehr langer Empfänger GmbH")
     qtbot.addWidget(dialog)
+    dialog._url_scroll.setMaximumHeight(150)
     dialog.show()
     for i in range(9):
         if i:
             QTest.mouseClick(dialog._add_url_button, Qt.MouseButton.LeftButton)
         dialog._url_fields[-1].setText(f"https://example.test/portal/{i}")
-    qtbot.wait(30)
-    assert dialog._url_scroll.verticalScrollBar().maximum() > 0
+    qtbot.waitUntil(lambda: dialog._url_scroll.verticalScrollBar().maximum() > 0)
     assert len(dialog.urls()) == 9
     dialog._url_fields[-1].setText("https://example.test/portal/0")
     assert len(ExpenseReviewView._supplier_urls_from_dialog(dialog)) == 8

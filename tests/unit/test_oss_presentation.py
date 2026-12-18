@@ -121,7 +121,8 @@ def test_period_change_clears_stale_results_and_blocks_export(
     assert "EUR 107,00" in summary.toPlainText()
     table = view.findChild(QTableView, "ossTable")
     assert table is not None
-    assert summary.geometry().right() < table.geometry().left()
+    # Resizing the summary posts a Qt layout request after the worker finishes.
+    qtbot.waitUntil(lambda: summary.geometry().right() < table.geometry().left())
     assert summary.geometry().top() == table.geometry().top()
     assert summary.width() < table.width()
     margins = summary.contentsMargins()

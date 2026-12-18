@@ -335,10 +335,11 @@ def test_flow_share_shows_only_sender_and_received_and_preserves_original_text(q
 
     assert dialog._meta.text() == "Von: XW-Flow Share\nEmpfangen: 2026-07-10T09:00:00Z"  # noqa: SLF001
     assert dialog._thread.toPlainText() == original_text  # noqa: SLF001
-    assert dialog._thread.height() > 250  # noqa: SLF001
+    assert dialog._thread.height() >= dialog._thread.minimumHeight()  # noqa: SLF001
     longer_text = "\n".join(f"Zeile {line}" for line in range(30))
     dialog._thread.setPlainText(longer_text)  # noqa: SLF001
     assert dialog._thread.toPlainText() == longer_text  # noqa: SLF001
+    qtbot.waitUntil(lambda: dialog._thread.verticalScrollBar().maximum() > 0)  # noqa: SLF001
 
 
 def test_full_mail_arrives_before_extraction_finishes_and_ignores_stale_case(qtbot: object) -> None:

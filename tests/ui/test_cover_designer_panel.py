@@ -51,7 +51,8 @@ def test_watermark_tab_uses_portable_output_and_creates_pdf(qtbot, qapp, tmp_pat
     qtbot.addWidget(view)
     tabs = view.findChild(QTabWidget)
     tabs.setCurrentIndex(tabs.count() - 1)
-    view.resize(1060, 680)
+    # Keep the requested logical dimensions on smaller CI desktops as well.
+    view.setFixedSize(1060, 680)
     view.show()
     qtbot.waitExposed(view)
     assert view._watermark_output_lbl.text() == r"OneDrive - XeisWorks\02 XeisWorks\24 Digitale Lizensierung"
@@ -131,10 +132,10 @@ def test_watermark_tab_uses_portable_output_and_creates_pdf(qtbot, qapp, tmp_pat
     assert view.width() == 1060 and view.height() == 680
     assert tabs.currentWidget().findChild(QScrollArea).horizontalScrollBar().maximum() == 0
     assert view.grab().save(str(screenshot_dir / "dark-gold-1060.png"))
-    view.resize(1380, 960)
+    view.setFixedSize(1380, 960)
     qtbot.wait(100)
     assert view.grab().save(str(screenshot_dir / "dark-gold-1380.png"))
-    view.resize(1060, 520)
+    view.setFixedSize(1060, 520)
     # Windows can clamp the top-level window to a different height at high DPI.
     # Constrain the actual controls pane so the overflow check is reproducible.
     controls_scroll = tabs.currentWidget().findChild(QScrollArea)

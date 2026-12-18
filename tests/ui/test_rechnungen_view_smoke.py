@@ -4975,7 +4975,8 @@ def test_invoice_desktop_layout_dark(qtbot, monkeypatch, qapp):
                         lambda _: types.SimpleNamespace(confirmed_wix_order_number="21426"), raising=False)
     window = TagesgeschaeftView(container)
     qtbot.addWidget(window)
-    window.resize(1366, 860)
+    # Exercise logical window sizes independently of the runner's desktop resolution.
+    window.setFixedSize(1366, 860)
     window.show()
     view = _wait_embedded_rechnungen(qtbot, window)
     summaries = [
@@ -5034,19 +5035,19 @@ def test_invoice_desktop_layout_dark(qtbot, monkeypatch, qapp):
         output_dir.mkdir(exist_ok=True)
         suffix = os.environ.get("XW_INVOICE_SCREENSHOT_SUFFIX", "")
         assert window.grab().save(str(output_dir / f"invoice-desktop-dark{suffix}.png"))
-        window.resize(1280, 720)
+        window.setFixedSize(1280, 720)
         qtbot.wait(100)
         assert view._detail_scroll.horizontalScrollBar().maximum() == 0
         assert view._detail_scroll.verticalScrollBar().maximum() > 0
         assert window.grab().save(str(output_dir / f"invoice-desktop-compact{suffix}.png"))
         assert view._actions_columns == 3
-        window.resize(1600, 1000)
+        window.setFixedSize(1600, 1000)
         view._main_splitter.setSizes([1000, 530])
         qtbot.wait(60)
         assert view._actions_columns == 4
         assert view._detail_scroll.horizontalScrollBar().maximum() == 0
         assert window.grab().save(str(output_dir / f"invoice-desktop-wide{suffix}.png"))
-        window.resize(1280, 720)
+        window.setFixedSize(1280, 720)
         view._main_splitter.setSizes([890, 370])
         qtbot.wait(60)
         # Stress the toolbar with all queue counts and the longest address.

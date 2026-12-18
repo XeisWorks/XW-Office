@@ -11,6 +11,7 @@ import datetime as dt
 import json
 import logging
 import os
+import sys
 import time
 from collections.abc import Callable
 
@@ -36,6 +37,12 @@ from xw_office.services.wix.client import WixProductsClient
 from xw_office.services.wix.product_details_client import WixProductDetailsClient
 
 logger = logging.getLogger("xw.catalog-worker")
+
+
+class _CatalogLogFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        level = {"WARNING": "warn", "CRITICAL": "error"}.get(record.levelname, record.levelname.lower())
+        return json.dumps({"level": level, "logger": record.name, "message": super().format(record)})
 
 
 class _EnvironmentSecrets:
@@ -151,7 +158,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.render_assets:
         worker.register_handler("product.asset_render_requested", ProductAssetJobService(factory).run)
     conflicts = ConflictWizardService(factory)
-    logging.basicConfig(level=logging.INFO)
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(_CatalogLogFormatter())
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
     logging.getLogger("httpx").setLevel(logging.WARNING)
     next_scan = 0.0
     while True:
@@ -162,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
                                conflicts=conflicts, apply=args.apply, auto_correct=args.auto_correct, scan=scan)
             success = not any(isinstance(value, dict) and (value.get("error") or value.get("errors") or value.get("failed") or value.get("lost_claim")) for value in result.values())
             # Log counts only; no provider response or product/tenant details.
-            logger.info("Catalog cycle %s", json.dumps({key: {k: len(v) if k == "errors" and isinstance(v, list) else v for k, v in value.items() if isinstance(v, (int, bool)) or k in {"error", "errors"}}
+            logger.log(logging.INFO if success else logging.ERROR, "Catalog cycle %s", json.dumps({key: {k: len(v) if k == "errors" and isinstance(v, list) else v for k, v in value.items() if isinstance(v, (int, bool)) or k in {"error", "errors"}}
                 for key, value in result.items() if isinstance(value, dict)}, default=str))
         except Exception:
             logger.error("Catalog cycle failed; retry on next poll")

@@ -1,4 +1,6 @@
 """Actual catalog CLI startup against an isolated DB; no provider transport."""
+import json
+import logging
 import uuid
 from types import SimpleNamespace
 
@@ -10,6 +12,14 @@ from xw_office.models.base import Base
 from xw_office.repositories.product_hub_sync import append_outbox_event
 from xw_office.services.product_hub import catalog_worker_cli as cli
 from xw_office.services.product_hub.operation_status import operation_status
+
+
+@pytest.mark.parametrize("severity, level", [(logging.INFO, "info"), (logging.WARNING, "warn"), (logging.ERROR, "error")])
+def test_catalog_log_retains_severity(severity, level):
+    record = logging.LogRecord("xw.catalog-worker", severity, "", 0, "Cycle %s\nnext line", ("test",), None)
+    formatted = cli._CatalogLogFormatter().format(record)
+    assert len(formatted.splitlines()) == 1
+    assert json.loads(formatted) == {"level": level, "logger": "xw.catalog-worker", "message": "Cycle test\nnext line"}
 
 
 @pytest.mark.parametrize("apply", [False, True])

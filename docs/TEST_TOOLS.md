@@ -1,5 +1,10 @@
 # Entwicklungs- und Testwerkzeuge
 
+## CI- und Railway-Fehleranalyse (18.12.2026)
+
+- Fünf wiederholt fehlgeschlagene Windows-UI-Tests auf feste logische Testgrößen, tatsächliche Scrollbereiche und abgeschlossene Qt-Layoutberechnungen abgestimmt. 38 gezielte pytest-/pytest-qt-Tests unter Windows bei `QT_SCALE_FACTOR=1.25` bestanden. Native Screenshots der Rechnungsansicht in `.tmp/invoice-desktop-*.png` und der Wasserzeichenansicht in `.tmp/watermark-preview/` mit synthetischen Testdaten kontrolliert. Die breite Rechnungsansicht zeigt die vier Aktionsspalten bei 1600 × 1000 logischen Pixeln.
+- Railway behandelte normale Katalog-Worker-Meldungen auf stderr als Fehler. Der Worker schreibt strukturierte JSON-Protokolle auf stdout mit expliziter Stufe und meldet fehlgeschlagene Zyklen als Fehler. 29 gezielte Tests für Worker, sevDesk-Projektion und Content-Web, Ruff und gezieltes mypy bestanden. Die Prüfung verwendet isolierte Datenbanken und simulierte Provider.
+
 ## CN23-Druck mit Datum, Unterschrift und Weisung bei Unzustellbarkeit (16.12.2026)
 
 - Der direkte PLC-Druck ergänzt die A5-Druckfassung mit dem Tagesdatum und einer optionalen PNG aus `%LOCALAPPDATA%\XeisWorks\XW-Office\plc\holl_sign.png`. Die Weisung **Bei Unzustellbarkeit als preisgegeben behandeln** ist pro Dialog vorausgewählt und abwählbar. Das PLC-Original und die fertige A5-Fassung werden getrennt archiviert. Nachdrucke verwenden die vorhandene Druckfassung.
