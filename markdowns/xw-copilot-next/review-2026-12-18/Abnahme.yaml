@@ -5,7 +5,8 @@ basis:
   Office: 6c53afe2e1d1e89aa9ab98f4d7ac781efbd423df
   Flow: d186cb9bf45dad8abbbc58c57ce3f930ec3e426a
   vergleich: 26f2fcc2c49ef8fd5fd998db767c53661220209c
-status: geplant
+status: teilabgenommen
+nachweise: Nachweise.yaml
 regeln:
   - Vor Änderung reproduzieren, danach erneut ausführen und Belege je ID erfassen.
   - Ein Browser-Mock ersetzt keine Host-, Graph-, Drucker- oder Providerabnahme.

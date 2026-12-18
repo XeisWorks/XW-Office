@@ -1,0 +1,340 @@
+version: 1
+datum: "2026-12-18"
+status: teilabgenommen
+staende:
+  office: &office 61a5e39bfbb7d8e5dba5ec28fee3768f424d0add
+  flow: &flow f9ac01912006de8615cd72c317515f19916cdaa8
+  flow_mengenprojektion: 6bf8bb04e83a98dd790e838c2b890bdfd5789bc0
+  flow_umfangstest: 40e728a09939a30455e0c28ea4cb00420266a02b
+  office_druck: 67f0ae567f016cebed895f5037cb28804209829f
+nachweise:
+  - id: A01
+    status: teilweise
+    repo: Flow/Office
+    sha: [*flow, *office]
+    umgebung: Railway production lesend, Windows lokal
+    host_build: Microsoft 365 Apps 16.0.20625.20232 x64 installiert
+    befehl: Railway describe_service/list_deployments, curl build.json/health, Office-Manifestvalidator, WEF-Registry und XML-Cache lesend
+    soll: Aktuelle Quelle, Build, Manifest, API, Flag und Kontotyp identisch nachvollziehen.
+    ist: Railway XW-CoPilot aus XeisWorks/XW-Flow main /outlook-addin; tatsächlicher API-Host xw-assistant-api.up.railway.app, UI flow.xeisworks.at. Office-Fach-API ist XW-Product-Hub. Manifest ID und HTTPS-URLs synthetisch validiert.
+    beleg: Abschluss.md
+    blocker: Kein installiertes CoPilot-XML im zugänglichen WEF-Cache, Registry-Sideload-Eintrag weist auf keine zugängliche XML-Datei. Testpostfach und tatsächlich aktiviertes Classic-Manifest fehlen.
+  - id: A02
+    status: teilweise
+    repo: Flow
+    sha: *flow
+    umgebung: Playwright Office.js-Fixture
+    host_build: Chromium unter Windows
+    befehl: npm run test:e2e -- --workers=1
+    soll: Wechsel, kein Item, Fenster, Pop-out und späte Rückmeldungen ohne alte Übergabe.
+    ist: A-B-C, kein Item, falsches Konto, späte Übersetzung/Schreibbestätigung und Doppelklick geprüft; ein einziger Writeback.
+    beleg: outlook-addin/tests/e2e/reply-safety.spec.ts
+    blocker: Echtes Anheften, Pop-out, zwei Outlook-Fenster und Eventregistrierung im Host ausstehend.
+  - id: A03
+    status: teilweise
+    repo: Flow/Office
+    sha: [*flow, *office]
+    umgebung: FastAPI-Testclient, Office.js-Fixture, Entra signierte synthetische Token
+    host_build: Chromium unter Windows
+    befehl: pytest test_entra_signed_token.py test_entra_token.py test_auth.py test_business_actions_api.py; npm test
+    soll: Fremde Audience, unberechtigtes Postfach, fehlende Anmeldung und manipulierte Referenz sperren.
+    ist: Audience/Tenant/Scope, serverseitige primäre Mailbox, Graph-InternetMessage-ID, Falltoken, falscher Kunde und Profil-Kontoübereinstimmung geprüft. Shared-Properties sperren delegierte Zugriffe im Hostadapter.
+    beleg: backend/tests/test_entra_signed_token.py; tests/unit/test_copilot_case_router.py
+    blocker: NAA und echtes Shared-Mailbox-Testkonto fehlen.
+  - id: A04
+    status: teilweise
+    repo: Flow
+    sha: *flow
+    umgebung: Vitest und Playwright
+    host_build: Office.js-Fixture
+    befehl: npm test; npm run test:e2e -- --workers=1
+    soll: Compose-Text und Zitat erhalten, vorhandene Signatur einmal, kein Versand.
+    ist: Sichere Cursor-Einfügung, explizite Replace-Bestätigung, Abbruch bei geänderten Empfängern/Body, vorhandene kanonische Signatur erkannt und exakter Einfügetext geprüft. No-Reply im Qualitätsgate.
+    beleg: outlook-addin/tests/unit/reply-engine.test.ts; backend/tests/test_mail_assistant_quality_gate.py
+    blocker: Tatsächliches Signaturverhalten und ungespeicherte Pop-out-Entwürfe im Classic-Host offen.
+  - id: B01
+    status: synthetisch_bestanden
+    repo: Flow
+    sha: *flow
+    umgebung: Vitest
+    host_build: entfällt
+    befehl: npm test
+    soll: Bestellnummer und Rechnung separat, irrelevante Zahlen und Zitate ignorieren.
+    ist: Typisierte Kandidaten inklusive führender Null und Zitatfilter bestanden.
+    beleg: outlook-addin/tests/unit/candidate-extractor.test.ts
+    blocker: null
+  - id: B02
+    status: synthetisch_bestanden
+    repo: Office/Flow
+    sha: [*office, *flow]
+    umgebung: FastAPI mit synthetischen Wix-/START-/sevdesk-Daten
+    host_build: entfällt
+    befehl: pytest tests/unit/test_copilot_case_router.py tests/unit/test_wix_orders_client.py
+    soll: Null Treffer, Mehrdeutigkeit, anderer Kunde und START-Konflikt korrekt behandeln.
+    ist: Abweichungen sperren die Fallprojektion, exakte Nummer und vollständige Suchseiten erforderlich, führende Null erhalten.
+    beleg: tests/unit/test_copilot_case_router.py
+    blocker: null
+  - id: B03
+    status: teilweise
+    repo: Office/Flow
+    sha: [*office, *flow]
+    umgebung: Playwright/FastAPI/Figma
+    host_build: Chromium und Windows Edge
+    befehl: npm run test:e2e -- --workers=1; pytest tests/unit/test_copilot_case_router.py
+    soll: Verifizierte Provider-IDs, richtige Rechnungsansicht, Gutscheinlink und Marken.
+    ist: Exakte Wix- und sevdesk-Links, Draft edit, final detail, Gutscheinverwaltung unabhängig vom Fall. Original-Wix-Logo in beiden Schemen, Post und sevdesk Textbuttons. Keine geschützten Dokumente ohne belegten Zugriff.
+    beleg: screenshots/case-320-dark.png; Abschluss.md
+    blocker: Provider-Testmandanten, Freigabe der Post-/sevdesk-Assets und Berechtigungsnachweis für zusätzliche geschützte Dokumente fehlen.
+  - id: B04
+    status: teilweise
+    repo: Office/Flow
+    sha: [*office, *flow]
+    umgebung: SQLite-Fachfixture mit Post-Trackingevents und Lizenzworkflow
+    host_build: entfällt
+    befehl: pytest tests/unit/test_copilot_case_router.py
+    soll: Zwei Pakete, drei Stück, eines offen, digitale Position, Sommer/Winter, keine Versandzusage aus Labels.
+    ist: Erfüllte 2, offene 1, belegte Post-Übergabe 1; digitaler Entwurfsstatus separat. AVI, fremder Trackingcode und Scan vor Bestellung zählen nicht. Zeit Europe/Vienna, DST-Überlappung ohne erfundenen Offset.
+    beleg: test_post_acceptance_requires_matching_physical_scan_after_order; test_case_distinguishes_handed_over_quantity_and_digital_workflow
+    blocker: Freigegebene echte Post-Feed-Testdaten und Wix-Fulfillments fehlen.
+  - id: B05
+    status: teilweise
+    repo: Office/Flow
+    sha: [*office, *flow]
+    umgebung: HTTP- und Datenbankfixtures
+    host_build: entfällt
+    befehl: pytest tests/unit/test_copilot_case_router.py tests/unit/test_wix_orders_client.py
+    soll: 401/429, Timeout, unvollständige Seiten und fehlende Trackingdaten fail closed.
+    ist: Provider-Ausnahme ergibt unavailable, fehlendes Fulfillment liefert unbekannte Mengen/Datum; Entwurf bleibt unabhängig. Paginierungsvertrag synthetisch geprüft.
+    beleg: test_provider_failure_distinguished_from_missing_and_partial_context
+    blocker: Echte isolierte 401/429-Providerantworten und Feedabnahme fehlen.
+  - id: C01
+    status: teilweise
+    repo: Flow
+    sha: *flow
+    umgebung: 32 Golden Mails, Playwright Offline-Fixtures
+    host_build: Chromium unter Windows
+    befehl: pytest test_mail_assistant_golden_eval.py test_mail_assistant_translation.py; npm run test:e2e -- --workers=1
+    soll: Sieben Kundensprachen, FR zu DE zu FR, Negation, Benutzerfreigabe.
+    ist: Sieben Sprachen in synthetischen Fällen; FR-Lesefassung, Stichwörter leider nein, deutscher Entwurf und exakt freigegebene FR-Fassung im simulierten Outlook-Reply-Form. Kein Versand.
+    beleg: case-context.spec.ts; golden_mails.json
+    blocker: DeepL/OpenAI-Dev-Vergleich und echter Outlook-Host fehlen.
+  - id: C02
+    status: synthetisch_bestanden
+    repo: Flow
+    sha: *flow
+    umgebung: Backend- und UI-Fixtures
+    host_build: Chromium unter Windows
+    befehl: pytest test_mail_assistant_analysis.py test_mail_assistant_translation.py; npm test
+    soll: Kurze/gemischte/unsupported Sprache oder Zitat erzwingt explizite Wahl.
+    ist: Unbekannt statt DE-Fallback, manuelle Sprachwahl und Neuberechnung der Lesefassung; Zitatfilter und Konfliktprüfung.
+    beleg: backend/tests/test_mail_assistant_translation.py
+    blocker: null
+  - id: C03
+    status: teilweise
+    repo: Flow
+    sha: *flow
+    umgebung: HTTP-Fixture und Vitest
+    host_build: entfällt
+    befehl: pytest test_mail_assistant_translation.py; npm test
+    soll: Providerfehler, leere/falsche Antwort, geänderter Betrag/URL/Referenz sperren.
+    ist: Fallback auf konfigurierten Anbieter, sonst untranslated; falsche Sprachquelle, unveränderte Zielantwort, Negationsverlust, geänderte Referenz, Zahlen, Währung und URL führen zur Sperre.
+    beleg: test_mail_assistant_translation.py; reply-engine.test.ts
+    blocker: Live-DeepL-429/Timeout und tatsächliche Übersetzungsqualität mit Dev-Schlüsseln nicht verfügbar.
+  - id: C04
+    status: synthetisch_bestanden
+    repo: Flow
+    sha: *flow
+    umgebung: Playwright Office.js-Fixtures
+    host_build: Chromium unter Windows
+    befehl: npm run test:e2e -- --workers=1
+    soll: Änderung von Entwurf, Fall, Sprache, Konto/Item und Empfängern invalidiert Freigabe.
+    ist: Revisionen, spätes Ergebnis, Doppelklick und exakter Zieltext geprüft; no-item/falsches Konto gesperrt.
+    beleg: reply-safety.spec.ts; reply-engine.test.ts
+    blocker: null
+  - id: C05
+    status: teilweise
+    repo: Flow
+    sha: *flow
+    umgebung: Golden-Mails und Qualitätsgate
+    host_build: entfällt
+    befehl: pytest test_mail_assistant_golden_eval.py test_mail_assistant_quality_gate.py test_mail_assistant_prompting.py
+    soll: Drei Fragen, Negation und Prompt-Injection ohne erfundene Aktion.
+    ist: Unvertrauenswürdiger Mailtext getrennt von servergeprüften Fakten; Negation und mehrfacher Fragehinweis, keine ungesicherte Versandzusage. Synthetische Fälle bestanden.
+    beleg: golden_mails.json
+    blocker: Semantische Beurteilung aller Einzelantworten in Live-Modellen steht aus.
+  - id: D01
+    status: teilweise
+    repo: Flow
+    sha: *flow
+    umgebung: SQLite/PostgreSQL 17.12, Vitest PWA, Playwright Add-in
+    host_build: Chromium unter Windows
+    befehl: pytest test_mail_assistant_profile.py; npm test; npx vitest run src/routes/MailAssistantSettingsPage.test.tsx
+    soll: Gleiche API, Konflikt, Vergleich, Wiederherstellung und Eigentümertrennung.
+    ist: Flow-Kachel und Buch öffnen zentrale persönliche Daten; Vorversionen gespeichert und als neue Revision wiederherstellbar; Konflikt erhält eigene Eingabe. Fremde Revisionen und falsche erwartete Mailbox gesperrt.
+    beleg: test_mail_assistant_profile.py; smoke.spec.ts; Migration copilot_profile_history_20261218
+    blocker: Echter paralleler Testmandant mit zwei Clients und freigegebenem Profilflag fehlt.
+  - id: D02
+    status: teilweise
+    repo: Flow
+    sha: *flow
+    umgebung: Playwright-Konfigurations-/403-Fixture
+    host_build: Chromium unter Windows
+    befehl: npm run test:e2e -- --workers=1
+    soll: Zahnrad, Verbindungskonfiguration, fehlende Rechte, Offlinefall und Escape.
+    ist: Status von OpenAI/DeepL/Graph/Fall/Auftrag/Druck/Nachlieferung im Overlay, 403 verständlich, keine Rohfehlermeldungen oder Schlüssel, Escape mit Fokus zurück. Verbindungsverwaltung bleibt über Flow.
+    beleg: smoke.spec.ts
+    blocker: Echte Integration verbinden/trennen/Provider-Lesetest nur mit freigegebenem Dev-Konto.
+  - id: D03
+    status: teilweise
+    repo: Flow/Office
+    sha: [*flow, *office]
+    umgebung: Playwright Chromium, BrowserStack Windows 11 / Edge, Figma, native Qt
+    host_build: Office.js-Fixture; Qt DPR 1.5625 und 2.5 lokal
+    befehl: npm run test:e2e -- --workers=1; pytest-qt; BrowserStack Local synthetisch
+    soll: 280/320/360/420, geringe Höhe, Skalierung, Tastatur und Screenreader.
+    ist: 10 lokale Breite/Scheme-Fälle bei 640 und 480 CSS-px, 8 BrowserStack-Fälle 280/320/360/420 hell/dunkel mit 275 px Editor, sichtbare Primäraktion und kein horizontaler Scroll. 4 lokale DPR-Emulationen 1/1,25/1,5/2 bei 320 × 480 und Tastaturdialog bestanden. Native Druckcenter-Sichtprüfung entdeckte verdeckte Stückzahl, nach Fix sichtbar bei beiden DPR.
+    beleg: screenshots/pilot-320-dark.png; screenshots/edge-280-dark.png; screenshots/print-center-dpi250.png
+    blocker: Windows-Classic-WebView2-Zoommatrix 100/125/150/200 und tatsächlicher Screenreader bleiben offen.
+  - id: D04
+    status: synthetisch_bestanden
+    repo: Flow
+    sha: *flow
+    umgebung: Playwright
+    host_build: Chromium unter Windows
+    befehl: npm run test:e2e -- --workers=1
+    soll: Ein Klick zum verifizierten Anbieter und Antwortwissen, keine doppelte Speicherung.
+    ist: Fallkarte mit Providerlinks, eigenständiger Gutscheinlink, Buch und zentrale Profile. KUNDENMAIL nicht im Pilot.
+    beleg: case-context.spec.ts; smoke.spec.ts
+    blocker: null
+  - id: E01
+    status: teilweise
+    repo: Flow/Office
+    sha: [*flow, *office]
+    umgebung: FastAPI- und Graph-Fixtures, Playwright
+    host_build: entfällt
+    befehl: pytest test_copilot_orders.py test_microsoft_graph_client.py
+    soll: Drei interne Wege, Originalabsender, PDF, 202 wartet, korrelierte ID und 3-s-Haken.
+    ist: Druck/Versand/Überweisung separate Tests, festes Ziel, Originalabsender im neu aufgebauten Text, ausschließlich ausgewählte PDFs. Status bis korrelierter Fall-ID wartend, dauerhaft Link auf Auftragsübersicht.
+    beleg: test_internal_order_durable_dispatch_and_case_correlation; screenshots/internal-order.png
+    blocker: Isolierte Graph-Mail.Send- und echte Office-Mailbox-Ingestion fehlen.
+  - id: E02
+    status: synthetisch_bestanden
+    repo: Flow
+    sha: *flow
+    umgebung: API / DB-Repository und Playwright
+    host_build: entfällt
+    befehl: pytest test_copilot_orders.py
+    soll: Doppelklick, Timeout, Neustart und erneute Mailauswahl maximal ein Auftrag.
+    ist: Dauerhafte Unique-Constraint vor Dispatch, unbekannter Ausgang ohne automatische Wiederholung, Korrelation per UUID-Marker.
+    beleg: test_unknown_outcome_and_invalid_selection_never_repeat
+    blocker: null
+  - id: E03
+    status: teilweise
+    repo: Flow
+    sha: *flow
+    umgebung: Graph-/HTTP-Fixture
+    host_build: entfällt
+    befehl: pytest test_copilot_orders.py test_microsoft_graph_client.py
+    soll: Fremdes Ziel/Anhang, Schutz, Größenlimit, fehlende Rechte und keine Zahlung.
+    ist: Unerlaubte Felder und fremde Anhänge abgewiesen, Größen-/PDF-Prüfung serverseitig, normale ungeschützte Nachricht erforderlich. Keine Zahlungsoperation im Pfad.
+    beleg: test_disabled_and_protected_source_never_dispatch
+    blocker: Echter Graph-Consent ohne Mail.Send und geschützte Testnachricht ausstehend.
+  - id: E04
+    status: teilweise
+    repo: Office/Flow
+    sha: [*office, *flow]
+    umgebung: SQLite-/Office-Servicefixture, Playwright
+    host_build: entfällt
+    befehl: pytest tests/unit/test_customer_aftercare_redelivery.py; pytest test_copilot_orders.py
+    soll: Teilmenge, genau eine Lieferkorrektur und Versandfall, kein paralleler Mailauftrag/Label.
+    ist: Repository reserviert, schreibt Position und triggert in einer Transaktion. Teilmenge 2, identische Wiederholung liefert gleiche ID; ensure_asap_dispatches einmal, Flow-Snapshot korreliert. Versandmailreservierung und Nachlieferung teilen Unique-Schlüssel.
+    beleg: test_copilot_partial_redelivery_is_atomic_and_dispatches_once; screenshots/redelivery.png
+    blocker: Freigegebene Office-/Flow-Teststation und echte Mirror-Abnahme fehlen.
+  - id: F01
+    status: synthetisch_bestanden
+    repo: Office/Flow
+    sha: [*office, *flow]
+    umgebung: Fake-Spooler, synthetischer Katalog, native Qt
+    host_build: Windows
+    befehl: pytest tests/unit/test_copilot_remote_print.py tests/unit/test_print_center.py tests/ui/test_print_center_window.py; pytest test_copilot_print.py
+    soll: Exakte SKU, 2 Exemplare mit Office-Druckplan und Seitenbereichen, kein Client-Pfad.
+    ist: Station meldet katalogisierte ID/Version und Profile; nur ausgewählter Artikel und Menge im Fake-Spooler, lokale Pfad-/Profilauflösung. 31 fokussierte Office-Druck-/Qt-Tests nach DPI-Fix.
+    beleg: screenshots/catalog-print.png; screenshots/print-center-dpi156.png
+    blocker: null
+  - id: F02
+    status: synthetisch_bestanden
+    repo: Office/Flow
+    sha: [*office, *flow]
+    umgebung: DB/HTTP-Fake-Spooler
+    host_build: entfällt
+    befehl: pytest tests/unit/test_copilot_remote_print.py; pytest test_copilot_print.py
+    soll: Veralteter Heartbeat, fehlendes PDF, geänderter Katalog, Menge, Token, Offlinefall.
+    ist: Ready- und Versionsprüfung vor Freigabe und vor lokaler Ausführung; Offlineauftrag erfordert ausdrückliche Wahl. Stationstoken getrennt vom Diensttoken.
+    beleg: tests/unit/test_copilot_remote_print.py
+    blocker: null
+  - id: F03
+    status: teilweise
+    repo: Office
+    sha: *office
+    umgebung: Fake-Spooler plus echte lokale Windows-Virtualdrucker-Prüfung
+    host_build: Windows 11, Microsoft Print to PDF
+    befehl: pytest tests/unit/test_copilot_remote_print.py; synthetischer Win32-GDI-Spooler-Watcher
+    soll: Abbruch/Verbindungsverlust nach Annahme ohne zweiten Druck, virtueller Beleg.
+    ist: Durable Receipt und Retry nur für Statusupload; Fake-Spooler verhindert zweiten Druck. Echter virtueller Spoolerjob 84 angenommen, einseitiges Test-PDF verifiziert; Job 85 abgebrochen, kein fertiges PDF. Kein physischer Druck.
+    beleg: .tmp/copilot-next/virtual-*.pdf (lokal), .tmp/copilot-virtual-print.py
+    blocker: End-to-end Remote-Agent mit echter freigegebener Station und physischem Gerät fehlt. Bestehende Office-Receipts enthalten lokale Queue-IDs, keine numerische Windows-Spooler-ID.
+  - id: G01
+    status: teilweise
+    repo: Flow
+    sha: *flow
+    umgebung: isolierte deterministische Golden-Mail-Evaluation
+    host_build: entfällt
+    befehl: pytest test_mail_assistant_golden_eval.py; run_golden_evaluation 50 Wiederholungen
+    soll: Mindestens 30 synthetische Fälle, gleiche Fakten und Modellvergleich.
+    ist: 32 Fälle mit Negation, Sprachen, Fragen, Zitaten und Antwortprüfungen, 50 von 50 vollständig bestanden.
+    beleg: backend/app/mail_assistant/evaluation/golden_mails.json
+    blocker: Kein autorisierter OpenAI-/Gemini-Dev-Schlüssel vorhanden; Blindbewertung der Live-Entwürfe offen.
+  - id: G02
+    status: offen
+    repo: Flow
+    sha: *flow
+    umgebung: deterministische lokale Auswertung
+    host_build: entfällt
+    befehl: run_golden_evaluation 50 Wiederholungen mit leeren Provider-Schlüsseln
+    soll: Je Modell Fakten, Negation, Fragen, Stil, Korrekturzeit, Kosten pro akzeptiertem Entwurf und p50/p95.
+    ist: Heuristischer Gesamtsatz p50 3,707 ms und p95 5,707 ms (32 Fälle), Modell- und Übersetzungs-Live-Latenz/Kosten nicht gemessen. OpenAI-Standard beibehalten, Gemini nicht freigegeben.
+    beleg: Abschluss.md
+    blocker: Autorisierte Dev-Modelle und menschliche Blindbewertung fehlen.
+  - id: H01
+    status: teilweise
+    repo: Flow
+    sha: *flow
+    umgebung: Caddy 2.11.9 lokal, Playwright, Railway public health/build
+    host_build: Chromium unter Windows
+    befehl: npm run build; .tmp/copilot-rollback-check.cjs; smoke.spec.ts
+    soll: Stabile URL/Manifest, v1-v2-v1, Eingaben schützen, Cache und alte Assets.
+    ist: Zwei unterschiedliche Build-SHAs/Asset-Hashes auf gleichem Origin, Rückweg erfolgreich. Alte Assets bei retention verfügbar, sauberer Imagewechsel liefert für wirklich fehlenden alten Hash 404. HTML/build.json no-cache, Assets immutable. Tatsächlich geöffneter synthetischer Browserentwurf bleibt beim Wechsel erhalten, Reload gesperrt. Nach Abschluss Reload auf v2, dann gleicher Origin zurück auf v1. Update während ungespeichertem Profil ebenfalls gesperrt.
+    beleg: Abschluss.md
+    blocker: Railway-Staging-Umgebung und tatsächlicher Classic-Neuladevorgang fehlen. Dauerhafte alte Asset-Retention über Imagewechsel erfordert gesonderten Betriebsweg.
+  - id: H02
+    status: teilweise
+    repo: Flow
+    sha: *flow
+    umgebung: Microsoft Office Add-in Manifestvalidator
+    host_build: Microsoft 365 Apps 16.0.20625.20232 x64 lokal installiert
+    befehl: npm run build:manifest; npm run validate:manifest
+    soll: Manifestdiff und Classic/neues Outlook/OWA getrennt.
+    ist: Manifest-Template unverändert, ID 2f6b6a3e-9c4a-4e3a-8f3f-6a9d3d3b8e7c, Version 1.0.0.0, beide synthetischen XML-Dateien gültig, HTTPS und kein ItemSend-Event.
+    beleg: manifest template und Validatorausgabe
+    blocker: Classic, New Outlook und OWA jeweils ohne freigegebenes Testpostfach; kein echter Hostnachweis.
+  - id: H03
+    status: bestanden
+    repo: Flow/Office
+    sha: [*flow, *office]
+    umgebung: Railway-Servicekonfiguration lesend und Flag-Fixtures
+    host_build: entfällt
+    befehl: Railway describe_service; pytest test_copilot_orders.py test_copilot_print.py test_mail_assistant_profile.py
+    soll: Ungeprüfte Funktionen bleiben deaktiviert; Gemini optional.
+    ist: Standardwerte false, getrennte Tokens; Produktionsvariablen für Pilot, Profil, neue Auftragswege und Druck fehlen. Keine Produktionsflagänderung, kein Versand, kein Geld-/Bestands-/Labelvorgang. Kontrollierter virtueller Druck ausschließlich synthetischer Daten.
+    beleg: Abschluss.md
+    blocker: null
