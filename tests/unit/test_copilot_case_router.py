@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 from unittest.mock import Mock
+from datetime import datetime
 
 import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from xw_office.services.sevdesk.invoice_client import InvoiceSummary
-from xw_office.web.routers.copilot_case import build_copilot_case_router
+from xw_office.models.plc_shipment import PlcTrackingEvent
+from xw_office.web.routers.copilot_case import CasePackage, _read_post_acceptance, build_copilot_case_router
 
 
 TOKEN = "synthetic-test-read-token" * 2
@@ -101,3 +105,23 @@ def test_invoice_link_only_uses_exact_invoice_and_linked_order():
         result = read(client, dict(REQUEST, kind="invoice", number="RE-4711")).json()
         assert result["state"] == "matched"
         assert result["invoice"]["url"] == f"https://my.sevdesk.de/fi/{action}/type/RE/id/123"
+
+
+def test_post_acceptance_requires_matching_physical_scan_after_order():
+    engine = create_engine("sqlite:///:memory:")
+    PlcTrackingEvent.__table__.create(engine)
+    with Session(engine) as session:
+        for identity, code, event_type, reason, date in [
+            ("1", "TEST1", "AVI", "SE", "2026-07-01T10:00:00"),
+            ("2", "TEST1", "ANA", "AO", "2026-06-01T10:00:00"),
+            ("3", "OTHER", "ANA", "AO", "2026-07-01T11:00:00"),
+            ("4", "TEST1", "ANA", "AO", "2026-07-02T10:00:00"),
+        ]:
+            session.add(PlcTrackingEvent(tracking_code=code, event_id=identity, event_type=event_type,
+                                         event_reason=reason, occurred_at=datetime.fromisoformat(date), source_sha256="a" * 64))
+        session.commit()
+        package = CasePackage(id="1", recorded_at=None, tracking_number="TEST1", carrier="Post",
+                              tracking_url="https://www.post.at/v2/tnt/sendungssuche?snr=TEST1")
+        assert _read_post_acceptance(session, package, "2026-07-01T06:00:00Z") == "2026-07-02T10:00:00+02:00"
+        assert _read_post_acceptance(session, package, "2026-07-03T06:00:00Z") is None
+        assert _read_post_acceptance(session, package, None) is None

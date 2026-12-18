@@ -88,6 +88,7 @@ from xw_office.web.routers.sync import build_sync_router
 from xw_office.web.routers.payment_clearing import ClearingRunCoordinator, build_clearing_router
 from xw_office.web.routers.order_mail import build_order_mail_router
 from xw_office.web.routers.copilot_case import build_copilot_case_router
+from xw_office.repositories.customer_aftercare import CustomerAftercareRepository
 from xw_office.web.routers.copilot_print import build_copilot_print_router
 from xw_office.services.invoice_processing.order_mail import ORDER_MAILBOX
 
@@ -174,6 +175,8 @@ class ContentWebSettings:
     order_mail_token: str = ""
     order_mail_status_read_token: str = ""
     copilot_case_read_token: str = ""
+    copilot_redelivery_token: str = field(default="", repr=False)
+    copilot_redelivery_enabled: bool = False
     copilot_print_enabled: bool = False
     copilot_print_user_token: str = field(default="", repr=False)
     copilot_print_station_tokens: dict[str, str] = field(default_factory=dict, repr=False)
@@ -216,6 +219,8 @@ class ContentWebSettings:
             order_mail_token=os.getenv("XW_ORDER_MAIL_ADDIN_TOKEN", "").strip(),
             order_mail_status_read_token=os.getenv("XW_ORDER_MAIL_STATUS_READ_TOKEN", "").strip(),
             copilot_case_read_token=os.getenv("XW_COPILOT_CASE_READ_TOKEN", "").strip(),
+            copilot_redelivery_token=os.getenv("XW_COPILOT_REDELIVERY_TOKEN", "").strip(),
+            copilot_redelivery_enabled=_env_flag("XW_COPILOT_REDELIVERY_ENABLED", default=False),
             copilot_print_enabled=_env_flag("XW_COPILOT_PRINT_ENABLED", default=False),
             copilot_print_user_token=os.getenv("XW_COPILOT_PRINT_USER_TOKEN", "").strip(),
             copilot_print_station_tokens=_print_station_tokens(),
@@ -819,6 +824,10 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
             OrderMailRepository(_session_factory) if _session_factory is not None else None,
             token=resolved.copilot_case_read_token, mailbox=resolved.order_mail_mailbox,
             invoice_base_url=_runtime_config.sevdesk.base_url,
+            aftercare=CustomerAftercareRepository(_session_factory)
+                if _session_factory is not None and resolved.copilot_redelivery_enabled else None,
+            redelivery_token=resolved.copilot_redelivery_token,
+            session_factory=_session_factory,
         ))
     if resolved.copilot_print_user_token or resolved.copilot_print_station_tokens:
         app.include_router(build_copilot_print_router(

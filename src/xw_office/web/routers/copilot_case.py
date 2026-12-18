@@ -11,9 +11,14 @@ from zoneinfo import ZoneInfo
 import httpx
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session, sessionmaker
 
+from xw_office.models.digital_license_fulfillment import DigitalLicenseFulfillment
+from xw_office.models.plc_shipment import PlcTrackingEvent
 from xw_office.repositories.order_mail import OrderMailRepository
+from xw_office.repositories.customer_aftercare import CustomerAftercareItemInput, CustomerAftercareRepository
 from xw_office.services.invoice_processing.order_mail import normalize_invoice_number
 from xw_office.services.sevdesk.invoice_client import InvoiceClient, InvoiceSummary, extract_wix_order_number
 from xw_office.services.sevdesk.urls import sevdesk_invoice_url
@@ -45,6 +50,7 @@ class CasePackage(BaseModel):
     tracking_number: str | None
     tracking_url: str | None
     carrier: str | None
+    handed_over_at: str | None = None
 
 
 class CaseInvoice(BaseModel):
@@ -66,6 +72,16 @@ class CaseResult(BaseModel):
     packages: list[CasePackage] = Field(default_factory=list)
     fulfillment_data_available: bool = False
     invoice: CaseInvoice | None = None
+    redelivery_address: list[str] = Field(default_factory=list)
+    digital_license_state: str | None = None
+
+
+class RedeliveryRequest(CaseReadRequest):
+    order_id: str = Field(min_length=1, max_length=64)
+    article_id: str = Field(min_length=1, max_length=128)
+    quantity: int = Field(strict=True, ge=1, le=500)
+    address: list[str] = Field(min_length=3, max_length=8)
+    reason: str = Field(min_length=3, max_length=500)
 
 
 def _object(value: object) -> dict[str, Any]:
@@ -90,6 +106,30 @@ def _package(raw: dict[str, Any]) -> CasePackage:
         tracking_number=code or None, carrier=carrier or None,
         tracking_url=f"https://www.post.at/v2/tnt/sendungssuche?snr={quote(code, safe='')}" if post and code else None,
     )
+
+
+def _read_post_acceptance(session: Session, package: CasePackage, order_created: object) -> str | None:
+    # Post master data EventReasonList, ANA = acceptance, specific physical acceptance reasons.
+    # AVI (pre-advice) and later scans do not establish the original handover time.
+    if not package.tracking_url or not package.tracking_number:
+        return None
+    created = _local_time(order_created)
+    if created is None:
+        return None
+    local_created = datetime.fromisoformat(created).replace(tzinfo=None)
+    event_time = session.scalar(select(PlcTrackingEvent.occurred_at).where(
+        PlcTrackingEvent.tracking_code == package.tracking_number,
+        PlcTrackingEvent.event_type == "ANA",
+        PlcTrackingEvent.event_reason.in_(("AAO", "AAQ", "AO", "AP", "AQS", "LA", "PT")),
+        PlcTrackingEvent.occurred_at >= local_created,
+    ).order_by(PlcTrackingEvent.occurred_at).limit(1))
+    if event_time is None:
+        return None
+    local = event_time.replace(tzinfo=ZoneInfo("Europe/Vienna"))
+    if local.utcoffset() != local.replace(fold=1).utcoffset():
+        # Source stores a local wall clock. During the DST overlap the offset is unknown.
+        return event_time.isoformat()
+    return local.isoformat()
 
 
 def _articles(order: dict[str, Any], fulfillments: list[dict[str, Any]] | None) -> list[CaseArticle]:
@@ -130,6 +170,8 @@ def _articles(order: dict[str, Any], fulfillments: list[dict[str, Any]] | None) 
 def build_copilot_case_router(
     wix: WixOrdersClient, invoices: InvoiceClient, repo: OrderMailRepository | None,
     *, token: str, mailbox: str, invoice_base_url: str,
+    aftercare: CustomerAftercareRepository | None = None, redelivery_token: str = "",
+    session_factory: sessionmaker[Session] | None = None,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -173,15 +215,62 @@ def build_copilot_case_router(
             fulfillments = wix.read_order_fulfillments(order_id)
         except (httpx.HTTPError, ValueError, RuntimeError):
             fulfillments = None
+        packages = [_package(row) for row in fulfillments or []]
+        license_state = None
+        articles = _articles(order, fulfillments)
+        if session_factory is not None:
+            try:
+                with session_factory() as session:
+                    for package in packages:
+                        package.handed_over_at = _read_post_acceptance(session, package, order.get("createdDate"))
+                    if any(item.digital for item in articles):
+                        query = select(DigitalLicenseFulfillment.state).where(
+                            DigitalLicenseFulfillment.invoice_id == invoice.id if invoice else
+                            DigitalLicenseFulfillment.order_reference == order_number
+                        )
+                        states = session.scalars(query.limit(2)).all()
+                        license_state = states[0] if len(states) == 1 else None
+            except SQLAlchemyError:
+                pass  # The independently verified order remains usable.
         return CaseResult(
             state="matched", order_id=order_id, order_number=order_number,
             order_url=wix.verified_order_dashboard_url(order_id), retrieved_at=datetime.now(timezone.utc),
             payment_status=order.get("paymentStatus"), fulfillment_status=order.get("fulfillmentStatus"),
-            articles=_articles(order, fulfillments), packages=[_package(row) for row in fulfillments or []],
+            articles=articles, packages=packages, digital_license_state=license_state,
             fulfillment_data_available=fulfillments is not None,
+            redelivery_address=wix.best_address_lines_from_order(order)
+                if aftercare is not None and len(redelivery_token) >= 32 else [],
             invoice=CaseInvoice(id=invoice.id, number=invoice.invoice_number, status=invoice.status_label(),
                                 url=sevdesk_invoice_url(invoice_base_url, invoice.id, edit=invoice.status_code == 100))
                     if invoice else None,
         )
+
+    @router.post("/api/v1/copilot/redelivery")
+    def create_redelivery(payload: RedeliveryRequest, authorization: str = Header(default="")) -> dict[str, str]:
+        if aftercare is None or len(redelivery_token) < 32 or redelivery_token == token:
+            raise HTTPException(503, "Nachlieferungen sind deaktiviert.")
+        if not secrets.compare_digest(authorization.encode(), f"Bearer {redelivery_token}".encode()):
+            raise HTTPException(401, "Nachlieferung nicht autorisiert.")
+        case = read_case(payload, f"Bearer {token}")
+        if case.state != "matched" or case.order_id != payload.order_id or not case.order_number:
+            raise HTTPException(409, "Bestellung konnte nicht erneut bestätigt werden.")
+        article = next((item for item in case.articles if item.id == payload.article_id), None)
+        address = [line.strip() for line in payload.address]
+        if (article is None or article.digital or payload.quantity > article.quantity
+                or not all(0 < len(line) <= 200 and "\n" not in line and "\r" not in line for line in address)
+                or not payload.reason.strip()):
+            raise HTTPException(422, "Position, Menge, Lieferadresse oder Grund ungültig.")
+        try:
+            correction = aftercare.create_copilot_redelivery(
+                message_key=payload.message_key, order_id=case.order_id, order_number=case.order_number,
+                customer_email=payload.sender, address_lines=address,
+                item=CustomerAftercareItemInput(
+                    role="MISSING_TO_SEND", sku=article.sku, name=article.title, quantity=payload.quantity,
+                    source_kind="wix_order_line", source_item_id=article.id, origin_order_number=case.order_number,
+                ), note=payload.reason.strip(),
+            )
+        except ValueError:
+            raise HTTPException(409, "Für diese Mail besteht eine andere Lieferkorrektur.") from None
+        return {"case_id": str(correction.id), "status": "created", "dispatch_id": correction.dispatch_id}
 
     return router

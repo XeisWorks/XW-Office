@@ -3,6 +3,9 @@ from __future__ import annotations
 import datetime
 from decimal import Decimal
 import uuid
+from unittest.mock import Mock
+
+import pytest
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -15,6 +18,8 @@ from xw_office.repositories.customer_aftercare import (
 from xw_office.services.customer_aftercare.redelivery import (
     CustomerAftercareRedeliveryService,
 )
+from xw_office.core.config import AppConfig
+from xw_office.services.customer_aftercare.service import CustomerAftercareService
 
 
 def _repo() -> CustomerAftercareRepository:
@@ -23,6 +28,27 @@ def _repo() -> CustomerAftercareRepository:
     return CustomerAftercareRepository(
         sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, future=True)
     )
+
+
+def test_copilot_partial_redelivery_is_atomic_and_dispatches_once() -> None:
+    repo = _repo()
+    inputs = dict(message_key="a" * 64, order_id="order-1", order_number="00123",
+                  customer_email="customer@example.test", address_lines=["Test", "Street 1", "1010 Vienna"],
+                  item=CustomerAftercareItemInput(role="MISSING_TO_SEND", sku="DEMO", name="Heft",
+                                                 quantity=2, source_item_id="line-1"), note="Missing copies")
+    case = repo.create_copilot_redelivery(**inputs)
+    assert case.status == "TRIGGERED" and not case.invoice_required
+    assert repo.create_copilot_redelivery(**inputs).id == case.id
+    assert len(repo.get_items(case.id)) == 1
+    with pytest.raises(ValueError):
+        repo.create_copilot_redelivery(**{**inputs, "note": "Different reason"})
+    sendungen = Mock()
+    service = CustomerAftercareService(repo, Mock(), Mock(), AppConfig(), sendungen=sendungen)
+    assert service.ensure_asap_dispatches() == 1
+    assert service.ensure_asap_dispatches() == 0
+    sendungen.create_manual_case.assert_called_once()
+    assert sendungen.create_manual_case.call_args.kwargs["products"][0].quantity == "2"
+    assert repo.get_case(case.id).dispatch_id == f"nachlieferung-{case.id}"
 
 
 def _waiting_case(repo: CustomerAftercareRepository, *, case_type: str = "MANUAL_REDELIVERY"):

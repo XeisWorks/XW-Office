@@ -172,6 +172,41 @@ class CustomerAftercareRepository:
             session.flush()
             return rows
 
+    def create_copilot_redelivery(
+        self, *, message_key: str, order_id: str, order_number: str,
+        customer_email: str, address_lines: Sequence[str], item: CustomerAftercareItemInput,
+        note: str,
+    ) -> CustomerAftercareCase:
+        """Reserve, populate and trigger a single correction in one transaction."""
+        with self._scope() as session:
+            repo = CustomerAftercareRepository(session)
+            reservation = repo.reserve_case_by_message_id(
+                source_message_id=f"copilot:{message_key}",
+                ai_suggested_type="MANUAL_REDELIVERY",
+                customer_email=customer_email, source_wix_order_id=order_id,
+                source_wix_order_number=order_number, address_lines=address_lines,
+                address_source="copilot_confirmed", shipping_mode="IMMEDIATE",
+            )
+            case = reservation.case
+            if reservation.state == "already_exists":
+                stored = repo.get_items(case.id)
+                if (case.source_wix_order_id != order_id or len(stored) != 1
+                        or stored[0].source_item_id != item.source_item_id
+                        or stored[0].quantity != item.quantity
+                        or json.loads(case.address_lines_json) != list(address_lines)
+                        or case.note != note):
+                    raise ValueError("Für diese Mail besteht bereits eine andere Lieferkorrektur.")
+                return case
+            repo.add_items(case.id, [item])
+            confirmed = repo.confirm_classification(
+                case.id, case_type="MANUAL_REDELIVERY", courtesy=True, customer_type="",
+                wait_for_next_order=False, due_at=None, trigger_now=True,
+                trigger_reason="IMMEDIATE", invoice_required=False, note=note, shipping_mode="IMMEDIATE",
+            )
+            if confirmed is None:
+                raise RuntimeError("Lieferkorrektur konnte nicht gespeichert werden.")
+            return confirmed
+
     def create_invoice_case(
         self,
         *,
