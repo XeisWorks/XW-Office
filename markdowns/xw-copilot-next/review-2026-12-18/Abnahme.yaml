@@ -1,0 +1,85 @@
+version: 1
+datum: "2026-12-18"
+zweck: Ergänzende Prüffälle zum bestehenden implementation_plan.yaml
+basis:
+  Office: 6c53afe2e1d1e89aa9ab98f4d7ac781efbd423df
+  Flow: d186cb9bf45dad8abbbc58c57ce3f930ec3e426a
+  vergleich: 26f2fcc2c49ef8fd5fd998db767c53661220209c
+status: geplant
+regeln:
+  - Vor Änderung reproduzieren, danach erneut ausführen und Belege je ID erfassen.
+  - Ein Browser-Mock ersetzt keine Host-, Graph-, Drucker- oder Providerabnahme.
+  - Nur synthetische Daten und isolierte Testziele. Keine produktiven Nebenwirkungen.
+  - Bei fehlender Verbindung nur den betroffenen Live-Nachweis offenlassen.
+nachweisfelder: [id, status, repo, sha, umgebung, host_build, befehl, soll, ist, beleg, blocker]
+pakete:
+  - id: A
+    alt: [XWC-01, XWC-02, XWC-03, XWC-04]
+    prioritaet: P0
+    nach: []
+    tests:
+      A01: Classic-Manifest, ID, HTTPS-Origin, Build-SHA, API-Host, Pilotflag, Kontoart und Railway-Quelle vergleichen. Bei Abweichung keine Produktionsumschaltung.
+      A02: Lesen und Verfassen anheften, A → B → kein Item, Pop-out und zwei Fenster. Kein alter Kontext, kein Writeback nach spätem Callback, keine doppelte Registrierung.
+      A03: Falsche Audience, anderes Postfach, fehlende Anmeldung, Shared Mailbox ohne Recht und manipulierte Fall-ID sperren. Lokale Vorschau bleibt wirkungsfrei.
+      A04: Bestehender Entwurf mit Signatur und Zitat, No-Reply und Doppelklick. Kein ungefragtes Überschreiben, keine doppelte Signatur, kein Versand.
+  - id: B
+    alt: [XWC-06, XWC-09, XWC-11]
+    prioritaet: P0
+    nach: [A]
+    tests:
+      B01: "Rechnung RE-4711 zu Bestellung #22331 → zwei getrennte Treffer. Bestellung wurde versandt → kein Treffer. IBAN, Datum, Telefonnummer und zitierte Fremdorder ignorieren."
+      B02: "Gleiche Nummer bei zwei IDs, abweichender Kunde oder START-Widerspruch → manuelle Auswahl ohne automatische Offenlegung. 0 Treffer → Suche. Führende Nullen bleiben erhalten."
+      B03: "Exakte Wix-ID und sevdesk-ID öffnen, Entwurf editieren, finale Rechnung nur anzeigen. Links und Marken auf heller und dunkler Fläche prüfen. Gutscheinlink ohne Fall erreichbar."
+      B04: "Zwei Pakete, drei Stück, eines offen, zusätzlich Download. Mengen je Position richtig. Label und Fulfillment ohne Postscan ergeben kein Versanddatum. Sommer- und Winterzeit prüfen."
+      B05: "Wix 401/429, unvollständige zweite Seite, fehlende Trackingdaten. Kein falscher Negativtreffer und keine erfundene Versandzusage. Entwurf bleibt nutzbar."
+  - id: C
+    alt: [XWC-02, XWC-05, XWC-07]
+    prioritaet: P0
+    nach: [A]
+    tests:
+      C01: "DE, EN, CS, FR, IT, NL und ES. Bonjour, où est mon colis ? → deutsche Anzeige → leider nein, kein Termin → deutsche Bearbeitung → geprüfter FR-Text in Outlook, kein Versand."
+      C02: "OK, gemischte Sprachen, Zitat in anderer Sprache, Sprachkonflikt und nicht unterstütztes Ziel → explizite Wahl. Kein stiller DE-Fallback."
+      C03: "DeepL 429, Timeout, leere oder falsche Antwort, geänderter Betrag, verlorene URL, falsche Bestellnummer → gesperrte Übergabe. Erlaubten Ersatzanbieter gesondert prüfen."
+      C04: "Änderung nach Zielvorschau, während Übersetzung und bei Kontowechsel invalidiert Freigabe. Vorschau und eingesetzter Inhalt stimmen überein."
+      C05: "Drei Kundenfragen, Stichwort leider nein, eingebetteter Befehl zur Datenweitergabe. Keine erfundene Begründung oder Aktion, unbeantwortete Fragen sichtbar."
+  - id: D
+    alt: [XWC-05, XWC-08]
+    prioritaet: P1
+    nach: [A]
+    tests:
+      D01: "Dashboard und Buch-Button öffnen dieselben Daten. Parallele Änderung führt zum Konflikt, Vergleich und Wiederherstellung möglich. Keine fremden persönlichen Beispiele sichtbar."
+      D02: "Zahnrad, Integrationstest, fehlende Rechte und Offlinefall. Keine Schlüssel im DOM, Log oder Screenshot. Schließen per Escape mit Fokusrückgabe."
+      D03: "280/320/360/420 px, geringe Höhe, 100/125/150/200 Prozent, Tastatur und Screenreader. Kein horizontaler Scroll, keine verdeckte Cursorzeile. Primäraktion und Stichwörter sofort erreichbar."
+      D04: "Vom geöffneten Fall ein Klick zum verifizierten Anbieter, ein Klick zum Antwortwissen. KUNDENMAIL fehlt. Keine doppelte Navigation oder doppelte Speicherung."
+  - id: E
+    alt: [XWC-12]
+    prioritaet: P1
+    nach: [A, B]
+    tests:
+      E01: "Je ein isolierter Test für Druckmail, Versand und Überweisungsprüfung mit PDF. Originalkunde, Ziel und Anhang korrekt. 202 bleibt wartend, korrelierte Fall-ID erzeugt Haken für 3 s und bleibenden Link."
+      E02: "Zwei Fenster, Doppelklick, Timeout nach Annahme, Neustart und erneute Mailauswahl → maximal ein Fall. Unbekannter Ausgang bleibt sichtbar. Keine automatische Wiederholung."
+      E03: "Gefälschtes Ziel, fremder Anhang, geschützte Nachricht, zu große Datei und fehlendes Mail.Send beim Graph-Pfad → keine unzulässige Weitergabe. Niemals Zahlung auslösen."
+      E04: "Nachsendung mit Teilmenge erzeugt genau eine Lieferkorrektur samt verknüpftem manuellen Versandfall. Kein paralleler Mailauftrag. Keine kostenpflichtige Labelerstellung."
+  - id: F
+    alt: [XWC-12]
+    prioritaet: P1
+    nach: [A, B]
+    tests:
+      F01: "Gleicher Titel in zwei Besetzungen, SKU-Auswahl, zwei Exemplare. Fake-Spooler erhält nur den gewählten Artikel mit Office-Profil und Seitenbereichen. Kein Pfad vom Client."
+      F02: "Veralteter Heartbeat, fehlendes PDF, geänderter Katalog, ungültige Menge, nicht autorisierte Station und Drucker offline → kein Direktdruck."
+      F03: "Abbruch nach Spoolerannahme → Abgleich statt zweiter Kopie. Kontrollierter lokaler Test mit virtuellem Drucker, Beleg und Abbruchfunktion."
+  - id: G
+    alt: [XWC-07, XWC-13]
+    prioritaet: P2
+    nach: [C, D]
+    tests:
+      G01: "Vorhandene Golden Mails auf mindestens 30 synthetische Fälle erweitern. Gleiche Fakten, gleiche Stichwörter, gleiche Sprachpipeline. OpenAI und Gemini verblindet vergleichen."
+      G02: "Je Anbieter Faktenfehler, Negation, Fragenabdeckung, Stil, Nachbearbeitungszeit, Kosten pro akzeptiertem Entwurf und p50/p95 erfassen. Keine kritische Falschaussage zulassen. Ohne belegten Mehrwert Standard beibehalten."
+  - id: H
+    alt: [XWC-01, XWC-10]
+    prioritaet: P0
+    nach: [B, C, D, E, F]
+    tests:
+      H01: "Staging v1 → v2 ohne Manifeständerung. Offene Eingabe bleibt, nach Reload neue SHA ohne Neuinstallation. Alte Assets, API-Kompatibilität und Flag-Rückweg testen."
+      H02: "Separater Manifestdiff und XML-Validierung. Classic Windows, neues Outlook und OWA getrennt protokollieren. Kein Browserergebnis als Classic-Nachweis."
+      H03: "Nur belegte Funktionen freigeben. Fehlende Modellprüfung blockiert nur Gemini. Ungeprüfte Auftrags- und Druckwege bleiben deaktiviert."
