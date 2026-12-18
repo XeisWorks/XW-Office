@@ -89,3 +89,20 @@ Die vollständige CI des finalen Codes [Flow `d32fcd2`](https://github.com/XeisW
 2. `nein` oder andere Stichwörter eingeben und Enter drücken. Der deutsche Entwurf erscheint darunter, bereit zur Bearbeitung.
 3. „Antwort öffnen“ wählen. Bei einer Fremdsprache den exakten übersetzten Text bestätigen. Outlook öffnet den Antwortentwurf mit seiner eigenen Signaturkonfiguration, der Versand bleibt beim Nutzer.
 4. Bei Bedarf über „Fall“ die Fachinformationen oder über „Aktionen“ die übrigen Funktionen öffnen. Zur Antwort zurückkehren, der Entwurf derselben Mail bleibt erhalten.
+
+## Stilpräzisierung und persönlicher Abschluss · 18.12.2026
+
+Der Benutzer wünscht grundsätzlich eine freundliche, persönliche und etwas herzlichere Kommunikation. Bei einer passenden Anfrage oder Info beginnt der Entwurf mit einem natürlichen Dank. Bei einer Absage wird Bedauern ausgedrückt. Für eine abgelehnte Bitte um nachträglichen PDF-Versand von Noten gilt die vom Betreiber vorgegebene Unternehmensauskunft über die rechtlichen Gründe. Bei bereits lizenzierten Digitalprodukten, Downloadberechtigungen oder anderen PDF-Dokumenten wird diese Begründung nicht pauschal verwendet.
+
+Der Outlook-Entwurf endet mit „Mit musikalischen Grüßen“ und dem passenden persönlichen Namen. Die Auswahl orientiert sich an der Originalnachricht.
+
+| Ton der eingehenden Mail | Persönlicher Abschluss |
+|---|---|
+| Explizite vertraute Anrede als Berni | Berni |
+| Persönliches Du und Vorname | Bernhard |
+| Höfliche, geschäftliche Kommunikation | Bernhard Holl |
+| Ausdrücklich formelle Anrede, etwa „Sehr geehrter Herr Holl“ | Mag. Bernhard Holl |
+
+Der gewählte Name bleibt bei Revision und Übersetzung erhalten. Outlook übernimmt den Firmen-Signaturblock. Bei einer passenden vertrauten Absage ist auch „Sorry für die schlechten Nachrichten!“ vorgesehen; im Sie-Kontext wird das Bedauern höflich formuliert.
+
+Flow-Commit `a694ebc1915f63922e91740b5e14813adace6608`. 219 fokussierte Backendtests bestanden, danach nochmals 57 gezielte Ton-/Prompt-/Übersetzungstests und 56 Ton-/Übersetzungs-/Signaturtests nach der abschließenden Normalisierung. 52 Vitest und 2 gezielte Playwright-Journeys bestanden. Vier Namensvarianten, rechtliche Begründung im passenden Fall, lizenziertes Digitalprodukt ohne pauschale Begründung, wärmere Formulierung, Namensbeibehaltung bei Revision und exakte fremdsprachige Übergabe sind mit synthetischen Testdaten belegt. Ruff und Geheimnisprüfung bestanden. Live-Modellprüfung in einer autorisierten Dev-Umgebung bleibt offen.

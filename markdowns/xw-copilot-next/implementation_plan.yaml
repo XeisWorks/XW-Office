@@ -165,6 +165,7 @@ tasks:
   - 7 Golden-Mail-Fälle bei 50 lokalen Wiederholungen vollständig bestanden. Heuristische Laufzeit je Gesamtsatz p50 0,41 ms und p95 0,50 ms ohne HTTP-, Provider- oder Modellaufrufe.
   - Review C01-C05/G01. 32 Golden Mails, 50 Wiederholungen bestanden, p50 3,707 ms und p95 5,707 ms heuristisch. Sieben Sprachen, FR-Workflow, Negations-/Referenzschutz und servergeprüfte Fachfakten ergänzt.
   - UX-Folgeauftrag 18.12.2026. Expliziter Outlook-Signaturmodus ohne Firmenblock bei Prepare, Revise und Check; Web-/Graph-Signaturvertrag erhalten. Kontextgerechte Anrede, Du/Sie-Prüfung, kurze Negation und automatische Sprache mit Provider-Vorrang. 212 fokussierte Backendtests einschließlich 33 neuer Ton-/Anrede-Testfälle, 52 Vitest und 17 Playwright-Journeys bestanden.
+  - Stil-Folgeauftrag 18.12.2026. Freundlicher Dank bei passender Anfrage, aufrichtiges Bedauern bei Absage und musikalische Grußformel mit vier kontextgerechten persönlichen Namensvarianten. Namensbeibehaltung bei Revision und Übersetzung, 219 fokussierte Backendtests und zwei gezielte Browserjourneys bestanden. Die vom Betreiber vorgegebene rechtliche PDF-Auskunft ist auf den passenden Notenversand-Fall begrenzt.
   blocker: Live-Modell-, Latenz- und Kostenvergleich mit zugelassenen Dev-APIs sowie semantische Blindbewertung fehlen.
 - id: XWC-08
   title: Privates Profil mit Revisionen
