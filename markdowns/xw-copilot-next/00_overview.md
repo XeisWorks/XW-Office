@@ -20,6 +20,7 @@ XW-Office besitzt heute eine Desktop-Verwaltung und ein eigenes Add-in für Best
 | Wie messen wir Qualität und Kosten? | [08 · KI und Benchmark](08_ai_architecture.md) |
 | Welche Grenzen gelten? | [09 · Schutzmaßnahmen](09_security_and_privacy.md) |
 | Was wurde geprüft? | [10 · Teststrategie](10_test_strategy.md) |
+| Was hat sich am 18.12.2026 im produktiven Outlook-Taskpane geändert? | [UX und Antwortqualität · Umsetzung und Nachweise](UX_und_Antwortqualitaet_2026-12-18.md) |
 | Was zuerst? | [11 · Reihenfolge und Abnahme](11_implementation_roadmap.md) |
 | Was soll Codex ausführen? | [12 · Goal](12_implementation_goal.md) |
 | Wo sind Research-Ergebnisse und Design-Dateien? | [13 · Übergabe](13_research_results.md) |

@@ -11,6 +11,7 @@ repositories:
   Office: XeisWorks/XW-Office
   Mail: XeisWorks/XW-Flow (Railway /outlook-addin, /backend und /frontend)
 review_2026_12_18: review-2026-12-18/Nachweise.yaml
+ux_followup_2026_12_18: UX_und_Antwortqualitaet_2026-12-18.md
 tasks:
 - id: XWC-01
   title: Inventar und Baseline
@@ -115,6 +116,7 @@ tasks:
   - Lokaler Chromium-Vergleich bei 640 px Höhe. Die Hauptaktion ist im Bestand an keiner der fünf Zielbreiten vollständig im ersten Sichtbereich und im Pilot an allen fünf, jeweils hell und dunkel. Der Editor bleibt dabei mindestens 270 px hoch. Bei 480 px Höhe bleibt die Hauptaktion beim Öffnen der Zusatzansichten sichtbar.
   - Synthetischer BrowserStack-Check unter Windows 11. Chrome und Edge bestanden je 10 Breiten-/Farbschema-Kombinationen. Pilotlayout per Build-Flag aktivierbar.
   - Review D03/D04. 10 lokale und 8 Windows-11-Edge-Breite-/Schema-Kombinationen bestanden; Editor 275 px in BrowserStack. Figma-Flow-Referenz und synthetische Screenshots archiviert.
+  - UX-Folgeauftrag 18.12.2026. Dunkles kompaktes Standardlayout im aktiven Build d32fcd2, drei Tabs, automatische Lesefassung oben und fixierte Antwortaktion. Identischer 320-x-640-Vergleich verschiebt Stichwörter von Y=725 auf 245 px und den Editor von Y=809 auf 328 px. 10 lokale Breite-/Hostschema-Fälle und 8 finale Windows-11-Edge-Fälle bestanden; bei langer Lesefassung mindestens 175 px Editorhöhe.
   blocker: Bedienmessung und visuelle Freigabe im echten Outlook-Host stehen aus.
 - id: XWC-06
   title: Verifizierte Fachauskünfte
@@ -162,6 +164,7 @@ tasks:
   - Kürzen und freundlicher formulieren verwenden den bestehenden Revisionsdienst. Eine in der Zwischenzeit manuell bearbeitete Fassung bleibt erhalten.
   - 7 Golden-Mail-Fälle bei 50 lokalen Wiederholungen vollständig bestanden. Heuristische Laufzeit je Gesamtsatz p50 0,41 ms und p95 0,50 ms ohne HTTP-, Provider- oder Modellaufrufe.
   - Review C01-C05/G01. 32 Golden Mails, 50 Wiederholungen bestanden, p50 3,707 ms und p95 5,707 ms heuristisch. Sieben Sprachen, FR-Workflow, Negations-/Referenzschutz und servergeprüfte Fachfakten ergänzt.
+  - UX-Folgeauftrag 18.12.2026. Expliziter Outlook-Signaturmodus ohne Firmenblock bei Prepare, Revise und Check; Web-/Graph-Signaturvertrag erhalten. Kontextgerechte Anrede, Du/Sie-Prüfung, kurze Negation und automatische Sprache mit Provider-Vorrang. 212 fokussierte Backendtests einschließlich 33 neuer Ton-/Anrede-Testfälle, 52 Vitest und 17 Playwright-Journeys bestanden.
   blocker: Live-Modell-, Latenz- und Kostenvergleich mit zugelassenen Dev-APIs sowie semantische Blindbewertung fehlen.
 - id: XWC-08
   title: Privates Profil mit Revisionen
@@ -208,7 +211,7 @@ tasks:
   - Review B02/B04/D04. Automatische Fallkarte bei einem Kandidaten, manuelle Wahl bei Mehrdeutigkeit und strikte START-/Kundenbindung. Keine Änderung der START-Zuordnung beim Lesen.
   blocker: Für den Integrationslauf fehlt die Dev-Konfiguration des Leseschlüssels mit synthetischer Bestellmail und freigegebenem Postfach.
 - id: XWC-10
-  title: Pilot und Rückweg
+  title: Betriebsfreigaben und Rückweg
   priority: P1
   status: blocked
   repositories:
@@ -222,8 +225,8 @@ tasks:
   - XWC-08
   - XWC-09
   acceptance:
-  - Alle relevanten Belege liegen vor. Kein offener P0, geprüfter Rollback, keine Produktivaktion. Pilotfreigabe
-    getrennt einholen.
+  - Alle relevanten Belege liegen vor. Kein offener P0, geprüfter Rollback, keine Produktivaktion aus Tests.
+    Fachfreigaben einzeln einholen.
   test_ids:
   - T01
   - T02
@@ -244,7 +247,8 @@ tasks:
   evidence:
   - Pilotlayout und persönliche Profile sind separat abschaltbar. Synthetische Browser- und Datenbankprüfungen liefen ohne E-Mail-Versand, Buchung oder Versandoperation.
   - Review H01-H03. Lokaler Caddy-v1-v2-v1-Rückweg inklusive Hashes, Cache, fehlender Altdatei und Entwurfsverlustschutz. Railway-Auto-Deploy und öffentliche Build-SHAs lesend bestätigt.
-  blocker: Echte Host-/Staging-Abnahme, Altasset-Retention im Betriebswechsel und anschließende Pilotfreigabe ausstehend.
+  - UX-Folgeauftrag 18.12.2026. Visuelles Standardlayout im produktiven Build d32fcd2 veröffentlicht und mit synthetischer Office.js-Fixture auf öffentlicher Adresse bestätigt. Lokaler Rückweg einschließlich DPR, Fenstersicherheit und Eingabeschutz erneut vollständig bestanden. Separate Fachfreigaben bleiben bestehen.
+  blocker: Echte Host-/Staging-Abnahme, Altasset-Retention im Betriebswechsel und anschließende Fachfreigaben ausstehend.
 - id: XWC-11
   title: Lizenz und Nachlieferung anzeigen
   priority: P2
