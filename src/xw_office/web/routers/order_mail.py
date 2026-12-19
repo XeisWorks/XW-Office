@@ -24,7 +24,7 @@ from xw_office.services.sevdesk.invoice_client import InvoiceClient, extract_wix
 from xw_office.services.wix.client import WixOrdersClient
 
 _ASSETS = Path(__file__).resolve().parents[1] / "outlook_order_mail"
-_ORDER_NUMBER = re.compile(r"[0-9]{5}")
+_ORDER_NUMBER = re.compile(r"[0-9]{4,12}")
 
 
 class OrderLookup(BaseModel):
@@ -40,7 +40,7 @@ class MailAssignment(BaseModel):
     preview: str = Field(default="", max_length=1500)
     received_at: AwareDatetime
     outlook_url: str = Field(default="", max_length=2048)
-    wix_number: str = Field(pattern=r"^[0-9]{5}$")
+    wix_number: str = Field(pattern=r"^[0-9]{4,12}$")
     wix_id: str = Field(min_length=1, max_length=64)
     note: str = Field(default="", max_length=1000)
 
@@ -72,14 +72,15 @@ def build_order_mail_router(
     public_url: str,
     mailbox: str,
     status_read_token: str = "",
+    copilot_assign_token: str = "",
 ) -> APIRouter:
     router = APIRouter()
 
     def authorize(authorization: str = Header(default="")) -> None:
-        if len(token) < 32 or repo is None or not mailbox:
+        allowed = [value for value in (token, copilot_assign_token) if len(value) >= 32 and value != status_read_token]
+        if not allowed or repo is None or not mailbox:
             raise HTTPException(503, "Bestellmails sind auf diesem Server noch nicht eingerichtet.")
-        expected = f"Bearer {token}".encode()
-        if not secrets.compare_digest(authorization.encode(), expected):
+        if not any(secrets.compare_digest(authorization.encode(), f"Bearer {value}".encode()) for value in allowed):
             raise HTTPException(401, "Zugangsschlüssel fehlt oder ist ungültig.")
 
     @router.get("/outlook/bestellmail/manifest.xml", include_in_schema=False)
@@ -158,7 +159,7 @@ def build_order_mail_router(
     def assignment_status(
         payload: AssignmentStatusRequest, authorization: str = Header(default="")
     ) -> AssignmentStatus | None:
-        if len(status_read_token) < 32 or status_read_token == token or repo is None or not mailbox:
+        if len(status_read_token) < 32 or status_read_token in {token, copilot_assign_token} or repo is None or not mailbox:
             raise HTTPException(503, "Bestellmail-Status ist nicht eingerichtet.")
         expected = f"Bearer {status_read_token}".encode()
         if not secrets.compare_digest(authorization.encode(), expected):

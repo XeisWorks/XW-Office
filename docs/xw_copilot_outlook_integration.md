@@ -75,9 +75,14 @@ Die folgenden Variablen werden dienstbezogen in Railway gepflegt. Schreibende Co
 | --- | --- |
 | `XW_COPILOT_CASE_READ_TOKEN` | `XW_MAIL_ASSISTANT_OFFICE_CASE_READ_TOKEN` |
 | `XW_ORDER_MAIL_STATUS_READ_TOKEN` | `XW_MAIL_ASSISTANT_OFFICE_STATUS_READ_TOKEN` |
+| `XW_COPILOT_ORDER_MAIL_ASSIGN_TOKEN` | `XW_MAIL_ASSISTANT_OFFICE_ORDER_MAIL_ASSIGN_TOKEN` |
 | Öffentliche HTTPS-Basisadresse | `XW_MAIL_ASSISTANT_OFFICE_BASE_URL` |
 
-Die zwei Schlüsselpaare sind unabhängig, zufällig erzeugt und ausschließlich serverseitig hinterlegt. Das verbundene Graph-Postfach muss mit der konfigurierten Office-Mailbox übereinstimmen. Seit 18.12.2026 sind beide lesenden Schnittstellen produktiv aktiviert. Benutzer müssen für den Fallabgleich keine Schlüssel im Add-in eintragen.
+Die Schlüsselpaare sind unabhängig, zufällig erzeugt und ausschließlich serverseitig hinterlegt. Das verbundene Graph-Postfach muss mit der konfigurierten Office-Mailbox übereinstimmen. Seit 18.12.2026 sind beide lesenden Schnittstellen produktiv aktiviert. Benutzer müssen für den Fallabgleich und die Bestellmail-Verknüpfung keine Schlüssel im Add-in eintragen.
+
+Seit 19.12.2026 nutzt CoPilot die Produktsuche `/api/v1/copilot/products/search` über den synchronisierten Product Hub. Wix-Verwaltungslinks sind an die Produktzuordnung gebunden; Shop-Links werden nach Prüfung der aktuellen Sichtbarkeit geliefert. Der Fallabgleich ergänzt eine eindeutig zuordenbare sevDesk-Rechnung auch bei Suche nach Bestellnummer. Die Bestellmail-Verknüpfung nutzt die vorhandene START-Zuordnung mit einem eigenen Dienstschlüssel, Graph-bestätigten Nachrichtendaten und expliziter Bestätigung im Add-in.
+
+Lokale Prüfung am 19.12.2026: 11 Router- und Bestellmail-Tests erfolgreich, einschließlich Produktsichtbarkeit und Zugriffsschutz. Die Schreibprüfung verwendet synthetische Testdaten.
 
 3. Live-Aktionen schrittweise aktivieren
 - Start mit risikoarmen Aktionen (z. B. CRM Lookup, Rechnung lesen).

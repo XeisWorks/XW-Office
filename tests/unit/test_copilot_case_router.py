@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from unittest.mock import Mock
+from types import SimpleNamespace
+import uuid
 from datetime import datetime
 
 import httpx
@@ -95,6 +97,38 @@ def test_provider_failure_distinguished_from_missing_and_partial_context():
     assert result["articles"][0]["open_quantity"] is None
     wix.search_exact_orders.side_effect = httpx.ReadTimeout("synthetic")
     assert read(client).json()["state"] == "unavailable"
+
+
+def test_product_search_uses_catalog_and_only_returns_verified_shop_links():
+    wix, invoices, repo, products = Mock(), Mock(), Mock(), Mock()
+    product = SimpleNamespace(id=uuid.uuid4(), name="Demo Waltz", sku="DEMO-1")
+    products.list_products.return_value = [product]
+    product_id, site_id = str(uuid.uuid4()), str(uuid.uuid4())
+    products.list_variants.return_value = []
+    products.list_channel_mappings.return_value = [
+        SimpleNamespace(channel="wix", external_id=product_id, sync_status="synced")
+    ]
+    products.list_channel_mappings_for_entities.return_value = []
+    raw = {"id": product_id, "visible": True,
+           "url": {"url": "https://shop.example.test/demo", "relativePath": "/demo"}}
+    app = FastAPI()
+    app.include_router(build_copilot_case_router(
+        wix, invoices, repo, token=TOKEN, mailbox=REQUEST["mailbox"],
+        invoice_base_url="https://my.sevdesk.de/api/v1", products=products, site_id=site_id,
+        read_storefront=lambda _: raw,
+    ))
+    client = TestClient(app)
+    endpoint = "/api/v1/copilot/products/search"
+    assert client.post(endpoint, json={"query": "Demo Waltz"}).status_code == 401
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    result = client.post(endpoint, headers=headers, json={"query": "Demo Waltz"}).json()["links"][0]
+    assert result["url"] == "https://shop.example.test/demo"
+    assert result["editor_url"].endswith(product_id)
+    assert result["shop_status"] == "confirmed_visible"
+    assert result["price"] is None
+    raw["visible"] = False
+    result = client.post(endpoint, headers=headers, json={"query": "Demo Waltz"}).json()["links"][0]
+    assert result["url"] == "" and result["shop_status"] == "hidden"
 
 
 def test_invoice_link_only_uses_exact_invoice_and_linked_order():

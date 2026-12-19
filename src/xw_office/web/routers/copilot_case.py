@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import re
 import secrets
+from collections.abc import Callable
 from typing import Any, Literal
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
@@ -16,13 +17,17 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.models.digital_license_fulfillment import DigitalLicenseFulfillment
+from xw_office.core.exceptions import SevdeskApiError
 from xw_office.models.plc_shipment import PlcTrackingEvent
 from xw_office.repositories.order_mail import OrderMailRepository
+from xw_office.repositories.product_hub import ProductFilter, ProductHubRepository
+from xw_office.repositories.invoice_search_index import InvoiceSearchIndexRepository
 from xw_office.repositories.customer_aftercare import CustomerAftercareItemInput, CustomerAftercareRepository
 from xw_office.services.invoice_processing.order_mail import normalize_invoice_number
 from xw_office.services.sevdesk.invoice_client import InvoiceClient, InvoiceSummary, extract_wix_order_number
 from xw_office.services.sevdesk.urls import sevdesk_invoice_url
 from xw_office.services.wix.client import WixOrdersClient
+from xw_office.services.product_hub.provider_links import provider_links
 
 
 class CaseReadRequest(BaseModel):
@@ -66,6 +71,7 @@ class CaseResult(BaseModel):
     order_id: str | None = None
     order_number: str | None = None
     order_url: str | None = None
+    order_created_at: str | None = None
     retrieved_at: datetime | None = None
     payment_status: str | None = None
     fulfillment_status: str | None = None
@@ -83,6 +89,32 @@ class RedeliveryRequest(CaseReadRequest):
     quantity: int = Field(strict=True, ge=1, le=500)
     address: list[str] = Field(min_length=3, max_length=8)
     reason: str = Field(min_length=3, max_length=500)
+
+
+class ProductSearch(BaseModel):
+    query: str = Field(min_length=2, max_length=160)
+
+
+def _invoice_for_order(invoices: InvoiceClient, number: str,
+                       session_factory: sessionmaker[Session] | None) -> InvoiceSummary | None:
+    """Use index candidates, then re-read the exact invoice from sevDesk."""
+    candidates: list[InvoiceSummary] = []
+    if session_factory is not None:
+        for row in InvoiceSearchIndexRepository(session_factory).search([number], limit=40):
+            try:
+                cached = InvoiceSummary.model_validate_json(row.payload_json)
+            except ValueError:
+                continue
+            if extract_wix_order_number(cached.order_reference or cached.sevdesk_reference) == number:
+                candidates.append(cached)
+    if not candidates:
+        candidates = [invoice for invoice in invoices.list_invoice_summaries(limit=100)
+                      if extract_wix_order_number(invoice.order_reference or invoice.sevdesk_reference) == number]
+    ids = {invoice.id for invoice in candidates if invoice.id}
+    if len(ids) != 1:
+        return None
+    result = InvoiceSummary.from_api_object(invoices.fetch_invoice_by_id(next(iter(ids))))
+    return result if extract_wix_order_number(result.order_reference or result.sevdesk_reference) == number else None
 
 
 def _object(value: object) -> dict[str, Any]:
@@ -173,6 +205,8 @@ def build_copilot_case_router(
     *, token: str, mailbox: str, invoice_base_url: str,
     aftercare: CustomerAftercareRepository | None = None, redelivery_token: str = "",
     session_factory: sessionmaker[Session] | None = None,
+    products: ProductHubRepository | None = None, site_id: str = "",
+    read_storefront: Callable[[str], dict[str, Any] | None] | None = None,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -210,8 +244,13 @@ def build_copilot_case_router(
             if not buyer_email or buyer_email != payload.sender.strip().casefold():
                 return CaseResult(state="conflict")
             order_id = str(order["id"])
-        except (httpx.HTTPError, ValueError, RuntimeError, SQLAlchemyError):
+        except (httpx.HTTPError, ValueError, RuntimeError, SQLAlchemyError, SevdeskApiError):
             return CaseResult(state="unavailable")
+        if invoice is None and session_factory is not None:
+            try:
+                invoice = _invoice_for_order(invoices, order_number, session_factory)
+            except (httpx.HTTPError, ValueError, RuntimeError, SQLAlchemyError, SevdeskApiError):
+                pass  # Wix order remains independently verified.
         try:
             fulfillments = wix.read_order_fulfillments(order_id)
         except (httpx.HTTPError, ValueError, RuntimeError):
@@ -247,6 +286,7 @@ def build_copilot_case_router(
                 pass  # The independently verified order remains usable.
         return CaseResult(
             state="matched", order_id=order_id, order_number=order_number,
+            order_created_at=_local_time(order.get("createdDate")),
             order_url=wix.verified_order_dashboard_url(order_id), retrieved_at=datetime.now(timezone.utc),
             payment_status=order.get("paymentStatus"), fulfillment_status=order.get("fulfillmentStatus"),
             articles=articles, packages=packages, digital_license_state=license_state,
@@ -257,6 +297,36 @@ def build_copilot_case_router(
                                 url=sevdesk_invoice_url(invoice_base_url, invoice.id, edit=invoice.status_code == 100))
                     if invoice else None,
         )
+
+    @router.post("/api/v1/copilot/products/search")
+    def search_products(payload: ProductSearch, authorization: str = Header(default="")) -> dict[str, Any]:
+        if len(token) < 32 or products is None or read_storefront is None:
+            raise HTTPException(503, "Produktsuche nicht eingerichtet.")
+        if not secrets.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
+            raise HTTPException(401, "Produktsuche nicht autorisiert.")
+        query = payload.query.strip()
+        if len(query) < 2:
+            return {"links": []}
+        tokens = list(dict.fromkeys(re.findall(r"\w{3,}", query.casefold())))
+        found = products.list_products(ProductFilter(search=query, catalog_scope="wix_linked", limit=6))
+        if not found and tokens:
+            candidates = {}
+            for term in sorted(tokens, key=len, reverse=True)[:3]:
+                for product in products.list_products(ProductFilter(search=term, catalog_scope="wix_linked", limit=40)):
+                    candidates[product.id] = product
+            ranked = sorted(candidates.values(), key=lambda product: (
+                -sum(term in product.name.casefold() for term in tokens), product.name
+            ))
+            found = [product for product in ranked if sum(term in product.name.casefold() for term in tokens)
+                     >= min(2, len(tokens))][:6]
+        links = []
+        for product in found:
+            resolved = provider_links(products, product.id, site_id=site_id, read_storefront=read_storefront)
+            links.append({"id": str(product.id), "title": product.name, "sku": product.sku,
+                          "url": resolved["shop_url"] or "", "editor_url": resolved["wix_editor_url"],
+                          "shop_status": resolved["shop_status"], "price": None,
+                          "currency": "EUR", "imageUrl": "", "source": "wix"})
+        return {"links": links}
 
     @router.post("/api/v1/copilot/redelivery")
     def create_redelivery(payload: RedeliveryRequest, authorization: str = Header(default="")) -> dict[str, str]:

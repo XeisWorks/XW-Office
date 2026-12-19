@@ -174,6 +174,7 @@ class ContentWebSettings:
     flow_clearing_write_enabled: bool = False
     order_mail_token: str = ""
     order_mail_status_read_token: str = ""
+    copilot_order_mail_assign_token: str = field(default="", repr=False)
     copilot_case_read_token: str = ""
     copilot_redelivery_token: str = field(default="", repr=False)
     copilot_redelivery_enabled: bool = False
@@ -218,6 +219,7 @@ class ContentWebSettings:
             flow_clearing_write_enabled=_env_flag("XW_FLOW_CLEARING_WRITE_ENABLED", default=False),
             order_mail_token=os.getenv("XW_ORDER_MAIL_ADDIN_TOKEN", "").strip(),
             order_mail_status_read_token=os.getenv("XW_ORDER_MAIL_STATUS_READ_TOKEN", "").strip(),
+            copilot_order_mail_assign_token=os.getenv("XW_COPILOT_ORDER_MAIL_ASSIGN_TOKEN", "").strip(),
             copilot_case_read_token=os.getenv("XW_COPILOT_CASE_READ_TOKEN", "").strip(),
             copilot_redelivery_token=os.getenv("XW_COPILOT_REDELIVERY_TOKEN", "").strip(),
             copilot_redelivery_enabled=_env_flag("XW_COPILOT_REDELIVERY_ENABLED", default=False),
@@ -807,7 +809,7 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
         read_enabled=resolved.flow_clearing_read_enabled,
         write_enabled=resolved.flow_clearing_write_enabled,
     ))
-    if resolved.order_mail_token or resolved.order_mail_status_read_token:
+    if resolved.order_mail_token or resolved.order_mail_status_read_token or resolved.copilot_order_mail_assign_token:
         app.include_router(build_order_mail_router(
             OrderMailRepository(_session_factory) if _session_factory is not None else None,
             WixOrdersClient(secret_service=_EnvSecretSource()),  # type: ignore[arg-type]
@@ -816,6 +818,7 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
             public_url=resolved.public_url,
             mailbox=resolved.order_mail_mailbox,
             status_read_token=resolved.order_mail_status_read_token,
+            copilot_assign_token=resolved.copilot_order_mail_assign_token,
         ))
     if resolved.copilot_case_read_token:
         app.include_router(build_copilot_case_router(
@@ -828,6 +831,9 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
                 if _session_factory is not None and resolved.copilot_redelivery_enabled else None,
             redelivery_token=resolved.copilot_redelivery_token,
             session_factory=_session_factory,
+            products=ProductHubRepository(_session_factory) if _session_factory is not None else None,
+            site_id=os.getenv("WIX_SITE_ID", ""),
+            read_storefront=lambda external_id: _wix_client.get_product_raw(external_id),
         ))
     if resolved.copilot_print_user_token or resolved.copilot_print_station_tokens:
         app.include_router(build_copilot_print_router(
