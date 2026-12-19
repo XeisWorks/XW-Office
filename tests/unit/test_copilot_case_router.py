@@ -99,6 +99,22 @@ def test_provider_failure_distinguished_from_missing_and_partial_context():
     assert read(client).json()["state"] == "unavailable"
 
 
+def test_invalid_or_duplicate_fulfillments_never_project_confirmed_quantities():
+    client, wix, *_ = fixture()
+    valid = wix.read_order_fulfillments.return_value[0]
+    for rows in ([valid, valid], [dict(valid, lineItems=42)],
+                 [dict(valid, lineItems=[{"id": "unknown", "quantity": 1}])]):
+        wix.read_order_fulfillments.return_value = rows
+        response = read(client)
+        assert response.status_code == 200
+        result = response.json()
+        assert result["state"] == "matched"
+        assert result["fulfillment_data_available"] is False
+        assert result["packages"] == []
+        assert result["articles"][0]["fulfilled_quantity"] is None
+        assert result["articles"][0]["handed_over_quantity"] is None
+
+
 def test_product_search_uses_catalog_and_only_returns_verified_shop_links():
     wix, invoices, repo, products = Mock(), Mock(), Mock(), Mock()
     product = SimpleNamespace(id=uuid.uuid4(), name="Demo Waltz", sku="DEMO-1")

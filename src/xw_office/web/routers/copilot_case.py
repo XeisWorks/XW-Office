@@ -200,6 +200,29 @@ def _articles(order: dict[str, Any], fulfillments: list[dict[str, Any]] | None) 
     return result
 
 
+def _validate_fulfillments(order: dict[str, Any], fulfillments: list[dict[str, Any]]) -> None:
+    ordered = {str(line["id"]): line["quantity"] for line in order.get("lineItems") or []
+               if isinstance(line, dict) and line.get("id") and type(line.get("quantity")) is int}
+    seen: set[str] = set()
+    quantities: dict[str, int] = {}
+    for fulfillment in fulfillments:
+        identity = str(fulfillment.get("id") or "")
+        lines = fulfillment.get("lineItems")
+        if not identity or identity in seen or not isinstance(lines, list):
+            raise ValueError("Invalid or duplicated Wix fulfillment")
+        seen.add(identity)
+        for line in lines:
+            if not isinstance(line, dict):
+                raise ValueError("Invalid Wix fulfillment line")
+            line_id = str(line.get("id") or "")
+            quantity = line.get("quantity")
+            if line_id not in ordered or type(quantity) is not int or quantity < 1:
+                raise ValueError("Unknown Wix fulfillment line or invalid quantity")
+            quantities[line_id] = quantities.get(line_id, 0) + quantity
+            if quantities[line_id] > ordered[line_id]:
+                raise ValueError("Wix fulfillment quantity exceeds order quantity")
+
+
 def build_copilot_case_router(
     wix: WixOrdersClient, invoices: InvoiceClient, repo: OrderMailRepository | None,
     *, token: str, mailbox: str, invoice_base_url: str,
@@ -253,6 +276,7 @@ def build_copilot_case_router(
                 pass  # Wix order remains independently verified.
         try:
             fulfillments = wix.read_order_fulfillments(order_id)
+            _validate_fulfillments(order, fulfillments)
         except (httpx.HTTPError, ValueError, RuntimeError):
             fulfillments = None
         packages = [_package(row) for row in fulfillments or []]

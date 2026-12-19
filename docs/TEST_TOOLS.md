@@ -1,5 +1,16 @@
 # Entwicklungs- und Testwerkzeuge
 
+## CoPilot-Fulfillment-Vertrag (19.12.2026, lokal)
+
+- Ein synthetischer Fallabgleich prüfte doppelte Fulfillment-IDs, fehlerhafte
+  Positionslisten und unbekannte Positionsreferenzen. Widersprüchliche
+  Fulfillment-Daten werden jetzt als nicht verfügbar ausgewiesen; die zuvor
+  unabhängig bestätigte Bestellung bleibt lesbar. Keine bestätigte Menge oder
+  Postübergabe aus unvollständigen Daten.
+- 39 fokussierte Python-Fachtests, Ruff und gezieltes mypy des Fallrouters mit
+  Python-3.12-Typregeln bestanden. Keine native Oberfläche geändert, keine
+  produktive Provideroperation, kein Rollout und kein Push.
+
 ## XW-CoPilot-Fallabgleich (18.12.2026)
 
 - Die fehlenden Lesekonfigurationen für Fallabgleich und START auf XW-Product-Hub sowie XW-Flow ergänzt und die Dienste erfolgreich neu ausgerollt. Autorisierter lesender Abgleich einer vom Benutzer gemeldeten Bestellnummer ergab exakt einen Wix-Treffer, `matched` und Artikeldaten. Die Prüfung mit synthetischem fremdem Absender ergab `conflict` ohne Zuordnung oder Kundendaten; der unautorisierte Zugriff meldete HTTP 401. Die synthetische START-Statusanfrage ergab HTTP 200 ohne Zuordnung. Die verbundene Graph-Identität stimmt mit der konfigurierten Office-Mailbox überein. Keine produktive Mail gelesen oder versendet, kein Geschäftsdatensatz geändert.
