@@ -160,6 +160,54 @@ def test_invoice_link_only_uses_exact_invoice_and_linked_order():
         assert result["invoice"]["url"] == f"https://my.sevdesk.de/fi/{action}/type/RE/id/123"
 
 
+def test_structured_product_variant_requires_exact_voice_and_live_purchasability():
+    wix, invoices, repo, products = Mock(), Mock(), Mock(), Mock()
+    product = SimpleNamespace(id=uuid.uuid4(), name="Abend am Bach", sku="TEST-TP1", attributes={})
+    variants = [SimpleNamespace(id=uuid.uuid4(), sku=f"TEST-TP{i}", name=f"{i}. Stimme",
+                                active=True, attributes={}, option_values={}) for i in (1, 2)]
+    sources = [SimpleNamespace(sku=variant.sku, name=product.name, attributes={
+        "music_attributes": {"instrument": "Trompete", "transposition": "B", "voice": str(i)},
+        "format": "print" if i == 1 else "download",
+    }) for i, variant in enumerate(variants, 1)]
+    parent, external, site = (str(uuid.uuid4()) for _ in range(3))
+    products.list_products.return_value = [product]
+    products.list_variants.return_value = variants
+    products.list_products_by_skus.return_value = sources
+    products.list_channel_mappings_for_entities.return_value = [SimpleNamespace(
+        channel="wix", internal_entity_id=variants[1].id, external_parent_id=parent,
+        external_id=external, sync_status="synced")]
+    products.open_wix_mapping_conflict_ids.return_value = set()
+    row = {"id": external, "sku": "TEST-TP2", "visible": False, "inventoryStatus": {"inStock": True},
+           "digitalProperties": {"digitalFile": {"id": "synthetic-file"}}, "price": {"actualPrice": {"amount": "5.50"}}}
+    raw = {"id": parent, "visible": True, "currency": "EUR", "productType": "DIGITAL",
+           "url": {"url": "https://shop.example.test/abend", "relativePath": "/abend"},
+           "variantsInfo": {"variants": [row]}}
+    provider = Mock(return_value=raw)
+    app = FastAPI()
+    app.include_router(build_copilot_case_router(wix, invoices, repo, token=TOKEN, mailbox=REQUEST["mailbox"],
+        invoice_base_url="https://my.sevdesk.de/api/v1", products=products, site_id=site, read_storefront=provider))
+    client = TestClient(app)
+    def search():
+        response = client.post("/api/v1/copilot/products/search", headers={"Authorization": f"Bearer {TOKEN}"},
+            json={"query": "Abend am Bach", "instrument": "Trompete", "transposition": "Bb", "voice": 2, "format": "download"})
+        assert response.status_code == 200
+        result, = response.json()["links"]
+        assert result["sku"] == "TEST-TP2" and result["voice"] == 2
+        return result
+    assert search()["shop_status"] == "hidden"
+    row["visible"] = True
+    result = search()
+    assert result["purchase_confirmed"] and result["price"] == 5.50 and result["url"].endswith("/abend")
+    provider.assert_called_with(parent)
+    for key, wrong in [("inventoryStatus", {"inStock": False}), ("digitalProperties", {}), ("sku", "TEST-TP1")]:
+        original = row[key]
+        row[key] = wrong
+        assert not search()["url"] and not search()["purchase_confirmed"]
+        row[key] = original
+    products.open_wix_mapping_conflict_ids.return_value = {variants[1].id}
+    assert not search()["url"]
+
+
 def test_post_acceptance_requires_matching_physical_scan_after_order():
     engine = create_engine("sqlite:///:memory:")
     PlcTrackingEvent.__table__.create(engine)

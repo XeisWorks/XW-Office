@@ -1,5 +1,10 @@
 # Entwicklungs- und Testwerkzeuge
 
+## CoPilot-Produktvarianten (19.12.2026, lokal)
+
+- Die strukturierte Leseschnittstelle berücksichtigt exakten Titel/SKU, Instrument, Stimmung, Stimme und Format. Ein öffentlicher Link benötigt eindeutige Wix-Produkt-/Variantenidentität, Sichtbarkeit, Bestand und bei Downloads eine vorhandene Verkaufsdatei. Gruppierte Varianten werden über ihre eigene SKU und Wix-Eltern-ID aufgelöst. Die Positivprobe für TEST-TP2 und die Negativproben für versteckte Variante, falsche SKU, fehlende Verkaufsdatei, Bestand und Mapping-Konflikt sind synthetisch.
+- 46 Fachtests für `test_copilot_case_router.py`, `test_catalog_list.py` und `test_wix_catalog_edit.py` bestanden. Ruff und gezieltes mypy (Python 3.12) bestanden. Keine echte Wix- oder Mailoperation. Übergreifende Nachweise und Hostrestabnahmen liegen in XW-Flow unter `markdowns/xw-copilot-mailflow/Abnahme.yaml`.
+
 ## CoPilot-Fulfillment-Vertrag (19.12.2026, lokal)
 
 - Ein synthetischer Fallabgleich prüfte doppelte Fulfillment-IDs, fehlerhafte

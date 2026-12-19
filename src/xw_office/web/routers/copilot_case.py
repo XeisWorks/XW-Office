@@ -28,6 +28,7 @@ from xw_office.services.sevdesk.invoice_client import InvoiceClient, InvoiceSumm
 from xw_office.services.sevdesk.urls import sevdesk_invoice_url
 from xw_office.services.wix.client import WixOrdersClient
 from xw_office.services.product_hub.provider_links import provider_links
+from xw_office.services.product_hub.copilot_search import search_product_variants
 
 
 class CaseReadRequest(BaseModel):
@@ -93,6 +94,10 @@ class RedeliveryRequest(CaseReadRequest):
 
 class ProductSearch(BaseModel):
     query: str = Field(min_length=2, max_length=160)
+    instrument: str | None = Field(default=None, max_length=80)
+    transposition: str | None = Field(default=None, max_length=20)
+    voice: int | None = Field(default=None, ge=1, le=99)
+    format: Literal["print", "download"] | None = None
 
 
 def _invoice_for_order(invoices: InvoiceClient, number: str,
@@ -344,6 +349,11 @@ def build_copilot_case_router(
             found = [product for product in ranked if sum(term in product.name.casefold() for term in tokens)
                      >= min(2, len(tokens))][:6]
         links = []
+        criteria = payload.model_dump(exclude={"query"}, exclude_none=True)
+        if criteria:
+            return {"links": search_product_variants(
+                products, found, criteria, query=query, site_id=site_id, read_storefront=read_storefront,
+            )}
         for product in found:
             resolved = provider_links(products, product.id, site_id=site_id, read_storefront=read_storefront)
             links.append({"id": str(product.id), "title": product.name, "sku": product.sku,
