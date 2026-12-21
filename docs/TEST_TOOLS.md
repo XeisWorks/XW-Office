@@ -1,5 +1,11 @@
 # Entwicklungs- und Testwerkzeuge
 
+
+## Outlook-CoPilot-Aktionen (21.12.2026)
+
+- XW-Office stellt die geschuetzte Wix-Coupon-Schnittstelle im Product Hub bereit. Ausgewaehlter Rabatt, Laufzeit und Einloesungszahl werden in das dokumentierte Wix-Stores-v2-Schema uebersetzt. XW-Flow speichert die bestaetigte Aktion je Postfach und Internet-Message-ID und liefert den Code an die Antwortlogik.
+- 10 Office-Fachtests, Ruff und gezieltes mypy bestanden. Die Flow-Backend-, Vitest- und Playwright-Nachweise stehen in XW-Flow unter `docs/TECH_DECISIONS.md`. Der Belegversand und die Gutscheinerstellung wurden mit synthetischen Testdaten simuliert.
+
 ## CoPilot-Produktvarianten (19.12.2026, lokal)
 
 - Die strukturierte Leseschnittstelle berücksichtigt exakten Titel/SKU, Instrument, Stimmung, Stimme und Format. Ein öffentlicher Link benötigt eindeutige Wix-Produkt-/Variantenidentität, Sichtbarkeit, Bestand und bei Downloads eine vorhandene Verkaufsdatei. Gruppierte Varianten werden über ihre eigene SKU und Wix-Eltern-ID aufgelöst. Die Positivprobe für TEST-TP2 und die Negativproben für versteckte Variante, falsche SKU, fehlende Verkaufsdatei, Bestand und Mapping-Konflikt sind synthetisch.

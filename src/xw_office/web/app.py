@@ -89,6 +89,7 @@ from xw_office.web.routers.payment_clearing import ClearingRunCoordinator, build
 from xw_office.web.routers.order_mail import build_order_mail_router
 from xw_office.web.routers.copilot_case import build_copilot_case_router
 from xw_office.repositories.customer_aftercare import CustomerAftercareRepository
+from xw_office.web.routers.copilot_coupon import build_copilot_coupon_router
 from xw_office.web.routers.copilot_print import build_copilot_print_router
 from xw_office.services.invoice_processing.order_mail import ORDER_MAILBOX
 
@@ -834,6 +835,11 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
             products=ProductHubRepository(_session_factory) if _session_factory is not None else None,
             site_id=os.getenv("WIX_SITE_ID", ""),
             read_storefront=lambda external_id: _wix_client.get_product_raw(external_id),
+        ))
+    coupon_token = os.getenv("XW_COPILOT_COUPON_TOKEN", "").strip()
+    if coupon_token:
+        app.include_router(build_copilot_coupon_router(
+            token=coupon_token, api_key=os.getenv("WIX_API_KEY", ""), site_id=os.getenv("WIX_SITE_ID", ""),
         ))
     if resolved.copilot_print_user_token or resolved.copilot_print_station_tokens:
         app.include_router(build_copilot_print_router(
