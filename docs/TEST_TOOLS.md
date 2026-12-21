@@ -1,6 +1,12 @@
 # Entwicklungs- und Testwerkzeuge
 
 
+
+## CoPilot-Gutscheinbedingungen (21.12.2026)
+
+- Wix Stores v2 akzeptiert den Mindestbestellwert (`minimumSubtotal`) oder einen Produkt-Scope. Die Coupon-Schnittstelle validiert beide Eingabewege, liest ein konkretes Produkt vor der Anlage bei Wix erneut und verweigert widerspruechliche Bedingungen. Der Mindestwert wirkt auf den Warenkorb und belegt keine Auswahl bestimmter Titel.
+- 11 Office-Fachtests, Ruff und gezieltes mypy bestanden. Die neue Gutscheinart, Produktbindung, Mindestvorgabe und Antwortuebernahme wurden mit synthetischen Daten in XW-Flow getestet. Keine produktive Gutscheinerstellung. Nachweise der Add-in- und Migrationspruefung stehen in `XW-Flow/docs/TECH_DECISIONS.md`.
+
 ## Outlook-CoPilot-Aktionen (21.12.2026)
 
 - XW-Office stellt die geschuetzte Wix-Coupon-Schnittstelle im Product Hub bereit. Ausgewaehlter Rabatt, Laufzeit und Einloesungszahl werden in das dokumentierte Wix-Stores-v2-Schema uebersetzt. XW-Flow speichert die bestaetigte Aktion je Postfach und Internet-Message-ID und liefert den Code an die Antwortlogik.

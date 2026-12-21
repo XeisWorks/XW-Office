@@ -840,6 +840,7 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
     if coupon_token:
         app.include_router(build_copilot_coupon_router(
             token=coupon_token, api_key=os.getenv("WIX_API_KEY", ""), site_id=os.getenv("WIX_SITE_ID", ""),
+            read_product=_wix_client.get_product_raw,
         ))
     if resolved.copilot_print_user_token or resolved.copilot_print_station_tokens:
         app.include_router(build_copilot_print_router(

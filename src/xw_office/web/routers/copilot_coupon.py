@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import secrets
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
@@ -10,15 +11,19 @@ import httpx
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from xw_office.services.wix.identifiers import canonical_wix_id
+
 
 class CouponIntent(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    code: str = Field(pattern=r"^XW[A-F0-9]{12}$")
+    code: str = Field(pattern=r"^XW(?:[A-F0-9]{12}|-[A-Z0-9][A-Z0-9-]{2,16})$")
     name: str = Field(min_length=1, max_length=50)
     discount_type: Literal["money_off", "percent", "free_shipping"]
     value: float = Field(ge=0, le=10000, allow_inf_nan=False)
     days: int = Field(ge=1, le=365)
     usage_limit: int = Field(ge=1, le=100)
+    minimum_subtotal: float | None = Field(default=None, gt=0, le=100000, multiple_of=0.01)
+    product_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 
     @model_validator(mode="after")
     def valid_discount(self) -> CouponIntent:
@@ -27,10 +32,15 @@ class CouponIntent(BaseModel):
                 raise ValueError("Invalid free shipping value")
         elif self.value <= 0 or (self.discount_type == "percent" and self.value > 100):
             raise ValueError("Invalid discount value")
+        if self.product_id and (self.minimum_subtotal is not None or self.discount_type == "free_shipping"):
+            raise ValueError("Wix requires a product scope or minimum subtotal, not both")
         return self
 
 
-def build_copilot_coupon_router(*, token: str, api_key: str, site_id: str) -> APIRouter:
+def build_copilot_coupon_router(
+    *, token: str, api_key: str, site_id: str,
+    read_product: Callable[[str], dict[str, Any] | None] | None = None,
+) -> APIRouter:
     router = APIRouter(prefix="/api/v1/copilot/coupon", tags=["copilot-coupon"])
 
     def authorize(authorization: str) -> None:
@@ -57,6 +67,14 @@ def build_copilot_coupon_router(*, token: str, api_key: str, site_id: str) -> AP
     @router.post("")
     def create_coupon(intent: CouponIntent, authorization: str = Header(default="")) -> dict[str, str]:
         authorize(authorization)
+        product_title = ""
+        if intent.product_id:
+            product = read_product(intent.product_id) if read_product else None
+            if not product or canonical_wix_id(product.get("id")).lower() != intent.product_id or product.get("visible") is not True:
+                raise HTTPException(422, "Wix product scope could not be verified")
+            product_title = str(product.get("name") or "").strip()
+            if not product_title:
+                raise HTTPException(422, "Wix product title unavailable")
         now = datetime.now(timezone.utc)
         specification: dict[str, Any] = {
             "name": intent.name, "code": intent.code, "active": True,
@@ -68,9 +86,14 @@ def build_copilot_coupon_router(*, token: str, api_key: str, site_id: str) -> AP
         if intent.discount_type == "free_shipping":
             specification["freeShipping"] = True
         else:
-            specification["scope"] = {"namespace": "stores"}
+            if intent.minimum_subtotal is None:
+                specification["scope"] = {"namespace": "stores"}
+                if intent.product_id:
+                    specification["scope"]["group"] = {"name": "product", "entityId": intent.product_id}
             field = "percentOffRate" if intent.discount_type == "percent" else "moneyOffAmount"
             specification[field] = intent.value
+        if intent.minimum_subtotal is not None:
+            specification["minimumSubtotal"] = intent.minimum_subtotal
         try:
             response = httpx.post(
                 "https://www.wixapis.com/stores/v2/coupons",
@@ -86,6 +109,6 @@ def build_copilot_coupon_router(*, token: str, api_key: str, site_id: str) -> AP
                 raise ValueError("Missing coupon ID")
         except (httpx.HTTPError, ValueError, AttributeError) as exc:
             raise HTTPException(502, "Wix coupon outcome unconfirmed") from exc
-        return {"coupon_code": intent.code}
+        return {"coupon_code": intent.code, **({"product_title": product_title} if product_title else {})}
 
     return router
