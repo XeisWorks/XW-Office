@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gzip
+from datetime import date
 from io import BytesIO
 import json
 from pathlib import Path
@@ -26,6 +27,7 @@ from xw_office.services.invoice_collection.connectors.amazon_documents import (
     AmazonDocumentsClient,
 )
 from xw_office.services.invoice_collection.errors import InvoiceCollectionError, InvoiceErrorCode
+from xw_office.services.invoice_collection.domain import DateRange
 
 
 def test_cli_catalog_contains_all_browser_routes() -> None:
@@ -143,3 +145,27 @@ def test_amazon_download_host_is_checked_before_requesting_the_report() -> None:
         with pytest.raises(InvoiceCollectionError) as raised:
             amazon._download_archive({"url": "https://d34o8swod1owfl.cloudfront.net.evil.test/report"})
     assert raised.value.code is InvoiceErrorCode.POLICY_BLOCKED
+
+
+def test_amazon_reconciliation_rejects_repeated_page_token() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.amazon.com":
+            return httpx.Response(200, json={"access_token": "fixture"})
+        return httpx.Response(200, json={"transactions": [], "nextPageToken": "same"})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        amazon = AmazonDocumentsClient(client, dict.fromkeys(AMAZON_LWA_KEYS, "fixture"), pause=lambda _: None)
+        with pytest.raises(InvoiceCollectionError) as raised:
+            list(amazon.orders(DateRange(date(2026, 11, 1), date(2026, 11, 30))))
+    assert raised.value.code is InvoiceErrorCode.PROVIDER_CHANGED
+
+
+def test_amazon_report_creation_respects_burst_quota() -> None:
+    pauses: list[float] = []
+    with httpx.Client() as client:
+        amazon = AmazonDocumentsClient(client, dict.fromkeys(AMAZON_LWA_KEYS, "fixture"), pause=pauses.append)
+        for _ in range(15):
+            amazon._wait_report_slot(None)
+        assert not pauses
+        amazon._wait_report_slot(None)
+        assert 59 <= sum(pauses) <= 61

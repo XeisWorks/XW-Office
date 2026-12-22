@@ -1,6 +1,59 @@
 # Anbieter- und Toolabdeckung
 
-## Amazon Business und Monatsabruf (16.12.2026)
+## Amazon Business: ausführbarer API-Pilot für XeisWorks (22.12.2026)
+
+Die Bestandsaufnahme am 22.12. ergab einen vollständigen lokalen PDF-/ZIP-Import,
+einen CLI-Piloten für eine bekannte Bestellnummer und eine gesperrte API-Route ohne
+Factory. Die automatische Ermittlung der Bestellungen und der Abruf im Desktopdialog
+haben gefehlt. Beide sind jetzt implementiert.
+
+**Bedienung**
+
+1. Ausgabenprüfung → XeisWorks → Rechnungen öffnen. Amazon Business ist vorbelegt,
+   eine vorhandene aktive Amazon-Verbindung wird ausgewählt.
+2. OneDrive-Ziel und Rechnungszeitraum prüfen. Die Route **Amazon API – Pilot:
+   Rechnungen und Gutschriften** auswählen und die Verbindung einmal speichern
+   beziehungsweise einen vorhandenen Entwurf aktivieren.
+3. **Alle abrufen** starten. Der zentrale, für XeisWorks autorisierte LWA-Zugang wird
+   über SecretService beziehungsweise die Doppler-Umgebung aufgelöst. Die drei
+   benötigten Variablennamen sind unten dokumentiert. Fehlende Werte führen zu
+   `AUTH_REQUIRED` und einer wiederholbaren Route. Der Benutzer autorisiert die
+   Business-Anwendung in Amazon und hinterlegt ihre OAuth-Daten geschützt.
+
+Die Reconciliation API ermittelt alle Seiten und eindeutige Marketplace-/Bestellpaare.
+Der Suchbereich für Feed-Zeitstempel umfasst zusätzlich 31 Tage vor und nach dem
+gewählten Zeitraum (maximal bis jetzt), um verspätet gemeldete Transaktionen
+einzubeziehen. Ausschlaggebend für die Ablage ist das Rechnungsdatum im PDF.
+Der Order-only-Aufruf der EU Document API lädt pro Bestellung die verfügbaren
+Rechnungen und Gutschriften einschließlich Marketplace und Invoice Document Upload.
+ZIP-Inhalte werden berichtsweise im Speicher gehalten. Die bestehende Pipeline
+prüft, dedupliziert und archiviert die PDFs. Eindeutige Überschriften kennzeichnen
+Rechnungen und Gutschriften. Mehrdeutige Belegarten oder Daten landen in der Prüfablage.
+Zusätzliche Nicht-PDF-Einträge, fehlende Bestelldaten oder fehlgeschlagene Berichte
+werden als Fehler angezeigt. Bereits ermittelte Bestellungen bleiben bei einem
+teilweise fehlgeschlagenen Transaktionsabruf abrufbar.
+Der Abruf zeigt den Bestellfortschritt und kann abgebrochen sowie erneut gestartet
+werden. Die Default-Quote von 15 initialen Berichtserstellungen und ca. einer
+weiteren pro Minute wird berücksichtigt. Bei umfangreichen Zeiträumen kann der Abruf
+entsprechend dauern.
+
+**Reifegrad und Vollständigkeit:** Die Registry führt die implementierte Amazon-Route
+als `experimental`. Die explizite Aktivierung erlaubt den persönlichen Pilotlauf.
+Der Dev-Doppler-Zugang enthält keine der drei erforderlichen LWA-Variablen. Ein
+Live-Abruf und der Abgleich der Beleganzahl/Marktplätze/Datumsgrenzen/Gutschriften
+mit dem echten Konto stehen aus. Die Reconciliation API liefert Feed-Daten, sodass
+auch der 31-Tage-Puffer keine absolute Vollständigkeit für Rechnungsmonate garantiert.
+Digitale Bestellungen sind von der EU Document API ausgenommen und müssen über
+den Portalexport beziehungsweise PDF-Import ergänzt werden. Der manuelle
+Monats-ZIP-Import ist weiterhin verfügbar. Cloud-Synchronisierung und der Abgleich
+mit einem bestehenden separaten Fetcher sind offen.
+
+Offizielle Spezifikation:
+[Reconciliation API](https://docs.business.amazon.com/docs/reconciliation-api-v1-reference),
+[EU Document API](https://docs.business.amazon.com/docs/downloading-invoices-in-eu-and-jp-regions),
+[Berichtsquote](https://docs.business.amazon.com/reference/createreport).
+
+## Amazon Business und Monatsabruf (Ausgangsstand 16.12.2026)
 
 Der Dialog **Ausgabenprüfung → Rechnungen abrufen** hat einen Providerkatalog mit
 18 Einträgen, Mandant und Rechnungszeitraum, eine gemeinsame PDF-Prüfung mit

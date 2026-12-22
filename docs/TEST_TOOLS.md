@@ -1,5 +1,12 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Ausgabenprüfung – Amazon-Business-API-Pilot (22.12.2026)
+
+- Vorhandener Einzelbestellungs-CLI und PDF-/ZIP-Import erweitert um eine im XeisWorks-Dialog aktivierbare experimentelle API-Route. Die offizielle Reconciliation API ermittelt Marketplace-/Bestellpaare über alle Seiten, die EU Document API liefert Rechnungen und Gutschriften pro Bestellung. Feed-Zeitfenster mit 31 Tagen Puffer, PDF-Datum als Archivfilter, Fortschritt, Abbruch, Typprüfung, No-Clobber-Deduplizierung und Amazon-Berichtsquote berücksichtigt.
+- 2.967 Tests bestanden, 9 übersprungen, 0 fehlgeschlagen (293,26 s, bestehende Starlette/httpx-Deprecation-Warnung). Anschließend die letzte Härtung für teilweise fehlende Bestelldaten und die genaue Fehleranzahl mit 163 fokussierten Tests inklusive Ausgabenprüfung und WüdaraMusi bei effektiven 125 % DPI erneut geprüft. Zuvor auch 163 Tests bei QT_SCALE_FACTOR=1.25 (effektiv 156,25 %). Ruff, gezieltes mypy (sieben Quelldateien), Registry-/Queue-YAML und git diff --check erfolgreich.
+- Native Windows-Dark-Gold-Screenshots bei 900 × 560 und 950 × 680 logischen Pixeln mit effektiv 125 % DPI unter `.tmp/amazon-collector/` visuell geprüft. Lange Provider-/Routenbeschriftungen und Import-Belegart lesbar, Hinweis im scrollbaren Formular erreichbar, Abruf-/Importaktionen dauerhaft sichtbar. Keine BrowserStack-Sitzung für native Qt.
+- HTTP-Contract und vollständiger UI-Worker-Abruf mit synthetischen Testdaten, inklusive zwei Seiten, wiederholten Bestellungen, Rechnung/Gutschrift/unklarer Art, fremdem Zeitraum, fehlenden Bestelldaten und fehlgeschlagenem Bericht, Wiederholung, fehlenden OAuth-Daten, Abbruch und Wiederfreigabe der UI. Autorisierter Doppler-Dev-Zugang enthält keine Amazon-LWA-Zugangsdaten. Live- und Portalparität stehen aus. Digitale Bestellungen sind laut EU Document API über die Portalroute zu ergänzen. Keine produktive Anmeldung, PDF-Abholung oder Buchung während der Tests.
+
 
 
 ## CoPilot-Gutscheinbedingungen (21.12.2026)

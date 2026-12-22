@@ -6,12 +6,14 @@ from pathlib import Path
 import re
 
 from pypdf import PdfReader
+from xw_office.services.invoice_collection.domain import DocumentType
 
 
 _DATE = r"(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[./-]\d{1,2}[./-]\d{4})"
 _LABELED_DATE = re.compile(
     rf"(?:rechnungsdatum|datum\s+der\s+rechnung|rechnung\s+vom|"
-    rf"invoice\s+date|date\s+of\s+invoice|issued\s+on)\s*[:#-]?\s*{_DATE}",
+    rf"invoice\s+date|date\s+of\s+invoice|issued\s+on|gutschrift(?:s)?datum|"
+    rf"credit\s+(?:note|memo)\s+date)\s*[:#-]?\s*{_DATE}",
     re.IGNORECASE,
 )
 
@@ -36,6 +38,26 @@ def extract_invoice_date_from_pdf(path: Path, *, max_pages: int = 3) -> date | N
     except Exception:  # noqa: BLE001 - unreadable metadata stays unknown and requires review
         return None
     return extract_invoice_date_from_text(text)
+
+
+def extract_invoice_type_from_pdf(path: Path) -> DocumentType:
+    """Recognize explicit document titles in a mixed invoice/credit export."""
+    try:
+        reader = PdfReader(str(path), strict=False)
+        if reader.is_encrypted:
+            return DocumentType.UNKNOWN
+        text = reader.pages[0].extract_text() or ""
+    except Exception:  # noqa: BLE001 - ambiguous types are reviewed manually
+        return DocumentType.UNKNOWN
+    credit = re.search(
+        r"(?im)^\s*(?:gutschrift|rechnungskorrektur|credit\s+(?:note|memo))\s*$", text
+    )
+    invoice = re.search(
+        r"(?im)^\s*(?:rechnung|umsatzsteuerrechnung|invoice|tax\s+invoice)\s*$", text
+    )
+    if bool(credit) == bool(invoice):
+        return DocumentType.UNKNOWN
+    return DocumentType.CREDIT_NOTE if credit else DocumentType.EXPENSE_INVOICE
 
 
 def _parse_date(value: str) -> date | None:

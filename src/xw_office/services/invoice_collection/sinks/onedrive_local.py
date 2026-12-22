@@ -68,7 +68,7 @@ class OneDriveLocalSink:
         try:
             temporary_handle = tempfile.NamedTemporaryFile(
                 dir=target.parent,
-                prefix=f".{target.name}.",
+                prefix=".xw-pdf-",
                 suffix=".tmp",
                 delete=False,
             )

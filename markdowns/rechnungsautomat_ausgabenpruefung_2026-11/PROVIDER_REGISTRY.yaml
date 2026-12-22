@@ -467,9 +467,9 @@ providers:
         method: "official_api"
         connector: "amazon_business_document_api"
         priority: 20
-        maturity: "planned"
+        maturity: "experimental"
         auth: "amazon_business_api"
-        allowed_hosts: ["eu.business-api.amazon.com"]
+        allowed_hosts: ["eu.business-api.amazon.com", "api.amazon.com", "d34o8swod1owfl.cloudfront.net"]
         fallback_on: ["UNSUPPORTED_ACCOUNT"]
         verification: *verification_requirements
       - id: "billing_portal"

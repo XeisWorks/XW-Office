@@ -100,6 +100,13 @@ class CollectionOrchestrator:
                         connection_id = str(getattr(connection, "connection_id", index))
                         lock = account_locks.setdefault(connection_id, Lock())
                         connector_workspace = workspace_path / str(index)
+                        stream = getattr(connector, "iter_candidates", None)
+                        if callable(stream):
+                            futures.append(executor.submit(
+                                self._collect_connector, connector, stream(cancel),
+                                connector_workspace, cancel, lock,
+                            ))
+                            continue
                         try:
                             candidates = connector.discover()
                         except Exception as exc:  # noqa: BLE001 - isolate a failed route
@@ -117,7 +124,7 @@ class CollectionOrchestrator:
                                 )
                             )
                             continue
-                        if not candidates:
+                        if isinstance(candidates, list) and not candidates:
                             results.append(
                                 CollectionItemResult(
                                     source_id=connection_id,
@@ -152,20 +159,27 @@ class CollectionOrchestrator:
                         except Exception:
                             # Cleanup failure must not mask the route result.
                             pass
-        return CollectionSummary(tuple(results))
+        return CollectionSummary(tuple(results), cancelled=bool(cancel and cancel.cancelled))
 
     def _collect_connector(
         self,
         connector: InvoiceConnector,
-        candidates: list[DocumentCandidate],
+        candidates: Iterable[DocumentCandidate],
         workspace: Path,
         cancel: CancelToken | None,
         account_lock: Lock,
     ) -> list[CollectionItemResult]:
         results: list[CollectionItemResult] = []
         with account_lock:
-            for candidate in candidates:
-                if cancel is not None and cancel.cancelled:
+            iterator = iter(candidates)
+            while cancel is None or not cancel.cancelled:
+                try:
+                    candidate = next(iterator)
+                except StopIteration:
+                    break
+                except Exception as exc:  # noqa: BLE001 - streaming discovery is route-local
+                    if cancel is None or not cancel.cancelled:
+                        results.append(self._route_result(connector, error=_safe_error(exc)))
                     break
                 try:
                     artifact = connector.download(candidate, workspace, cancel)
@@ -219,7 +233,23 @@ class CollectionOrchestrator:
                             display_name=candidate.original_filename,
                         )
                     )
+            close = getattr(iterator, "close", None)
+            if callable(close):
+                close()
+            if not results and (cancel is None or not cancel.cancelled):
+                results.append(self._route_result(connector))
         return results
+
+    @staticmethod
+    def _route_result(connector: InvoiceConnector, error: str | None = None) -> CollectionItemResult:
+        connection = getattr(connector, "connection", None)
+        connection_id = str(getattr(connection, "connection_id", "unknown"))
+        return CollectionItemResult(
+            source_id=connection_id, connection_id=connection_id, route_key=connector.route_key,
+            provider_id=getattr(connection, "provider_id", None),
+            tenant_id=getattr(getattr(connection, "tenant_id", None), "value", None),
+            account_alias=getattr(connection, "account_alias", None), error=error,
+        )
 
 
 def _safe_error(error: Exception) -> str:

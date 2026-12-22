@@ -231,6 +231,7 @@ class InvoiceCollectorDialog(QDialog):
         self._period_start = _date_edit(month_start)
         self._period_end = _date_edit(month_end)
         self._document_type = QComboBox()
+        self._document_type_label = QLabel("Dokumenttyp")
         for item in DocumentType:
             self._document_type.addItem(item.value, item)
         self._api_token_label = QLabel("API-Zugang")
@@ -239,6 +240,13 @@ class InvoiceCollectorDialog(QDialog):
         self._api_token.setPlaceholderText("Nur lokal im Windows Credential Manager")
         self._api_token_label.setVisible(False)
         self._api_token.setVisible(False)
+        self._amazon_guidance = QLabel(
+            "Amazon-Pilot für XeisWorks: Rechnungen und Gutschriften im gewählten Zeitraum. "
+            "OAuth-Zugang mit Business Purchase Reconciliation erforderlich. "
+            "Digitale Bestellungen weiterhin als PDF/ZIP importieren."
+        )
+        self._amazon_guidance.setWordWrap(True)
+        self._amazon_guidance.setVisible(False)
         self._table = QTableWidget(0, 6)
         self._table.verticalHeader().setDefaultSectionSize(28)
         self._table.verticalHeader().hide()
@@ -261,6 +269,23 @@ class InvoiceCollectorDialog(QDialog):
         self._provider_changed()
         self._route_changed()
         self._load_saved_connections()
+        if tenant_id == TenantId.XW.value:
+            amazon_connection = next(
+                (
+                    connection for connection in self._saved_connections_by_id.values()
+                    if connection.enabled and connection.provider_id == "amazon_business"
+                    and connection.tenant_id == TenantId.XW
+                    and any(route.enabled and route.route_key == "invoices_api"
+                            for route in connection.route_settings)
+                ),
+                None,
+            )
+            if amazon_connection is not None:
+                self._saved_connections.setCurrentIndex(
+                    self._saved_connections.findData(str(amazon_connection.connection_id))
+                )
+            else:
+                self._provider.setCurrentIndex(self._provider.findData("amazon_business"))
         saved = str(self._settings.value("invoice_collection/target_folder") or "").strip()
         self._set_folder(saved or DEFAULT_INVOICE_TARGET)
 
@@ -297,8 +322,13 @@ class InvoiceCollectorDialog(QDialog):
         if provider_id == "amazon_business" and self._selected_document_type() is DocumentType.FEE_INVOICE:
             self._document_type.setCurrentIndex(self._document_type.findData(DocumentType.EXPENSE_INVOICE))
         for route in provider.routes:
+            label = (
+                "Amazon API – Pilot: Rechnungen und Gutschriften"
+                if route.auth == "amazon_business_api" and route.can_collect
+                else f"{route.route_key} ({route.method}, {route.maturity})"
+            )
             self._route.addItem(
-                f"{route.route_key} ({route.method}, {route.maturity})", route
+                label, route
             )
         self._route_changed()
 
@@ -319,6 +349,9 @@ class InvoiceCollectorDialog(QDialog):
         visible = capabilities is not None and capabilities.protected_credential
         self._api_token_label.setVisible(visible)
         self._api_token.setVisible(visible)
+        amazon_api = bool(route and route.auth == "amazon_business_api")
+        self._amazon_guidance.setVisible(amazon_api)
+        self._document_type_label.setText("Import-Belegart" if amazon_api else "Dokumenttyp")
         self._mailbox.setVisible(bool(capabilities and capabilities.mailbox_probe))
         self._mailbox_mode.setVisible(bool(capabilities and capabilities.mailbox_probe))
         self._sender_domains.setVisible(bool(capabilities and capabilities.mailbox_probe))
@@ -384,8 +417,9 @@ class InvoiceCollectorDialog(QDialog):
         form.addRow(self._mailbox_mode_label, self._mailbox_mode)
         form.addRow(self._sender_domains_label, self._sender_domains)
         form.addRow(self._sender_addresses_label, self._sender_addresses)
-        form.addRow("Dokumenttyp", self._document_type)
+        form.addRow(self._document_type_label, self._document_type)
         form.addRow(self._api_token_label, self._api_token)
+        form.addRow(self._amazon_guidance)
         form_widget = QWidget()
         form_widget.setLayout(form)
         form_scroll = QScrollArea()
@@ -624,12 +658,16 @@ class InvoiceCollectorDialog(QDialog):
         self._invoice_journal = InvoiceJournal()
         return self._invoice_journal
 
-    def _build_collection_service(self) -> InvoiceCollectionService:
+    def _build_collection_service(
+        self, progress: Callable[[int, str], None] | None = None,
+    ) -> InvoiceCollectionService:
         return InvoiceCollectionService(
             connections=self._connection_repository,
             factories=build_connector_factories(
                 secret_store_factory=self._secret_store_for_ui,
                 graph_config_getter=self._graph_config_getter,
+                amazon_config_getter=self._graph_config_getter,
+                amazon_progress=progress,
             ),
             target_root=Path(self._folder.text()),
             journal=self._journal_for_review(),
@@ -767,10 +805,13 @@ class InvoiceCollectorDialog(QDialog):
                 if not settings.enabled:
                     continue
                 route = catalog.route(connection.provider_id, settings.route_key)
-                if route is None or route.maturity != "verified":
+                if route is None or not route.can_collect:
                     self._status.setText(
                         "Die Verbindung kann erst aktiviert werden, wenn alle aktiven Routen live verifiziert sind."
                     )
+                    return
+                if route.auth == "amazon_business_api" and connection.tenant_id != TenantId.XW:
+                    self._status.setText("Der Amazon-API-Zugang ist für XeisWorks vorgesehen.")
                     return
                 if route.capabilities.protected_credential:
                     try:
@@ -817,6 +858,8 @@ class InvoiceCollectorDialog(QDialog):
         return None
 
     def _fetch_active(self) -> None:
+        if self._fetch_worker is not None and self._fetch_worker.isRunning():
+            return
         route_targets = self._pending_retry_targets
         self._pending_retry_targets = None
         if self._review_worker is not None and self._review_worker.isRunning():
@@ -845,7 +888,7 @@ class InvoiceCollectorDialog(QDialog):
         if not connections and not invalid_records:
             self._status.setText(
                 "Keine aktiven Provider-Verbindungen eingerichtet. "
-                "Nutzen Sie zunächst „PDF / ZIP importieren“."
+                "Für Amazon Business den API-Pilot speichern oder „PDF / ZIP importieren“ nutzen."
             )
             return
         if not any(route.enabled for connection in connections for route in connection.route_settings) and not invalid_records:
@@ -854,11 +897,12 @@ class InvoiceCollectorDialog(QDialog):
                 "bleiben gesperrt; Belege können manuell hinzugefügt werden."
             )
             return
+        worker: BackgroundWorker
         service = self._collection_service
         if service is None:
-            service = self._build_collection_service()
-        if self._fetch_worker is not None and self._fetch_worker.isRunning():
-            return
+            service = self._build_collection_service(
+                lambda percent, message: worker.signals.progress.emit(percent, message)
+            )
         self._fetch_generation += 1
         generation = self._fetch_generation
         self._fetch_button.setEnabled(False)
@@ -885,7 +929,6 @@ class InvoiceCollectorDialog(QDialog):
             return
         # The closure is evaluated only after the worker has started, so the
         # worker itself can serve as the cooperative CancelToken.
-        worker: BackgroundWorker
         worker = BackgroundWorker(
             lambda: _collect_active_safely(
                 service,
@@ -895,6 +938,9 @@ class InvoiceCollectorDialog(QDialog):
             )
         )
         self._fetch_worker = worker
+        worker.signals.progress.connect(
+            lambda _percent, message: self._on_fetch_progress(generation, message)
+        )
         worker.signals.result.connect(
             lambda result, token=generation: self._on_collection_finished(token, result)
         )
@@ -1019,7 +1065,7 @@ class InvoiceCollectorDialog(QDialog):
         if worker is not None and worker.isRunning():
             self._fetch_generation += 1
             worker.cancel()
-            self._status.setText("Abruf wird abgebrochen â€¦")
+            self._status.setText("Abruf wird abgebrochen …")
             self._cancel_button.setEnabled(False)
 
     def _selected_period(self) -> DateRange:
@@ -1037,6 +1083,11 @@ class InvoiceCollectorDialog(QDialog):
         if self._secret_store is None:
             self._secret_store = KeyringSecretStore()
         return self._secret_store
+
+    def _on_fetch_progress(self, generation: int, message: str) -> None:
+        if generation == self._fetch_generation and self._fetch_worker is not None:
+            if not self._fetch_worker.cancelled:
+                self._status.setText(message)
 
     def _on_collection_finished(self, generation: int, result: object) -> None:
         if generation != self._fetch_generation:
@@ -1095,9 +1146,13 @@ class InvoiceCollectorDialog(QDialog):
                 provenance=(),
             )
         if successful_count == 0 and (issue_count or error_count):
+            errors = [
+                item.error for item in result.summary.items
+                if item.error and not item.error.startswith("OUT_OF_PERIOD:")
+            ] + [issue.message for issue in result.issues]
             self._status.setText(
-                f"Kein Dokument verarbeitet. {issue_count + error_count} Route(n) "
-                "konnten nicht ausgeführt werden. Details stehen in der Ergebnistabelle."
+                f"Kein Dokument verarbeitet. {issue_count + error_count} Fehler. "
+                + (errors[0] if len(errors) == 1 else "Details stehen in der Ergebnistabelle.")
             )
             return
         if successful_count == 0:
@@ -1114,7 +1169,7 @@ class InvoiceCollectorDialog(QDialog):
             f"{result.summary.existing_count} bereits vorhanden, "
             f"{result.summary.review_count} zur Prüfung, "
             f"{result.summary.out_of_period_count} außerhalb Zeitraum, "
-            f"{issue_count + error_count} Route(n) fehlgeschlagen. "
+            f"{issue_count + error_count} Fehler. "
             "Lokal gespeicherte Dateien bleiben SYNC_PENDING."
         )
 
@@ -1143,7 +1198,9 @@ class InvoiceCollectorDialog(QDialog):
             " · ".join(provenance) if provenance else "—",
         ]
         for column, value in enumerate(values):
-            self._table.setItem(row, column, QTableWidgetItem(value))
+            cell = QTableWidgetItem(value)
+            cell.setToolTip(value)
+            self._table.setItem(row, column, cell)
 
     def _on_collection_error(self, generation: int, error: Exception) -> None:
         if generation != self._fetch_generation:
@@ -1154,11 +1211,9 @@ class InvoiceCollectorDialog(QDialog):
         )
 
     def _on_fetch_finished(self, generation: int, worker: BackgroundWorker) -> None:
-        if self._fetch_worker is worker:
-            self._fetch_worker = None
-        if generation != self._fetch_generation:
-            self._retry_button.setEnabled(bool(self._retry_targets))
+        if self._fetch_worker is not worker:
             return
+        self._fetch_worker = None
         self._fetch_button.setEnabled(True)
         self._retry_button.setEnabled(bool(self._retry_targets))
         self._manual_button.setEnabled(self._manual_worker is None)
@@ -1190,7 +1245,11 @@ class InvoiceCollectorDialog(QDialog):
                 "Sie können Belege über den manuellen PDF-Import ablegen."
             )
             return
-        route_verified = selected_route.maturity == "verified"
+        route_collectable = selected_route.can_collect
+        amazon_pilot = selected_route.auth == "amazon_business_api" and route_collectable
+        if amazon_pilot and self._tenant.currentData() != TenantId.XW.value:
+            self._status.setText("Der Amazon-API-Zugang ist für XeisWorks vorgesehen.")
+            return
         route_options = {"connector": str(selected_route.connector)}
         if selected_route.capabilities.mailbox_probe:
             mailbox = self._mailbox.text().strip()
@@ -1258,7 +1317,7 @@ class InvoiceCollectorDialog(QDialog):
             tenant_id=TenantId(str(self._tenant.currentData())),
             account_alias=account_alias,
             enabled=(
-                route_verified
+                route_collectable
                 and credential_ready
                 and (
                     self._editing_connection.enabled
@@ -1271,7 +1330,7 @@ class InvoiceCollectorDialog(QDialog):
         self._connection_repository.save(connection)
         self._api_token.clear()
         self._load_saved_connections(select_id=str(connection.connection_id))
-        if not route_verified:
+        if not route_collectable:
             self._status.setText(
                 "Verbindung als deaktivierter Entwurf gespeichert. Aktivierung erst nach "
                 "Live-Verifikation der Route; Secretwerte werden separat hinterlegt."
@@ -1283,6 +1342,11 @@ class InvoiceCollectorDialog(QDialog):
         elif not connection.enabled:
             self._status.setText(
                 "Verbindung lokal gespeichert und deaktiviert; Secretwerte werden separat hinterlegt."
+            )
+        elif amazon_pilot:
+            self._status.setText(
+                "Amazon-Pilot aktiviert. Mit „Alle abrufen“ werden Rechnungen und Gutschriften "
+                "über den zentralen OAuth-Zugang geladen. Live-Abgleich steht noch aus."
             )
         else:
             self._status.setText(

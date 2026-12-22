@@ -117,11 +117,12 @@ def test_registry_parses_secret_free_catalog() -> None:
     )
     assert len(catalog.providers) == 18
     assert sum(len(provider.routes) for provider in catalog.providers) == 26
-    assert all(
-        route.maturity == "planned"
+    assert [
+        (provider.provider_id, route.route_key, route.maturity)
         for provider in catalog.providers
         for route in provider.routes
-    )
+        if route.maturity != "planned"
+    ] == [("amazon_business", "invoices_api", "experimental")]
     codescene = next(provider for provider in catalog.providers if provider.provider_id == "codescene")
     assert codescene.portal_hosts == ("codescene.com", "billing.stripe.com")
     mollie = next(provider for provider in catalog.providers if provider.provider_id == "mollie_fees")

@@ -1,6 +1,7 @@
 """Ports used to keep connectors, persistence and UI orchestration independent."""
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
@@ -25,7 +26,7 @@ class Clock(Protocol):
 class InvoiceConnector(Protocol):
     route_key: str
 
-    def discover(self) -> list[DocumentCandidate]: ...
+    def discover(self) -> Iterable[DocumentCandidate]: ...
 
     def download(
         self,

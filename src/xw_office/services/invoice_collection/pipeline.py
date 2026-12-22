@@ -8,6 +8,7 @@ import shutil
 
 from xw_office.services.invoice_collection.domain import (
     DateRange,
+    DocumentType,
     DownloadedArtifact,
     SinkReceipt,
     ValidatedDocument,
@@ -19,7 +20,9 @@ from xw_office.services.invoice_collection.errors import (
     InvoiceErrorCode,
 )
 from xw_office.services.invoice_collection.journal import InvoiceJournal
-from xw_office.services.invoice_collection.invoice_date import extract_invoice_date_from_pdf
+from xw_office.services.invoice_collection.invoice_date import (
+    extract_invoice_date_from_pdf, extract_invoice_type_from_pdf,
+)
 from xw_office.services.invoice_collection.naming import build_relative_path
 from xw_office.services.invoice_collection.pdf_validation import inspect_pdf
 from xw_office.services.invoice_collection.ports import DocumentSink
@@ -69,6 +72,12 @@ class DocumentPipeline:
                 InvoiceErrorCode.OUT_OF_PERIOD,
                 "Rechnungsdatum liegt außerhalb des gewählten Zeitraums",
             )
+        if candidate.metadata.get("detect_document_type") and candidate.document_type is DocumentType.UNKNOWN:
+            candidate = replace(candidate, document_type=extract_invoice_type_from_pdf(artifact.path))
+            if candidate.document_type is DocumentType.UNKNOWN:
+                review_reason = (
+                    f"{review_reason}; Belegart ungeklärt" if review_reason else "Belegart ungeklärt"
+                )
         candidate = replace(
             candidate,
             document_date=document_date,

@@ -4,12 +4,16 @@ from __future__ import annotations
 import hashlib
 import os
 from collections.abc import Callable
+import httpx
 
 from xw_office.services.invoice_collection.auth.graph import (
     GraphTokenProvider,
     MsalInteractiveGraphTokenProvider,
 )
 from xw_office.services.invoice_collection.auth.secrets import KeyringSecretStore, SecretStore
+from xw_office.services.invoice_collection.connectors.amazon_documents import (
+    AMAZON_LWA_KEYS, AmazonBusinessConnector, AmazonDocumentsClient,
+)
 from xw_office.services.invoice_collection.connectors.graph_mail import (
     GraphMailAttachmentConnector,
     MailMatchPolicy,
@@ -27,6 +31,7 @@ from xw_office.services.invoice_collection.domain import (
     DocumentType,
     ProviderConnection,
     RouteSettings,
+    TenantId,
 )
 from xw_office.services.invoice_collection.errors import (
     InvoiceCollectionError,
@@ -43,6 +48,8 @@ def build_connector_factories(
     allow_empty_sender_domains_for_probe: bool = False,
     secret_store_factory: Callable[[], SecretStore] | None = None,
     mollie_api_factory: Callable[[str], MollieInvoiceApi] | None = None,
+    amazon_config_getter: Callable[[str], str | None] | None = None,
+    amazon_progress: Callable[[int, str], None] | None = None,
 ) -> ConnectorFactoryRegistry:
     """Register generic adapters; provider manifests never select executable imports."""
     factories = ConnectorFactoryRegistry()
@@ -140,6 +147,34 @@ def build_connector_factories(
         )
 
     factories.register("mollie_invoices_v2", mollie_invoices)
+
+    def amazon_documents(
+        connection: ProviderConnection,
+        settings: RouteSettings,
+        period: DateRange | None,
+    ) -> AmazonBusinessConnector:
+        if connection.tenant_id != TenantId.XW or connection.provider_id != "amazon_business":
+            raise InvoiceCollectionError(
+                InvoiceErrorCode.UNSUPPORTED_ACCOUNT,
+                "Der zentrale Amazon-Business-Zugang ist für XeisWorks vorgesehen",
+            )
+        if period is None:
+            raise InvoiceCollectionError(InvoiceErrorCode.CONFIGURATION_ERROR, "Rechnungszeitraum fehlt")
+        environment = {
+            key: _graph_config_value(amazon_config_getter, key)
+            for key in (*AMAZON_LWA_KEYS, "AMAZON_BUSINESS_DOCUMENT_HOST")
+        }
+        if not environment["AMAZON_BUSINESS_DOCUMENT_HOST"]:
+            del environment["AMAZON_BUSINESS_DOCUMENT_HOST"]
+        client = httpx.Client(timeout=20)
+        try:
+            api = AmazonDocumentsClient(client, environment)
+        except Exception:
+            client.close()
+            raise
+        return AmazonBusinessConnector(connection, api, period, client, amazon_progress)
+
+    factories.register("amazon_business_document_api", amazon_documents)
     return factories
 
 

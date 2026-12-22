@@ -4,10 +4,13 @@ from pathlib import Path
 from threading import Event
 from dataclasses import replace
 from datetime import date
+from io import BytesIO
+import json
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 import fitz
+import httpx
 
 from PySide6.QtCore import QDate, QSettings
 from PySide6.QtWidgets import QDialog, QFileDialog
@@ -16,6 +19,7 @@ from xw_office.core import onedrive_paths
 from xw_office.core.app_paths import DEFAULT_INVOICE_TARGET, default_invoice_target_dir
 from xw_office.ui.modules.expense_review import invoice_collector_dialog as dialog_module
 from xw_office.services.invoice_collection.connections import ConnectionRepository
+from xw_office.services.invoice_collection.connectors.amazon_documents import AMAZON_LWA_KEYS
 from xw_office.services.invoice_collection.domain import (
     DateRange,
     DocumentCandidate,
@@ -1086,3 +1090,152 @@ def test_amazon_zip_import_filters_month_and_is_repeatable(
     qtbot.waitUntil(lambda: dialog._manual_worker is None, timeout=5000)  # type: ignore[attr-defined]
     assert "0 neu, 2 bereits vorhanden" in dialog._status.text()
     assert len(list(target.rglob("*.pdf"))) == 3
+
+
+def test_amazon_pilot_fetches_every_page_and_archives_mixed_documents(
+    qtbot, monkeypatch, tmp_path: Path
+) -> None:
+    target = tmp_path / "sync"
+    target.mkdir()
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "private"))
+    report_bytes = BytesIO()
+    with ZipFile(report_bytes, "w") as archive:
+        for name, text in (
+            ("invoice.pdf", "Rechnung\nRechnungsdatum: 15.11.2026"),
+            ("credit.pdf", "Gutschrift\nGutschriftdatum: 16.11.2026"),
+            ("old.pdf", "Rechnung\nRechnungsdatum: 20.10.2026"),
+            ("ambiguous.pdf", "Beleg\nRechnungsdatum: 17.11.2026"),
+        ):
+            with fitz.open() as pdf:
+                pdf.new_page().insert_text((72, 72), text)
+                archive.writestr(name, pdf.tobytes())
+    report_requests: list[dict] = []
+    feed_requests: list[dict] = []
+
+    def transaction(order: str, marketplace: str = "A1PA6795UKMFR9") -> dict:
+        return {
+            "marketplaceId": marketplace,
+            "transactionLineItems": [{"orderId": order}, {"orderId": order}],
+        }
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        url = request.url
+        if url.host == "api.amazon.com":
+            return httpx.Response(200, json={"access_token": "fixture-oauth", "expires_in": 3600})
+        if url.host == "d34o8swod1owfl.cloudfront.net":
+            assert "x-amz-access-token" not in request.headers
+            return httpx.Response(200, content=report_bytes.getvalue())
+        assert request.headers["x-amz-access-token"] == "fixture-oauth"
+        if url.path.endswith("/transactions"):
+            feed_requests.append(dict(url.params))
+            if "nextPageToken" not in url.params:
+                return httpx.Response(200, json={
+                    "transactions": [transaction("order-one")], "nextPageToken": "next+page",
+                })
+            assert url.params["nextPageToken"] == "next+page"
+            return httpx.Response(200, json={
+                "transactions": [
+                    transaction("order-one"), {"transactionLineItems": []},
+                    transaction("order-two", "A13V1IB3VIYZZH"),
+                ],
+                "nextPageToken": None,
+            })
+        if request.method == "POST":
+            report_requests.append(json.loads(request.content))
+            if report_requests[-1]["reportOptions"]["orderId"] == "order-two":
+                return httpx.Response(202, json={"reportId": "failed"})
+            return httpx.Response(202, json={"reportId": "ready"})
+        if url.path.endswith("/reports/failed"):
+            return httpx.Response(200, json={"processingStatus": "FATAL"})
+        if url.path.endswith("/reports/ready"):
+            return httpx.Response(200, json={"processingStatus": "DONE", "reportDocumentId": "doc"})
+        assert url.path.endswith("/documents/doc")
+        return httpx.Response(200, json={"url": "https://d34o8swod1owfl.cloudfront.net/report"})
+
+    client_type = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **_: client_type(transport=httpx.MockTransport(handle)))
+    repository = ConnectionRepository(tmp_path / "connections.sqlite3")
+    journal = InvoiceJournal(tmp_path / "journal.sqlite3")
+    dialog = InvoiceCollectorDialog(
+        tenant_id="xw", connection_repository=repository, invoice_journal=journal,
+        graph_config_getter=lambda name: "fixture" if name in AMAZON_LWA_KEYS else "",
+    )
+    qtbot.addWidget(dialog)
+    dialog._set_folder(target)
+    dialog._provider.setCurrentIndex(dialog._provider.findData("amazon_business"))
+    dialog._period_start.setDate(QDate(2026, 11, 1))
+    dialog._period_end.setDate(QDate(2026, 11, 30))
+    dialog.show()
+    assert dialog._amazon_guidance.isVisible()
+    dialog._save_connection()
+    assert len(repository.list_enabled()) == 1
+    assert "Pilot aktiviert" in dialog._status.text()
+    dialog._fetch_button.click()
+    qtbot.waitUntil(lambda: dialog._fetch_worker is None, timeout=10000)
+    assert "3 neu, 0 bereits vorhanden, 1 zur Prüfung, 1 außerhalb Zeitraum, 2 Fehler" in dialog._status.text()
+    assert report_requests == [
+        {"reportType": "GET_AB_INVOICE_PDF", "marketplaceIds": [marketplace], "reportOptions": {"orderId": order}}
+        for marketplace, order in (("A1PA6795UKMFR9", "order-one"), ("A13V1IB3VIYZZH", "order-two"))
+    ]
+    assert len(feed_requests) == 2
+    assert feed_requests[0]["feedStartDate"] == feed_requests[1]["feedStartDate"]
+    month = target / "xw" / "2026" / "11" / "amazon_business"
+    assert len(list(month.glob("*expense_invoice*.pdf"))) == 1
+    assert len(list(month.glob("*credit_note*.pdf"))) == 1
+    assert len(list((target / "xw" / "_needs_review" / "amazon_business").glob("*.pdf"))) == 1
+    dialog._fetch_button.click()
+    qtbot.waitUntil(lambda: dialog._fetch_worker is None, timeout=10000)
+    assert "0 neu, 3 bereits vorhanden" in dialog._status.text()
+    assert len(list(target.rglob("*.pdf"))) == 3
+
+
+def test_amazon_pilot_missing_oauth_is_retryable_and_explained(qtbot, monkeypatch, tmp_path):
+    for key in AMAZON_LWA_KEYS:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "private"))
+    target = tmp_path / "sync"
+    target.mkdir()
+    dialog = InvoiceCollectorDialog(
+        tenant_id="xw", connection_repository=ConnectionRepository(tmp_path / "connections.sqlite3"),
+        graph_config_getter=lambda _name: "",
+    )
+    qtbot.addWidget(dialog)
+    dialog._set_folder(target)
+    dialog._provider.setCurrentIndex(dialog._provider.findData("amazon_business"))
+    dialog._save_connection()
+    dialog._fetch_button.click()
+    qtbot.waitUntil(lambda: dialog._fetch_worker is None, timeout=5000)
+    assert "AUTH_REQUIRED" in dialog._status.text()
+    assert "AMAZON_BUSINESS_LWA_CLIENT_ID" in dialog._status.text()
+    assert dialog._retry_button.isEnabled()
+    assert list(target.rglob("*.pdf")) == []
+
+
+def test_cancel_collection_restores_fetch_and_import_buttons(qtbot, tmp_path):
+    started = Event()
+    release = Event()
+
+    class BlockingService:
+        def collect_active(self, **kwargs):
+            started.set()
+            release.wait(5)
+            return CollectionRun(summary=CollectionSummary(cancelled=kwargs["cancel"].cancelled))
+
+    target = tmp_path / "sync"
+    target.mkdir()
+    repository = ConnectionRepository(tmp_path / "connections.sqlite3")
+    dialog = InvoiceCollectorDialog(
+        tenant_id="xw", connection_repository=repository, collection_service=BlockingService(),
+    )
+    qtbot.addWidget(dialog)
+    dialog._set_folder(target)
+    dialog._provider.setCurrentIndex(dialog._provider.findData("amazon_business"))
+    dialog._save_connection()
+    dialog._fetch_button.click()
+    qtbot.waitUntil(started.is_set, timeout=3000)
+    dialog._cancel_button.click()
+    release.set()
+    qtbot.waitUntil(lambda: dialog._fetch_worker is None, timeout=5000)
+    assert dialog._fetch_button.isEnabled()
+    assert dialog._manual_button.isEnabled()
+    assert "Abruf abgebrochen" in dialog._status.text()

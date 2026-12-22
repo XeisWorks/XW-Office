@@ -33,6 +33,14 @@ class RouteManifest:
     required_scope: str | None = None
 
     @property
+    def can_collect(self) -> bool:
+        return self.maturity == "verified" or (
+            self.maturity == "experimental"
+            and self.connector == "amazon_business_document_api"
+            and self.auth == "amazon_business_api"
+        )
+
+    @property
     def capabilities(self) -> RouteCapabilities:
         """Expose supported setup actions from the declared auth mechanism."""
         return RouteCapabilities(

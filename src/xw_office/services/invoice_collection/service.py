@@ -18,6 +18,7 @@ from xw_office.services.invoice_collection.orchestrator import (
 from xw_office.services.invoice_collection.pipeline import DocumentPipeline
 from xw_office.services.invoice_collection.ports import CancelToken
 from xw_office.services.invoice_collection.registry import ProviderCatalog
+from xw_office.services.invoice_collection.security import ensure_invoice_collection_dirs
 from xw_office.services.invoice_collection.sinks.onedrive_local import OneDriveLocalSink
 
 
@@ -102,7 +103,7 @@ class InvoiceCollectionService:
         )
         orchestrator = CollectionOrchestrator(
             pipeline,
-            workspace_root=None,
+            workspace_root=ensure_invoice_collection_dirs()["tmp"],
             max_workers=max_workers,
             journal=self.journal,
             run_id=run_id,
@@ -136,7 +137,7 @@ class InvoiceCollectionService:
                                 code=InvoiceErrorCode.CONFIGURATION_ERROR,
                                 message="Connection ist nicht mehr im Provider-Katalog vorhanden",
                             )
-                        if manifest.maturity != "verified":
+                        if not manifest.can_collect:
                             raise InvoiceCollectionError(
                                 code=InvoiceErrorCode.UNSUPPORTED_ACCOUNT,
                                 message="Abrufroute ist nicht live verifiziert",

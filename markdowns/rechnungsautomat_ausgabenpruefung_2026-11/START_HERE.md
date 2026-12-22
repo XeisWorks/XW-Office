@@ -1,6 +1,6 @@
 # Rechnungsautomat für XW-Office – START HERE
 
-**Stand: 14.11.2026 | Lokale Foundation und Adapter-Fakes getestet; keine live verifizierte Rechnungsroute.**
+**Stand: 22.12.2026 | Amazon-Business-API-Pilot im Desktopdialog ausführbar. Live-Abnahme offen.**
 
 ## Ziel
 
@@ -40,15 +40,16 @@ Contract-Tests – keine Änderung an Dialog, Orchestrator, PDF-Pipeline oder On
 
 1. **Lokales Setup:** Zielordner wählen. Der Zeitraum ist mit dem aktuellen Kalendermonat in
    `Europe/Vienna` vorbelegt. Verbindungsangaben für eine noch nicht verifizierte Route lassen
-   sich lokal als deaktivierter Entwurf speichern; aktivieren lässt sie sich erst, wenn die
-   konkrete Route im Katalog als `verified` steht. Der Graph-Mailbox-Probe benötigt nur
+   sich lokal als deaktivierter Entwurf speichern; aktivierbar sind verifizierte Routen
+   und der explizit gekennzeichnete Amazon-Business-API-Pilot für XeisWorks. Der Graph-Mailbox-Probe benötigt nur
    Postfach und Postfachtyp und prüft den Zugriff mit einer einzelnen Nachrichten-ID. Eine
    bestätigte Anbieter-Absenderdomain bleibt vor dem Speichern und Sammellauf Pflicht; der
    Probe verifiziert keine Rechnungsroute und liest weder Nachrichtentext noch Anhänge.
-2. **Monatslauf:** **„Alle aktiven Verbindungen abrufen“** verarbeitet nur aktivierte, aktuell
-   verifizierte Routen. Unabhängige Verbindungen laufen begrenzt parallel; pro Konto läuft
-   höchstens ein Job. Ohne Live-verifizierte Route bleibt **„PDF manuell hinzufügen“** der
-   nutzbare Weg durch dieselbe PDF-Prüfung und Ablage.
+2. **Monatslauf:** **„Alle abrufen“** verarbeitet aktivierte und im Katalog zur Ausführung
+   freigegebene Routen. Unabhängige Verbindungen laufen begrenzt parallel; pro Konto läuft
+   höchstens ein Job. Amazon ermittelt automatisch Bestellungen und lädt PDF-Berichte.
+   Solange der OAuth-Zugang fehlt oder für digitale Bestellungen bleibt **„PDF / ZIP importieren“**
+   der nutzbare Weg durch dieselbe PDF-Prüfung und Ablage.
    Der Button Laufverlauf zeigt die juengsten Run-/Routenstatus und uebernimmt einen
    frueheren Zeitraum; Resume erfolgt nur bei identischem Laufkontext.
 3. **Anmeldung:** Graph kann für den Mailbox-Probe eine sichtbare Microsoft-Anmeldung öffnen.
@@ -81,7 +82,8 @@ Contract-Tests – keine Änderung an Dialog, Orchestrator, PDF-Pipeline oder On
   kennzeichnet Dokumente. Fachliche Freigabe und Buchung bleiben getrennte Schritte.
 - **Ehrlicher Reifegrad:** `planned`, `experimental`, `verified` und `disabled` gelten je
   Abrufroute. Nur mit echtem Dokument plus idempotentem Wiederholungstest darf eine Route
-  `verified` werden.
+  `verified` werden. Die Amazon-API-Route ist als explizit aktivierbarer
+  `experimental`-Pilot freigegeben, siehe [Anbieterabdeckung](PROVIDER_ABDECKUNG_2026-11-14.md).
 
 ## Echtes Repository: aktueller Stand
 
