@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import os
 from collections.abc import Callable
+from pathlib import Path
 import httpx
 
 from xw_office.services.invoice_collection.auth.graph import (
@@ -12,7 +13,7 @@ from xw_office.services.invoice_collection.auth.graph import (
 )
 from xw_office.services.invoice_collection.auth.secrets import KeyringSecretStore, SecretStore
 from xw_office.services.invoice_collection.connectors.amazon_documents import (
-    AMAZON_LWA_KEYS, AmazonBusinessConnector, AmazonDocumentsClient,
+    AMAZON_LWA_KEYS, AMAZON_XW_START_DATE, AmazonBusinessConnector, AmazonDocumentsClient,
 )
 from xw_office.services.invoice_collection.connectors.graph_mail import (
     GraphMailAttachmentConnector,
@@ -38,7 +39,9 @@ from xw_office.services.invoice_collection.errors import (
     InvoiceErrorCode,
 )
 from xw_office.services.invoice_collection.factories import ConnectorFactoryRegistry
+from xw_office.services.invoice_collection.journal import InvoiceJournal
 from xw_office.services.invoice_collection.security import ensure_invoice_collection_dirs
+from xw_office.services.invoice_collection.sinks.onedrive_local import OneDriveLocalSink
 
 
 def build_connector_factories(
@@ -50,6 +53,8 @@ def build_connector_factories(
     mollie_api_factory: Callable[[str], MollieInvoiceApi] | None = None,
     amazon_config_getter: Callable[[str], str | None] | None = None,
     amazon_progress: Callable[[int, str], None] | None = None,
+    amazon_journal: InvoiceJournal | None = None,
+    amazon_target_root: Path | None = None,
 ) -> ConnectorFactoryRegistry:
     """Register generic adapters; provider manifests never select executable imports."""
     factories = ConnectorFactoryRegistry()
@@ -160,6 +165,11 @@ def build_connector_factories(
             )
         if period is None:
             raise InvoiceCollectionError(InvoiceErrorCode.CONFIGURATION_ERROR, "Rechnungszeitraum fehlt")
+        if period.end < AMAZON_XW_START_DATE:
+            raise InvoiceCollectionError(
+                InvoiceErrorCode.OUT_OF_PERIOD, "Amazon-Abruf für XeisWorks beginnt am 01.12.2026",
+            )
+        period = DateRange(max(period.start, AMAZON_XW_START_DATE), period.end)
         environment = {
             key: _graph_config_value(amazon_config_getter, key)
             for key in (*AMAZON_LWA_KEYS, "AMAZON_BUSINESS_DOCUMENT_HOST")
@@ -172,7 +182,10 @@ def build_connector_factories(
         except Exception:
             client.close()
             raise
-        return AmazonBusinessConnector(connection, api, period, client, amazon_progress)
+        return AmazonBusinessConnector(
+            connection, api, period, client, amazon_progress, amazon_journal,
+            OneDriveLocalSink(amazon_target_root) if amazon_target_root is not None else None,
+        )
 
     factories.register("amazon_business_document_api", amazon_documents)
     return factories

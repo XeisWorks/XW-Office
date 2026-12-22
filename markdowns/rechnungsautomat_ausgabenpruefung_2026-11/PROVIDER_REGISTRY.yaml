@@ -460,8 +460,9 @@ providers:
     manual_import_supported: true
     guidance: >-
       PDF-Rechnungen und Gutschriften im Portal einzeln oder als Monats-ZIP aus den
-      Beschaffungsanalysen herunterladen und importieren. Für den automatischen
-      EU-Abruf ist die Rolle Business Purchase Reconciliation erforderlich.
+      Beschaffungsanalysen herunterladen und importieren. XeisWorks hat bis
+      30.11.2026 manuell gesammelt. Der API-Pilot beginnt am 01.12.2026 und
+      benötigt die Rolle Business Purchase Reconciliation.
     routes:
       - id: "invoices_api"
         method: "official_api"
@@ -483,6 +484,7 @@ providers:
         verification: *verification_requirements
     official_docs:
       - "https://docs.business.amazon.com/docs/downloading-invoices-in-eu-and-jp-regions"
+      - "https://docs.business.amazon.com/docs/retrieving-invoice-details"
       - "https://business.amazon.de/de/blog/bulk-download"
 
   - id: "figma"

@@ -2,6 +2,44 @@
 
 ## Amazon Business: ausführbarer API-Pilot für XeisWorks (22.12.2026)
 
+### Abrufgrenze und Duplikate
+
+XeisWorks hat die Rechnungen bis einschließlich 30.11.2026 manuell abgerufen.
+Der automatische Amazon-Abruf beginnt deshalb fest am **01.12.2026**.
+Beim Öffnen des XeisWorks-Collectors ist dieser Beginn mit dem heutigen Tag
+als Ende vorbelegt. Die Factory begrenzt auch einen früher gewählten Zeitraum
+für Amazon auf diesen Stichtag. Der manuelle PDF-/ZIP-Import früherer Monate bleibt möglich.
+
+Der Abruf fragt zusätzlich zu den Transaktionen die offiziellen Rechnungsnummern,
+Ausstellungsdaten und Typen der Bestell-/Versandpositionen über die Reconciliation
+API ab. Eine Bestellung mit vollständig bekannten Belegen vor dem Stichtag
+benötigt keinen PDF-Bericht. Für relevante Rechnungen und Gutschriften entsteht
+aus Marketplace, Bestell- beziehungsweise Konsolidierungsidentität, Rechnungsnummer,
+Datum und Typ eine gehashte, stabile Beleg-ID. Die ID wird nach Abgleich der
+expliziten Rechnungsnummer und des Datums im PDF im Journal und als Hash im
+Archivdateinamen verwendet.
+
+Sind sämtliche relevanten Beleg-IDs einer Bestellung bereits vorhanden und die PDFs
+im OneDrive-Archiv bestätigt, wird kein neuer Amazon-Bericht und kein neuer
+PDF-Download angefordert. Das gilt auch bei einem neuen lokalen Journal auf einem
+zweiten PC mit demselben synchronisierten Archiv. Fehlende Dateien werden erneut
+abgerufen, widersprüchliche Dateien als Konflikt gemeldet.
+
+Bei fehlenden oder mehrdeutigen Rechnungsmetadaten sowie bei einer neu ausgestellten
+Rechnung/Gutschrift zu einer bestehenden Bestellung bleibt der vollständige
+Order-only-Bericht nötig. Amazon kann dabei ältere PDFs erneut übertragen.
+Die Datumsgrenze, die bekannte Beleg-ID und der PDF-Inhaltshash verhindern
+die erneute Archivierung erkannter Duplikate. PDFs mit ungeklärtem Datum bleiben
+in der Prüfablage. Eine nachträgliche Inhaltsänderung bei derselben unveränderten
+Rechnungs-ID ist ohne erneuten Providerabruf nicht erkennbar. Gleichzeitige Abrufe
+auf mehreren PCs vor erfolgter OneDrive-Synchronisierung können dieselbe
+Provideranfrage auslösen.
+
+[Reconciliation-Rechnungsdetails](https://docs.business.amazon.com/docs/retrieving-invoice-details),
+[EU Document API](https://docs.business.amazon.com/docs/downloading-invoices-in-eu-and-jp-regions).
+
+### Implementierung und Bedienung
+
 Die Bestandsaufnahme am 22.12. ergab einen vollständigen lokalen PDF-/ZIP-Import,
 einen CLI-Piloten für eine bekannte Bestellnummer und eine gesperrte API-Route ohne
 Factory. Die automatische Ermittlung der Bestellungen und der Abruf im Desktopdialog

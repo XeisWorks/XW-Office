@@ -41,6 +41,7 @@ from xw_office.core.app_paths import DEFAULT_INVOICE_TARGET, find_repo_root
 from xw_office.core.onedrive_paths import portable_onedrive_path, resolve_account_path
 from xw_office.core.worker import BackgroundWorker
 from xw_office.services.invoice_collection.auth.secrets import KeyringSecretStore, SecretStore
+from xw_office.services.invoice_collection.connectors.amazon_documents import AMAZON_XW_START_DATE
 from xw_office.services.invoice_collection.connectors.manual_import import (
     ManualImportConnector,
     open_invoice_zip,
@@ -241,7 +242,7 @@ class InvoiceCollectorDialog(QDialog):
         self._api_token_label.setVisible(False)
         self._api_token.setVisible(False)
         self._amazon_guidance = QLabel(
-            "Amazon-Pilot für XeisWorks: Rechnungen und Gutschriften im gewählten Zeitraum. "
+            "Amazon-Pilot für XeisWorks: Rechnungen und Gutschriften ab 01.12.2026. "
             "OAuth-Zugang mit Business Purchase Reconciliation erforderlich. "
             "Digitale Bestellungen weiterhin als PDF/ZIP importieren."
         )
@@ -286,6 +287,10 @@ class InvoiceCollectorDialog(QDialog):
                 )
             else:
                 self._provider.setCurrentIndex(self._provider.findData("amazon_business"))
+            self._period_start.setDate(QDate(
+                AMAZON_XW_START_DATE.year, AMAZON_XW_START_DATE.month, AMAZON_XW_START_DATE.day,
+            ))
+            self._period_end.setDate(QDate(now.year, now.month, now.day))
         saved = str(self._settings.value("invoice_collection/target_folder") or "").strip()
         self._set_folder(saved or DEFAULT_INVOICE_TARGET)
 
@@ -661,6 +666,8 @@ class InvoiceCollectorDialog(QDialog):
     def _build_collection_service(
         self, progress: Callable[[int, str], None] | None = None,
     ) -> InvoiceCollectionService:
+        journal = self._journal_for_review()
+        target_root = Path(self._folder.text())
         return InvoiceCollectionService(
             connections=self._connection_repository,
             factories=build_connector_factories(
@@ -668,9 +675,11 @@ class InvoiceCollectorDialog(QDialog):
                 graph_config_getter=self._graph_config_getter,
                 amazon_config_getter=self._graph_config_getter,
                 amazon_progress=progress,
+                amazon_journal=journal,
+                amazon_target_root=target_root,
             ),
-            target_root=Path(self._folder.text()),
-            journal=self._journal_for_review(),
+            target_root=target_root,
+            journal=journal,
             catalog=getattr(self, "_catalog", None),
         )
 

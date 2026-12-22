@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import replace
-from datetime import datetime, time as day_time, timedelta, timezone
+from dataclasses import dataclass, replace
+from datetime import date, datetime, time as day_time, timedelta, timezone
 import gzip
+import hashlib
 from io import BytesIO
 import json
 import logging
 from pathlib import Path
 import re
+import shutil
 import time
 from urllib.parse import quote, urlencode, urlsplit
 from zipfile import BadZipFile, ZipFile
@@ -27,7 +29,14 @@ from xw_office.services.invoice_collection.errors import (
     InvoiceCollectionError,
     InvoiceErrorCode,
 )
+from xw_office.services.invoice_collection.invoice_date import (
+    extract_invoice_date_from_pdf, extract_invoice_number_from_pdf, extract_invoice_type_from_pdf,
+)
+from xw_office.services.invoice_collection.journal import InvoiceJournal
+from xw_office.services.invoice_collection.naming import workspace_download_path
+from xw_office.services.invoice_collection.pdf_validation import inspect_pdf
 from xw_office.services.invoice_collection.ports import CancelToken
+from xw_office.services.invoice_collection.sinks.onedrive_local import OneDriveLocalSink
 
 AMAZON_LWA_KEYS = (
     "AMAZON_BUSINESS_LWA_CLIENT_ID",
@@ -36,6 +45,7 @@ AMAZON_LWA_KEYS = (
 )
 _API = "https://eu.business-api.amazon.com/reports/2021-09-30"
 _TRANSACTIONS = "https://eu.business-api.amazon.com/reconciliation/2021-01-08/transactions"
+_INVOICE_DETAILS = "https://eu.business-api.amazon.com/reconciliation/2021-01-08/invoices"
 _LWA = "https://api.amazon.com/auth/o2/token"
 _DE_MARKETPLACE = "A1PA6795UKMFR9"
 _DOCUMENT_HOST = "d34o8swod1owfl.cloudfront.net"
@@ -44,6 +54,23 @@ _MAX_JSON_BYTES = 256 * 1024
 _MAX_TRANSACTION_BYTES = 16 * 1024 * 1024
 _FEED_MARGIN = timedelta(days=31)
 _MAX_PAGES = 10_000
+AMAZON_XW_START_DATE = date(2026, 12, 1)
+
+
+@dataclass(frozen=True)
+class AmazonOrderLine:
+    marketplace: str
+    order_id: str
+    line_id: str | None
+    shipment_id: str | None
+
+
+@dataclass(frozen=True)
+class AmazonInvoiceReference:
+    number: str
+    issued: date
+    kind: DocumentType
+    external_id: str
 
 
 class AmazonReportImport(ManualImportConnector):
@@ -61,14 +88,20 @@ class AmazonBusinessConnector:
         self, connection: ProviderConnection, api: AmazonDocumentsClient,
         period: DateRange, client: httpx.Client,
         progress: Callable[[int, str], None] | None = None,
+        journal: InvoiceJournal | None = None,
+        sink: OneDriveLocalSink | None = None,
     ) -> None:
         self.connection = connection
         self.api = api
         self.period = period
         self._client = client
         self._progress = progress
+        self._journal = journal
+        self._sink = sink
         self._import: AmazonReportImport | None = None
         self._error: InvoiceCollectionError | None = None
+        self._local_path: Path | None = None
+        self._references: tuple[AmazonInvoiceReference, ...] = ()
 
     def discover(self) -> Iterator[DocumentCandidate]:
         return self.iter_candidates()
@@ -78,13 +111,15 @@ class AmazonBusinessConnector:
         # pagination tokens cannot expire while reports are being generated.
         if self._progress is not None:
             self._progress(0, "Amazon Business: Transaktionen und Bestellungen werden ermittelt …")
-        orders: list[tuple[str, str]] = []
+        orders: dict[tuple[str, str], list[AmazonOrderLine]] = {}
         discovery_error: InvoiceCollectionError | None = None
         try:
-            orders.extend(self.api.orders(self.period, cancel))
+            for line in self.api.orders(self.period, cancel):
+                orders.setdefault((line.marketplace, line.order_id), []).append(line)
         except InvoiceCollectionError as error:
             discovery_error = error
-        for index, (marketplace, order) in enumerate(orders, start=1):
+        emitted_cached_ids: set[str] = set()
+        for index, ((marketplace, order), lines) in enumerate(orders.items(), start=1):
             if cancel is not None and cancel.cancelled:
                 return
             if self._progress is not None:
@@ -94,6 +129,32 @@ class AmazonBusinessConnector:
                 )
             source = f"{marketplace}/{order}"
             try:
+                # Only complete invoice metadata can prove that a report is unnecessary.
+                try:
+                    references = self.api.invoice_references(lines, cancel)
+                except InvoiceCollectionError:
+                    references = None
+                self._references = references or ()
+                if references is not None:
+                    relevant = [
+                        ref for ref in references
+                        if self.period.start <= ref.issued <= self.period.end
+                    ]
+                    existing = [(ref, self._existing_path(ref)) for ref in relevant]
+                    if all(path is not None for _, path in existing):
+                        for ref, path in existing:
+                            if ref.external_id in emitted_cached_ids:
+                                continue
+                            emitted_cached_ids.add(ref.external_id)
+                            self._local_path = path
+                            yield DocumentCandidate(
+                                connection=self.connection, route_key=self.route_key,
+                                source_id=ref.external_id, external_id=ref.external_id,
+                                document_type=ref.kind, document_date=ref.issued,
+                                original_filename="Amazon-Beleg (bereits vorhanden).pdf",
+                                metadata=self._existing_metadata(path),
+                            )
+                        continue
                 # EU order-only reports include invoices and credit memos, including IDU.
                 _, archive = self.api.invoice_archive(
                     order, credits=None, marketplace=marketplace, cancel=cancel,
@@ -104,7 +165,10 @@ class AmazonBusinessConnector:
                         archive_source_id=source, document_type=DocumentType.UNKNOWN,
                     )
                     for candidate in self._import.discover():
-                        yield replace(candidate, metadata={"detect_document_type": True})
+                        yield replace(candidate, metadata={
+                            "detect_document_type": True,
+                            "minimum_invoice_date": self.period.start,
+                        })
                     if any(
                         not entry.is_dir() and not entry.filename.lower().endswith(".pdf")
                         for entry in archive.infolist()
@@ -123,6 +187,8 @@ class AmazonBusinessConnector:
             finally:
                 self._import = None
                 self._error = None
+                self._local_path = None
+                self._references = ()
         if discovery_error is not None:
             raise discovery_error
 
@@ -131,9 +197,83 @@ class AmazonBusinessConnector:
     ) -> DownloadedArtifact:
         if self._error is not None:
             raise self._error
+        if self._local_path is not None:
+            if cancel is not None and cancel.cancelled:
+                raise RuntimeError("Amazon-Abruf abgebrochen")
+            workspace.mkdir(parents=True, exist_ok=True)
+            target = workspace_download_path(workspace, candidate.original_filename)
+            shutil.copy2(self._local_path, target)
+            return DownloadedArtifact(candidate, target, "application/pdf")
         if self._import is None:
             raise DocumentValidationError("Amazon-Bericht ist nicht verfügbar")
-        return self._import.download(candidate, workspace, cancel)
+        artifact = self._import.download(candidate, workspace, cancel)
+        if self._references:
+            number = extract_invoice_number_from_pdf(artifact.path)
+            issued = extract_invoice_date_from_pdf(artifact.path)
+            kind = extract_invoice_type_from_pdf(artifact.path)
+            matches = [
+                ref for ref in self._references
+                if ref.number.casefold() == (number or "").casefold()
+                and ref.issued == issued
+                and (kind is DocumentType.UNKNOWN or kind == ref.kind)
+            ]
+            if len(matches) == 1:
+                ref = matches[0]
+                existing = self._existing_path(ref)
+                artifact = replace(artifact, candidate=replace(
+                    artifact.candidate, external_id=ref.external_id, document_type=ref.kind,
+                    metadata={**artifact.candidate.metadata, **self._existing_metadata(existing)},
+                ))
+        return artifact
+
+    def _existing_metadata(self, path: Path | None) -> dict[str, Path]:
+        if path is None or self._sink is None:
+            return {}
+        return {"existing_archive_path": path.relative_to(self._sink.root.resolve())}
+
+    def _existing_path(self, reference: AmazonInvoiceReference) -> Path | None:
+        if self._sink is None:
+            return None
+        if self._journal is not None:
+            known = self._journal.has_external_id(
+                connection_id=str(self.connection.connection_id), route_key=self.route_key,
+                external_id=reference.external_id,
+            )
+            if known is not None:
+                relative = self._journal.find_by_hash(
+                    tenant_id=self.connection.tenant_id.value,
+                    sink_id=self._sink.sink_id, sha256=known[0],
+                )
+                if relative is not None and self._sink.confirm_existing(relative, known[0]) is not None:
+                    return self._sink.target_path_for(relative)
+        # Another PC may have published the same stable identity into shared OneDrive.
+        folder = Path(
+            self.connection.tenant_id.value, f"{reference.issued:%Y}",
+            f"{reference.issued:%m}", self.connection.provider_id,
+        )
+        directory = self._sink.target_path_for(folder / "placeholder.pdf").parent
+        matching = sorted(directory.glob(f"*__{reference.external_id}__*.pdf"))
+        confirmed: dict[str, Path] = {}
+        for path in matching:
+            path = self._sink.target_path_for(path.relative_to(self._sink.root.resolve()))
+            inspect_pdf(path)
+            with path.open("rb") as handle:
+                digest = hashlib.file_digest(handle, "sha256").hexdigest()
+            if (
+                path.stem.rsplit("__", 1)[-1] != digest[:8]
+                or extract_invoice_number_from_pdf(path) != reference.number.casefold()
+                or extract_invoice_date_from_pdf(path) != reference.issued
+                or extract_invoice_type_from_pdf(path) not in (reference.kind, DocumentType.UNKNOWN)
+            ):
+                raise InvoiceCollectionError(
+                    InvoiceErrorCode.CONTENT_CONFLICT, "Amazon-Beleg-ID im OneDrive-Archiv ist widersprüchlich",
+                )
+            confirmed[digest] = path
+        if len(confirmed) > 1:
+            raise InvoiceCollectionError(
+                InvoiceErrorCode.CONTENT_CONFLICT, "Mehrere unterschiedliche PDFs zur selben Amazon-Beleg-ID",
+            )
+        return next(iter(confirmed.values()), None)
 
     def close(self) -> None:
         self._client.close()
@@ -188,8 +328,8 @@ class AmazonDocumentsClient:
             )
         return self._token
 
-    def orders(self, period: DateRange, cancel: CancelToken | None = None) -> Iterator[tuple[str, str]]:
-        """Discover unique marketplace/order pairs from every reconciliation page."""
+    def orders(self, period: DateRange, cancel: CancelToken | None = None) -> Iterator[AmazonOrderLine]:
+        """Discover unique order/line/shipment identifiers from every reconciliation page."""
         vienna = ZoneInfo("Europe/Vienna")
         start = datetime.combine(period.start - _FEED_MARGIN, day_time.min, vienna)
         end = min(
@@ -203,7 +343,7 @@ class AmazonDocumentsClient:
             "feedStartDate": start.astimezone(timezone.utc).isoformat(timespec="milliseconds"),
             "feedEndDate": end.astimezone(timezone.utc).isoformat(timespec="milliseconds"),
         }
-        seen_orders: set[tuple[str, str]] = set()
+        seen_lines: set[AmazonOrderLine] = set()
         seen_pages: set[str] = set()
         missing_order_data = 0
         for _ in range(_MAX_PAGES):
@@ -233,10 +373,16 @@ class AmazonDocumentsClient:
                     if not isinstance(order_id, str) or not order_id:
                         missing_order_data += 1
                         continue
-                    order = (marketplace, order_id)
-                    if order not in seen_orders:
-                        seen_orders.add(order)
-                        yield order
+                    line_id = line.get("orderLineItemId")
+                    shipment_id = line.get("shipmentId")
+                    order_line = AmazonOrderLine(
+                        marketplace, order_id,
+                        line_id if isinstance(line_id, str) and line_id else None,
+                        shipment_id if isinstance(shipment_id, str) and shipment_id else None,
+                    )
+                    if order_line not in seen_lines:
+                        seen_lines.add(order_line)
+                        yield order_line
             next_page = payload.get("nextPageToken")
             if next_page is None or next_page == "":
                 if missing_order_data:
@@ -251,6 +397,89 @@ class AmazonDocumentsClient:
             params["nextPageToken"] = next_page
             self._pause(0.5)
         raise InvoiceCollectionError(InvoiceErrorCode.PROVIDER_CHANGED, "Amazon-Paginierung überschreitet das Limit")
+
+    def invoice_references(
+        self, lines: list[AmazonOrderLine], cancel: CancelToken | None = None,
+    ) -> tuple[AmazonInvoiceReference, ...] | None:
+        """Return complete issued-invoice metadata, or keep the order-only report fallback."""
+        if not lines or any(not line.line_id or not line.shipment_id for line in lines):
+            return None
+        references: dict[str, AmazonInvoiceReference] = {}
+        for offset in range(0, len(lines), 25):
+            if cancel is not None and cancel.cancelled:
+                return None
+            batch = lines[offset:offset + 25]
+            body: dict[str, object] = {
+                "orderLineItems": [
+                    {"orderId": line.order_id, "orderLineItemId": line.line_id, "shipmentId": line.shipment_id}
+                    for line in batch
+                ]
+            }
+            response = self._json(
+                "POST", _INVOICE_DETAILS, headers=self._headers(self._access_token()), body=body,
+                limit=_MAX_TRANSACTION_BYTES,
+            )
+            self._pause(0.5)
+            details = response.get("invoiceDetailsByOrderLineItems")
+            if not isinstance(details, list):
+                return None
+            expected = {(line.order_id, line.line_id, line.shipment_id): line for line in batch}
+            found = set()
+            for row in details:
+                if not isinstance(row, dict):
+                    return None
+                item, invoices = row.get("orderLineItem"), row.get("invoiceDetails")
+                if not isinstance(item, dict) or not isinstance(invoices, list) or not invoices:
+                    return None
+                key = (item.get("orderId"), item.get("orderLineItemId"), item.get("shipmentId"))
+                if not all(isinstance(part, str) for part in key) or key not in expected:
+                    return None
+                found.add(key)
+                for invoice in invoices:
+                    reference = self._invoice_reference(expected[key], invoice)
+                    if reference is None:
+                        return None
+                    references[reference.external_id] = reference
+            if found != set(expected):
+                return None
+        return tuple(references.values()) or None
+
+    @staticmethod
+    def _invoice_reference(line: AmazonOrderLine, invoice: object) -> AmazonInvoiceReference | None:
+        if not isinstance(invoice, dict):
+            return None
+        number, raw_date, raw_kind = (
+            invoice.get("invoiceNumber"), invoice.get("invoiceDate"), invoice.get("invoiceType"),
+        )
+        if (
+            not isinstance(number, str) or not number or number.casefold() == "pending"
+            or not isinstance(raw_date, str) or raw_kind not in ("STANDARD", "CREDIT_MEMO")
+        ):
+            return None
+        try:
+            timestamp = datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=timezone.utc)
+        issued = timestamp.astimezone(ZoneInfo("Europe/Vienna")).date()
+        if issued != timestamp.date():
+            return None  # The PDF decides when the API timestamp crosses a date boundary.
+        kind = DocumentType.EXPENSE_INVOICE if raw_kind == "STANDARD" else DocumentType.CREDIT_NOTE
+        consolidated = invoice.get("consolidatedInvoiceDetails")
+        order_scope = line.order_id
+        if kind == DocumentType.EXPENSE_INVOICE and isinstance(consolidated, dict):
+            number = consolidated.get("invoiceNumber")
+            if not isinstance(number, str) or not number or number.casefold() == "pending":
+                return None
+            order_scope = ""
+        identity = json.dumps(
+            [line.marketplace, order_scope, number.casefold(), kind.value, issued.isoformat()],
+            ensure_ascii=False, separators=(",", ":"),
+        )
+        return AmazonInvoiceReference(
+            number, issued, kind, "amz-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:32],
+        )
 
     def invoice_archive(
         self, order_id: str, *, credits: bool | None = False,

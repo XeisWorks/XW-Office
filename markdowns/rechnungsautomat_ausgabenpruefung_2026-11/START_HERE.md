@@ -39,7 +39,8 @@ Contract-Tests – keine Änderung an Dialog, Orchestrator, PDF-Pipeline oder On
 ## Bedienung in drei Schritten
 
 1. **Lokales Setup:** Zielordner wählen. Der Zeitraum ist mit dem aktuellen Kalendermonat in
-   `Europe/Vienna` vorbelegt. Verbindungsangaben für eine noch nicht verifizierte Route lassen
+   `Europe/Vienna` vorbelegt. Für den XeisWorks-Amazon-Pilot gilt der feste Beginn
+   01.12.2026 mit heute als vorgeschlagenem Ende. Verbindungsangaben für eine noch nicht verifizierte Route lassen
    sich lokal als deaktivierter Entwurf speichern; aktivierbar sind verifizierte Routen
    und der explizit gekennzeichnete Amazon-Business-API-Pilot für XeisWorks. Der Graph-Mailbox-Probe benötigt nur
    Postfach und Postfachtyp und prüft den Zugriff mit einer einzelnen Nachrichten-ID. Eine
@@ -47,7 +48,8 @@ Contract-Tests – keine Änderung an Dialog, Orchestrator, PDF-Pipeline oder On
    Probe verifiziert keine Rechnungsroute und liest weder Nachrichtentext noch Anhänge.
 2. **Monatslauf:** **„Alle abrufen“** verarbeitet aktivierte und im Katalog zur Ausführung
    freigegebene Routen. Unabhängige Verbindungen laufen begrenzt parallel; pro Konto läuft
-   höchstens ein Job. Amazon ermittelt automatisch Bestellungen und lädt PDF-Berichte.
+   höchstens ein Job. Amazon ermittelt automatisch Bestellungen und Rechnungsnummern.
+   Vollständig bestätigte Beleg-IDs im gemeinsamen OneDrive-Archiv sparen erneute PDF-Berichte.
    Solange der OAuth-Zugang fehlt oder für digitale Bestellungen bleibt **„PDF / ZIP importieren“**
    der nutzbare Weg durch dieselbe PDF-Prüfung und Ablage.
    Der Button Laufverlauf zeigt die juengsten Run-/Routenstatus und uebernimmt einen

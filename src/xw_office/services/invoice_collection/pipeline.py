@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import date
 import hashlib
 from pathlib import Path
 import shutil
@@ -63,11 +64,12 @@ class DocumentPipeline:
         candidate = artifact.candidate
         review_reason: str | None = None
         document_date = candidate.document_date or extract_invoice_date_from_pdf(artifact.path)
+        minimum_date = candidate.metadata.get("minimum_invoice_date")
         if document_date is None:
             review_reason = "Rechnungsdatum ungeklärt"
-        elif self.period is not None and not (
-            self.period.start <= document_date <= self.period.end
-        ):
+        elif (
+            self.period is not None and not self.period.start <= document_date <= self.period.end
+        ) or (isinstance(minimum_date, date) and document_date < minimum_date):
             raise InvoiceCollectionError(
                 InvoiceErrorCode.OUT_OF_PERIOD,
                 "Rechnungsdatum liegt außerhalb des gewählten Zeitraums",
@@ -106,6 +108,17 @@ class DocumentPipeline:
             if self.journal is not None
             else None
         )
+        preferred_path = candidate.metadata.get("existing_archive_path")
+        if document_date is not None and isinstance(preferred_path, Path):
+            expected_parent = Path(
+                candidate.connection.tenant_id.value, f"{document_date:%Y}",
+                f"{document_date:%m}", candidate.connection.provider_id,
+            )
+            if preferred_path.parent == expected_parent:
+                # The connector identified a shared archive document. Confirm its bytes
+                # before reusing its path, even if this PC has an empty journal.
+                if self.sink.confirm_existing(preferred_path, digest) is not None:
+                    existing_relative_path = preferred_path
         relative_path = existing_relative_path or build_relative_path(candidate, sha256=digest)
         document = ValidatedDocument(
             candidate=candidate,

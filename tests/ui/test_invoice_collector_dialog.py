@@ -1101,10 +1101,10 @@ def test_amazon_pilot_fetches_every_page_and_archives_mixed_documents(
     report_bytes = BytesIO()
     with ZipFile(report_bytes, "w") as archive:
         for name, text in (
-            ("invoice.pdf", "Rechnung\nRechnungsdatum: 15.11.2026"),
-            ("credit.pdf", "Gutschrift\nGutschriftdatum: 16.11.2026"),
-            ("old.pdf", "Rechnung\nRechnungsdatum: 20.10.2026"),
-            ("ambiguous.pdf", "Beleg\nRechnungsdatum: 17.11.2026"),
+            ("invoice.pdf", "Rechnung\nRechnungsdatum: 15.12.2026"),
+            ("credit.pdf", "Gutschrift\nGutschriftdatum: 16.12.2026"),
+            ("old.pdf", "Rechnung\nRechnungsdatum: 20.11.2026"),
+            ("ambiguous.pdf", "Beleg\nRechnungsdatum: 17.12.2026"),
         ):
             with fitz.open() as pdf:
                 pdf.new_page().insert_text((72, 72), text)
@@ -1164,7 +1164,7 @@ def test_amazon_pilot_fetches_every_page_and_archives_mixed_documents(
     dialog._set_folder(target)
     dialog._provider.setCurrentIndex(dialog._provider.findData("amazon_business"))
     dialog._period_start.setDate(QDate(2026, 11, 1))
-    dialog._period_end.setDate(QDate(2026, 11, 30))
+    dialog._period_end.setDate(QDate(2026, 12, 31))
     dialog.show()
     assert dialog._amazon_guidance.isVisible()
     dialog._save_connection()
@@ -1179,7 +1179,7 @@ def test_amazon_pilot_fetches_every_page_and_archives_mixed_documents(
     ]
     assert len(feed_requests) == 2
     assert feed_requests[0]["feedStartDate"] == feed_requests[1]["feedStartDate"]
-    month = target / "xw" / "2026" / "11" / "amazon_business"
+    month = target / "xw" / "2026" / "12" / "amazon_business"
     assert len(list(month.glob("*expense_invoice*.pdf"))) == 1
     assert len(list(month.glob("*credit_note*.pdf"))) == 1
     assert len(list((target / "xw" / "_needs_review" / "amazon_business").glob("*.pdf"))) == 1
@@ -1187,6 +1187,126 @@ def test_amazon_pilot_fetches_every_page_and_archives_mixed_documents(
     qtbot.waitUntil(lambda: dialog._fetch_worker is None, timeout=10000)
     assert "0 neu, 3 bereits vorhanden" in dialog._status.text()
     assert len(list(target.rglob("*.pdf"))) == 3
+    assert not (target / "xw" / "2026" / "11").exists()
+
+
+def test_amazon_pilot_skips_known_invoice_ids_and_november_orders_before_download(
+    qtbot, monkeypatch, tmp_path: Path,
+) -> None:
+    target = tmp_path / "sync"
+    target.mkdir()
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "private"))
+    report_requests: list[str] = []
+    download_requests: list[str] = []
+    with fitz.open() as pdf:
+        pdf.new_page().insert_text((72, 72), "Rechnung\nRechnungsnummer: DE-DEC-123\nRechnungsdatum: 15.12.2026")
+        december_pdf = pdf.tobytes()
+    with fitz.open() as pdf:
+        pdf.new_page().insert_text((72, 72), "Gutschrift\nGutschriftnummer: DE-CREDIT-456\nGutschriftdatum: 20.12.2026")
+        credit_pdf = pdf.tobytes()
+    credit_issued = False
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        url = request.url
+        if url.host == "api.amazon.com":
+            return httpx.Response(200, json={"access_token": "fixture-oauth"})
+        if url.host == "d34o8swod1owfl.cloudfront.net":
+            download_requests.append(url.path)
+            report_bytes = BytesIO()
+            with ZipFile(report_bytes, "w") as archive:
+                archive.writestr("invoice.pdf", december_pdf)
+                if credit_issued:
+                    archive.writestr("credit.pdf", credit_pdf)
+            return httpx.Response(200, content=report_bytes.getvalue())
+        if url.path.endswith("/transactions"):
+            return httpx.Response(200, json={"transactions": [
+                {"marketplaceId": "A1PA6795UKMFR9", "transactionLineItems": [
+                    {"orderId": order, "orderLineItemId": "line", "shipmentId": "shipment"}
+                ]}
+                for order in ("old-order", "dec-order")
+            ]})
+        if url.path.endswith("/reconciliation/2021-01-08/invoices"):
+            line = json.loads(request.content)["orderLineItems"][0]
+            old = line["orderId"] == "old-order"
+            invoices = [{
+                "invoiceNumber": "DE-NOV-999" if old else "DE-DEC-123",
+                "invoiceDate": "2026-11-30T12:00:00Z" if old else "2026-12-15T12:00:00Z",
+                "invoiceType": "STANDARD",
+            }]
+            if not old and credit_issued:
+                invoices.append({
+                    "invoiceNumber": "DE-CREDIT-456", "invoiceDate": "2026-12-20T12:00:00Z",
+                    "invoiceType": "CREDIT_MEMO",
+                })
+            return httpx.Response(200, json={"invoiceDetailsByOrderLineItems": [
+                {"orderLineItem": line, "invoiceDetails": invoices}
+            ]})
+        if request.method == "POST":
+            report_requests.append(json.loads(request.content)["reportOptions"]["orderId"])
+            return httpx.Response(202, json={"reportId": "ready"})
+        if url.path.endswith("/reports/ready"):
+            return httpx.Response(200, json={"processingStatus": "DONE", "reportDocumentId": "doc"})
+        assert url.path.endswith("/documents/doc")
+        return httpx.Response(200, json={"url": "https://d34o8swod1owfl.cloudfront.net/report"})
+
+    client_type = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **_: client_type(transport=httpx.MockTransport(handle)))
+    repository = ConnectionRepository(tmp_path / "connections.sqlite3")
+    journal = InvoiceJournal(tmp_path / "journal.sqlite3")
+    dialog = InvoiceCollectorDialog(
+        tenant_id="xw", connection_repository=repository, invoice_journal=journal,
+        graph_config_getter=lambda name: "fixture" if name in AMAZON_LWA_KEYS else "",
+    )
+    qtbot.addWidget(dialog)
+    assert dialog._period_start.date() == QDate(2026, 12, 1)
+    dialog._period_end.setDate(QDate(2026, 12, 31))
+    dialog._set_folder(target)
+    dialog._save_connection()
+
+    def fetch(expected_status: str) -> None:
+        dialog._fetch_button.click()
+        qtbot.waitUntil(lambda: dialog._fetch_worker is None, timeout=10000)
+        assert expected_status in dialog._status.text()
+
+    fetch("1 neu, 0 bereits vorhanden")
+    assert report_requests == ["dec-order"]
+    assert len(download_requests) == 1
+    fetch("0 neu, 1 bereits vorhanden")
+    assert report_requests == ["dec-order"]
+    assert len(download_requests) == 1
+
+    credit_issued = True
+    fetch("1 neu, 1 bereits vorhanden")
+    assert report_requests == ["dec-order", "dec-order"]
+    assert len(download_requests) == 2
+    fetch("0 neu, 2 bereits vorhanden")
+    assert len(download_requests) == 2
+    assert not (target / "xw" / "2026" / "11").exists()
+    assert len(list(target.rglob("*.pdf"))) == 2
+
+    # A fresh local journal and different alias simulate a second PC using
+    # the same shared OneDrive archive.
+    second_pc = InvoiceCollectorDialog(
+        tenant_id="xw",
+        connection_repository=ConnectionRepository(tmp_path / "second-pc.sqlite3"),
+        invoice_journal=InvoiceJournal(tmp_path / "second-pc-journal.sqlite3"),
+        graph_config_getter=lambda name: "fixture" if name in AMAZON_LWA_KEYS else "",
+    )
+    qtbot.addWidget(second_pc)
+    second_pc._set_folder(target)
+    second_pc._period_end.setDate(QDate(2026, 12, 31))
+    second_pc._account_alias.setText("zweiter-pc")
+    second_pc._save_connection()
+    second_pc._fetch_button.click()
+    qtbot.waitUntil(lambda: second_pc._fetch_worker is None, timeout=10000)
+    assert "0 neu, 2 bereits vorhanden" in second_pc._status.text()
+    assert len(download_requests) == 2
+    assert len(list(target.rglob("*.pdf"))) == 2
+
+    next(target.rglob("*credit_note*.pdf")).unlink()
+    fetch("1 neu, 1 bereits vorhanden")
+    assert len(download_requests) == 3
+    assert len(list(target.rglob("*.pdf"))) == 2
 
 
 def test_amazon_pilot_missing_oauth_is_retryable_and_explained(qtbot, monkeypatch, tmp_path):

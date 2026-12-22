@@ -1,5 +1,11 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Ausgabenprüfung – Amazon-Rechnungs-ID und Startdatum (22.12.2026)
+
+- Automatischer XeisWorks-Amazon-Abruf ab 01.12.2026, bekanntes Ausstellungsdatum und Beleg-ID über die Reconciliation-Rechnungsdetails. Eindeutige PDF-Nummer/Datum mit API-Metadaten verknüpft, OneDrive-Bestand nach Journal-SHA-256 beziehungsweise stabiler Hash-ID im gemeinsamen Archiv geprüft. Vollständig vorhandene Bestellungen und vollständig bekannte November-Belege überspringen die Report- und PDF-Anfrage. Neue Gutschrift zu bekannter Bestellung und gelöschte Archivkopie bleiben abrufbar.
+- 165 fokussierte Unit-/UI-Tests bestanden. UI-Worker-Test zählt ausdrücklich Report- und PDF-HTTP-Anfragen über fünf Abrufe und einen simulierten zweiten PC mit leerem Journal/anderem Kontoalias, derselben OneDrive-Ablage und fehlender Datei. Tests mit fehlender Metadatenabdeckung bestätigen den ZIP-Fallback und die Datumsgrenze auch bei früher gewähltem Zeitraum. Ein vollständig historischer Zeitraum wird vor OAuth-Zugriff abgewiesen. Ruff, gezieltes mypy (fünf Quelldateien), YAML und diff --check erfolgreich.
+- Native Windows-Screenshots bei 900 × 560 logischen Pixeln und 125 % DPI unter `.tmp/amazon-collector/amazon-cutoff-125.png` und `amazon-cutoff-guidance-125.png` visuell geprüft. Start 01.12.2026, Ende heute, langer Providername, scrollbarer Hinweis und Aktionen sichtbar. Keine BrowserStack-Sitzung für native Qt. Autorisierter Doppler-Dev-Zugang weiterhin ohne die drei LWA-Variablen, daher synthetische API-Verträge und keine produktiven Downloads.
+
 ## Ausgabenprüfung – Amazon-Business-API-Pilot (22.12.2026)
 
 - Vorhandener Einzelbestellungs-CLI und PDF-/ZIP-Import erweitert um eine im XeisWorks-Dialog aktivierbare experimentelle API-Route. Die offizielle Reconciliation API ermittelt Marketplace-/Bestellpaare über alle Seiten, die EU Document API liefert Rechnungen und Gutschriften pro Bestellung. Feed-Zeitfenster mit 31 Tagen Puffer, PDF-Datum als Archivfilter, Fortschritt, Abbruch, Typprüfung, No-Clobber-Deduplizierung und Amazon-Berichtsquote berücksichtigt.

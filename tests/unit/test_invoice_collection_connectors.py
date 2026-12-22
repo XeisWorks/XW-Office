@@ -51,6 +51,21 @@ def _connection(provider: str = "fixture") -> ProviderConnection:
     )
 
 
+def test_amazon_automatic_route_rejects_period_before_xeisworks_cutoff() -> None:
+    def unexpected_config_read(_key: str) -> str:
+        pytest.fail("A wholly historical period must never reach Amazon OAuth setup")
+
+    factories = build_connector_factories(amazon_config_getter=unexpected_config_read)
+    with pytest.raises(InvoiceCollectionError) as raised:
+        factories.create(
+            "amazon_business_document_api",
+            _connection("amazon_business"),
+            RouteSettings(route_key="invoices_api"),
+            DateRange(date(2026, 11, 1), date(2026, 11, 30)),
+        )
+    assert raised.value.code is InvoiceErrorCode.OUT_OF_PERIOD
+
+
 class _MailReader:
     def __init__(self, root: Path, filename: str = "invoice.pdf") -> None:
         self.root = root

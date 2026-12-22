@@ -16,6 +16,12 @@ _LABELED_DATE = re.compile(
     rf"credit\s+(?:note|memo)\s+date)\s*[:#-]?\s*{_DATE}",
     re.IGNORECASE,
 )
+_LABELED_NUMBER = re.compile(
+    r"(?im)(?:rechnungs(?:nummer|\s*[-.]?\s*nr\.?)|rechnung\s+nr\.?|"
+    r"gutschrift(?:s)?(?:nummer|\s*[-.]?\s*nr\.?)|"
+    r"invoice\s+(?:number|no\.?)|credit\s+(?:note|memo)\s+(?:number|no\.?))"
+    r"\s*[:#]?\s*([A-Z0-9][A-Z0-9._/-]*[A-Z0-9])\b"
+)
 
 
 def extract_invoice_date_from_text(text: str) -> date | None:
@@ -58,6 +64,19 @@ def extract_invoice_type_from_pdf(path: Path) -> DocumentType:
     if bool(credit) == bool(invoice):
         return DocumentType.UNKNOWN
     return DocumentType.CREDIT_NOTE if credit else DocumentType.EXPENSE_INVOICE
+
+
+def extract_invoice_number_from_pdf(path: Path) -> str | None:
+    """Only reuse a provider identity if the PDF explicitly names the invoice number."""
+    try:
+        reader = PdfReader(str(path), strict=False)
+        if reader.is_encrypted:
+            return None
+        text = reader.pages[0].extract_text() or ""
+    except Exception:  # noqa: BLE001 - uncertain identity requires a report download
+        return None
+    numbers = {match.group(1).casefold() for match in _LABELED_NUMBER.finditer(text)}
+    return next(iter(numbers)) if len(numbers) == 1 else None
 
 
 def _parse_date(value: str) -> date | None:

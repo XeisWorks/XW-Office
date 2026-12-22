@@ -60,6 +60,7 @@ current_status:
     - "DPAPI roundtrip, CLI doctor, and Doppler Graph app-variable presence check pass without printing values (prior recorded checks)"
     - "Graph mail, Mollie API and Playwright adapter contracts covered with local fakes"
     - "Amazon Business EU: executable experimental XW route, central authorized LWA configuration, paginated transaction discovery, combined order-only PDF reports, document classification, rate-limit pacing, cancellation and repeated archive deduplication tested with synthetic API responses"
+    - "XeisWorks Amazon automated invoice-date cutoff 2026-12-01; reconciliation invoice metadata and verified hashed IDs in local journal/shared archive skip fully covered orders before report creation, including a second PC; missing/late documents still fetch and older invoice dates are excluded"
     - "2026-12-22 full suite: 2967 passed, 9 skipped, 0 failed; final partial-feed error handling and accurate error count verified by 163 focused tests; native 125% DPI screenshots, Ruff, targeted MyPy and YAML passed"
   not_live_verified:
     - "provider registry audit 2026-12-22: 18 providers, 26 routes, 25 planned and one Amazon API experimental; no live-verified route"
