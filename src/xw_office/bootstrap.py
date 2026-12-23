@@ -76,6 +76,7 @@ from xw_office.services.ideas.stores import (
 )
 from xw_office.services.inventory.service import InventoryService
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
+from xw_office.services.invoice_processing.edu_routing import EduInvoiceClient
 from xw_office.services.invoice_processing.order_mail import OrderMailService
 from xw_office.services.layout.sample_pages_service import SamplePageExportService
 from xw_office.services.layout.service import LayoutToolsService
@@ -292,6 +293,7 @@ def register_default_services(container: Container) -> None:
                 else None
             ),
             print_decision=c.resolve(PrintDecisionEngine),
+            edu_client=EduInvoiceClient(c.resolve(SecretService)),
             prepayment=(PrepaymentService(PrepaymentStore(c.resolve(SettingKvRepository)), c.resolve(InvoiceClient), c.resolve(WixOrdersClient))
                         if (c.config.database_url or "").strip() else None),
             digital_license_fulfillment=(

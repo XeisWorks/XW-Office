@@ -1,5 +1,9 @@
 # Entwicklungs- und Testwerkzeuge
 
+## EDU-Rechnungsrouting (23.12.2026)
+
+- 157 gezielte Unit-Tests für EDU-Routing, Rechnungsverarbeitung, Rechnungs-API, Auftrags- und Rechnungsmail sowie Claims bestanden. Ruff für die geänderten Python-Dateien und Gitleaks für den Commit ohne Befund. Die Tests prüfen unter anderem signierte Empfängerzuordnung, CC, Privatrechnung und gesperrten Versand bei fehlerhafter Zuordnung. Die Tests verwenden kontrollierte Fixtures, kein produktiver Rechnungsversand.
+
 ## Outlook-CoPilot – Produktreferenzen (23.12.2026)
 
 - Die lesende Product-Hub-Schnittstelle kann eine zuvor gewählte Produkt- bzw. Varianten-ID gezielt erneut auflösen. Varianten werden weiterhin anhand von Format, Instrument, Stimmung, Stimme, Wix-Zuordnung, Sichtbarkeit, Bestand und gegebenenfalls Verkaufsdatei geprüft. Die Auswahl ist unabhängig von der Reihenfolge bzw. Vollständigkeit neuer Suchtreffer.
