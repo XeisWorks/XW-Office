@@ -1,5 +1,11 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Outlook-CoPilot – Produktreferenzen (23.12.2026)
+
+- Die lesende Product-Hub-Schnittstelle kann eine zuvor gewählte Produkt- bzw. Varianten-ID gezielt erneut auflösen. Varianten werden weiterhin anhand von Format, Instrument, Stimmung, Stimme, Wix-Zuordnung, Sichtbarkeit, Bestand und gegebenenfalls Verkaufsdatei geprüft. Die Auswahl ist unabhängig von der Reihenfolge bzw. Vollständigkeit neuer Suchtreffer.
+- 9 fokussierte Routertests bestanden, einschließlich ID-Auflösung ohne Suchtreffer, erneuter Sichtbarkeitsprüfung und Variante mit geändertem Suchtitel. Ruff erfolgreich. Synthetische Providerdaten, keine produktiven Wix- oder Mailoperationen.
+- Flow-Nachweise und Hostgrenzen stehen in XW-Flow/markdowns/xw-copilot-mailflow/Umsetzung_2026-12-23.md.
+
 ## Ausgabenprüfung – Amazon-Rechnungs-ID und Startdatum (22.12.2026)
 
 - Automatischer XeisWorks-Amazon-Abruf ab 01.12.2026, bekanntes Ausstellungsdatum und Beleg-ID über die Reconciliation-Rechnungsdetails. Eindeutige PDF-Nummer/Datum mit API-Metadaten verknüpft, OneDrive-Bestand nach Journal-SHA-256 beziehungsweise stabiler Hash-ID im gemeinsamen Archiv geprüft. Vollständig vorhandene Bestellungen und vollständig bekannte November-Belege überspringen die Report- und PDF-Anfrage. Neue Gutschrift zu bekannter Bestellung und gelöschte Archivkopie bleiben abrufbar.

@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import re
 import secrets
+import uuid
 from collections.abc import Callable
 from typing import Any, Literal
 from urllib.parse import quote
@@ -93,6 +94,7 @@ class RedeliveryRequest(CaseReadRequest):
 
 
 class ProductSearch(BaseModel):
+    selected_id: uuid.UUID | None = None
     query: str = Field(min_length=2, max_length=160)
     instrument: str | None = Field(default=None, max_length=80)
     transposition: str | None = Field(default=None, max_length=20)
@@ -336,9 +338,20 @@ def build_copilot_case_router(
         query = payload.query.strip()
         if len(query) < 2:
             return {"links": []}
+        criteria = payload.model_dump(exclude={"query", "selected_id"}, exclude_none=True)
         tokens = list(dict.fromkeys(re.findall(r"\w{3,}", query.casefold())))
-        found = products.list_products(ProductFilter(search=query, catalog_scope="wix_linked", limit=6))
-        if not found and tokens:
+        if payload.selected_id:
+            if criteria:
+                variant = products.get_variant(payload.selected_id)
+                product = products.get_product(variant.product_id) if variant and variant.active else None
+                if variant and product:
+                    query = variant.sku
+            else:
+                product = products.get_product(payload.selected_id)
+            found = [product] if product else []
+        else:
+            found = products.list_products(ProductFilter(search=query, catalog_scope="wix_linked", limit=6))
+        if not payload.selected_id and not found and tokens:
             candidates = {}
             for term in sorted(tokens, key=len, reverse=True)[:3]:
                 for product in products.list_products(ProductFilter(search=term, catalog_scope="wix_linked", limit=40)):
@@ -349,11 +362,13 @@ def build_copilot_case_router(
             found = [product for product in ranked if sum(term in product.name.casefold() for term in tokens)
                      >= min(2, len(tokens))][:6]
         links = []
-        criteria = payload.model_dump(exclude={"query"}, exclude_none=True)
         if criteria:
-            return {"links": search_product_variants(
+            variants = search_product_variants(
                 products, found, criteria, query=query, site_id=site_id, read_storefront=read_storefront,
-            )}
+            )
+            if payload.selected_id:
+                variants = [row for row in variants if row["id"] == str(payload.selected_id)]
+            return {"links": variants}
         for product in found:
             resolved = provider_links(products, product.id, site_id=site_id, read_storefront=read_storefront)
             links.append({"id": str(product.id), "title": product.name, "sku": product.sku,

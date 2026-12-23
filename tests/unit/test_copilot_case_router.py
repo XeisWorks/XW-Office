@@ -142,8 +142,14 @@ def test_product_search_uses_catalog_and_only_returns_verified_shop_links():
     assert result["editor_url"].endswith(product_id)
     assert result["shop_status"] == "confirmed_visible"
     assert result["price"] is None
+    products.get_product.return_value = product
+    products.list_products.return_value = []
+    selected = client.post(endpoint, headers=headers,
+                           json={"query": "Demo Waltz", "selected_id": str(product.id)}).json()["links"][0]
+    assert selected["url"] == result["url"]
     raw["visible"] = False
-    result = client.post(endpoint, headers=headers, json={"query": "Demo Waltz"}).json()["links"][0]
+    result = client.post(endpoint, headers=headers,
+                         json={"query": "Demo Waltz", "selected_id": str(product.id)}).json()["links"][0]
     assert result["url"] == "" and result["shop_status"] == "hidden"
 
 
@@ -198,6 +204,17 @@ def test_structured_product_variant_requires_exact_voice_and_live_purchasability
     row["visible"] = True
     result = search()
     assert result["purchase_confirmed"] and result["price"] == 5.50 and result["url"].endswith("/abend")
+    products.get_variant.return_value = SimpleNamespace(
+        id=variants[1].id, product_id=product.id, active=True, sku=variants[1].sku)
+    products.get_product.return_value = product
+    products.list_products.return_value = []
+    selected = client.post(
+        "/api/v1/copilot/products/search", headers={"Authorization": f"Bearer {TOKEN}"},
+        json={"query": "previous title", "selected_id": str(variants[1].id),
+              "instrument": "Trompete", "transposition": "Bb", "voice": 2, "format": "download"},
+    )
+    assert selected.status_code == 200 and selected.json()["links"] == [result]
+    products.list_products.return_value = [product]
     provider.assert_called_with(parent)
     for key, wrong in [("inventoryStatus", {"inStock": False}), ("digitalProperties", {}), ("sku", "TEST-TP1")]:
         original = row[key]
