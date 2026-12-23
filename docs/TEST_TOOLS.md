@@ -1,5 +1,10 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Outlook-CoPilot – Gruppierte Produktausgaben (23.12.2026)
+
+- Lesender Live-Abgleich von `mnosch` und `Mnoschil`: Wix zeigt zwei Produktseiten. Die erste enthält vier sichtbare, verfügbare Besetzungen (Kleine Besetzung, Böhmische Besetzung, Blasmusik Supergroup und Musikkapelle), die zweite die 5-stimmige Ausgabe. Der CoPilot hatte die vier Optionen auf eine Produktseite reduziert. Die Suche projiziert nun die einzelnen Wix-Varianten einschließlich SKU und auswählbarer Option und behält die getrennte 5-stimmige Ausgabe. Die genaue Variante wird bei erneuter ID-Auflösung erneut auf Verfügbarkeit und Shop-Link geprüft.
+- 80 fokussierte Tests (CoPilot-Router und Wix-Produktdetails), Ruff und gezieltes mypy bestanden. Die neue synthetische Regression prüft die fünf Ausgaben bei Teil- und Volltitel, eindeutige Variantenidentitäten, erneute Abfrage nach geändertem Suchbegriff, versteckte und entfernte Varianten. Produktivdiagnose ausschließlich lesend über Railway OAuth. Keine Katalogänderung.
+
 ## Outlook-CoPilot – Wix-Produktsuche (23.12.2026)
 
 - Lesende Betriebsdiagnose: `Weihnachtsmarsch` (XW-4085) ergibt im Product Hub 0 Treffer. Die lokale SKU ist ein inaktiver reservierter Platzhalter ohne Channel-Mapping. Wix Catalog V3 bestätigt den Titel, Sichtbarkeit, Shop-URL und eine verfügbare Druckvariante. Die Titelsuche ergänzt jetzt passende Wix-Produktseiten direkt, wenn kein exakt zugeordneter Hub-Treffer vorliegt. Öffentliche Links benötigen aktuelle Detaildaten; Wix-Referenzen lassen sich auch bei geänderten Suchergebnissen unabhängig vom Hub erneut verifizieren. Strukturierte Variantenanfragen behalten ihre fachlichen Prüfungen.

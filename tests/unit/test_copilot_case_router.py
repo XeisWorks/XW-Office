@@ -211,6 +211,62 @@ def test_unmapped_wix_product_is_found_and_revalidated_without_variant_claims():
     assert client.post(endpoint, headers=headers, json={"query": "Weihnachtsmarsch"}).status_code == 503
 
 
+def test_title_search_expands_all_distinct_wix_arrangements_and_revalidates_exact_variant():
+    products = Mock()
+    site, parent, single = (str(uuid.uuid4()) for _ in range(3))
+    labels = ["Kleine Besetzung", "Böhmische Besetzung", "Blasmusik Supergroup", "Musikkapelle"]
+    variants = [
+        {"id": str(uuid.uuid4()), "sku": f"TEST-{index}", "visible": True,
+         "inventoryStatus": {"inStock": True},
+         "choices": [{"optionChoiceNames": {"optionName": "Besetzung", "choiceName": label}}]}
+        for index, label in enumerate(labels, 1)
+    ]
+    raw = {"id": parent, "name": "Mnoschil", "visible": True, "productType": "PHYSICAL",
+           "url": {"url": "https://shop.example.test/mnoschil", "relativePath": "/mnoschil"},
+           "variantsInfo": {"variants": variants}}
+    single_raw = dict(raw, id=single, url={"url": "https://shop.example.test/mnoschil-five",
+                                          "relativePath": "/mnoschil-five"},
+                      variantsInfo={"variants": [{"id": str(uuid.uuid4()), "sku": "TEST-5"}]})
+    hub_parent = SimpleNamespace(id=uuid.uuid4(), name="Mnoschil [Kleine Besetzung]", sku="TEST-1")
+    hub_single = SimpleNamespace(id=uuid.uuid4(), name="Mnoschil [5-stimmig]", sku="TEST-5")
+    products.list_products.return_value = [hub_parent, hub_single]
+    products.list_variants.return_value = []
+    products.list_channel_mappings_for_entities.return_value = []
+    products.list_channel_mappings.side_effect = lambda **kw: [SimpleNamespace(
+        channel="wix", external_id=parent if kw["internal_entity_id"] == hub_parent.id else single,
+        sync_status="synced",
+    )]
+    provider = Mock(side_effect={parent: raw, single: single_raw}.get)
+    app = FastAPI()
+    app.include_router(build_copilot_case_router(Mock(), Mock(), Mock(), token=TOKEN, mailbox=REQUEST["mailbox"],
+        invoice_base_url="https://my.sevdesk.de/api/v1", products=products, site_id=site,
+        read_storefront=provider, search_storefront=lambda _: [{"id": parent}, {"id": single}]))
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    endpoint = "/api/v1/copilot/products/search"
+
+    def lookup(query, selected_id=None):
+        response = client.post(endpoint, headers=headers, json={"query": query, "selected_id": selected_id})
+        assert response.status_code == 200
+        return response.json()["links"]
+
+    for query in ("Mnoschil", "mnosch"):
+        links = lookup(query)
+        assert len(links) == 5
+        assert {link["sku"] for link in links} == {f"TEST-{index}" for index in range(1, 6)}
+        assert {link["variant_label"] for link in links if link.get("variant_label")} == set(labels)
+        assert len({link["id"] for link in links}) == 5
+    chosen = next(link for link in links if link["sku"] == "TEST-2")
+    assert chosen["purchase_confirmed"] is True
+    assert chosen["url"] == raw["url"]["url"]
+    assert lookup("previous search", chosen["id"]) == [chosen]
+    variants[1]["visible"] = False
+    hidden, = lookup("previous search", chosen["id"])
+    assert hidden["shop_status"] == "hidden" and not hidden["url"]
+    variants.pop(1)
+    assert lookup("previous search", chosen["id"]) == []
+
+
 def test_structured_product_variant_requires_exact_voice_and_live_purchasability():
     wix, invoices, repo, products = Mock(), Mock(), Mock(), Mock()
     product = SimpleNamespace(id=uuid.uuid4(), name="Abend am Bach", sku="TEST-TP1", attributes={})

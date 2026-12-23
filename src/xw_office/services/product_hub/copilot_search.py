@@ -134,6 +134,41 @@ def wix_product_link(raw: dict[str, Any] | None, product_id: str, *, site_id: st
             "price": None, "currency": "EUR", "imageUrl": "", "source": "wix"}
 
 
+def wix_variant_links(raw: dict[str, Any] | None, product_id: str, *, site_id: str,
+                      query: str = "", selected_variant: str = "") -> list[dict[str, Any]]:
+    """Expand a shop product into its actual selectable Wix options."""
+    parent = wix_product_link(raw, product_id, site_id=site_id)
+    if not parent or raw is None:
+        return []
+    info = raw.get("variantsInfo")
+    rows = info.get("variants") if isinstance(info, dict) else None
+    if not isinstance(rows, list) or (len(rows) < 2 and not selected_variant):
+        return []
+    links = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        variant_id, sku = _guid(row.get("id")), str(row.get("sku") or "")
+        if not variant_id or not sku or (selected_variant and variant_id != selected_variant):
+            continue
+        choices = row.get("choices") or []
+        labels = [str(names["choiceName"]) for choice in choices if isinstance(choice, dict)
+                  and isinstance(names := choice.get("optionChoiceNames"), dict) and names.get("choiceName")]
+        label = " · ".join(labels) or sku
+        title = str(parent["title"])
+        if query and not any(_normalize(query) in _normalize(value) for value in (title, sku, f"{title} [{label}]")):
+            continue
+        format_ = "download" if raw.get("productType") == "DIGITAL" else "print"
+        status = _purchase_status(raw, variant_id, sku, format_)
+        confirmed = status == "confirmed_purchasable" and bool(parent["url"])
+        links.append({**parent, "id": f"wix:{product_id}:{variant_id}", "sku": sku,
+                      "variant_label": label, "format": format_, "link_scope": "product",
+                      "shop_status": status if confirmed or status != "confirmed_purchasable" else "invalid_url",
+                      "purchase_confirmed": confirmed, "url": parent["url"] if confirmed else "",
+                      "price": _price(raw, variant_id) if confirmed else None})
+    return links
+
+
 def search_wix_product_links(query: str, *, site_id: str, candidates: list[dict[str, Any]],
                              read_storefront: Callable[[str], dict[str, Any] | None]) -> list[dict[str, Any]]:
     links: list[dict[str, Any]] = []
@@ -148,11 +183,13 @@ def search_wix_product_links(query: str, *, site_id: str, candidates: list[dict[
         if raw is None:
             unavailable = True
             continue
-        link = wix_product_link(raw, product_id, site_id=site_id, query=query)
-        if link:
-            links.append(link)
-        if len(links) == 6:
-            break
+        variants = wix_variant_links(raw, product_id, site_id=site_id, query=query)
+        if variants:
+            links.extend(variants)
+        else:
+            link = wix_product_link(raw, product_id, site_id=site_id, query=query)
+            if link:
+                links.append(link)
     if unavailable and not links:
         raise RuntimeError("Wix product details unavailable")
     return links
