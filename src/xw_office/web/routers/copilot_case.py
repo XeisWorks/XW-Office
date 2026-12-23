@@ -6,7 +6,7 @@ import re
 import secrets
 import uuid
 from collections.abc import Callable
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -29,7 +29,7 @@ from xw_office.services.sevdesk.invoice_client import InvoiceClient, InvoiceSumm
 from xw_office.services.sevdesk.urls import sevdesk_invoice_url
 from xw_office.services.wix.client import WixOrdersClient
 from xw_office.services.product_hub.provider_links import provider_links
-from xw_office.services.product_hub.copilot_search import search_product_variants
+from xw_office.services.product_hub.copilot_search import search_product_variants, search_wix_product_links, wix_product_link
 
 
 class CaseReadRequest(BaseModel):
@@ -94,7 +94,7 @@ class RedeliveryRequest(CaseReadRequest):
 
 
 class ProductSearch(BaseModel):
-    selected_id: uuid.UUID | None = None
+    selected_id: uuid.UUID | Annotated[str, Field(pattern=r"^wix:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")] | None = None
     query: str = Field(min_length=2, max_length=160)
     instrument: str | None = Field(default=None, max_length=80)
     transposition: str | None = Field(default=None, max_length=20)
@@ -237,6 +237,7 @@ def build_copilot_case_router(
     session_factory: sessionmaker[Session] | None = None,
     products: ProductHubRepository | None = None, site_id: str = "",
     read_storefront: Callable[[str], dict[str, Any] | None] | None = None,
+    search_storefront: Callable[[str], list[dict[str, Any]]] | None = None,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -339,6 +340,12 @@ def build_copilot_case_router(
         if len(query) < 2:
             return {"links": []}
         criteria = payload.model_dump(exclude={"query", "selected_id"}, exclude_none=True)
+        if isinstance(payload.selected_id, str):
+            if criteria:
+                return {"links": []}
+            product_id = payload.selected_id.removeprefix("wix:")
+            link = wix_product_link(read_storefront(product_id), product_id, site_id=site_id)
+            return {"links": [link] if link else []}
         tokens = list(dict.fromkeys(re.findall(r"\w{3,}", query.casefold())))
         if payload.selected_id:
             if criteria:
@@ -375,6 +382,20 @@ def build_copilot_case_router(
                           "url": resolved["shop_url"] or "", "editor_url": resolved["wix_editor_url"],
                           "shop_status": resolved["shop_status"], "price": None,
                           "currency": "EUR", "imageUrl": "", "source": "wix"})
+        if search_storefront is not None and not payload.selected_id and not any(
+            link["editor_url"] and query.casefold() in {link["title"].casefold(), link["sku"].casefold()} for link in links
+        ):
+            try:
+                live_links = search_wix_product_links(query, site_id=site_id, candidates=search_storefront(query),
+                                                      read_storefront=read_storefront)
+            except (httpx.HTTPError, RuntimeError, ValueError):
+                if not links:
+                    raise HTTPException(503, "Wix-Produktsuche derzeit nicht verfügbar.") from None
+            else:
+                by_editor = {link["editor_url"]: link for link in links if link["editor_url"]}
+                merged = [by_editor.get(link["editor_url"], link) for link in live_links]
+                identities = {link["id"] for link in merged}
+                links = (merged + [link for link in links if link["id"] not in identities])[:6]
         return {"links": links}
 
     @router.post("/api/v1/copilot/redelivery")

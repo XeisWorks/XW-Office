@@ -166,6 +166,51 @@ def test_invoice_link_only_uses_exact_invoice_and_linked_order():
         assert result["invoice"]["url"] == f"https://my.sevdesk.de/fi/{action}/type/RE/id/123"
 
 
+def test_unmapped_wix_product_is_found_and_revalidated_without_variant_claims():
+    products = Mock()
+    products.list_products.return_value = []
+    product_id, site_id, unrelated_id = (str(uuid.uuid4()) for _ in range(3))
+    raw = {"id": product_id, "name": "Weihnachtsmarsch", "visible": True,
+           "url": {"url": "https://shop.example.test/weihnachtsmarsch", "relativePath": "/weihnachtsmarsch"},
+           "variantsInfo": {"variants": [{"sku": "DEMO-4085"}]}}
+    unrelated = dict(raw, id=unrelated_id, name="Andere Noten", variantsInfo={"variants": [{"sku": "DEMO-1"}]})
+    provider = Mock(side_effect=lambda identity: raw if identity == product_id else unrelated)
+    search = Mock(return_value=[{"id": unrelated_id}, {"id": product_id}, {"id": product_id}])
+    app = FastAPI()
+    app.include_router(build_copilot_case_router(Mock(), Mock(), Mock(), token=TOKEN, mailbox=REQUEST["mailbox"],
+        invoice_base_url="https://my.sevdesk.de/api/v1", products=products, site_id=site_id,
+        read_storefront=provider, search_storefront=search))
+    client = TestClient(app)
+    endpoint = "/api/v1/copilot/products/search"
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    assert client.post(endpoint, json={"query": "Weihnachtsmarsch"}).status_code == 401
+    search.assert_not_called()
+
+    def lookup(**payload):
+        response = client.post(endpoint, headers=headers, json=payload)
+        assert response.status_code == 200
+        return response.json()["links"]
+
+    result, = lookup(query="Weihnachtsmarsch")
+    assert result["title"] == "Weihnachtsmarsch" and result["sku"] == "DEMO-4085"
+    assert result["shop_status"] == "confirmed_visible" and result["url"] == raw["url"]["url"]
+    assert result["id"] == f"wix:{product_id}" and result["editor_url"].endswith(product_id)
+    assert "purchase_confirmed" not in result
+    assert lookup(query="DEMO-4085") == [result]
+    search.reset_mock()
+    assert lookup(query="previous title", selected_id=result["id"]) == [result]
+    assert lookup(query="Weihnachtsmarsch", format="download") == []
+    assert lookup(query="Weihnachtsmarsch", selected_id=result["id"], format="download") == []
+    search.assert_not_called()
+    raw["visible"] = False
+    hidden, = lookup(query="Weihnachtsmarsch", selected_id=result["id"])
+    assert hidden["shop_status"] == "hidden" and not hidden["url"]
+    raw["id"] = unrelated_id
+    assert lookup(query="Weihnachtsmarsch", selected_id=result["id"]) == []
+    search.side_effect = httpx.ReadTimeout("synthetic")
+    assert client.post(endpoint, headers=headers, json={"query": "Weihnachtsmarsch"}).status_code == 503
+
+
 def test_structured_product_variant_requires_exact_voice_and_live_purchasability():
     wix, invoices, repo, products = Mock(), Mock(), Mock(), Mock()
     product = SimpleNamespace(id=uuid.uuid4(), name="Abend am Bach", sku="TEST-TP1", attributes={})

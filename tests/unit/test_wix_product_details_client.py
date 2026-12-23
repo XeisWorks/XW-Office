@@ -111,6 +111,19 @@ def test_has_credentials_true_when_key_and_site() -> None:
     assert c.has_credentials() is True
 
 
+def test_search_catalog_products_uses_wix_v3_free_text_search() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert request.url.path == "/stores/v3/products/search"
+        assert json.loads(request.content) == {"search": {"search": {"expression": "Weihnachtsmarsch",
+            "fields": ["name", "variantsInfo.variants.sku"], "fuzzy": False}, "cursorPaging": {"limit": 12}}}
+        return httpx.Response(200, json={"products": [{"id": "test-product", "name": "Weihnachtsmarsch"}]})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        client = WixProductDetailsClient(secret_service=_Secrets(), http_client=http_client)  # type: ignore[arg-type]
+        assert client.search_catalog_products("Weihnachtsmarsch") == [{"id": "test-product", "name": "Weihnachtsmarsch"}]
+
+
 def test_detect_version_returns_unknown_without_credentials() -> None:
     c = _client_no_creds()
     assert c.detect_catalog_version() == CatalogVersion.UNKNOWN

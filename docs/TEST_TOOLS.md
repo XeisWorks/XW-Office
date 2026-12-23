@@ -1,5 +1,10 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Outlook-CoPilot – Wix-Produktsuche (23.12.2026)
+
+- Lesende Betriebsdiagnose: `Weihnachtsmarsch` (XW-4085) ergibt im Product Hub 0 Treffer. Die lokale SKU ist ein inaktiver reservierter Platzhalter ohne Channel-Mapping. Wix Catalog V3 bestätigt den Titel, Sichtbarkeit, Shop-URL und eine verfügbare Druckvariante. Die Titelsuche ergänzt jetzt passende Wix-Produktseiten direkt, wenn kein exakt zugeordneter Hub-Treffer vorliegt. Öffentliche Links benötigen aktuelle Detaildaten; Wix-Referenzen lassen sich auch bei geänderten Suchergebnissen unabhängig vom Hub erneut verifizieren. Strukturierte Variantenanfragen behalten ihre fachlichen Prüfungen.
+- 116 fokussierte Python-Tests (CoPilot, Wix-Details, Katalogliste, Katalogbearbeitung), Ruff und gezieltes mypy bestanden. Die Regression prüft die Suche über Titel und SKU ohne Hub-Mapping, fremde Suchtreffer, direkte erneute ID-Auflösung, Sichtbarkeit, unpassende Varianten und Provider-Ausfälle. Produktivdiagnose ausschließlich lesend über die autorisierte Railway-Verbindung. Keine Änderung der Katalogzuordnung oder Providerdaten.
+
 ## EDU-Rechnungsrouting (23.12.2026)
 
 - 157 gezielte Unit-Tests für EDU-Routing, Rechnungsverarbeitung, Rechnungs-API, Auftrags- und Rechnungsmail sowie Claims bestanden. Ruff für die geänderten Python-Dateien und Gitleaks für den Commit ohne Befund. Die Tests prüfen unter anderem signierte Empfängerzuordnung, CC, Privatrechnung und gesperrten Versand bei fehlerhafter Zuordnung. Die Tests verwenden kontrollierte Fixtures, kein produktiver Rechnungsversand.

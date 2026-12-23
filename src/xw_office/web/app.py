@@ -835,6 +835,7 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
             products=ProductHubRepository(_session_factory) if _session_factory is not None else None,
             site_id=os.getenv("WIX_SITE_ID", ""),
             read_storefront=lambda external_id: _wix_client.get_product_raw(external_id),
+            search_storefront=_wix_client.search_catalog_products,
         ))
     coupon_token = os.getenv("XW_COPILOT_COUPON_TOKEN", "").strip()
     if coupon_token:

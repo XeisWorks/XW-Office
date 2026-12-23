@@ -107,6 +107,57 @@ def _price(raw: dict[str, Any], external_id: str) -> float | None:
     return None
 
 
+def wix_product_link(raw: dict[str, Any] | None, product_id: str, *, site_id: str,
+                     query: str = "") -> dict[str, Any] | None:
+    """A current Wix parent page, including products awaiting Hub reconciliation."""
+    site = _guid(site_id)
+    if not raw or not site or _guid(raw.get("id")) != product_id or not isinstance(raw.get("visible"), bool):
+        return None
+    title = raw.get("name")
+    if not isinstance(title, str) or not title.strip():
+        return None
+    info = raw.get("variantsInfo")
+    variants = info.get("variants", []) if isinstance(info, dict) else []
+    if not isinstance(variants, list):
+        variants = []
+    skus = list(dict.fromkeys(str(row["sku"]) for row in variants if isinstance(row, dict) and row.get("sku")))
+    matching_skus = [sku for sku in skus if _normalize(query) in _normalize(sku)] if query else []
+    if query and _normalize(query) not in _normalize(title) and not matching_skus:
+        return None
+    sku = matching_skus[0] if len(matching_skus) == 1 else skus[0] if len(skus) == 1 else ""
+    url = _storefront_url(raw) if raw["visible"] else ""
+    if url and urlsplit(url).hostname in {"manage.wix.com", "editor.wix.com", "my.sevdesk.de"}:
+        url = ""
+    return {"id": f"wix:{product_id}", "title": title, "sku": sku, "url": url,
+            "editor_url": f"https://manage.wix.com/dashboard/{site}/wix-stores/products/product/{product_id}",
+            "shop_status": "confirmed_visible" if url else "invalid_url" if raw["visible"] else "hidden",
+            "price": None, "currency": "EUR", "imageUrl": "", "source": "wix"}
+
+
+def search_wix_product_links(query: str, *, site_id: str, candidates: list[dict[str, Any]],
+                             read_storefront: Callable[[str], dict[str, Any] | None]) -> list[dict[str, Any]]:
+    links: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    unavailable = False
+    for candidate in candidates:
+        product_id = _guid(candidate.get("id"))
+        if not product_id or product_id in seen:
+            continue
+        seen.add(product_id)
+        raw = read_storefront(product_id)
+        if raw is None:
+            unavailable = True
+            continue
+        link = wix_product_link(raw, product_id, site_id=site_id, query=query)
+        if link:
+            links.append(link)
+        if len(links) == 6:
+            break
+    if unavailable and not links:
+        raise RuntimeError("Wix product details unavailable")
+    return links
+
+
 def search_product_variants(
     repo: ProductHubRepository, products: list[Product], criteria: dict[str, Any], *, query: str, site_id: str,
     read_storefront: Callable[[str], dict[str, Any] | None],

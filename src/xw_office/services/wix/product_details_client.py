@@ -592,6 +592,21 @@ class WixProductDetailsClient:
         detail = self.get_product(product_id)
         return detail.revision if detail is not None else ""
 
+    def search_catalog_products(self, query: str) -> list[dict[str, Any]]:
+        """Search Wix's own catalogue independently of local product mappings."""
+        if not self.has_credentials():
+            raise RuntimeError("Wix credentials missing")
+        response = self._do_request(
+            "POST", f"{self._V3_BASE}/products/search", headers=self._headers(), retry=False,
+            json_body={"search": {"search": {"expression": query,
+                "fields": ["name", "variantsInfo.variants.sku"], "fuzzy": False},
+                "cursorPaging": {"limit": 12}}},
+        )
+        rows = response.get("products") if isinstance(response, dict) else None
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise RuntimeError("Invalid Wix catalogue search response")
+        return rows
+
     def get_product_raw(self, product_id: str) -> dict[str, Any] | None:
         """Fetch the full, unparsed product payload.
 
