@@ -1,5 +1,8 @@
 # Bestellmails in Outlook und RECHNUNGEN
 
+**Aktueller Outlook-Zugang:** Die Bestellzuordnung ist als Aktion **ZUORDNEN** in XW-CoPilot verfügbar. Das eigenständige Bestellmail-Add-in ist für diese Verwendung abgelöst; die darunter dokumentierte Schnittstelle bleibt für die Zuordnung in XW-Office relevant. Am 23.12.2026 wurde die Exchange-Add-in-Liste des Postfachs `office@xeisworks.at` sowie die Organisationsbereitstellung geprüft. Das eigenständige Bestellmail-Add-in war in beiden Listen bereits abwesend.
+
+
 **Mit Bestellung verknüpfen** liest die geöffnete Nachricht und den von Outlook
 bereitgestellten Verlauf. Beim Lesen in Outlook im Web und im neuen Outlook
 fragt das Add-in den vollständigen Text an. Im klassischen Outlook umfasst die
@@ -59,7 +62,7 @@ ursprünglichen Outlook-Nachrichtenverlauf steht weiterhin der Link
    mit mindestens 32 Zeichen hinterlegen. Dieser Schlüssel gilt für die
    Bestellmail-Schnittstelle und wird bei Bedarf in der Outlook-Seitenleiste
    eingegeben. Die Seitenleiste merkt ihn sich für die Sitzung.
-5. `/outlook/bestellmail/manifest.xml` vom konfigurierten Webdienst als
+5. Historischer Installationsweg des eigenständigen Add-ins: `/outlook/bestellmail/manifest.xml` vom konfigurierten Webdienst als
    XML-Datei laden und für das betreffende Outlook-Konto installieren.
    In einer geöffneten Nachricht den Button **Mit Bestellung verknüpfen**
    im Menü **Apps** oder der Gruppe **XW-Office** suchen. Bei einem

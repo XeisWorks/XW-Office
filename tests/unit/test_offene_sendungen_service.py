@@ -1298,3 +1298,24 @@ def test_unlabelled_compact_address_and_print_object_pdf(monkeypatch, tmp_path):
     mirrored = service._flow_shipping_details(service.load_open_cases()[0])
     assert mirrored["summary"] == ai_extraction.summary
     assert mirrored["pdf_attachment_names"] == ["Noten.pdf"]
+
+
+def test_copilot_reference_prefers_verified_order_over_mail_history() -> None:
+    class _Wix:
+        def resolve_latest_shipping_address(self, **kwargs: object) -> dict[str, object]:
+            assert kwargs["reference"] == "22058"
+            return {"address_lines": ["Testkunde GmbH", "Testweg 2", "1010 Wien"], "order_number": "22058"}
+
+    service = OffeneSendungenService(_Repo(), _Secrets(), _Wix())  # type: ignore[arg-type]
+    case = SendungCase(
+        id="copilot", received_at="", sender="office@xeisworks.at",
+        subject="[XWC:" + "a" * 32 + "] [WIX:22058][RE:] Bestellung #99999",
+        snippet="", body="", thread_id="", order_number="99999",
+    )
+    context = service._resolve_business_context(  # noqa: SLF001
+        case, "Hallo Herr Holl, bitte nachliefern. Alte Bestellung #99999 RE-123456."
+    )
+    assert context.order_number == "22058"
+    assert context.invoice_number == ""
+    assert context.address_lines == ("Testkunde GmbH", "Testweg 2", "1010 Wien")
+    assert service._copilot_shipment_reference(case.subject, "external@example.test") is None  # noqa: SLF001

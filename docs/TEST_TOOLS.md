@@ -507,3 +507,9 @@ SDK/Playwright sind lock-gepinnt; keine Secrets in `browserstack.yml`. BrowserSt
 
 Erster Cloud-Satz: 7/8, zweiter vollständiger Satz: 15/20 (Windows 10/10, Android 5/10); typische Fehler Android-Remote-Pointer/Touch-Viewport und ein horizontaler Überlauf nach Vollseitenscreenshot. Android meldet den Download-Event nicht zuverlässig. Der Test prüft dort nichtleeren Blob, exakten Dateinamen und tatsächlichen Anchor-Klick; die Datei im Android-Downloads-Ordner muss zusätzlich manuell kontrolliert werden. Windows und lokale Emulation prüfen weiterhin den Download-Event. Nach mobilen Figma-/UI-Korrekturen: 20/20 lokale Playwright-Fälle, 11/11 Vitest, Build/Lint erfolgreich. Cloud-Wiederholungsnachweis separat in WIX_KATALOG_PLAN.md; keine pauschale Freigabe aus Teilresultaten.
 - Nach mobilem Figma-/UI-Umbau: dritter gezielter Cloud-Lauf 9/10, vierter (Produktbereichsauswahl statt umbrechender Tabs) 8/8. Alle früheren fehlgeschlagenen Szenarien gezielt auf Windows 11 und echtem Android 14 erfolgreich wiederholt; keine Behauptung eines vollständig neuen Cloud-Gesamtlaufs. Native Android-Dateisystemprüfung und Betriebsabnahme offen.
+
+
+### XW-CoPilot: bestätigte Versandreferenzen (2026-12-23)
+
+- Offene Sendungen übernimmt eine bestätigte Wix-Bestellnummer aus der internen CoPilot-Weiterleitung und löst die Anschrift gezielt auf. Eine Rechnungsnummer ohne Wix-Bezug bleibt ein Prüfhinweis für sevDesk. Ältere Referenzen aus dem Originaltext überschreiben die bestätigte Nummer nicht. Externe Absender erhalten keinen bestätigten CoPilot-Bezug aus Betreffmarkierungen.
+- 46 fokussierte pytest-Tests (`test_offene_sendungen_service.py`, `test_copilot_case_router.py`) und Ruff bestanden. Regression für eine abweichende Altbestellung im Verlauf, die Anrede an den ursprünglichen Empfänger und exakte Lieferadressauflösung. Versand ausschließlich mit synthetischen Testdaten geprüft. Die Oberfläche wurde im XW-Flow-Add-in per Playwright geprüft.

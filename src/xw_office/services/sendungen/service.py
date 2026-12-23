@@ -1013,6 +1013,9 @@ class OffeneSendungenService:
         reference_text = f"{subject}\n{snippet}\n{body}"
         order_number = self._extract_order_number(reference_text)
         invoice_number = self._extract_invoice_number(reference_text)
+        confirmed = self._copilot_shipment_reference(subject, sender)
+        if confirmed is not None:
+            order_number, invoice_number = confirmed
 
         return SendungCase(
             id=str(msg.get("id") or "").strip(),
@@ -1388,8 +1391,12 @@ class OffeneSendungenService:
     ) -> _SendungBusinessContext:
         """Resolve typed references against sevDesk first and Wix second."""
         reference_text = f"{case.subject}\n{case.snippet}\n{thread_text}"
-        invoice_number = self._extract_invoice_number(reference_text) or case.invoice_number
-        order_number = self._extract_order_number(reference_text)
+        confirmed = self._copilot_shipment_reference(case.subject, case.sender)
+        if confirmed is not None:
+            order_number, invoice_number = confirmed
+        else:
+            invoice_number = self._extract_invoice_number(reference_text) or case.invoice_number
+            order_number = self._extract_order_number(reference_text)
         if not order_number and case.source_type != _SOURCE_GRAPH:
             order_number = case.order_number
         customer_name = ""
@@ -1412,6 +1419,12 @@ class OffeneSendungenService:
             except Exception as exc:  # noqa: BLE001 - enrichment remains best effort.
                 logger.warning("sevDesk lookup failed for sendung %s: %s", case.id, exc)
                 notes.append("sevDesk-Zuordnung konnte nicht geladen werden.")
+
+        if confirmed is not None and order_number and invoice_summary is not None:
+            invoice_order = str(invoice_summary.order_reference or "").strip()
+            if invoice_order and invoice_order != order_number:
+                invoice_summary = None
+                notes.append("Rechnung gehört zu einer anderen Bestellung.")
 
         if invoice_summary is not None and self._invoice_client is not None:
             invoice_number = str(invoice_summary.invoice_number or invoice_number).strip()
@@ -1508,7 +1521,10 @@ class OffeneSendungenService:
 
         invoice_names = [line for line in invoice_address[:2] if not re.search(r"\d", line)]
         wix_names = [line for line in wix_address[:2] if not re.search(r"\d", line)]
+        verified_order = bool(confirmed and confirmed[0])
         invoice_matches = bool(invoice_address) and (
+            (verified_order and confirmed is not None and bool(invoice_number) and invoice_number == confirmed[1])
+            or
             any(self._name_matches_case(name, case, thread_text) for name in invoice_names)
             or any(
                 self._names_match(invoice_name, wix_name)
@@ -1517,6 +1533,8 @@ class OffeneSendungenService:
             )
         )
         wix_matches = bool(wix_address) and (
+            verified_order
+            or
             any(self._name_matches_case(name, case, thread_text) for name in wix_names)
             or any(
                 self._names_match(wix_name, invoice_name)
@@ -1526,14 +1544,14 @@ class OffeneSendungenService:
         )
         if wix_matches:
             address_lines = wix_address
-            customer_name = wix_customer_name or wix_names[0]
+            customer_name = wix_customer_name or (wix_names[0] if wix_names else wix_address[0])
         elif invoice_matches:
             address_lines = invoice_address
-            customer_name = invoice_customer_name or invoice_names[0]
+            customer_name = invoice_customer_name or (invoice_names[0] if invoice_names else invoice_address[0])
         elif wix_address or invoice_address:
             notes.append("Bestell-/Rechnungsadresse nicht übernommen: Name nicht bestätigt.")
 
-        if address_lines and self._outgoing_salutation_conflicts(case, thread_text, address_lines[0]):
+        if address_lines and confirmed is None and self._outgoing_salutation_conflicts(case, thread_text, address_lines[0]):
             address_lines = []
             customer_name = ""
             notes.append("Lieferanschrift widerspricht der Anrede in der aktuellen Mail.")
@@ -1773,8 +1791,11 @@ class OffeneSendungenService:
         )
         context_customer = context.customer_name
         context_address = list(context.address_lines)
+        confirmed = self._copilot_shipment_reference(case.subject, case.sender)
+        verified_order = bool(confirmed and confirmed[0])
         conflicting_context = bool(
-            explicit_customer
+            not verified_order
+            and explicit_customer
             and context_customer
             and not self._names_match(explicit_customer, context_customer)
         )
@@ -1798,7 +1819,7 @@ class OffeneSendungenService:
                 mail_address_is_supported
                 and not self._address_conflicts_with_customer(address_lines, confirmed_name)
             )
-        if not mail_address_is_supported:
+        if not mail_address_is_supported or (verified_order and context_address and not explicit_address):
             address_lines = context_address
             address_from_system = bool(address_lines)
 
@@ -1806,13 +1827,13 @@ class OffeneSendungenService:
         if not products and extraction.case_type == "shipment" and context.products:
             products = list(context.products)
 
-        invoice_number = (
+        invoice_number = context.invoice_number if confirmed else (
             context.invoice_number
             or extraction.invoice_number
             or case.invoice_number
             or self._extract_invoice_number(extraction.thread_text)
         )
-        order_number = (
+        order_number = context.order_number if confirmed else (
             context.order_number
             or self._extract_order_number(extraction.thread_text)
             or (case.order_number if case.source_type != _SOURCE_GRAPH else "")
@@ -2631,6 +2652,13 @@ class OffeneSendungenService:
             "delivery_price": str(product.delivery_price or "5,90").strip() or "5,90",
             "no_return_required": bool(product.no_return_required),
         }
+
+    @staticmethod
+    def _copilot_shipment_reference(subject: str, sender: str) -> tuple[str, str] | None:
+        if not sender.casefold().endswith("@xeisworks.at"):
+            return None
+        match = re.match(r"^\[XWC:[0-9a-f]{32}\] \[WIX:([0-9]{4,12}|)\]\[RE:(RE-[0-9]{6}|)\]", subject, re.I)
+        return (match.group(1), match.group(2).upper()) if match and any(match.groups()) else None
 
     @staticmethod
     def _extract_order_number(text: str) -> str:
