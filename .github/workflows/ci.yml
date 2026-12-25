@@ -15,6 +15,7 @@ jobs:
       desktop: ${{ steps.scope.outputs.desktop }}
       web: ${{ steps.scope.outputs.web }}
       hub_api: ${{ steps.scope.outputs.hub_api }}
+      lean_web: ${{ steps.scope.outputs.lean_web }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,12 +40,43 @@ jobs:
           if unchanged web/product-hub src/xw_office/web src/xw_office/services/product_hub pyproject.toml 'requirements*.txt' .github/workflows/ci.yml; then
             echo "web=false" >> "$GITHUB_OUTPUT"
           fi
+          if unchanged src config requirements-web.txt Dockerfile.web .github/workflows/ci.yml; then
+            echo "lean_web=false" >> "$GITHUB_OUTPUT"
+          fi
           # Only narrow the API suite for isolated desktop and document changes.
           if unchanged . ':(exclude)src/xw_office/ui/**' ':(exclude)tests/ui/**' \
             ':(exclude)resources/**' ':(exclude)icons/**' ':(exclude)docs/**' \
             ':(exclude)markdowns/**' ':(exclude)*.md'; then
             echo "hub_api=false" >> "$GITHUB_OUTPUT"
           fi
+
+  web-startup:
+    needs: changes
+    if: needs.changes.outputs.lean_web != 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-web.txt
+      - run: python -m pip install -r requirements-web.txt
+      - name: Check Product Hub startup without desktop dependencies
+        env:
+          PYTHONPATH: src
+          PYTHON_DOTENV_DISABLED: "true"
+        run: |
+          python - <<'PY'
+          from fastapi.testclient import TestClient
+          from xw_office.web.app import ContentWebSettings, create_app
+
+          app = create_app(ContentWebSettings(bootstrap_token="synthetic", database_url="sqlite:///:memory:"))
+          with TestClient(app) as client:
+              response = client.get("/health")
+              response.raise_for_status()
+              assert response.json()["status"] == "ok"
+          PY
 
   test:
     needs: changes

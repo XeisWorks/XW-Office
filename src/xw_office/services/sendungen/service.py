@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 
@@ -22,8 +22,6 @@ from xw_office.core.config import PrintingSection
 from xw_office.models.customer_aftercare import WRONG_ITEM_KEPT, CustomerAftercareCase
 from xw_office.repositories.settings_kv import SettingKvRepository
 from xw_office.services.mailing.graph_client import GraphMailClient, html_to_text
-from xw_office.services.printing.invoice_printer import InvoicePrinter
-from xw_office.services.printing.print_queue import PrintQueueService
 from xw_office.services.secrets.service import SecretService
 from xw_office.services.sendungen.xw_flow_client import (
     FlowAftercareCase,
@@ -33,6 +31,9 @@ from xw_office.services.sendungen.xw_flow_client import (
 from xw_office.services.sevdesk.invoice_client import InvoiceClient, InvoiceSummary, extract_wix_order_number
 from xw_office.services.shipping.countries import country_label_for_address
 from xw_office.services.wix.client import WixOrdersClient
+
+if TYPE_CHECKING:
+    from xw_office.services.printing.print_queue import PrintQueueService
 
 logger = logging.getLogger(__name__)
 
@@ -996,6 +997,9 @@ class OffeneSendungenService:
         path = Path(pdf_path)
         if not path.exists():
             raise RuntimeError("Lieferschein-PDF nicht gefunden")
+        # The web service renders delivery notes without the desktop Qt print stack.
+        from xw_office.services.printing.invoice_printer import InvoicePrinter
+
         InvoicePrinter(printing, print_queue=print_queue).print_pdf_bytes(
             path.read_bytes(), wait=wait
         )
