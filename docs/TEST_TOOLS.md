@@ -525,3 +525,11 @@ Erster Cloud-Satz: 7/8, zweiter vollständiger Satz: 15/20 (Windows 10/10, Andro
 
 - Offene Sendungen übernimmt eine bestätigte Wix-Bestellnummer aus der internen CoPilot-Weiterleitung und löst die Anschrift gezielt auf. Eine Rechnungsnummer ohne Wix-Bezug bleibt ein Prüfhinweis für sevDesk. Ältere Referenzen aus dem Originaltext überschreiben die bestätigte Nummer nicht. Externe Absender erhalten keinen bestätigten CoPilot-Bezug aus Betreffmarkierungen.
 - 46 fokussierte pytest-Tests (`test_offene_sendungen_service.py`, `test_copilot_case_router.py`) und Ruff bestanden. Regression für eine abweichende Altbestellung im Verlauf, die Anrede an den ursprünglichen Empfänger und exakte Lieferadressauflösung. Versand ausschließlich mit synthetischen Testdaten geprüft. Die Oberfläche wurde im XW-Flow-Add-in per Playwright geprüft.
+
+### Versandarten und START am 25.12.2026
+
+Die Versandübersicht unterscheidet Lieferung, Falschlieferung und Nachlieferung. Die START-Liste zeigt offene Einzelaufträge, Ersatzpositionen und feste Folgebestellungen. Ein vorzeitig gewähltes Versanddatum wird bei neuen Hinweisen erneut abgefragt. Für die Zusatzrechnung zeigt die Liste nur die zu packende Ware. Der Lieferschein nutzt die bearbeitete Notiz.
+
+Die Wix-Kontakt-ID aus `buyerInfo.contactId` entspricht dem sevDesk-Kontaktfeld `wixCustomerId` im Connector `wix-sevdesk-api`. Die erste bestätigte physische Bestellung nach Anlage des Falls wird per Bestell-ID und Bestellnummer gebunden. Bei der Ausgabe werden der sevDesk-Kontakt und die aktuelle Wix-Lieferanschrift erneut geprüft. Bei Abweichungen bleibt der Fall zur Prüfung offen. Der explizite Modus „Mit nächster Bestellung“ hat keine Frist. Die bisherige Frist bleibt als eigene Auswahl verfügbar.
+
+Die Prüfungen umfassen 252 fachliche Tests, 60 Tests für Qt-Dialoge und Versandplanung sowie sechs gezielte Prüfungen der Rechnungsansicht. Ruff und mypy für geänderte Module bestanden. Die START-Liste wurde bei 125 % Skalierung nativ gerendert und als Screenshot kontrolliert. Die Drucktests verwenden synthetische Belege und Druckerattrappen. Sie prüfen insbesondere die abweichende Lieferadresse, widersprüchliche Kundenkennungen, wiederholte Ausführung und die Trennung von Ersatzware und Zusatzrechnung.

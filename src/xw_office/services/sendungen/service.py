@@ -80,6 +80,17 @@ class SendungCase:
     source_id: str = ""
     has_attachments: bool | None = None
 
+    @property
+    def delivery_kind(self) -> str:
+        if self.id.startswith("nachlieferung-"):
+            return "redelivery"
+        if self.sender.casefold().endswith("@xeisworks.at") and re.match(
+            r"^\[XWC:[0-9a-f]{32}\] (?:\[WIX:[0-9]*\]\[RE:(?:RE-[0-9]+)?\] )?\[FALSCHLIEFERUNG\]",
+            self.subject, re.I,
+        ):
+            return "wrong_delivery"
+        return "delivery"
+
 
 @dataclass(frozen=True)
 class SendungProductLine:
@@ -164,6 +175,22 @@ class OffeneSendungenService:
         cases = self.load_open_cases()
         self.load_cached_recipient_names(cases)
         return len(cases)
+
+    def shipment_alert_counts(self) -> dict[str, int]:
+        shipments = self.load_open_cases()
+        loader = getattr(self._aftercare_repo, "list_by_statuses", None)
+        cases: list[CustomerAftercareCase] = loader(("TRIGGERED",)) if callable(loader) else []
+        wrong_ids = {row.dispatch_id or str(row.id) for row in cases if row.shipping_mode == WRONG_ITEM_KEPT}
+        wrong_ids.update(row.id for row in shipments if row.delivery_kind == "wrong_delivery")
+        redelivery_ids = {
+            row.dispatch_id or str(row.id) for row in cases if row.shipping_mode != WRONG_ITEM_KEPT
+        }
+        redelivery_ids.update(row.id for row in shipments if row.delivery_kind == "redelivery")
+        return {
+            "sendungen": sum(row.delivery_kind == "delivery" and row.id not in wrong_ids for row in shipments),
+            "wrong_delivery": len(wrong_ids),
+            "lieferkorrektur_due": len(redelivery_ids),
+        }
 
     def load_open_cases(self) -> list[SendungCase]:
         with self._cache_lock:
@@ -359,6 +386,7 @@ class OffeneSendungenService:
                         details={
                             "summary": case.note or "Nachlieferung aus Mail prüfen",
                             "customer_name": case.customer_name,
+                            "invoice_id": case.source_invoice_id,
                             "invoice_number": case.source_invoice_number,
                             "order_number": case.source_wix_order_number,
                             "case_type": case.case_type or "aftercare",
@@ -366,6 +394,9 @@ class OffeneSendungenService:
                             "products": products,
                             "positions": positions,
                             "redelivery": True,
+                            "delivery_kind": "redelivery",
+                            "trigger_order_number": case.trigger_wix_order_number,
+                            "short_note": case.note,
                             "aftercare_case_id": str(case.id),
                             "aftercare_status": case.status,
                             "source_invoice_date": case.source_invoice_date,
@@ -427,7 +458,7 @@ class OffeneSendungenService:
         manual = self.load_manual_fields(case.id)
         confirmed = self._copilot_shipment_reference(case.subject, case.sender)
         wrong = self.linked_wrong_delivery(case.id)
-        if extraction is None and not manual and not confirmed and wrong is None:
+        if extraction is None and not manual and not confirmed and wrong is None and case.delivery_kind == "delivery":
             return None
 
         address_lines = list(extraction.address_lines) if extraction is not None else []
@@ -454,7 +485,8 @@ class OffeneSendungenService:
             "case_type": extraction.case_type if extraction is not None else "other",
             "address_lines": address_lines,
             "products": [self._product_to_dict(product) for product in products],
-            "redelivery": case.id.startswith("nachlieferung-"),
+            "redelivery": case.delivery_kind == "redelivery",
+            "delivery_kind": "wrong_delivery" if wrong is not None else case.delivery_kind,
             "confidence_notes": extraction.confidence_notes if extraction is not None else [],
             "source": extraction.source if extraction is not None else ("manual" if manual else "copilot-pending"),
             "updated_at": extraction.updated_at if extraction is not None else str(manual.get("updated_at") or ""),
@@ -462,6 +494,7 @@ class OffeneSendungenService:
         if wrong is not None:
             items = self._aftercare_repo.get_items(wrong.id)  # type: ignore[union-attr]
             details.update(
+                short_note=json.loads(wrong.ai_payload_json).get("delivery_note", ""),
                 order_number=wrong.source_wix_order_number,
                 invoice_number=wrong.source_invoice_number,
                 invoice_id=wrong.source_invoice_id,
@@ -2372,7 +2405,7 @@ class OffeneSendungenService:
     @classmethod
     def delivery_note_bytes(
         cls, *, order_number: str, invoice_number: str, address_lines: list[str],
-        products: list[SendungProductLine], short_note: str,
+        products: list[SendungProductLine], short_note: str, show_conditions: bool = True,
     ) -> bytes:
         import fitz
 
@@ -2410,25 +2443,27 @@ class OffeneSendungenService:
             (margin, y), "Lieferadresse", fontsize=13, fontname="helv", color=(0.84, 0.09, 0.09)
         )
         address_fit = page.insert_textbox(
-            fitz.Rect(margin, y + 12, 280, y + 104),
+            fitz.Rect(margin, y + 12, 302, y + 154),
             "\n".join(address_lines),
             fontsize=11,
             color=(0.05, 0.05, 0.05),
         )
         if address_fit < 0:
             raise ValueError("Lieferanschrift ist für den Lieferschein zu lang")
+        table_top = max(330.0, y + 170 - address_fit)
         if short_note:
             page.insert_text(
-                (320, y), "Kurznotiz", fontsize=13, fontname="helv", color=(0.84, 0.09, 0.09)
+                (314, y), "Hinweis", fontsize=13, fontname="helv", color=(0.84, 0.09, 0.09)
             )
             note_fit = page.insert_textbox(
-                fitz.Rect(320, y + 12, 545, y + 120),
+                fitz.Rect(314, y + 12, 545, 570),
                 short_note,
                 fontsize=9.5,
                 color=(0.18, 0.18, 0.18),
             )
             if note_fit < 0:
-                raise ValueError("Kurznotiz ist für den Lieferschein zu lang")
+                raise ValueError("Hinweis ist für den Lieferschein zu lang")
+            table_top = max(table_top, 586 - note_fit)
 
         def wrap_lines(value: str, width: float, size: float) -> list[str]:
             lines: list[str] = []
@@ -2478,17 +2513,17 @@ class OffeneSendungenService:
             current_page.insert_text((margin + 72, top + 22), "Produkt", fontsize=10, color=(1, 1, 1))
             current_page.insert_text(
                 (margin + 360, top + 22),
-                "Versand / R\u00fccksendung",
+                "Versand / Rücksendung" if show_conditions else "Artikelnummer",
                 fontsize=9.5,
                 color=(1, 1, 1),
             )
             return top + 36
 
-        y = draw_table_header(page, 330)
+        y = draw_table_header(page, table_top)
         for index, product in enumerate(products):
-            detail = " | ".join(part for part in (product.sku, product.note) if part)
+            detail = " | ".join(part for part in (product.sku if show_conditions else "", product.note) if part)
             product_text = product.name + (f"\n{detail}" if detail else "")
-            product_lines = wrap_lines(product_text, 270, 9.5)
+            product_lines = wrap_lines(product_text, 270, 10.0)
             delivery_text = (
                 "Kostenlose Lieferung"
                 if product.free_delivery
@@ -2499,8 +2534,9 @@ class OffeneSendungenService:
                 if product.no_return_required
                 else "R\u00fccksendung erforderlich"
             )
-            delivery_lines = wrap_lines(f"{delivery_text}\n{return_text}", 125, 8.4)
-            row_height = max(48, 18 + max(len(product_lines) * 12, len(delivery_lines) * 11))
+            conditions = f"{delivery_text}\n{return_text}" if show_conditions else product.sku
+            delivery_lines = wrap_lines(conditions, 159, 9.0)
+            row_height = max(48, 18 + max(len(product_lines) * 14, len(delivery_lines) * 13))
             if y + row_height > 730:
                 page = doc.new_page(width=595, height=842)
                 page.insert_text(
@@ -2525,14 +2561,14 @@ class OffeneSendungenService:
             product_fit = page.insert_textbox(
                 fitz.Rect(margin + 72, y + 3, margin + 350, y + row_height - 2),
                 "\n".join(product_lines),
-                fontsize=9.5,
+                fontsize=10.0,
             )
             if product_fit < 0:
                 raise ValueError(f"Produktzeile {index + 1} ist für den Lieferschein zu lang")
             delivery_fit = page.insert_textbox(
                 fitz.Rect(margin + 360, y + 3, 539, y + row_height - 2),
                 "\n".join(delivery_lines),
-                fontsize=8.4,
+                fontsize=9.0,
             )
             if delivery_fit < 0:
                 raise ValueError(f"Versandangabe in Produktzeile {index + 1} ist zu lang")
@@ -2540,6 +2576,9 @@ class OffeneSendungenService:
 
         for current_page in doc:
             draw_footer(current_page)
+            current_page.insert_text(
+                (495, 739), f"{current_page.number + 1} / {doc.page_count}", fontsize=9,
+            )
 
         data = bytes(doc.tobytes())
         doc.close()

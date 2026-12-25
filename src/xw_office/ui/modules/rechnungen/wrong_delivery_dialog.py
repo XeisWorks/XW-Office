@@ -90,6 +90,10 @@ class WrongDeliveryDialog(QDialog):
         form.addRow("Behaltene Ausgabe", self.article)
         form.addRow("Stückzahl", self.quantity)
         form.addRow("Tatsächliche Erstlieferung", self.delivered)
+        self.delivery_note = QLineEdit()
+        self.delivery_note.setMaxLength(250)
+        self.delivery_note.setPlaceholderText("Optionaler Hinweis für den Kunden")
+        form.addRow("Lieferschein-Notiz", self.delivery_note)
         content.addLayout(form)
         self.preview = ActionButton("Preis prüfen", "refresh")
         self.preview.clicked.connect(self._preview)
@@ -169,7 +173,10 @@ class WrongDeliveryDialog(QDialog):
         chosen = self.delivered.date()
         delivered = date(chosen.year(), chosen.month(), chosen.day())
         email = self.email.text().strip() if self.email_enabled.isChecked() else ""
-        self._run(lambda: self._service.create(quote, delivered=delivered, email=email, agreed=True), self._created)
+        note = self.delivery_note.text().strip()
+        self._run(lambda: self._service.create(
+            quote, delivered=delivered, email=email, agreed=True, delivery_note=note,
+        ), self._created)
 
     def _created(self, result: InvoiceCreationResult) -> None:
         self.result_invoice = result

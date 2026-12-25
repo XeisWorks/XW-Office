@@ -128,3 +128,35 @@ def test_shipping_date_dialog_keeps_the_latest_click_before_shipments_arrive(qtb
     dialog.set_shipments([at], [])
     assert chosen == [("2026-11-18", "2026-11-18")]
     assert not dialog.isVisible()
+
+
+def test_start_alerts_keep_early_click_from_skipping_delivery_review(qtbot):
+    from pathlib import Path
+
+    from xw_office.ui.modules.rechnungen.shipping_date_dialog import ShippingDateDialog
+
+    dialog = ShippingDateDialog()
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dates, opened = [], []
+    dialog.dates_chosen.connect(lambda *args: dates.append(args))
+    dialog.shipment_requested.connect(lambda *args: opened.append(args))
+    dialog._at_buttons[0].click()
+    dialog.set_delivery_alerts([
+        ("delivery", "a", "Lieferung · Testkunde · Separat bearbeiten\n2 × Notenheft"),
+        ("wrong_delivery", "b", "Falschlieferung · Musikhaus · START · Zusatzrechnung RE-001\n2 × Bier-Polka"),
+        ("aftercare", "c", "Nachlieferung · Testkunde · START · mit Wix #22059\n1 × Trompete"),
+    ])
+    dialog.set_shipments([], [])
+    qtbot.wait(100)
+    assert not dates
+    assert dialog._alerts.count() == 3
+    assert dialog._open.width() >= dialog._open.sizeHint().width()
+    output = Path(".tmp/phase5")
+    output.mkdir(parents=True, exist_ok=True)
+    assert dialog.grab().save(str(output / "start-versand.png"))
+    dialog._alerts.setCurrentRow(1)
+    dialog._open.click()
+    assert opened == [("wrong_delivery", "b")]
+    dialog._at_buttons[1].click()
+    assert len(dates) == 1

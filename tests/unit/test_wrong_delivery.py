@@ -106,7 +106,7 @@ def test_start_prints_correct_goods_bills_retained_and_never_touches_original_or
     quote = service.quote(service.prepare(*args), "DEMO-BH", 2)
     assert quote.gross_total == Decimal("60.00")
     email = "bookkeeping@example.test" if send_email else ""
-    service.create(quote, delivered=date(2026, 1, 5), email=email, agreed=True)
+    service.create(quote, delivered=date(2026, 1, 5), email=email, agreed=True, delivery_note="Vielen Dank")
     invoice, positions = invoices.update_invoice_draft.call_args.args
     assert invoice["deliveryDate"] == "2026-01-05" and invoice["timeToPay"] == 14
     assert "RE-123456" in invoice["headText"] and "Wix-Bestellung 22058" in invoice["headText"]
@@ -160,6 +160,7 @@ def test_start_prints_correct_goods_bills_retained_and_never_touches_original_or
     assert len(copies) == 2 and copies[0].args[0] == b"%PDF-1.4 synthetic"
     with fitz.open(stream=copies[1].args[0], filetype="pdf") as doc:
         note = doc[0].get_text()
+    assert "Vielen Dank" in note
     assert "Bier-Polka" in note and "BH Polka" not in note and "Lieferweg 3" in note
     start._label_printer.print_address.assert_called_once_with(list(args[-1]), wait=True)
     if send_email:

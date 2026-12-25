@@ -205,9 +205,13 @@ class CustomerAftercareRepository:
     def create_copilot_redelivery(
         self, *, message_key: str, order_id: str, order_number: str,
         customer_email: str, address_lines: Sequence[str], item: CustomerAftercareItemInput,
-        note: str,
+        note: str, wait_for_next_order: bool = False, wix_contact_id: str = "",
+        sevdesk_contact_id: str = "", source_invoice_id: str = "", source_invoice_number: str = "",
     ) -> CustomerAftercareCase:
-        """Reserve, populate and trigger a single correction in one transaction."""
+        """Reserve and populate the correction in one transaction."""
+        if wait_for_next_order and not wix_contact_id:
+            raise ValueError("Für die Folgebestellung fehlt die Wix-Kunden-ID.")
+        mode = "WAIT_NEXT_ORDER" if wait_for_next_order else "IMMEDIATE"
         with self._scope() as session:
             repo = CustomerAftercareRepository(session)
             reservation = repo.reserve_case_by_message_id(
@@ -215,23 +219,27 @@ class CustomerAftercareRepository:
                 ai_suggested_type="MANUAL_REDELIVERY",
                 customer_email=customer_email, source_wix_order_id=order_id,
                 source_wix_order_number=order_number, address_lines=address_lines,
-                address_source="copilot_confirmed", shipping_mode="IMMEDIATE",
+                address_source="copilot_confirmed", shipping_mode=mode,
+                wix_contact_id=wix_contact_id, sevdesk_contact_id=sevdesk_contact_id,
+                source_invoice_id=source_invoice_id, source_invoice_number=source_invoice_number,
             )
             case = reservation.case
             if reservation.state == "already_exists":
                 stored = repo.get_items(case.id)
                 if (case.source_wix_order_id != order_id or len(stored) != 1
+                        or case.wix_contact_id != wix_contact_id or case.sevdesk_contact_id != sevdesk_contact_id
                         or stored[0].source_item_id != item.source_item_id
                         or stored[0].quantity != item.quantity
                         or json.loads(case.address_lines_json) != list(address_lines)
-                        or case.note != note):
+                        or case.note != note or case.shipping_mode != mode):
                     raise ValueError("Für diese Mail besteht bereits eine andere Lieferkorrektur.")
                 return case
             repo.add_items(case.id, [item])
             confirmed = repo.confirm_classification(
                 case.id, case_type="MANUAL_REDELIVERY", courtesy=True, customer_type="",
-                wait_for_next_order=False, due_at=None, trigger_now=True,
-                trigger_reason="IMMEDIATE", invoice_required=False, note=note, shipping_mode="IMMEDIATE",
+                wait_for_next_order=wait_for_next_order, due_at=None, trigger_now=not wait_for_next_order,
+                trigger_reason="IMMEDIATE" if not wait_for_next_order else "",
+                invoice_required=False, note=note, shipping_mode=mode,
             )
             if confirmed is None:
                 raise RuntimeError("Lieferkorrektur konnte nicht gespeichert werden.")
@@ -378,6 +386,17 @@ class CustomerAftercareRepository:
                 )
             ]
 
+    def bound_redeliveries(self, order_number: str) -> list[CustomerAftercareCase]:
+        if not order_number:
+            return []
+        with self._scope() as session:
+            return list(session.scalars(select(CustomerAftercareCase).where(
+                CustomerAftercareCase.trigger_wix_order_number == order_number,
+                CustomerAftercareCase.trigger_reason == "NEW_ORDER",
+                CustomerAftercareCase.status == "TRIGGERED",
+                CustomerAftercareCase.delivery_note_printed_at.is_(None),
+            )).all())
+
     def claim_for_invoice(
         self,
         *,
@@ -390,17 +409,23 @@ class CustomerAftercareRepository:
         wix_order_number: str = "",
         invoice_date: str = "",
     ) -> list[CustomerAftercareCase]:
-        """Atomically bind all matching, not-yet-printed cases to a new invoice."""
-        key = f"aftercare-claim:{sevdesk_contact_id}:{wix_contact_id}:{customer_email}"
+        """Claim only the expressly bound follow-up order, never a merely similar invoice."""
+        if not wix_order_id or not wix_order_number or not wix_contact_id:
+            return []
+        key = f"aftercare-claim:{wix_order_id}"
         with self._scope() as session:
             self._advisory_lock(session, key)
             candidates = session.scalars(
                 select(CustomerAftercareCase)
-                .where(CustomerAftercareCase.status.in_(("WAITING", "TRIGGERED")))
+                .where(CustomerAftercareCase.status == "TRIGGERED")
                 .where(CustomerAftercareCase.case_type.in_(REDELIVERY_CASE_TYPES))
+                .where(CustomerAftercareCase.trigger_wix_order_id == wix_order_id)
+                .where(CustomerAftercareCase.trigger_wix_order_number == wix_order_number)
+                .where(CustomerAftercareCase.trigger_reason == "NEW_ORDER")
                 .where(CustomerAftercareCase.shipping_mode != WRONG_ITEM_KEPT)
                 .where(CustomerAftercareCase.delivery_note_printed_at.is_(None))
                 .order_by(CustomerAftercareCase.created_at)
+                .with_for_update()
             ).all()
             sevdesk = str(sevdesk_contact_id or "").strip()
             wix = str(wix_contact_id or "").strip()
@@ -423,6 +448,10 @@ class CustomerAftercareRepository:
                 row
                 for row in matched
                 if not (row.dispatch_status in {"ATTACHED", "PRINTING"} and row.trigger_invoice_id)
+                and (not row.trigger_invoice_id or row.trigger_invoice_id == invoice_id)
+                and row.source_wix_order_id != wix_order_id
+                and row.source_wix_order_number != wix_order_number
+                and row.source_invoice_id != invoice_id
             ]
             for row in matched:
                 row.status = "TRIGGERED"
@@ -496,6 +525,10 @@ class CustomerAftercareRepository:
             row.status = "WAITING" if normalized == "NEXT_ORDER" else "SNOOZED"
             if normalized == "NEXT_ORDER":
                 row.due_at = None
+                row.wait_for_next_order = True
+                row.trigger_wix_order_number = ""
+                row.trigger_wix_order_id = ""
+                row.trigger_reason = ""
             row.dispatch_status = "SNOOZED" if row.dispatch_id else row.dispatch_status
             session.flush()
             return row
@@ -511,6 +544,8 @@ class CustomerAftercareRepository:
             row.due_at = None
             row.triggered_at = func.now()
             row.trigger_reason = "IMMEDIATE"
+            row.trigger_wix_order_id = ""
+            row.trigger_wix_order_number = ""
             row.snooze_mode = ""
             row.snoozed_until = None
             row.snooze_reason = ""
@@ -537,7 +572,7 @@ class CustomerAftercareRepository:
             rows = list(session.scalars(query).all())
             for row in rows:
                 row.status = "TRIGGERED"
-                row.trigger_reason = "SNOOZE_EXPIRED"
+                row.trigger_reason = "NEW_ORDER" if row.trigger_wix_order_id and row.wait_for_next_order else "SNOOZE_EXPIRED"
                 row.snooze_mode = ""
                 row.snoozed_until = None
                 row.dispatch_status = "ASAP" if row.dispatch_id else row.dispatch_status
@@ -553,13 +588,12 @@ class CustomerAftercareRepository:
         customer_email: str,
     ) -> bool:
         row_sevdesk = str(row.sevdesk_contact_id or "").strip()
-        if sevdesk_contact_id and row_sevdesk:
-            return row_sevdesk == sevdesk_contact_id
+        if row_sevdesk and row_sevdesk != sevdesk_contact_id:
+            return False
         row_wix = str(row.wix_contact_id or "").strip()
-        if wix_contact_id and row_wix:
+        if row_wix:
             return row_wix == wix_contact_id
-        row_email = str(row.customer_email or "").strip().casefold()
-        return bool(customer_email and row_email and row_email == customer_email)
+        return bool(row_sevdesk and row_sevdesk == sevdesk_contact_id)
 
     @staticmethod
     def _date_only(value: str) -> datetime.date | None:
@@ -770,6 +804,12 @@ class CustomerAftercareRepository:
             self._advisory_lock(session, str(case_id))
             row = session.get(CustomerAftercareCase, case_id)
             if row is None or row.status != "WAITING":
+                return None
+            if reason == "NEW_ORDER" and (
+                not trigger_wix_order_id or not trigger_wix_order_number
+                or trigger_wix_order_id == row.source_wix_order_id
+                or trigger_wix_order_number == row.source_wix_order_number
+            ):
                 return None
             row.status = "TRIGGERED"
             row.triggered_at = func.now()

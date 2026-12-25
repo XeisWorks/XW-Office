@@ -528,15 +528,25 @@ def test_redelivery_preview_tolerates_missing_optional_table_cells(qtbot: object
     dialog._table.takeItem(0, 1)  # noqa: SLF001
     dialog._table.takeItem(0, 2)  # noqa: SLF001
     dialog._table.takeItem(0, 3)  # noqa: SLF001
-    messages: list[str] = []
-    monkeypatch.setattr(
-        "xw_office.ui.modules.rechnungen.redelivery_dialog.QMessageBox.information",
-        lambda _parent, _title, message: messages.append(message),
-    )
+    dialog._address.setPlainText("Testkunde\nTestweg 1\n1234 Testort")
+    dialog._note.setPlainText("Bitte zusammen mit der Bestellung verpacken.")
+    import fitz
 
-    dialog._preview()  # noqa: SLF001
+    from xw_office.services.sendungen.service import OffeneSendungenService
 
-    assert messages and "1x Position" in messages[0]
+    render = OffeneSendungenService.delivery_note_bytes
+    messages = []
+
+    def capture(**kwargs):
+        data = render(**kwargs)
+        with fitz.open(stream=data, filetype="pdf") as doc:
+            messages.append(doc[0].get_text())
+        return data
+
+    monkeypatch.setattr(OffeneSendungenService, "delivery_note_bytes", capture)
+    monkeypatch.setattr("xw_office.ui.modules.rechnungen.redelivery_dialog.QDialog.exec", lambda self: 0)
+    dialog._preview()
+    assert "Position" in messages[0] and "Testweg 1" in messages[0] and "Bitte zusammen" in messages[0]
 
 
 def test_redelivery_quantities_use_bounded_numeric_editors(qtbot: object) -> None:

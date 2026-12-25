@@ -111,6 +111,7 @@ class CaseResult(BaseModel):
 
 
 class RedeliveryRequest(CaseReadRequest):
+    wait_for_next_order: bool = False
     order_id: str = Field(min_length=1, max_length=64)
     article_id: str = Field(min_length=1, max_length=128)
     quantity: int = Field(strict=True, ge=1, le=500)
@@ -538,7 +539,26 @@ def build_copilot_case_router(
                 or not payload.reason.strip()):
             raise HTTPException(422, "Position, Menge, Lieferadresse oder Grund ungültig.")
         try:
+            matches = wix.search_exact_orders(case.order_number)
+            if len(matches) != 1 or str(matches[0].get("id")) != case.order_id:
+                raise HTTPException(409, "Bestellung hat sich geändert.")
+            buyer = _object(matches[0].get("buyerInfo"))
+            if str(buyer.get("email") or "").casefold() != payload.sender.strip().casefold():
+                raise HTTPException(409, "Kundenbezug hat sich geändert.")
+            wix_contact_id = str(buyer.get("contactId") or "").strip()
+            sevdesk_contact_id = ""
+            if case.invoice:
+                raw = invoices.fetch_invoice_by_id(case.invoice.id)
+                sevdesk_contact_id = str(_object(raw.get("contact")).get("id") or raw.get("contactId") or "")
+                if str(raw.get("invoiceNumber") or "") != case.invoice.number:
+                    raise HTTPException(409, "Rechnungsnummer hat sich geändert.")
+                if payload.wait_for_next_order and not invoices.contact_matches_wix(sevdesk_contact_id, wix_contact_id):
+                    raise HTTPException(409, "Wix- und sevDesk-Kontakt stimmen nicht überein.")
             correction = aftercare.create_copilot_redelivery(
+                wait_for_next_order=payload.wait_for_next_order, wix_contact_id=wix_contact_id,
+                sevdesk_contact_id=sevdesk_contact_id,
+                source_invoice_id=case.invoice.id if case.invoice else "",
+                source_invoice_number=case.invoice.number if case.invoice else "",
                 message_key=payload.message_key, order_id=case.order_id, order_number=case.order_number,
                 customer_email=payload.sender, address_lines=address,
                 item=CustomerAftercareItemInput(

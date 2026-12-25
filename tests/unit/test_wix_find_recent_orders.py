@@ -62,11 +62,15 @@ def test_find_recent_orders_falls_back_to_email_when_contact_id_empty(tmp_path, 
 def test_find_recent_orders_excludes_source_order_and_stale_orders(tmp_path, monkeypatch) -> None:
     client = _client(tmp_path)
 
-    def fake_search(field: str | None = None, value: str = "", *, limit: int = 100) -> list[dict[str, Any]]:
+    def fake_search(field: str | None = None, value: str = "", *, limit: int = 100, after=None) -> list[dict[str, Any]]:
+        assert after is not None
         return [
             {"id": "source-order", "number": "21842", "createdDate": "2026-08-05T00:00:00Z"},
             {"id": "old-order", "number": "21800", "createdDate": "2026-07-01T00:00:00Z"},
-            {"id": "new-order", "number": "21900", "createdDate": "2026-08-10T00:00:00Z"},
+            {"id": "new-order", "number": "21900", "createdDate": "2026-08-10T00:00:00Z",
+             "buyerInfo": {"contactId": "contact-1"}, "status": "APPROVED", "lineItems": [{"name": "Buch"}]},
+            {"id": "wrong", "number": "21901", "createdDate": "2026-08-10T00:00:00Z",
+             "buyerInfo": {"contactId": "contact-2"}, "status": "APPROVED", "lineItems": [{"name": "Buch"}]},
         ]
 
     monkeypatch.setattr(client, "_search_orders", fake_search)
@@ -90,3 +94,18 @@ def test_find_recent_orders_without_credentials_returns_empty(monkeypatch) -> No
     )
 
     assert client.find_recent_orders_by_contact_or_email(contact_id="x") == []
+
+
+def test_known_contact_with_no_orders_never_falls_back_to_shared_mailbox(tmp_path, monkeypatch):
+    client = _client(tmp_path)
+    calls = []
+
+    def search(field, value, **kwargs):
+        calls.append((field, value))
+        return []
+
+    monkeypatch.setattr(client, "_search_orders", search)
+    assert client.find_recent_orders_by_contact_or_email(
+        contact_id="c1", email="shared@example.test", since=datetime.datetime.now(datetime.timezone.utc)
+    ) == []
+    assert calls == [("buyerInfo.contactId", "c1")]

@@ -12,6 +12,7 @@ import datetime
 import logging
 
 from xw_office.repositories.customer_aftercare import CustomerAftercareRepository
+from xw_office.services.sevdesk.invoice_client import InvoiceClient
 from xw_office.services.wix.client import WixOrdersClient
 
 logger = logging.getLogger(__name__)
@@ -30,9 +31,11 @@ class CustomerAftercareTriggerService:
         self,
         repo: CustomerAftercareRepository | None,
         wix_orders: WixOrdersClient | None,
+        invoices: InvoiceClient | None = None,
     ) -> None:
         self._repo = repo
         self._wix_orders = wix_orders
+        self._invoices = invoices
 
     def check_due_cases(self, *, now: datetime.datetime | None = None) -> TriggerRunResult:
         """spec §5/§6: ``due_at`` reached without a new order -> TRIGGERED (MAX_WAIT_EXPIRED)."""
@@ -55,12 +58,16 @@ class CustomerAftercareTriggerService:
         checked = 0
         triggered = 0
         for case in waiting:
-            if not case.wix_contact_id and not case.customer_email:
-                continue  # MATCH-01: name alone never auto-triggers
+            if not case.wait_for_next_order:
+                continue
+            if not case.wix_contact_id and not (case.customer_email and case.sevdesk_contact_id and self._invoices):
+                continue
             checked += 1
             # "Next order" is relative to the redelivery case, not to the
             # original order. Otherwise an older reorder could trigger it.
-            since = case.created_at
+            since = case.snoozed_at if case.snooze_mode == "NEXT_ORDER" else case.created_at
+            if since is None:
+                continue
             try:
                 orders = self._wix_orders.find_recent_orders_by_contact_or_email(
                     contact_id=case.wix_contact_id,
@@ -73,12 +80,35 @@ class CustomerAftercareTriggerService:
                 continue
             if not orders:
                 continue
-            newest = orders[0]  # find_recent_orders_by_contact_or_email preserves createdDate DESC
+            dated = [(WixOrdersClient._parse_wix_datetime(row.get("createdDate")), row) for row in orders]
+            valid = [(created, row) for created, row in dated if created is not None]
+            if not valid:
+                continue
+            earliest = min(created for created, _ in valid)
+            first_orders = [row for created, row in valid if created == earliest]
+            if len(first_orders) != 1:
+                continue
+            first = first_orders[0]
+            order_id = str(first.get("id") or "").strip()
+            order_number = str(first.get("number") or "").strip()
+            if not order_id or not order_number or order_number == case.source_wix_order_number:
+                continue
+            buyer = first.get("buyerInfo")
+            buyer_id = str(buyer.get("contactId") or "").strip() if isinstance(buyer, dict) else ""
+            if case.wix_contact_id and buyer_id != case.wix_contact_id:
+                continue
+            if case.sevdesk_contact_id and self._invoices is not None:
+                try:
+                    if not self._invoices.contact_matches_wix(case.sevdesk_contact_id, buyer_id):
+                        continue
+                except Exception:  # noqa: BLE001 - no automatic assignment on an unavailable identity check
+                    logger.warning("sevDesk-Kontaktabgleich für Nachlieferung nicht verfügbar.")
+                    continue
+            elif not case.wix_contact_id:
+                continue
             result = self._repo.try_transition_waiting_to_triggered(
-                case.id,
-                reason="NEW_ORDER",
-                trigger_wix_order_id=str(newest.get("id") or ""),
-                trigger_wix_order_number=str(newest.get("number") or ""),
+                case.id, reason="NEW_ORDER",
+                trigger_wix_order_id=order_id, trigger_wix_order_number=order_number,
             )
             if result is not None:
                 triggered += 1

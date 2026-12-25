@@ -5,9 +5,9 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
+    QCheckBox, QDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget,
 )
 
 from xw_office.services.invoice_processing.shipping_plan import (
@@ -20,6 +20,7 @@ _WEEKDAYS = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
 
 class ShippingDateDialog(QDialog):
     dates_chosen = Signal(str, str)
+    shipment_requested = Signal(str, str)
 
     def __init__(self, parent: QWidget | None = None, *, today: date | None = None) -> None:
         super().__init__(parent)
@@ -33,6 +34,17 @@ class ShippingDateDialog(QDialog):
         self._info = QLabel("Sendungen werden ermittelt …")
         self._info.setWordWrap(True)
         layout.addWidget(self._info)
+        self._alerts = QListWidget()
+        self._alerts.setWordWrap(True)
+        self._alerts.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._alerts.setMaximumHeight(240)
+        self._alerts.itemDoubleClicked.connect(lambda _item: self._open_selected())
+        self._open = QPushButton("Sendung öffnen")
+        self._open.clicked.connect(self._open_selected)
+        self._alerts.hide()
+        self._open.hide()
+        layout.addWidget(self._alerts)
+        layout.addWidget(self._open)
         self._at_label = QLabel("Wann werden die Noten voraussichtlich versendet?")
         layout.addWidget(self._at_label)
         self._at_buttons = self._calendar_row(layout, self._choose_at)
@@ -60,6 +72,30 @@ class ShippingDateDialog(QDialog):
             buttons.append(button)
         layout.addLayout(row)
         return buttons
+
+    def _open_selected(self) -> None:
+        item = self._alerts.currentItem()
+        if item:
+            self.shipment_requested.emit(*item.data(Qt.ItemDataRole.UserRole))
+
+    def set_delivery_alerts(self, alerts: list[tuple[str, str, str]]) -> None:
+        self._alerts.clear()
+        if not alerts:
+            self._alerts.hide()
+            self._open.hide()
+            return
+        self.setMinimumWidth(660)
+        for kind, case_id, text in alerts:
+            item = QListWidgetItem(text)
+            item.setToolTip(text)
+            item.setData(Qt.ItemDataRole.UserRole, (kind, case_id))
+            self._alerts.addItem(item)
+        self._alerts.setCurrentRow(0)
+        self._alerts.show()
+        self._open.show()
+        self._at_date = None
+        self._at_label.setText("Bitte Sendungen prüfen und Versanddatum wählen")
+        self.adjustSize()
 
     def set_shipments(
         self,

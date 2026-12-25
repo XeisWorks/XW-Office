@@ -364,7 +364,7 @@ def register_default_services(container: Container) -> None:
         CustomerAftercareTriggerService,
         lambda c: CustomerAftercareTriggerService(
             c.resolve(CustomerAftercareRepository) if (c.config.database_url or "").strip() else None,
-            c.resolve(WixOrdersClient),
+            c.resolve(WixOrdersClient), c.resolve(InvoiceClient),
         ),
     )
     container.register(

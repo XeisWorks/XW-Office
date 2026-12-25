@@ -869,6 +869,20 @@ class InvoiceClient:
                     return item
         return {}
 
+    def contact_matches_wix(self, contact_id: str, wix_contact_id: str) -> bool:
+        """Mirror the connector's wixCustomerId lookup, including its person-before-company rule."""
+        if not contact_id or not wix_contact_id:
+            return False
+        response = self._conn.get("/Contact/Factory/findContactsByCustomFieldValue", params={
+            "customFieldName": "wixCustomerId", "value": wix_contact_id,
+        })
+        rows = response.json().get("objects")
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            return False
+        people = [row for row in rows if row.get("parent")]
+        selected = people or rows
+        return len(selected) == 1 and str(selected[0].get("id") or "") == contact_id
+
     def contact_has_email(self, contact_id: str, email: str) -> bool:
         """Verify a standalone invoice against the sender's exact sevDesk contact."""
         if not contact_id.isdigit() or "@" not in email:

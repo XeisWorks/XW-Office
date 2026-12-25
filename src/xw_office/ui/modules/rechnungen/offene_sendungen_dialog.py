@@ -178,6 +178,7 @@ class OffeneSendungenDialog(QDialog):
         self._service: OffeneSendungenService | None = None
         self._cases: list[SendungCase] = []
         self._open_case_count = 0
+        self._initial_case_id = ""
         self._load_worker: BackgroundWorker | None = None
         self._detail_worker: BackgroundWorker | None = None
         self._detail_workers: list[BackgroundWorker] = []
@@ -231,11 +232,19 @@ class OffeneSendungenDialog(QDialog):
 
         outer = QVBoxLayout(self)
         tabs = QTabWidget()
+        self._tabs = tabs
         sendungen_tab = QWidget()
         root = QVBoxLayout(sendungen_tab)
         top = QHBoxLayout()
         self._status = QLabel("-")
         top.addWidget(self._status, stretch=1)
+        self._filter = QComboBox()
+        self._filter.addItem("Alle Sendungen", "")
+        self._filter.addItem("Lieferung", "delivery")
+        self._filter.addItem("Falschlieferung", "wrong_delivery")
+        self._filter.addItem("Nachlieferung", "redelivery")
+        self._filter.currentIndexChanged.connect(lambda: self._load_cases(refresh=False))
+        top.addWidget(self._filter)
         self._btn_refresh = ActionButton("Aktualisieren", "refresh")
         self._btn_refresh.clicked.connect(
             lambda: self._load_cases(refresh=True, preserve=True)
@@ -391,7 +400,7 @@ class OffeneSendungenDialog(QDialog):
         work_lay.addWidget(work_scroll, stretch=1)
 
         done_row = QHBoxLayout()
-        self._btn_wrong_delivery = ActionButton("Falschlieferung", "draft")
+        self._btn_wrong_delivery = ActionButton("Falschlieferung", "exchange")
         self._btn_wrong_delivery.setToolTip(
             "B2B · Behaltene Ausgabe verrechnen und kostenfreie Nachlieferung für START vorbereiten"
         )
@@ -423,6 +432,18 @@ class OffeneSendungenDialog(QDialog):
         tabs.addTab(aftercare_tab, "NACHLIEFERUNGEN")
         outer.addWidget(tabs)
 
+    def focus_shipment(self, kind: str, case_id: str = "") -> None:
+        if kind == "aftercare":
+            self._tabs.setCurrentIndex(1)
+            tab = self._tabs.currentWidget()
+            if isinstance(tab, CustomerAftercareTab):
+                tab.select_case(case_id)
+            return
+        self._initial_case_id = case_id
+        self._filter.blockSignals(True)
+        self._filter.setCurrentIndex(max(0, self._filter.findData(kind)))
+        self._filter.blockSignals(False)
+
     def open_count(self) -> int:
         return self._open_case_count
 
@@ -448,6 +469,7 @@ class OffeneSendungenDialog(QDialog):
             "Aktualisiere offene Sendungen..." if preserve else "Lade offene Sendungen..."
         )
         if not preserve:
+            self._filter.setEnabled(False)
             self._list.setEnabled(False)
             self._list.clear()
             self._clear_detail("Lade offene Sendungen...")
@@ -520,6 +542,11 @@ class OffeneSendungenDialog(QDialog):
             cases, names = result, {}
         self._cases = list(cases) if isinstance(cases, list) else []
         self._open_case_count = len(self._cases)
+        kind = self._filter.currentData()
+        if kind:
+            self._cases = [case for case in self._cases if case.delivery_kind == kind]
+        selected_id = self._initial_case_id or selected_id
+        self._initial_case_id = ""
         loaded_names = dict(names) if isinstance(names, dict) else {}
         previous_names = self._recipient_names if preserve else {}
         self._recipient_names = {
@@ -536,6 +563,7 @@ class OffeneSendungenDialog(QDialog):
             if selected_id and case.id == selected_id:
                 selected_row = row
         self._list.setEnabled(True)
+        self._filter.setEnabled(True)
         self._status.setText(f"{len(self._cases)} offene Sendungen")
         if self._cases:
             self._list.setCurrentRow(selected_row)
@@ -577,7 +605,9 @@ class OffeneSendungenDialog(QDialog):
             or str(case.sender or "").strip()
             or "Unbekannt"
         )
-        badge = "[NACHLIEFERUNG] " if case.id.startswith("nachlieferung-") else ""
+        badge = {"redelivery": "[NACHLIEFERUNG] ", "wrong_delivery": "[FALSCHLIEFERUNG] "}.get(
+            case.delivery_kind, ""
+        )
         return f"{badge}{short_date} {display_name}"
 
     def _on_cases_load_error(
@@ -586,6 +616,7 @@ class OffeneSendungenDialog(QDialog):
         if self._closing or not isValid(self) or (seq is not None and seq != self._load_seq):
             return
         self._list.setEnabled(True)
+        self._filter.setEnabled(True)
         self._status.setText(
             f"{len(self._cases)} offene Sendungen · Aktualisierung fehlgeschlagen"
             if preserve else "Laden fehlgeschlagen"

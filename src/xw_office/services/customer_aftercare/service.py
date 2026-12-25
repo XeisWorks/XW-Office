@@ -111,6 +111,9 @@ class CustomerAftercareService:
     def get_items(self, case_id: uuid.UUID) -> list[CustomerAftercareItem]:
         return self._repo.get_items(case_id) if self._repo is not None else []
 
+    def bound_redeliveries(self, order_number: str) -> list[CustomerAftercareCase]:
+        return self._repo.bound_redeliveries(order_number) if self._repo else []
+
     def wrong_delivery_for_invoice(self, invoice_id: str) -> CustomerAftercareCase | None:
         return self._repo.wrong_delivery_for_invoice(invoice_id) if self._repo else None
 
@@ -142,6 +145,7 @@ class CustomerAftercareService:
     def mark_delivery_note_printed(self, case_ids: list[uuid.UUID], *, path: str = "") -> None:
         if self._repo is not None:
             self._repo.mark_delivery_note_printed(case_ids, path=path)
+            self._sync_flow_aftercare()
 
     def mark_claim_printing(self, case_ids: list[uuid.UUID]) -> None:
         if self._repo is not None:
@@ -364,6 +368,11 @@ class CustomerAftercareService:
                 )
             return existing
         if (
+            not immediate and shipping_mode == "WAIT_NEXT_ORDER"
+            and not existing.wix_contact_id and not existing.sevdesk_contact_id
+        ):
+            raise ValueError("Für die nächste Bestellung fehlt eine eindeutige Kunden-ID.")
+        if (
             not immediate
             and existing.classification_confirmed_at is not None
             and existing.status in {"WAITING", "TRIGGERED", "SNOOZED"}
@@ -376,7 +385,7 @@ class CustomerAftercareService:
             created_at = created_at.replace(tzinfo=datetime.timezone.utc)
         due_at = (
             None
-            if immediate
+            if immediate or shipping_mode == "WAIT_NEXT_ORDER"
             else (
                 (created_at or datetime.datetime.now(datetime.timezone.utc))
                 + datetime.timedelta(days=self._config.customer_aftercare.b2b.max_wait_days)
@@ -393,7 +402,7 @@ class CustomerAftercareService:
             trigger_reason="IMMEDIATE" if immediate else "",
             invoice_required=False,
             note=note,
-            shipping_mode="IMMEDIATE" if immediate else "WAIT_NEXT_ORDER_OR_DEADLINE",
+            shipping_mode="IMMEDIATE" if immediate else shipping_mode,
         )
         if result is not None and immediate:
             if result.dispatch_id and self._sendungen is not None:

@@ -490,3 +490,22 @@ def test_prepayment_api_uses_documented_account_and_paginates_transactions() -> 
     assert invoice_client.get_prepayment_bank_account(5)["currency"] == "EUR"
     assert len(invoice_client.list_prepayment_transactions(5, datetime(2026, 12, 1, tzinfo=timezone.utc))) == 101
     assert offsets == [0, 100]
+
+
+def test_wix_customer_mapping_requires_unique_contact_and_prefers_person():
+    rows = [{"id": "42"}, {"id": "43", "parent": {"id": "42"}}]
+
+    def handler(request):
+        assert request.url.path.endswith("/Contact/Factory/findContactsByCustomFieldValue")
+        assert request.url.params["customFieldName"] == "wixCustomerId"
+        assert request.url.params["value"] == "customer-1"
+        return httpx.Response(200, json={"objects": rows})
+
+    with httpx.Client(transport=httpx.MockTransport(handler), base_url="https://example.test/api/v1") as transport:
+        client = InvoiceClient(SevdeskConnection(client=transport, config=AppConfig()))
+        assert client.contact_matches_wix("43", "customer-1")
+        assert not client.contact_matches_wix("42", "customer-1")
+        rows.append({"id": "44", "parent": {"id": "42"}})
+        assert not client.contact_matches_wix("43", "customer-1")
+        rows.clear()
+        assert not client.contact_matches_wix("43", "customer-1")

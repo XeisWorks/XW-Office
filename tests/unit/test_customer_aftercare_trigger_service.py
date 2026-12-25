@@ -63,9 +63,12 @@ def _waiting_case(repo: CustomerAftercareRepository, *, message_id: str, email: 
 def test_check_new_orders_triggers_waiting_case_on_new_order(session_factory: sessionmaker[Session]) -> None:
     repo = CustomerAftercareRepository(session_factory)
     now = datetime.datetime.now(datetime.timezone.utc)
-    case = _waiting_case(repo, message_id="m-1", email="mueller@example.com", due_at=now + datetime.timedelta(days=20))
+    case = _waiting_case(repo, message_id="m-1", contact_id="c1", email="mueller@example.com", due_at=now + datetime.timedelta(days=20))
 
-    wix = _FakeWixOrders({"mueller@example.com": [{"id": "order-2", "number": "21900"}]})
+    wix = _FakeWixOrders({"c1": [
+        {"id": "later", "number": "21901", "createdDate": "2031-02-01T00:00:00Z", "buyerInfo": {"contactId": "c1"}},
+        {"id": "order-2", "number": "21900", "createdDate": "2031-01-01T00:00:00Z", "buyerInfo": {"contactId": "c1"}},
+    ]})
     trigger = CustomerAftercareTriggerService(repo, wix)  # type: ignore[arg-type]
 
     result = trigger.check_new_orders_for_waiting_cases()
@@ -117,10 +120,11 @@ def test_check_new_orders_can_trigger_multiple_cases_of_same_merchant(
     """Testmatrix #18: several cases of the same merchant may all trigger off one new order."""
     repo = CustomerAftercareRepository(session_factory)
     now = datetime.datetime.now(datetime.timezone.utc)
-    case_a = _waiting_case(repo, message_id="m-4a", email="mueller@example.com", due_at=now + datetime.timedelta(days=20))
-    case_b = _waiting_case(repo, message_id="m-4b", email="mueller@example.com", due_at=now + datetime.timedelta(days=20))
+    case_a = _waiting_case(repo, message_id="m-4a", contact_id="c1", email="mueller@example.com", due_at=now + datetime.timedelta(days=20))
+    case_b = _waiting_case(repo, message_id="m-4b", contact_id="c1", email="mueller@example.com", due_at=now + datetime.timedelta(days=20))
 
-    wix = _FakeWixOrders({"mueller@example.com": [{"id": "order-9", "number": "22000"}]})
+    wix = _FakeWixOrders({"c1": [{"id": "order-9", "number": "22000", "createdDate": "2031-02-01T00:00:00Z",
+                                  "buyerInfo": {"contactId": "c1"}}]})
     trigger = CustomerAftercareTriggerService(repo, wix)  # type: ignore[arg-type]
 
     result = trigger.check_new_orders_for_waiting_cases()
@@ -137,7 +141,7 @@ def test_check_new_orders_excludes_source_order_via_wix_client_param(
     repo = CustomerAftercareRepository(session_factory)
     now = datetime.datetime.now(datetime.timezone.utc)
     reservation = repo.reserve_case_by_message_id(
-        source_message_id="m-5",
+        source_message_id="m-5", wix_contact_id="c1",
         customer_email="mueller@example.com",
         source_wix_order_id="source-order-id",
     )
@@ -165,7 +169,7 @@ def test_new_order_search_starts_at_case_creation_not_original_order(
     repo = CustomerAftercareRepository(session_factory)
     old_order_date = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=100)
     reservation = repo.reserve_case_by_message_id(
-        source_message_id="m-created-cutoff",
+        source_message_id="m-created-cutoff", wix_contact_id="c1",
         customer_email="mueller@example.com",
         source_order_created_at=old_order_date,
     )

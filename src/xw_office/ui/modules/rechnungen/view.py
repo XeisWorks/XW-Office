@@ -1570,11 +1570,21 @@ class RechnungenView(QWidget):
         self._toolbar.add_stretch()
         self._btn_sendungen_alert = self._toolbar.add_button(
             "sendungen_alert",
-            "Sendungen",
-            tooltip="Offene Versand-Mails anzeigen",
+            "Lieferung",
+            tooltip="Offene Versandaufträge anzeigen",
         )
         self._btn_sendungen_alert.clicked.connect(self._on_sendungen_alert_clicked)
         self._btn_sendungen_alert.hide()
+        self._btn_wrong_alert = self._toolbar.add_button(
+            "wrong_alert", "Falschlieferung", tooltip="Ersatz und Zusatzrechnung prüfen",
+        )
+        self._btn_wrong_alert.clicked.connect(lambda: self.open_sendungen_dialog(kind="wrong_delivery"))
+        self._btn_wrong_alert.hide()
+        self._btn_redelivery_alert = self._toolbar.add_button(
+            "redelivery_alert", "Nachlieferung", tooltip="Fällige Nachlieferungen prüfen",
+        )
+        self._btn_redelivery_alert.clicked.connect(lambda: self.open_sendungen_dialog(kind="aftercare"))
+        self._btn_redelivery_alert.hide()
         self._btn_drucke_alert = self._toolbar.add_button(
             "drucke_alert",
             "Drucke",
@@ -2228,6 +2238,7 @@ class RechnungenView(QWidget):
             ("refresh", "refresh"), ("draft", "draft"), ("shipping", "ship"),
             ("label", "label"), ("manual_plc_label", "label"), ("plc_statistics", "chart"),
             ("special_order", "order"), ("sendungen_alert", "ship"), ("drucke_alert", "print"),
+            ("wrong_alert", "exchange"), ("redelivery_alert", "redelivery"),
             ("digital_licenses_alert", "file"), ("mollie_alert", "wallet"), ("inventory_alert", "alert"),
         ):
             toolbar_button = self._toolbar.button(key)
@@ -2473,11 +2484,12 @@ class RechnungenView(QWidget):
     def open_special_order_dialog(self) -> None:
         self._on_special_order_clicked()
 
-    def open_sendungen_dialog(self) -> int:
+    def open_sendungen_dialog(self, *, kind: str = "", case_id: str = "") -> int:
         dlg = OffeneSendungenDialog(self._container, self)
+        dlg.focus_shipment(kind, case_id)
         dlg.exec()
         count = dlg.open_count()
-        self.update_sendungen_alert_count(count)
+        self._refresh_mollie_alert_count()
         return count
 
     def open_drucke_dialog(self) -> int:
@@ -3061,7 +3073,8 @@ class RechnungenView(QWidget):
             counts = service.load_counts(open_invoice_count=0)
             worker.raise_if_cancelled()
             sendungen_service: OffeneSendungenService = self._container.resolve(OffeneSendungenService)
-            sendungen_count = sendungen_service.refresh_count_from_graph_silent()
+            sendungen_service.refresh_count_from_graph_silent()
+            shipment_counts = sendungen_service.shipment_alert_counts()
             worker.raise_if_cancelled()
             drucke_service: OffeneDruckeService = self._container.resolve(OffeneDruckeService)
             drucke_count = drucke_service.refresh_count_from_graph_silent()
@@ -3069,7 +3082,7 @@ class RechnungenView(QWidget):
             digital_licenses: DigitalLicenseService = self._container.resolve(DigitalLicenseService)
             return {
                 "mollie": max(0, int(counts.get("mollie", 0))),
-                "sendungen": max(0, int(sendungen_count)),
+                **shipment_counts,
                 "drucke": max(0, int(drucke_count)),
                 "digital_licenses": max(0, int(digital_licenses.open_count(limit=30, use_cache=True))),
             }
@@ -3095,6 +3108,13 @@ class RechnungenView(QWidget):
             digital_licenses = 0
         self.update_mollie_alert_count(mollie)
         self.update_sendungen_alert_count(sendungen)
+        for key, label, button in (
+            ("wrong_delivery", "Falschlieferung", self._btn_wrong_alert),
+            ("lieferkorrektur_due", "Nachlieferung", self._btn_redelivery_alert),
+        ):
+            count = int(result.get(key) or 0) if isinstance(result, dict) else 0
+            button.setText(f"{label} ({count})")
+            button.setVisible(count > 0)
         self.update_drucke_alert_count(drucke)
         self.update_digital_licenses_alert_count(digital_licenses)
 
@@ -3109,7 +3129,7 @@ class RechnungenView(QWidget):
     def update_sendungen_alert_count(self, count: int) -> None:
         self._sendungen_alert_count = max(0, int(count))
         if self._sendungen_alert_count > 0:
-            self._btn_sendungen_alert.setText(f"Sendungen ({self._sendungen_alert_count})")
+            self._btn_sendungen_alert.setText(f"Lieferung ({self._sendungen_alert_count})")
             self._btn_sendungen_alert.show()
             return
         self._btn_sendungen_alert.hide()
@@ -3137,7 +3157,7 @@ class RechnungenView(QWidget):
         signals.navigate_to_module.emit(ModuleKey.MOLLIE.value)
 
     def _on_sendungen_alert_clicked(self) -> None:
-        self.open_sendungen_dialog()
+        self.open_sendungen_dialog(kind="delivery")
 
     def _on_drucke_alert_clicked(self) -> None:
         dlg = OffeneDruckeDialog(self._container, self)

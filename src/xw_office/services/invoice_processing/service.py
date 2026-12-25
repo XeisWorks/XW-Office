@@ -909,6 +909,7 @@ class InvoiceProcessingService:
         if full_mode and self._customer_aftercare is not None:
             # NEXT_START becomes eligible exactly when the following START begins.
             self._customer_aftercare.release_next_start_snoozes()
+            self._customer_aftercare.check_new_orders_for_waiting_cases()
         if progress_callback is not None:
             progress_callback("START: Entwuerfe werden geladen...")
         summaries = self.filter_start_ready(
@@ -1122,7 +1123,10 @@ class InvoiceProcessingService:
                         if progress_callback is not None:
                             progress_callback(f"START: Label fuer {label} wird gedruckt...")
                         flags = run_phase(
-                            "label_print", lambda: self._run_label_print_step(summary, flags)
+                            "label_print", lambda: self._run_label_print_step_compat(
+                                summary, flags,
+                                shipping_lines=normalized_lines((flags.pending_delivery_note or {}).get("address_lines")),
+                            )
                         )
                     flags = run_phase(
                         "wix_fulfillment",
@@ -1269,6 +1273,14 @@ class InvoiceProcessingService:
 
             try:
                 delivery_kind = delivery_kinds[id(original_summary)]
+                bound = (
+                    self._customer_aftercare.bound_redeliveries(summary.order_reference)
+                    if self._customer_aftercare else []
+                )
+                if bound:
+                    self._verify_bound_redelivery(summary, bound)
+                    if unavailable_print_roles or (note_action and note_action[1].action == "delivery_note"):
+                        raise RuntimeError("Nachlieferung: Drucker und zusätzlichen Käuferhinweis vor START prüfen.")
                 if is_retained_invoice(summary) or is_retained_invoice(original_summary):
                     invoice_print_ids.append(summary.id)
                     label_print_ids.append(summary.id)
@@ -1391,7 +1403,7 @@ class InvoiceProcessingService:
                                     note_action[1].address_lines
                                     if note_action is not None
                                     and note_action[1].action == "delivery_note"
-                                    else ()
+                                    else normalized_lines((flags.pending_delivery_note or {}).get("address_lines"))
                                 ),
                                 allow_without_invoice_print="invoice" in unavailable_print_roles,
                             ),
@@ -3859,7 +3871,7 @@ class InvoiceProcessingService:
             raise RuntimeError("Zusatzrechnung ohne eindeutige Versandfreigabe. Bitte Lieferkorrektur prüfen.")
         return case
 
-    def _retained_output_once(self, invoice_id: str, operation: str, action: Callable[[], object]) -> None:
+    def _print_document_once(self, invoice_id: str, operation: str, action: Callable[[], object]) -> None:
         claim = self._operation_claims.acquire(invoice_id, operation)
         if not claim.acquired:
             if claim.state == "succeeded":
@@ -3936,7 +3948,7 @@ class InvoiceProcessingService:
             )
             if not pdf:
                 raise RuntimeError("Zusatzrechnung als PDF nicht verfügbar.")
-            self._retained_output_once(
+            self._print_document_once(
                 summary.id, "retained_invoice_print",
                 lambda: self._invoice_printer.print_pdf_bytes(pdf, wait=True),
             )
@@ -3945,13 +3957,13 @@ class InvoiceProcessingService:
             order_number=case.source_wix_order_number, invoice_number=case.source_invoice_number,
             address_lines=list(address), products=products,
             short_note=f"Kostenfreie Nachlieferung. Zusatzrechnung {summary.invoice_number} "
-                       "betrifft nur die bereits erhaltene Ausgabe.",
+                       "betrifft nur die bereits erhaltene Ausgabe.\n" + str(plan.get("delivery_note") or ""),
         )
-        self._retained_output_once(
+        self._print_document_once(
             summary.id, "retained_delivery_print", lambda: self._invoice_printer.print_pdf_bytes(note, wait=True),
         )
         if not flags.label_printed:
-            self._retained_output_once(
+            self._print_document_once(
                 summary.id, "retained_label_print",
                 lambda: self._run_label_print_step(summary, flags, shipping_lines_override=address),
             )
@@ -3988,10 +4000,12 @@ class InvoiceProcessingService:
     def _run_optional_aftercare_delivery_note_step(
         self, summary: InvoiceSummary, flags: FulfillmentFlags
     ) -> FulfillmentFlags:
-        """Keep optional redelivery handling from blocking core START output."""
+        """Only unrelated invoices may proceed after an optional look-up error."""
         try:
             return self._run_aftercare_delivery_note_step(summary, flags)
         except Exception as exc:  # noqa: BLE001 - invoice and label printing must continue.
+            if self._customer_aftercare and self._customer_aftercare.bound_redeliveries(summary.order_reference):
+                raise
             logger.warning(
                 "START optional aftercare delivery note skipped invoice=%s: %s",
                 summary.id,
@@ -4000,16 +4014,13 @@ class InvoiceProcessingService:
             )
             return flags
 
-    def _run_aftercare_delivery_note_step_impl(
-        self, summary: InvoiceSummary, flags: FulfillmentFlags
-    ) -> FulfillmentFlags:
-        """Claim matching redeliveries and print one bundled note before the invoice."""
-        service = self._customer_aftercare
-        if service is None:
-            return flags
+    def _verify_bound_redelivery(
+        self, summary: InvoiceSummary, bound: list[CustomerAftercareCase],
+    ) -> tuple[str, str, str, tuple[str, ...]]:
         invoice = _dict_or_empty(
             self._fetch_invoice_detail(
                 summary.id,
+                force=True,
                 expected_source_updated_at=summary.source_updated_at,
             )
         )
@@ -4019,51 +4030,64 @@ class InvoiceProcessingService:
         wix_order: dict[str, Any] = {}
         if self._wix_orders is not None and order_number:
             try:
-                resolved = self._wix_orders.resolve_order(order_number)
-                wix_order = resolved if isinstance(resolved, dict) else {}
+                matches = self._wix_orders.search_exact_orders(order_number)
+                wix_order = matches[0] if len(matches) == 1 else {}
             except Exception as exc:  # noqa: BLE001 - matching remains retryable
                 logger.warning(
                     "Wix redelivery context resolve failed ref=%s: %s", order_number, exc
                 )
         buyer = _dict_or_empty(wix_order.get("buyerInfo"))
         wix_contact_id = str(buyer.get("contactId") or "").strip()
-        customer_email = str(
-            buyer.get("email") or contact.get("email") or invoice.get("email") or ""
-        ).strip()
+        bridge = str(invoice.get("customerInternalNote") or "").split("|")[-1].strip()
+        if (
+            (bridge and bridge != order_number)
+            or str(wix_order.get("number") or "") != order_number
+            or wix_order.get("status") != "APPROVED"
+            or any(str(wix_order.get("id") or "") != case.trigger_wix_order_id for case in bound)
+            or any(case.wix_contact_id and case.wix_contact_id != wix_contact_id for case in bound)
+            or any(case.sevdesk_contact_id and case.sevdesk_contact_id != sevdesk_contact_id for case in bound)
+            or not wix_contact_id or not sevdesk_contact_id
+            or not self._invoices.contact_matches_wix(sevdesk_contact_id, wix_contact_id)
+        ):
+            raise RuntimeError("Nachlieferung: Bestellung und Kunden-ID vor dem Druck prüfen.")
+        if self._wix_orders is None:
+            raise RuntimeError("Wix-Bestellung für Nachlieferung fehlt.")
+        address = tuple(self._wix_orders.best_address_lines_from_order(wix_order))
+        if not OffeneSendungenService._is_usable_address(address):
+            raise RuntimeError("Lieferadresse der Folgebestellung prüfen.")
+        for case in bound:
+            stored = normalized_lines(json.loads(case.address_lines_json or "[]"))
+            if stored and tuple(stored) != address:
+                raise RuntimeError("Nachlieferung: Lieferadresse weicht ab. Bitte vor START prüfen.")
+        return str(wix_order["id"]), sevdesk_contact_id, wix_contact_id, address
+
+    def _run_aftercare_delivery_note_step_impl(
+        self, summary: InvoiceSummary, flags: FulfillmentFlags
+    ) -> FulfillmentFlags:
+        """Claim matching redeliveries and print one bundled note before the invoice."""
+        service = self._customer_aftercare
+        if service is None:
+            return flags
+        order_number = str(summary.order_reference or "").strip()
+        bound = service.bound_redeliveries(order_number)
+        if not bound:
+            return flags
+        wix_id, contact_id, buyer_id, address_lines = self._verify_bound_redelivery(summary, bound)
         cases = service.claim_for_invoice(
             invoice_id=str(summary.id or ""),
             invoice_number=str(summary.invoice_number or ""),
-            sevdesk_contact_id=sevdesk_contact_id,
-            wix_contact_id=wix_contact_id,
-            customer_email=customer_email,
-            wix_order_id=str(wix_order.get("id") or "").strip(),
+            sevdesk_contact_id=contact_id,
+            wix_contact_id=buyer_id,
+            wix_order_id=wix_id,
             wix_order_number=order_number,
             invoice_date=str(summary.invoice_date or ""),
         )
-        if not cases:
-            return flags
-
-        address_lines: tuple[str, ...] = ()
-        for case in cases:
-            try:
-                raw_address = json.loads(case.address_lines_json or "[]")
-            except (TypeError, ValueError):
-                raw_address = []
-            if isinstance(raw_address, list) and raw_address:
-                address_lines = tuple(
-                    str(line).strip() for line in raw_address if str(line).strip()
-                )
-                if address_lines:
-                    break
-        if not address_lines:
-            address_lines = tuple(self._shipping_lines_from_invoice(invoice, summary))
-        if not address_lines:
-            raise RuntimeError(
-                "Nachlieferungs-Lieferschein kann ohne Lieferadresse nicht gedruckt werden"
-            )
+        if not cases or len(cases) != len(bound):
+            raise RuntimeError("Nachlieferung: Zuordnung oder Druckstatus prüfen.")
 
         products: list[BuyerNoteProduct] = []
         origin_refs: list[str] = []
+        notes: list[str] = []
         case_ids = []
         dispatch_ids: list[str] = []
         for case in cases:
@@ -4080,6 +4104,8 @@ class InvoiceProcessingService:
             )
             if ref:
                 origin_refs.append(ref)
+            if case.note.strip():
+                notes.append(case.note.strip())
             for item in service.get_items(case.id):
                 if item.role not in {"MISSING_TO_SEND", "CORRECTED_ORDER_ITEM"}:
                     continue
@@ -4118,7 +4144,9 @@ class InvoiceProcessingService:
                     sku=current.sku,
                     note=current.note,
                 )
-        manual_note = "Ursprungsreferenzen: " + ", ".join(dict.fromkeys(origin_refs))
+        manual_note = "\n".join(dict.fromkeys(notes))
+        if origin_refs:
+            manual_note = "\n".join(filter(None, (manual_note, "Bezug: " + ", ".join(dict.fromkeys(origin_refs)))))
         delivery_note = self._delivery_notes.generate_pdf(
             DeliveryNoteContext(
                 invoice_number=str(summary.invoice_number or "").strip(),
@@ -4130,7 +4158,11 @@ class InvoiceProcessingService:
                 manual_note=manual_note,
             )
         )
-        self._invoice_printer.print_pdf_bytes(delivery_note.read_bytes(), wait=True)
+        content = delivery_note.read_bytes()
+        self._print_document_once(
+            summary.id, "aftercare_delivery_print",
+            lambda: self._invoice_printer.print_pdf_bytes(content, wait=True),
+        )
         service.mark_delivery_note_printed(case_ids, path=str(delivery_note))
         if self._offene_sendungen is not None:
             for dispatch_id in dispatch_ids:
@@ -4140,7 +4172,7 @@ class InvoiceProcessingService:
                     logger.warning(
                         "Nachlieferungs-Dispatch konnte nicht geschlossen werden: %s", exc
                     )
-        return flags
+        return replace(flags, pending_delivery_note={"address_lines": list(address_lines), "printed": True})
 
     @staticmethod
     def _prepayment_position_signature(positions: list[dict[str, Any]]) -> list[tuple[str, ...]]:

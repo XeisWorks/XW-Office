@@ -280,7 +280,10 @@ class WrongDeliveryService:
 
     def create(
         self, quote: WrongDeliveryQuote, *, delivered: date, email: str, agreed: bool,
+        delivery_note: str = "",
     ) -> InvoiceCreationResult:
+        if len(delivery_note) > 250:
+            raise ValueError("Lieferschein-Notiz darf höchstens 250 Zeichen enthalten.")
         if self._repo is None or not agreed:
             raise ValueError("Die vereinbarte Übernahme muss bestätigt sein.")
         origin = quote.origin
@@ -329,7 +332,7 @@ class WrongDeliveryService:
         }
         plan = {
             "source": "wrong_delivery", "invoice": invoice, "position": position, "notices": notices,
-            "gross_total": str(quote.gross_total), "email": email,
+            "gross_total": str(quote.gross_total), "email": email, "delivery_note": delivery_note.strip(),
         }
         case = CustomerAftercareCase(
             id=case_id, case_type="B2B_WRONG_DELIVERY", customer_type="B2B", courtesy=False,

@@ -8,7 +8,10 @@ from typing import Literal
 import uuid
 import json
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QBuffer, QIODevice, Qt
+from PySide6.QtPdf import QPdfDocument
+from PySide6.QtPdfWidgets import QPdfView
+from xw_office.services.sendungen.service import OffeneSendungenService, SendungProductLine
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -90,9 +93,12 @@ class RedeliveryDialog(QDialog):
 
         form = QFormLayout()
         self._mode = QComboBox()
-        self._mode.addItem("Auf nächste Bestellung warten (max. 20 Tage)", "WAIT_NEXT_ORDER_OR_DEADLINE")
+        self._mode.addItem("Mit nächster Bestellung dieses Kunden", "WAIT_NEXT_ORDER")
+        self._mode.addItem("Nächste Bestellung oder nach 20 Tagen", "WAIT_NEXT_ORDER_OR_DEADLINE")
         self._mode.addItem("Sofort separat versenden", "IMMEDIATE")
-        current = str(self._case.shipping_mode or "WAIT_NEXT_ORDER_OR_DEADLINE").strip()
+        current = str(self._case.shipping_mode or "WAIT_NEXT_ORDER").strip()
+        if self._case.status == "PENDING_REVIEW":
+            current = "WAIT_NEXT_ORDER"
         index = self._mode.findData(current)
         self._mode.setCurrentIndex(index if index >= 0 else 0)
         form.addRow("Versandmodus:", self._mode)
@@ -118,7 +124,8 @@ class RedeliveryDialog(QDialog):
         self._table.horizontalHeader().setStretchLastSection(True)
         root.addWidget(self._table, stretch=1)
         for item in self._items:
-            self._add_item_row(item, checked=item.role != "ORIGINAL_CANDIDATE")
+            if item.role != "WRONG_DELIVERED":
+                self._add_item_row(item, checked=item.role in {"MISSING_TO_SEND", "CORRECTED_ORDER_ITEM"})
 
         add_button = ActionButton("Position", "draft")
         add_button.clicked.connect(self._add_manual_item)
@@ -142,7 +149,7 @@ class RedeliveryDialog(QDialog):
         root.addWidget(buttons)
 
     def _preview(self) -> None:
-        products: list[str] = []
+        products: list[SendungProductLine] = []
         for row in range(self._table.rowCount()):
             check = self._table.item(row, 0)
             if check is None or check.checkState() != Qt.CheckState.Checked:
@@ -150,17 +157,38 @@ class RedeliveryDialog(QDialog):
             name = self._cell_text(row, 1, "Position")
             sku = self._cell_text(row, 2)
             qty = self._cell_text(row, 3, "1")
-            products.append(f"{qty}x {name}" + (f" ({sku})" if sku else ""))
-        address = self._address.toPlainText().strip() or "(Lieferadresse fehlt)"
-        note = self._note.toPlainText().strip() or "Kostenlose Nachlieferung – nicht verrechnen."
-        QMessageBox.information(
-            self,
-            "Lieferschein-Vorschau",
-            "NACHLIEFERUNG\n\n"
-            f"{address}\n\n"
-            + ("\n".join(products) if products else "(keine Position ausgewählt)")
-            + f"\n\n{note}",
-        )
+            products.append(SendungProductLine(quantity=qty, name=name, sku=sku))
+        address = self._address.toPlainText().strip().splitlines()
+        if not address or not products:
+            QMessageBox.warning(self, "Lieferschein", "Bitte Lieferanschrift und Positionen prüfen.")
+            return
+        try:
+            content = OffeneSendungenService.delivery_note_bytes(
+                invoice_number=self._case.source_invoice_number,
+                order_number=self._case.source_wix_order_number,
+                address_lines=address, products=products,
+                short_note="Kostenlose Nachlieferung – nicht verrechnen.\n" + self._note.toPlainText().strip(),
+                show_conditions=False,
+            )
+        except ValueError as exc:
+            QMessageBox.warning(self, "Lieferschein", str(exc))
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Lieferschein – Vorschau")
+        dialog.resize(780, 720)
+        buffer = QBuffer(dialog)
+        buffer.setData(content)
+        buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+        document = QPdfDocument(dialog)
+        document.load(buffer)
+        view = QPdfView(dialog)
+        view.setDocument(document)
+        view.setPageMode(QPdfView.PageMode.MultiPage)
+        view.setZoomMode(QPdfView.ZoomMode.FitToWidth)
+        QVBoxLayout(dialog).addWidget(view)
+        dialog.exec()
+        document.close()
+        dialog.deleteLater()
 
     def _cell_text(self, row: int, column: int, default: str = "") -> str:
         if column == 3:

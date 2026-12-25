@@ -1374,3 +1374,13 @@ def test_wrong_delivery_reads_only_the_matching_copilot_shipment():
     assert not service.copilot_replacement_products(case, order_number="22058", invoice_number="RE-111111")
     external = service._to_case(_message("synthetic-id", subject, sender="buyer@example.test"))
     assert not service.copilot_replacement_products(external, order_number="22058", invoice_number="RE-123456")
+
+
+def test_wrong_delivery_marker_requires_trusted_copilot_source():
+    from dataclasses import replace
+
+    subject = "[XWC:" + "a" * 32 + "] [WIX:22058][RE:RE-262995] [FALSCHLIEFERUNG] Bestellung"
+    case = SendungCase("test", "", "office@xeisworks.at", subject, "", "", "", "22058")
+    assert case.delivery_kind == "wrong_delivery"
+    assert replace(case, sender="outside@example.test").delivery_kind == "delivery"
+    assert replace(case, id="nachlieferung-1").delivery_kind == "redelivery"

@@ -79,7 +79,7 @@ def test_badge_shutdown_skips_remaining_network_phases(qtbot) -> None:
     assert view._rechnungen_view is None
 
 
-def test_today_open_shipments_badge_includes_unreviewed_aftercare(qtbot: object) -> None:
+def test_today_open_shipments_badge_excludes_unreviewed_aftercare(qtbot: object) -> None:
     container = _build_container()
     view = TagesgeschaeftView(container)
     qtbot.addWidget(view)
@@ -93,7 +93,7 @@ def test_today_open_shipments_badge_includes_unreviewed_aftercare(qtbot: object)
         }
     )
 
-    assert view._btn_sendungen_alert.text() == "Sendungen (6)"  # noqa: SLF001
+    assert view._btn_sendungen_alert.text() == "Lieferung (4)"  # noqa: SLF001
 
 
 def test_sendungen_close_uses_cached_aftercare_count_and_refreshes_async(
@@ -103,10 +103,12 @@ def test_sendungen_close_uses_cached_aftercare_count_and_refreshes_async(
     view = TagesgeschaeftView(container)
     qtbot.addWidget(view)
     view._rechnungen_view = SimpleNamespace(  # noqa: SLF001
-        open_sendungen_dialog=lambda: 4,
+        open_sendungen_dialog=lambda **kwargs: 4,
         request_shutdown=lambda: None,
         shutdown_complete=lambda: True,
     )
+    view._sendungen_count = 4
+    view._btn_sendungen_alert.setText("Lieferung (4)")
     view._lieferkorrektur_review_count = 2  # noqa: SLF001
     refresh_calls: list[bool] = []
     monkeypatch.setattr(view, "_refresh_badges", lambda: refresh_calls.append(True))
@@ -119,7 +121,7 @@ def test_sendungen_close_uses_cached_aftercare_count_and_refreshes_async(
 
     view._on_sendungen_alert_clicked()  # noqa: SLF001
 
-    assert view._btn_sendungen_alert.text() == "Sendungen (6)"  # noqa: SLF001
+    assert view._btn_sendungen_alert.text() == "Lieferung (4)"  # noqa: SLF001
     assert refresh_calls == [True]
 
 
@@ -150,7 +152,7 @@ def test_badges_result_ignores_invalid_count_payloads(qtbot: object) -> None:
     )
 
     assert view._btn_mollie_alert.isHidden()  # noqa: SLF001
-    assert view._btn_sendungen_alert.text() == "Sendungen (3)"  # noqa: SLF001
+    assert view._btn_sendungen_alert.isHidden()  # noqa: SLF001
 
 
 def test_close_defers_without_blocking_until_workers_finish(qtbot: object, monkeypatch) -> None:

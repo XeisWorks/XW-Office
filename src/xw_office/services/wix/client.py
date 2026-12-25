@@ -2376,14 +2376,18 @@ class WixOrdersClient:
         return False
 
     def _search_orders(
-        self, field: str | None = None, value: str = "", *, limit: int = 100
+        self, field: str | None = None, value: str = "", *, limit: int = 100,
+        after: datetime.datetime | None = None,
     ) -> list[dict[str, Any]]:
         search: dict[str, Any] = {
-            "sort": [{"fieldName": "createdDate", "order": "DESC"}],
+            "sort": [{"fieldName": "createdDate", "order": "ASC" if after is not None else "DESC"}],
             "cursorPaging": {"limit": max(1, min(int(limit), 100))},
         }
         if field and value:
             search["filter"] = {field: {"$eq": value}}
+        if after is not None:
+            timestamp = after.astimezone(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+            search["filter"] = {"$and": [search["filter"], {"createdDate": {"$gt": timestamp}}]}
         try:
             with httpx.Client(timeout=_TIMEOUT) as client:
                 resp = client.post(
@@ -2412,30 +2416,40 @@ class WixOrdersClient:
     ) -> list[dict[str, Any]]:
         """Find a customer's orders created after *since* (Lieferkorrektur 20-day trigger, spec §5).
 
-        Tries ``buyerInfo.contactId`` first, falling back to ``buyerInfo.email``
-        — matching the spec's stated matching priority (contactId, then
-        normalized email, name is never used as an auto-trigger signal here).
-        Purely additive: a thin wrapper around the existing ``_search_orders``
-        that does not change any existing call site or behavior.
+        A known contact ID is authoritative. A bounded search starts with the
+        earliest approved physical order and rechecks the returned buyer locally.
         """
         if not self.has_credentials():
             return []
         orders: list[dict[str, Any]] = []
         cid = str(contact_id or "").strip()
-        if cid:
-            orders = self._search_orders("buyerInfo.contactId", cid, limit=limit)
-        if not orders:
-            mail = str(email or "").strip()
-            if mail:
-                orders = self._search_orders("buyerInfo.email", mail, limit=limit)
+        mail = str(email or "").strip()
+        if not cid and not mail:
+            return []
+        if since is not None and since.tzinfo is None:
+            since = since.replace(tzinfo=datetime.timezone.utc)
+        field = "buyerInfo.contactId" if cid else "buyerInfo.email"
+        if since is not None:
+            orders = self._search_orders(field, cid or mail, limit=limit, after=since)
+        else:
+            orders = self._search_orders(field, cid or mail, limit=limit)
 
         exclude_id = str(exclude_order_id or "").strip()
         results: list[dict[str, Any]] = []
         for order in orders:
             order_id = str(order.get("id") or "").strip()
-            if exclude_id and order_id == exclude_id:
+            if not order_id or order_id == exclude_id:
                 continue
             if since is not None:
+                buyer = _dict_or_empty(order.get("buyerInfo"))
+                if cid and str(buyer.get("contactId") or "").strip() != cid:
+                    continue
+                if not cid and str(buyer.get("email") or "").strip().casefold() != mail.casefold():
+                    continue
+                if str(order.get("status") or "").upper() != "APPROVED" or self.order_is_digital_only(order):
+                    continue
+                if not str(order.get("number") or "").strip() or not order.get("lineItems"):
+                    continue
                 created = self._parse_wix_datetime(order.get("createdDate"))
                 if created is None or created <= since:
                     continue

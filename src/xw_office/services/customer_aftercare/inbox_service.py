@@ -212,7 +212,7 @@ class CustomerAftercareInboxService:
         """Resolve stable references before AI sees the message; AI never supplies authority."""
         haystack = f"{subject}\n{body_text}"
         invoice_match = re.search(r"\bRE[- ]?\d{4,}\b", haystack, re.IGNORECASE)
-        order_match = re.search(r"(?<!\d)\d{5}(?!\d)", haystack)
+        order_match = re.search(r"(?<![\d-])\d{5}(?!\d)", haystack)
         invoice_number = invoice_match.group(0) if invoice_match else ""
         order_number = order_match.group(0) if order_match else ""
         invoice_id = ""
@@ -226,20 +226,22 @@ class CustomerAftercareInboxService:
         if invoice_number and self._invoices is not None:
             try:
                 matches, _days = self._invoices.search_invoice_summaries(invoice_number)
-                exact = next(
-                    (
-                        row
-                        for row in matches
-                        if row.invoice_number.casefold() == invoice_number.casefold()
-                    ),
-                    None,
-                )
-                selected = exact or (matches[0] if matches else None)
+                exact = [row for row in matches if row.invoice_number.casefold() == invoice_number.casefold()]
+                selected = exact[0] if len(exact) == 1 else None
+                if selected and order_number and selected.order_reference and order_number != selected.order_reference:
+                    selected = None
+                if selected is None:
+                    order_number = ""
                 if selected is not None:
                     invoice_id = str(selected.id or "").strip()
                     invoice_number = str(selected.invoice_number or invoice_number).strip()
                     invoice_date = str(selected.invoice_date or "").strip()
                     detail = self._invoices.fetch_invoice_by_id(invoice_id)
+                    actual = str(detail.get("invoiceNumber") or detail.get("number") or "")
+                    if actual and actual.casefold() != invoice_number.casefold():
+                        invoice_id = ""
+                        order_number = ""
+                        raise ValueError("Rechnungsnummer hat sich geändert.")
                     contact = _dict_or_empty(detail.get("contact"))
                     sevdesk_contact_id = str(
                         contact.get("id") or detail.get("contactId") or ""
@@ -251,7 +253,7 @@ class CustomerAftercareInboxService:
                     address_lines = self._invoice_address_lines(detail)
                     address_source = "sevdesk" if address_lines else ""
                     invoice_items = self._invoice_items(invoice_id, invoice_number)
-                    order_number = order_number or str(selected.order_reference or "").strip()
+                    order_number = str(selected.order_reference or "").strip()
             except Exception as exc:  # noqa: BLE001 - mail remains reviewable without enrichment
                 logger.info("sevDesk-Nachlieferungskontext nicht auflösbar: %s", exc)
         wix_contact_id = ""
@@ -259,7 +261,7 @@ class CustomerAftercareInboxService:
         if order_number and self._wix_orders is not None:
             try:
                 order = self._wix_orders.resolve_order(order_number)
-                if isinstance(order, dict):
+                if isinstance(order, dict) and str(order.get("number") or "") == order_number:
                     wix_order_id = str(order.get("id") or "").strip()
                     buyer = _dict_or_empty(order.get("buyerInfo"))
                     wix_contact_id = str(buyer.get("contactId") or "").strip()

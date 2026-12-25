@@ -64,6 +64,7 @@ class CustomerAftercareTab(QWidget):
         self._cases: list[CustomerAftercareCase] = []
         self._items: list[CustomerAftercareItem] = []
         self._items_loaded_case_id = ""
+        self._initial_case_id = ""
         self._selection_seq = 0
         self._read_workers: list[BackgroundWorker] = []
         self._refresh_worker: BackgroundWorker | None = None
@@ -160,6 +161,14 @@ class CustomerAftercareTab(QWidget):
         splitter.setStretchFactor(1, 5)
         root.addWidget(splitter)
 
+    def select_case(self, case_id: str) -> None:
+        self._initial_case_id = case_id
+        for row, case in enumerate(self._cases):
+            if str(case.id) == case_id:
+                self._list.setCurrentRow(row)
+                self._initial_case_id = ""
+                break
+
     def refresh(self) -> None:
         current = self._current()
         selected_id = str(current.id) if current is not None else ""
@@ -223,6 +232,8 @@ class CustomerAftercareTab(QWidget):
             return
         self._service = service
         self._cases = cases
+        selected_id = self._initial_case_id or selected_id
+        self._initial_case_id = ""
         self._list.clear()
         selected_row = -1
         for row, case in enumerate(self._cases):
@@ -235,6 +246,8 @@ class CustomerAftercareTab(QWidget):
             label = f"[{status}] {case.customer_name or case.customer_email or 'Unbekannt'}"
             if refs:
                 label += f" — {refs}"
+            if case.trigger_wix_order_number:
+                label += f" → Wix #{case.trigger_wix_order_number}"
             item = QListWidgetItem(label)
             item.setToolTip(label)
             item.setData(Qt.ItemDataRole.UserRole, str(case.id))
@@ -355,7 +368,8 @@ class CustomerAftercareTab(QWidget):
             f"Kunde: {case.customer_name or case.customer_email or '—'}\n"
             f"Originalrechnung: {case.source_invoice_number or '—'} vom {case.source_invoice_date or '—'}\n"
             f"Wix-Bestellung: {case.source_wix_order_number or '—'}\n"
-            f"Nachlieferung erstellt: {created_at}\n"
+            + (f"Mit Wix #{case.trigger_wix_order_number} versenden\n" if case.trigger_wix_order_number else "")
+            + f"Nachlieferung erstellt: {created_at}\n"
             f"Fällig: {case.due_at.strftime('%d.%m.%Y %H:%M') if case.due_at else '—'}\n"
             f"Status: {_STATUS_LABELS.get(case.status, case.status)} | Snooze: {snooze}\n"
             f"Grund/Notiz: {case.snooze_reason or case.note or '—'}"
@@ -452,6 +466,8 @@ class CustomerAftercareTab(QWidget):
             button.setEnabled(enabled)
         if case is None:
             tip = "Bitte zuerst eine Nachlieferung auswählen."
+        elif case.trigger_wix_order_number and case.trigger_reason == "NEW_ORDER":
+            tip = f"START druckt den Lieferschein mit Wix #{case.trigger_wix_order_number}."
         elif case.status != "TRIGGERED" or not case.dispatch_id:
             tip = (
                 "Zum Drucken die Positionen bestätigen und „Sofort versenden“ wählen "

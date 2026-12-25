@@ -63,6 +63,9 @@ class CustomerAftercareRedeliveryService:
             payload = self._invoices.fetch_invoice_by_id(invoice_id)
             if isinstance(payload, dict):
                 raw_invoice = payload
+        actual = str(raw_invoice.get("invoiceNumber") or raw_invoice.get("number") or "").strip()
+        if actual and invoice_number and actual != invoice_number:
+            raise ValueError("Rechnung wurde geändert. Bitte neu laden.")
         if not invoice_number:
             invoice_number = str(
                 raw_invoice.get("invoiceNumber") or raw_invoice.get("number") or ""
@@ -71,18 +74,25 @@ class CustomerAftercareRedeliveryService:
         contact = _dict_or_empty(raw_invoice.get("contact"))
         sevdesk_contact_id = str(contact.get("id") or raw_invoice.get("contactId") or "").strip()
         order_number = str(summary.order_reference or "").strip()
+        bridge = str(raw_invoice.get("customerInternalNote") or "").split("|")[-1].strip()
+        if bridge.isdigit() and order_number and bridge != order_number:
+            raise ValueError("Bestellung und Rechnung stimmen nicht überein.")
         if not order_number:
-            order_number = self._extract_order_number(raw_invoice)
+            order_number = bridge if bridge.isdigit() else self._extract_order_number(raw_invoice)
         order: dict[str, Any] = {}
         if self._wix_orders is not None and order_number:
-            try:
-                resolved = self._wix_orders.resolve_order(order_number)
-                order = resolved if isinstance(resolved, dict) else {}
-            except Exception:
-                order = {}
+            matches = self._wix_orders.search_exact_orders(order_number)
+            if len(matches) != 1:
+                raise ValueError("Wix-Bestellung nicht eindeutig. Bitte Rechnung prüfen.")
+            order = matches[0]
 
+        if order and str(order.get("number") or "") != order_number:
+            raise ValueError("Wix-Bestellnummer stimmt nicht überein.")
         buyer = _dict_or_empty(order.get("buyerInfo"))
         wix_contact_id = str(buyer.get("contactId") or "").strip()
+        if (wix_contact_id and sevdesk_contact_id and self._invoices is not None
+                and not self._invoices.contact_matches_wix(sevdesk_contact_id, wix_contact_id)):
+            raise ValueError("Wix- und sevDesk-Kontakt stimmen nicht überein.")
         email = str(
             buyer.get("email")
             or (buyer.get("contact") or {}).get("email")

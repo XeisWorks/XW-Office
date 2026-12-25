@@ -56,7 +56,7 @@ from xw_office.services.invoice_processing.buyer_notes import BUYER_NOTE_SKIP, B
 from xw_office.services.invoice_processing.order_mail import OrderMailService
 from xw_office.services.b2b_credit import B2bCreditService
 from xw_office.services.b2b_credit.prepayment import vienna_today
-from xw_office.models.customer_aftercare import CustomerAftercareCase, CustomerAftercareItem
+from xw_office.models.customer_aftercare import WRONG_ITEM_KEPT, CustomerAftercareCase, CustomerAftercareItem
 from xw_office.services.customer_aftercare.service import CustomerAftercareService
 from xw_office.services.digital_licenses import DigitalLicenseCase, DigitalLicenseService
 from xw_office.services.sendungen.service import OffeneSendungenService
@@ -347,7 +347,7 @@ class _StartDialog(QDialog):
 class TagesgeschaeftView(QWidget):
     """Daily-Business hub for Rechnungen with top action bar."""
 
-    _start_shipments_ready = Signal(object, object)
+    _start_shipments_ready = Signal(object, object, object)
 
     def __init__(self, container: Container, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -585,10 +585,14 @@ class TagesgeschaeftView(QWidget):
         alerts_lay.setContentsMargins(8, 0, 8, 5)
         alerts_lay.setSpacing(5)
 
-        self._btn_sendungen_alert = self._build_alert_button("Sendungen")
+        self._btn_sendungen_alert = self._build_alert_button("Lieferung")
         self._btn_sendungen_alert.clicked.connect(self._on_sendungen_alert_clicked)
         self._btn_sendungen_alert.hide()
         alerts_lay.addWidget(self._btn_sendungen_alert)
+        self._btn_wrong_alert = self._build_alert_button("Falschlieferung")
+        self._btn_wrong_alert.clicked.connect(lambda: self._open_shipment("wrong_delivery"))
+        self._btn_wrong_alert.hide()
+        alerts_lay.addWidget(self._btn_wrong_alert)
 
         self._btn_drucke_alert = self._build_alert_button("Drucke")
         self._btn_drucke_alert.clicked.connect(self._on_drucke_alert_clicked)
@@ -702,13 +706,14 @@ class TagesgeschaeftView(QWidget):
     def _build_alert_button(self, label: str) -> QPushButton:
         button = QPushButton(label)
         icon = {
-            "Sendungen": "ship", "Drucke": "print",
+            "Lieferung": "ship", "Falschlieferung": "exchange", "Nachlieferung": "redelivery", "Drucke": "print",
             "Digital": "file", "Überweisungen": "wallet",
             "Mollie": "wallet", "B2B": "wallet", "Vorkasse": "wallet",
         }.get(label, "alert")
         configure_button(button, icon, role="secondary" if label == "Vorkasse" else "warning")
         button.setToolTip({
-            "Sendungen": "Offene Sendungen und Versand-Mails",
+            "Lieferung": "Offene Versandaufträge",
+            "Falschlieferung": "Ersatz und eventuell Zusatzrechnung prüfen",
             "Drucke": "Offene Druckaufträge",
             "Digital": "Offene digitale Lieferungen",
             "Überweisungen": "Offene Überweisungen / Bank-Verbindung",
@@ -805,11 +810,7 @@ class TagesgeschaeftView(QWidget):
                 self._lieferkorrektur_inbox_poll_ts = aftercare_now
             worker.raise_if_cancelled()
             counts["lieferkorrektur_review"] = max(0, int(aftercare_service.count_pending_review()))
-            counts["lieferkorrektur_due"] = max(0, int(aftercare_service.count_due()))
-            # Keep the canonical regular-sendungen count here.  TODAY merges
-            # it with the review count when rendering the badge below; the
-            # OFFENE-SENDUNGEN dialog itself keeps Nachlieferungen in its own tab.
-            counts["sendungen"] = max(0, int(sendungen_service.open_count()))
+            counts.update(sendungen_service.shipment_alert_counts())
             counts["lieferkorrektur_new_review_cases"] = new_review_cases
             worker.raise_if_cancelled()
             try:
@@ -839,8 +840,9 @@ class TagesgeschaeftView(QWidget):
         open_count = _count_or_zero(counts.get("rechnungen", 0))
         mollie_count = _count_or_zero(counts.get("mollie", 0))
         gutscheine_count = _count_or_zero(counts.get("gutscheine", 0))
-        sendungen_count = _count_or_zero(counts.get("sendungen", 0)) + _count_or_zero(
-            counts.get("lieferkorrektur_review", 0)
+        sendungen_count = _count_or_zero(counts.get("sendungen", 0))
+        self._update_alert_button(
+            self._btn_wrong_alert, "Falschlieferung", _count_or_zero(counts.get("wrong_delivery", 0))
         )
         drucke_count = _count_or_zero(counts.get("drucke", 0))
         digital_licenses_count = _count_or_zero(counts.get("digital_licenses", 0))
@@ -858,7 +860,7 @@ class TagesgeschaeftView(QWidget):
         self._digital_licenses_count = digital_licenses_count
         self._transfer_count = transfer_count
         self._mollie_count = mollie_count
-        self._update_alert_button(self._btn_sendungen_alert, "Sendungen", sendungen_count)
+        self._update_alert_button(self._btn_sendungen_alert, "Lieferung", sendungen_count)
         self._update_alert_button(self._btn_drucke_alert, "Drucke", drucke_count)
         self._update_alert_button(
             self._btn_digital_licenses_alert,
@@ -910,11 +912,12 @@ class TagesgeschaeftView(QWidget):
     def _on_sendungen_alert_clicked(self) -> None:
         if self._rechnungen_view is None:
             return
-        count = self._rechnungen_view.open_sendungen_dialog()
-        count += self._lieferkorrektur_review_count
-        self._sendungen_count = max(0, int(count))
-        self._update_alert_button(self._btn_sendungen_alert, "Sendungen", self._sendungen_count)
-        self._refresh_badges()
+        self._open_shipment("delivery")
+
+    def _open_shipment(self, kind: str, case_id: str = "") -> None:
+        if self._rechnungen_view is not None:
+            self._rechnungen_view.open_sendungen_dialog(kind=kind, case_id=case_id)
+            self._refresh_badges()
 
     def _on_drucke_alert_clicked(self) -> None:
         if self._rechnungen_view is None:
@@ -1477,6 +1480,7 @@ class TagesgeschaeftView(QWidget):
         shipping_dialog = ShippingDateDialog(self)
         self._start_shipping_dialog = shipping_dialog
         shipping_dialog.dates_chosen.connect(self._on_shipping_dates_chosen)
+        shipping_dialog.shipment_requested.connect(self._open_shipment)
         shipping_dialog.rejected.connect(self._on_shipping_dialog_rejected)
         shipping_dialog.open()
         signals.status_message.emit("Pre-Flight wird erstellt…", 2500)
@@ -1554,7 +1558,8 @@ class TagesgeschaeftView(QWidget):
             ]
             if self._start_abort_requested:
                 return None
-            self._start_shipments_ready.emit(shipping_candidates, pending)
+            alerts = self._delivery_alerts(shipping_scope)
+            self._start_shipments_ready.emit(shipping_candidates, pending, alerts)
 
             open_count = len(summaries)
             credit_service: B2bCreditService = self._container.resolve(B2bCreditService)
@@ -1663,13 +1668,63 @@ class TagesgeschaeftView(QWidget):
     @Slot(object, object)
     def _on_start_shipments_ready(
         self, candidates: list[ShippingCandidate], pending: list[dict[str, str]],
+        alerts: list[tuple[str, str, str]],
     ) -> None:
         dialog = self._start_shipping_dialog
         if self._start_abort_requested or dialog is None:
             return
         self._start_shipping_candidates = candidates
         self._start_shipping_pending = pending
+        dialog.set_delivery_alerts(alerts)
         dialog.set_shipments(candidates, pending)
+
+    def _delivery_alerts(self, summaries: list[InvoiceSummary]) -> list[tuple[str, str, str]]:
+        """Build the START checklist on the worker, using cached mail and current case data."""
+        alerts: list[tuple[str, str, str]] = []
+        try:
+            sendungen = self._container.resolve(OffeneSendungenService)
+            aftercare = self._container.resolve(CustomerAftercareService)
+            aftercare.check_new_orders_for_waiting_cases()
+            shipments = sendungen.load_open_cases()
+            names = sendungen.load_cached_recipient_names(shipments)
+            texts = sendungen.load_cached_summaries(shipments)
+            cases = aftercare.list_cases_for_filter("faellig") + aftercare.list_cases_for_filter("zu_pruefen")
+            linked = {case.dispatch_id for case in cases if case.dispatch_id}
+            shipment_ids = {row.id for row in shipments}
+            orders = {summary.order_reference for summary in summaries}
+            for case in cases:
+                wrong = case.shipping_mode == WRONG_ITEM_KEPT
+                label = "Falschlieferung" if wrong else "Nachlieferung"
+                action = "Prüfen" if case.status == "PENDING_REVIEW" else "Separat versenden"
+                if wrong:
+                    action = f"START · Zusatzrechnung {case.sevdesk_invoice_number or 'prüfen'}"
+                elif case.trigger_wix_order_number:
+                    prefix = "START" if case.trigger_wix_order_number in orders else "Wartet"
+                    action = f"{prefix} · mit Wix #{case.trigger_wix_order_number}"
+                items = aftercare.get_items(case.id)
+                products = ", ".join(
+                    f"{item.quantity} × {item.name or item.sku}" for item in items if item.role != "WRONG_DELIVERED"
+                )
+                name = case.customer_name or case.customer_email or case.source_invoice_number
+                text = f"{label} · {name} · {action}\n{products or case.note or case.source_subject}"
+                kind = "wrong_delivery" if wrong and case.dispatch_id in shipment_ids else "aftercare"
+                alerts.append((kind, case.dispatch_id if kind == "wrong_delivery" else str(case.id), text))
+            for shipment in shipments:
+                if shipment.id in linked:
+                    continue
+                kind = shipment.delivery_kind
+                label = {"delivery": "Lieferung", "wrong_delivery": "Falschlieferung", "redelivery": "Nachlieferung"}[kind]
+                name = names.get(shipment.id) or shipment.sender_name or shipment.sender
+                refs = " · ".join(filter(None, (shipment.order_number, shipment.invoice_number)))
+                action = "Ersatz und Übernahme prüfen" if kind == "wrong_delivery" else "Separat bearbeiten"
+                summary = texts.get(shipment.id) or shipment.subject
+                alerts.append((kind, shipment.id, f"{label} · {name} · {refs} · {action}\n{summary[:220]}"))
+        except KeyError:
+            logger.debug("Versanddienste nicht konfiguriert.")
+        except Exception:
+            logger.exception("START: Versandhinweise unvollständig")
+            alerts.append(("delivery", "", "Versandhinweise unvollständig. Offene Sendungen prüfen."))
+        return alerts
 
     def _close_start_shipping_dialog(self) -> None:
         dialog = self._start_shipping_dialog
