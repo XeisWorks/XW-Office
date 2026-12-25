@@ -8,7 +8,7 @@ import json
 import uuid
 
 from xw_office.core.config import AppConfig
-from xw_office.models.customer_aftercare import CustomerAftercareCase, CustomerAftercareItem
+from xw_office.models.customer_aftercare import WRONG_ITEM_KEPT, CustomerAftercareCase, CustomerAftercareItem
 from xw_office.repositories.customer_aftercare import (
     CustomerAftercareItemInput,
     CustomerAftercareRepository,
@@ -110,6 +110,16 @@ class CustomerAftercareService:
 
     def get_items(self, case_id: uuid.UUID) -> list[CustomerAftercareItem]:
         return self._repo.get_items(case_id) if self._repo is not None else []
+
+    def wrong_delivery_for_invoice(self, invoice_id: str) -> CustomerAftercareCase | None:
+        return self._repo.wrong_delivery_for_invoice(invoice_id) if self._repo else None
+
+    def complete_wrong_delivery(self, case: CustomerAftercareCase) -> None:
+        if self._repo is None or self._sendungen is None:
+            raise RuntimeError("Versandabschluss nicht konfiguriert.")
+        if case.status != "RESOLVED":
+            self._sendungen.mark_done(case.dispatch_id, done=True, resolve_aftercare=False)
+            self._repo.mark_delivery_note_printed([case.id])
 
     def claim_for_invoice(self, **kwargs: object) -> list[CustomerAftercareCase]:
         if self._repo is None:
@@ -422,7 +432,7 @@ class CustomerAftercareService:
         return created
 
     def _ensure_dispatch_for_case(self, case: CustomerAftercareCase) -> bool:
-        if self._repo is None or self._sendungen is None:
+        if self._repo is None or self._sendungen is None or case.shipping_mode == WRONG_ITEM_KEPT:
             return False
         dispatch_id = f"nachlieferung-{case.id}"
         if case.dispatch_id and case.dispatch_status not in {"CANCELLED", "FAILED"}:

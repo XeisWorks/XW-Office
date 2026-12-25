@@ -33,7 +33,7 @@ from dataclasses import dataclass
 import logging
 import uuid
 
-from xw_office.models.customer_aftercare import CustomerAftercareCase, CustomerAftercareItem
+from xw_office.models.customer_aftercare import WRONG_ITEM_KEPT, CustomerAftercareCase, CustomerAftercareItem
 from xw_office.repositories.customer_aftercare import CustomerAftercareRepository
 from xw_office.services.customer_aftercare.pricing_policy import (
     CustomerAftercarePricingPolicy,
@@ -70,6 +70,8 @@ class InvoiceCreationResult:
 
 def _extract_created_invoice(payload: object) -> dict[str, object]:
     if isinstance(payload, dict):
+        if isinstance(payload.get("objects"), dict) and isinstance(payload["objects"].get("invoice"), dict):
+            return dict(payload["objects"]["invoice"])
         invoice = payload.get("invoice")
         if isinstance(invoice, dict):
             return invoice
@@ -107,10 +109,10 @@ class CustomerAftercareInvoiceService:
         """Search sevDesk for an invoice already carrying this case's marker (spec §14)."""
         marker = build_marker(case_id)
         matches, _ = self._invoices.search_invoice_summaries(str(case_id))
-        for summary in matches:
-            if marker in (summary.sevdesk_reference or ""):
-                return summary
-        return None
+        exact = [summary for summary in matches if marker in (summary.sevdesk_reference or "")]
+        if len({summary.id for summary in exact}) > 1:
+            raise RuntimeError("Mehrere Rechnungen zur Lieferkorrektur gefunden.")
+        return exact[0] if exact else None
 
     def create_invoice(
         self,
@@ -126,6 +128,8 @@ class CustomerAftercareInvoiceService:
         if not str(contact_id or "").strip():
             raise ValueError("sevDesk-Kontakt fehlt.")
 
+        if case.shipping_mode == WRONG_ITEM_KEPT:
+            raise ValueError("Falschlieferung über den bestätigten Versandfall abrechnen.")
         existing = self.find_existing_invoice(case.id)
         if existing is not None:
             logger.info(
@@ -170,7 +174,11 @@ class CustomerAftercareInvoiceService:
         shipping_discount = self._pricing.resolve_shipping_discount(courtesy=case.courtesy)
         positions = [
             self._build_position(
-                item, index, shipping_discount if item.role == "SHIPPING" else product_discount
+                item, index, shipping_discount if item.role == "SHIPPING" else (
+                    self._pricing.resolve_product_discount(
+                        courtesy=False, order_context_discount_percent=float(item.source_discount_percent)
+                    ) if not case.courtesy and item.source_discount_percent is not None else product_discount
+                )
             )
             for index, item in enumerate(invoiceable, start=1)
         ]
@@ -181,6 +189,13 @@ class CustomerAftercareInvoiceService:
             self._repo.mark_invoice_failed(case.id, error_message=str(exc))
             raise
 
+        return self.record_created_invoice(case, response)
+
+    def record_created_invoice(
+        self, case: CustomerAftercareCase, response: object,
+    ) -> InvoiceCreationResult:
+        if self._repo is None:
+            raise RuntimeError("Lieferkorrekturen-Datenbank ist nicht konfiguriert.")
         created = _extract_created_invoice(response)
         created_id = str(created.get("id") or "").strip()
         created_number = str(created.get("invoiceNumber") or "").strip()

@@ -14,7 +14,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
-from xw_office.models.customer_aftercare import CustomerAftercareCase, CustomerAftercareItem
+from xw_office.models.customer_aftercare import WRONG_ITEM_KEPT, CustomerAftercareCase, CustomerAftercareItem
 
 #: Statuses that still represent an "open" case, per spec §13's state diagram.
 ACTIVE_STATUSES = ("PENDING_REVIEW", "WAITING", "TRIGGERED", "SNOOZED")
@@ -142,6 +142,36 @@ class CustomerAftercareRepository:
             session.add(row)
             session.flush()
             return CustomerAftercareReservation("created", row)
+
+    def reserve_wrong_delivery(
+        self, case: CustomerAftercareCase, items: Sequence[CustomerAftercareItemInput],
+    ) -> CustomerAftercareReservation:
+        """Reserve the source and its immutable lines before the remote create request."""
+        with self._scope() as session:
+            self._advisory_lock(session, f"wrong-delivery:{case.source_invoice_id}")
+            existing = session.scalar(select(CustomerAftercareCase).where(
+                CustomerAftercareCase.source_message_id == case.source_message_id,
+            ))
+            if existing is not None:
+                return CustomerAftercareReservation("already_exists", existing)
+            other = session.scalar(select(CustomerAftercareCase.id).where(
+                CustomerAftercareCase.source_invoice_id == case.source_invoice_id,
+                CustomerAftercareCase.shipping_mode == WRONG_ITEM_KEPT,
+                CustomerAftercareCase.status != "CANCELLED",
+            ))
+            if other is not None:
+                raise ValueError("Für diese Originalrechnung gibt es bereits eine Falschlieferung.")
+            session.add(case)
+            session.flush()
+            CustomerAftercareRepository(session).add_items(case.id, items)
+            return CustomerAftercareReservation("created", case)
+
+    def wrong_delivery_for_invoice(self, invoice_id: str) -> CustomerAftercareCase | None:
+        with self._scope() as session:
+            return session.scalars(select(CustomerAftercareCase).where(
+                CustomerAftercareCase.sevdesk_invoice_id == invoice_id,
+                CustomerAftercareCase.shipping_mode == WRONG_ITEM_KEPT,
+            )).one_or_none()
 
     def add_items(
         self, case_id: uuid.UUID, items: Sequence[CustomerAftercareItemInput]
@@ -333,6 +363,7 @@ class CustomerAftercareRepository:
                 select(CustomerAftercareCase)
                 .where(CustomerAftercareCase.status.in_(("WAITING", "TRIGGERED")))
                 .where(CustomerAftercareCase.case_type.in_(REDELIVERY_CASE_TYPES))
+                .where(CustomerAftercareCase.shipping_mode != WRONG_ITEM_KEPT)
                 .where(CustomerAftercareCase.delivery_note_printed_at.is_(None))
                 .order_by(CustomerAftercareCase.created_at)
             ).all()
@@ -367,6 +398,7 @@ class CustomerAftercareRepository:
                 select(CustomerAftercareCase)
                 .where(CustomerAftercareCase.status.in_(("WAITING", "TRIGGERED")))
                 .where(CustomerAftercareCase.case_type.in_(REDELIVERY_CASE_TYPES))
+                .where(CustomerAftercareCase.shipping_mode != WRONG_ITEM_KEPT)
                 .where(CustomerAftercareCase.delivery_note_printed_at.is_(None))
                 .order_by(CustomerAftercareCase.created_at)
             ).all()

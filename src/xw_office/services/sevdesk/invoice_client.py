@@ -126,7 +126,7 @@ def _extract_country_code(value: object) -> str:
 def extract_wix_order_number(value: object) -> str:
     """Extract a five-digit Wix order number from a sevDesk reference."""
     reference = str(value or "").strip()
-    if not reference or _UUID_PATTERN.fullmatch(reference):
+    if not reference or reference.startswith("LIEFERKORREKTUR:") or _UUID_PATTERN.fullmatch(reference):
         return ""
     if "|" in reference:
         suffix = reference.rsplit("|", 1)[-1].strip()
@@ -272,10 +272,14 @@ class InvoiceSummary(BaseModel):
         # contain the customer's purchase order number.
         bridge_reference = str(raw.get("customerInternalNote") or raw.get("customerInternalNoteText") or "")
         bridge_number = bridge_reference.rsplit("|", 1)[-1].strip()
-        order_reference = (
-            bridge_number if re.fullmatch(r"\d{5}", bridge_number)
-            else extract_wix_order_number(sevdesk_reference)
-        )
+        if bridge_reference.startswith("LIEFERKORREKTUR:") and bridge_reference.endswith(" | BEHALTEN"):
+            sevdesk_reference = bridge_reference
+            order_reference = ""
+        else:
+            order_reference = (
+                bridge_number if re.fullmatch(r"\d{5}", bridge_number)
+                else extract_wix_order_number(sevdesk_reference)
+            )
 
         payload = {
             **raw,

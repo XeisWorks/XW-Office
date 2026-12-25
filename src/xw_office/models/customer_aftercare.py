@@ -12,6 +12,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from xw_office.models.base import Base
 
 
+WRONG_ITEM_KEPT = "WRONG_ITEM_KEPT"
+
+
 class CustomerAftercareCase(Base):
     """One delivery-correction case: wrong/missing items, trigger state, invoicing state."""
 

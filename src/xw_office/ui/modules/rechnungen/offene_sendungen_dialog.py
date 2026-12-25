@@ -44,6 +44,8 @@ from shiboken6 import isValid
 
 from xw_office.core.container import Container
 from xw_office.core.worker import BackgroundWorker
+from xw_office.services.customer_aftercare.wrong_delivery import WrongDeliveryService
+from xw_office.services.invoice_processing.service import InvoiceProcessingService
 from xw_office.services.printing.label_printer import LabelPrinter
 from xw_office.services.printing.print_queue import PrintQueueService
 from xw_office.services.sendungen.service import (
@@ -54,6 +56,7 @@ from xw_office.services.sendungen.service import (
     SendungProductLine,
 )
 from xw_office.ui.modules.rechnungen.customer_aftercare_tab import CustomerAftercareTab
+from xw_office.ui.modules.rechnungen.wrong_delivery_dialog import WrongDeliveryDialog
 
 
 class _SendungProductsModel(QAbstractTableModel):
@@ -192,6 +195,7 @@ class OffeneSendungenDialog(QDialog):
         self._silent_refresh_timer.timeout.connect(
             lambda: self._load_cases(refresh=True, preserve=True, silent=True)
         )
+        self._wrong_delivery_locked = False
         self._products_model = _SendungProductsModel(self)
         self._build_ui()
         QTimer.singleShot(0, lambda: self._load_cases(refresh=False))
@@ -387,6 +391,12 @@ class OffeneSendungenDialog(QDialog):
         work_lay.addWidget(work_scroll, stretch=1)
 
         done_row = QHBoxLayout()
+        self._btn_wrong_delivery = ActionButton("Falschlieferung", "draft")
+        self._btn_wrong_delivery.setToolTip(
+            "B2B · Behaltene Ausgabe verrechnen und kostenfreie Nachlieferung für START vorbereiten"
+        )
+        self._btn_wrong_delivery.clicked.connect(self._wrong_delivery)
+        done_row.addWidget(self._btn_wrong_delivery)
         done_row.addStretch(1)
         self._btn_done = ActionButton("Erledigt", "check", role="primary")
         self._btn_done.setToolTip("Sendung erledigt")
@@ -634,6 +644,10 @@ class OffeneSendungenDialog(QDialog):
                 previous_summary = ""
                 extraction = service.extract_case_details(case_id, force=force)
             manual = service.load_manual_fields(case_id)
+            if isinstance(service, OffeneSendungenService):
+                linked = service.linked_wrong_delivery(case_id)
+                if linked:
+                    manual = {**manual, "_wrong_delivery": linked.sevdesk_invoice_number or linked.invoice_status}
             if previous_summary:
                 manual = {**manual, "_previous_summary": previous_summary}
             return case_id, extraction, manual
@@ -738,7 +752,11 @@ class OffeneSendungenDialog(QDialog):
         notes = "\n".join(extraction.confidence_notes or [])
         self._detail_status.setText(notes)
         self._loaded_detail = (case_id, extraction)
+        linked = manual.get("_wrong_delivery") if isinstance(manual, dict) else None
+        self._wrong_delivery_locked = bool(linked)
         self._set_actions_enabled(True)
+        if linked:
+            self._detail_status.setText(f"Falschlieferung · Zusatzrechnung {linked} · Ausgabe über START")
         self._schedule_silent_refresh()
 
     def _set_case_metadata(
@@ -883,6 +901,10 @@ class OffeneSendungenDialog(QDialog):
         return re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", text).strip()
 
     def _set_actions_enabled(self, enabled: bool) -> None:
+        case = self._current_case()
+        self._btn_wrong_delivery.setEnabled(bool(
+            enabled and not self._wrong_delivery_locked and case and case.source_type == "graph_mail"
+        ))
         for button in (
             self._btn_extract,
             self._btn_label,
@@ -892,7 +914,41 @@ class OffeneSendungenDialog(QDialog):
             self._btn_add_product,
             self._btn_remove_product,
         ):
-            button.setEnabled(enabled)
+            button.setEnabled(enabled and not self._wrong_delivery_locked)
+        self._address.setReadOnly(self._wrong_delivery_locked)
+        self._products.setEnabled(not self._wrong_delivery_locked)
+
+    def _wrong_delivery(self) -> None:
+        case = self._current_case()
+        detail = self._current_detail()
+        if case is None or detail is None or self._wrong_delivery_locked:
+            return
+        extraction = detail[1]
+        address = tuple(self._address_lines())
+        products = tuple(self._products_from_table())
+
+        def job() -> tuple[WrongDeliveryService, object]:
+            service = self._container.resolve(WrongDeliveryService)
+            origin = service.prepare(
+                case, extraction.invoice_number or case.invoice_number,
+                extraction.order_number or case.order_number, products, address,
+            )
+            return service, origin
+
+        def ready(payload: object) -> None:
+            if self._current_case() != case or not isinstance(payload, tuple):
+                return
+            service, origin = payload
+            dialog = WrongDeliveryDialog(service, origin, self)
+            if dialog.exec() == QDialog.DialogCode.Accepted and dialog.result_invoice:
+                self._wrong_delivery_locked = True
+                self._set_actions_enabled(True)
+                self._container.resolve(InvoiceProcessingService).invalidate_invoice_batch_cache()
+                self._detail_status.setText(
+                    f"Zusatzrechnung {dialog.result_invoice.invoice_number} · Druck und Versand über START"
+                )
+
+        self._start_action(self._btn_wrong_delivery, "Prüfen …", job, ready)
 
     def _set_products(self, products: list[SendungProductLine]) -> None:
         self._products_model.set_products(list(products))
@@ -1158,7 +1214,7 @@ class OffeneSendungenDialog(QDialog):
             self._action_worker = None
         if self._closing or not isValid(self) or not isValid(button):
             return
-        button.setEnabled(self._current_detail() is not None)
+        button.setEnabled(self._current_detail() is not None and not self._wrong_delivery_locked)
         button.setText(idle_text)
-        if self._loaded_detail is not None:
+        if self._loaded_detail is not None and not self._wrong_delivery_locked:
             self._detail_status.setText("\n".join(self._loaded_detail[1].confidence_notes or []))

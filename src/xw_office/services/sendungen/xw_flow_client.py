@@ -80,6 +80,19 @@ class XwFlowShipmentClient:
             )
         return cases
 
+    def read_copilot_shipment(self, order_id: str) -> dict[str, object]:
+        connection = self._connection()
+        if connection is None:
+            return {}
+        base_url, headers, timeout = connection
+        with httpx.Client(base_url=base_url, headers=headers, timeout=timeout) as client:
+            response = client.get(f"/api/v1/office-bridge/shipment-cases/copilot/{order_id}")
+            if response.status_code == 404:
+                return {}
+            response.raise_for_status()
+            payload = response.json()
+        return payload if isinstance(payload, dict) else {}
+
     def set_status(self, case_id: str, *, completed: bool) -> None:
         connection = self._connection()
         if connection is None:

@@ -38,6 +38,7 @@ from xw_office.services.customer_aftercare.pricing_policy import CustomerAfterca
 from xw_office.services.customer_aftercare.redelivery import CustomerAftercareRedeliveryService
 from xw_office.services.customer_aftercare.service import CustomerAftercareService
 from xw_office.services.customer_aftercare.trigger_service import CustomerAftercareTriggerService
+from xw_office.services.customer_aftercare.wrong_delivery import WrongDeliveryService
 from xw_office.services.daily_business.service import DailyBusinessService
 from xw_office.services.digital_licenses import DigitalLicenseService
 from xw_office.services.draft_invoice.service import DraftInvoiceService
@@ -395,6 +396,14 @@ def register_default_services(container: Container) -> None:
             c.resolve(ProductCatalogService),
             CustomerAftercarePricingPolicy(c.config.customer_aftercare),
             CustomerAftercareTaxPolicy(),
+        ),
+    )
+    container.register(
+        WrongDeliveryService,
+        lambda c: WrongDeliveryService(
+            c.resolve(CustomerAftercareRepository) if (c.config.database_url or "").strip() else None,
+            c.resolve(InvoiceClient), c.resolve(PartClient),
+            c.resolve(CustomerAftercareInvoiceService), c.resolve(OffeneSendungenService),
         ),
     )
     container.register(

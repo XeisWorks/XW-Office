@@ -8,6 +8,7 @@ import logging
 import re
 import time
 import unicodedata
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -18,6 +19,7 @@ from typing import Any, cast
 import httpx
 
 from xw_office.core.config import PrintingSection
+from xw_office.models.customer_aftercare import WRONG_ITEM_KEPT, CustomerAftercareCase
 from xw_office.repositories.settings_kv import SettingKvRepository
 from xw_office.services.mailing.graph_client import GraphMailClient, html_to_text
 from xw_office.services.printing.invoice_printer import InvoicePrinter
@@ -308,6 +310,8 @@ class OffeneSendungenService:
             cases = list_cases(("PENDING_REVIEW", "WAITING", "TRIGGERED", "SNOOZED"))
             snapshots: list[FlowAftercareCase] = []
             for case in cases:
+                if case.shipping_mode == WRONG_ITEM_KEPT:
+                    continue
                 items = item_loader(case.id)
                 positions = [
                     {
@@ -387,12 +391,43 @@ class OffeneSendungenService:
         except Exception as exc:  # noqa: BLE001 - Flow mirroring stays optional
             logger.warning("XW-Flow Nachlieferungssnapshot fehlgeschlagen: %s", exc)
 
+    def copilot_replacement_products(
+        self, case: SendungCase, *, order_number: str, invoice_number: str,
+    ) -> tuple[SendungProductLine, ...]:
+        """Recover the operator's selected products when the local mail contains no usable SKU."""
+        confirmed = self._copilot_shipment_reference(case.subject, case.sender)
+        if not confirmed or self._flow_shipments is None:
+            return ()
+        marker = re.match(r"^\[XWC:([0-9a-f]{32})\]", case.subject, re.I)
+        if not marker:
+            return ()
+        try:
+            facts = self._flow_shipments.read_copilot_shipment(str(uuid.UUID(hex=marker.group(1))))
+        except httpx.HTTPError:
+            return ()
+        if (order_number and facts.get("order_number") != order_number) or (
+            invoice_number and facts.get("invoice_number") != invoice_number
+        ):
+            return ()
+        return tuple(self._normalize_products(facts.get("products")))
+
+    def sync_wrong_delivery(self) -> None:
+        self._sync_shipping_email_snapshot(self.load_open_cases())
+
+    def linked_wrong_delivery(self, case_id: str) -> CustomerAftercareCase | None:
+        loader = getattr(getattr(self, "_aftercare_repo", None), "get_case_by_dispatch_id", None)
+        case = loader(case_id) if callable(loader) else None
+        if isinstance(case, CustomerAftercareCase) and case.shipping_mode == WRONG_ITEM_KEPT:
+            return case
+        return None
+
     def _flow_shipping_details(self, case: SendungCase) -> dict[str, object] | None:
         """Return editable, derived shipping facts without sending mail content to Flow."""
         extraction = self._load_saved_extraction(case.id)
         manual = self.load_manual_fields(case.id)
         confirmed = self._copilot_shipment_reference(case.subject, case.sender)
-        if extraction is None and not manual and not confirmed:
+        wrong = self.linked_wrong_delivery(case.id)
+        if extraction is None and not manual and not confirmed and wrong is None:
             return None
 
         address_lines = list(extraction.address_lines) if extraction is not None else []
@@ -424,6 +459,29 @@ class OffeneSendungenService:
             "source": extraction.source if extraction is not None else ("manual" if manual else "copilot-pending"),
             "updated_at": extraction.updated_at if extraction is not None else str(manual.get("updated_at") or ""),
         }
+        if wrong is not None:
+            items = self._aftercare_repo.get_items(wrong.id)  # type: ignore[union-attr]
+            details.update(
+                order_number=wrong.source_wix_order_number,
+                invoice_number=wrong.source_invoice_number,
+                invoice_id=wrong.source_invoice_id,
+                billing_address_lines=str(json.loads(wrong.ai_payload_json)["invoice"]["address"]).splitlines()[:8],
+                source_invoice_date=wrong.source_invoice_date,
+                address_lines=json.loads(wrong.address_lines_json),
+                products=[self._product_to_dict(SendungProductLine(
+                    name=item.name, sku=item.sku, quantity=str(item.quantity), note=item.note,
+                    free_delivery=True, delivery_price="0", no_return_required=True,
+                )) for item in items if item.role == "MISSING_TO_SEND"],
+                retained_products=[{
+                    "name": item.name, "sku": item.sku, "quantity": str(item.quantity),
+                    "discount": str(item.source_discount_percent),
+                } for item in items if item.role == "WRONG_DELIVERED"],
+                supplement_invoice_number=wrong.sevdesk_invoice_number,
+                supplement_status=wrong.invoice_status,
+                supplement_mail=bool(wrong.customer_email),
+                position_editing="xw_office",
+                shipping_request="Kostenfreie Nachlieferung · START in XW-Office",
+            )
         if case.id.startswith("nachlieferung-") and self._aftercare_repo is not None:
             try:
                 loader = getattr(self._aftercare_repo, "get_case_by_dispatch_id", None)
@@ -556,6 +614,8 @@ class OffeneSendungenService:
         cid = str(case_id or "").strip()
         if not cid:
             return
+        if done and resolve_aftercare and self.linked_wrong_delivery(cid):
+            raise ValueError("Für diese Falschlieferung ist START zuständig.")
         case = self._find_case(cid)
         source_type = case.source_type if case is not None else _SOURCE_GRAPH
         if source_type == _SOURCE_FLOW:

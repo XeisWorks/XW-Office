@@ -1355,3 +1355,22 @@ def test_copilot_refresh_publishes_references_before_enrichment_and_keeps_billin
     assert snapshots[-1]["products"] == []
     service.refresh_from_graph()
     invoices.fetch_invoice_by_id.assert_called_once_with("123")
+
+
+def test_wrong_delivery_reads_only_the_matching_copilot_shipment():
+    from unittest.mock import Mock
+
+    flow = Mock()
+    service = OffeneSendungenService(_Repo(), _Secrets(), flow_shipments=flow)  # type: ignore[arg-type]
+    subject = "[XWC:" + "a" * 32 + "] [WIX:22058][RE:RE-123456] Ersatz"
+    case = service._to_case(_message("synthetic-id", subject, sender="office@xeisworks.at"))
+    flow.read_copilot_shipment.return_value = {
+        "order_number": "22058", "invoice_number": "RE-123456",
+        "products": [{"name": "Bier-Polka", "quantity": "2", "sku": "DEMO-BIER"}],
+    }
+    selected = service.copilot_replacement_products(case, order_number="22058", invoice_number="RE-123456")
+    assert len(selected) == 1 and selected[0].sku == "DEMO-BIER"
+    flow.read_copilot_shipment.assert_called_once_with("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+    assert not service.copilot_replacement_products(case, order_number="22058", invoice_number="RE-111111")
+    external = service._to_case(_message("synthetic-id", subject, sender="buyer@example.test"))
+    assert not service.copilot_replacement_products(external, order_number="22058", invoice_number="RE-123456")

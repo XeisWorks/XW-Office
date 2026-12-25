@@ -1,5 +1,12 @@
 # Entwicklungs- und Testwerkzeuge
 
+## B2B-Falschlieferung und START (25.12.2026)
+
+- 206 Unit-Tests und 35 pytest-qt-Tests bei 125 % Skalierung bestanden. Ruff und gezieltes mypy bestanden. Der native Dialog wurde bei 640 × 490 und mit Scrollbereich geprüft. Die lokale Aufnahme liegt unter `.tmp/wrong-delivery-review.png`.
+- Die synthetische Erstlieferung enthält eine falsch gelieferte Ausgabe. Die Zusatzrechnung enthält nur die behaltene Ausgabe zum Artikelpreis mit dem nachgewiesenen Prozentsatz der Originalposition. Der Lieferschein enthält nur die nachzusendende Ausgabe. Die Tests prüfen abweichende Nummern, unklare Rabatte, die Zustimmung, den tatsächlichen Liefertag, die Adresszuordnung, die Sperre gegen doppelte Entwürfe und den Ausschluss aus dem erneuten Notendruck.
+- START mit Druck prüft die freigegebenen Daten vor und nach der Finalisierung. Die Tests prüfen den Rechnungsdruck, den erzeugten Lieferschein, den Labeldruck, den optionalen PDF-Versand und den Wiederanlauf nach fehlendem PDF oder fehlender Mailkonfiguration. Produktive sevDesk-Aufrufe, Graph-Zustellung und physische Drucker waren nicht Teil des Tests.
+- Die getrennte Ersatzlieferung orientiert sich an [SAP](https://help.sap.com/docs/SAP_ERP/78e0627c34ef43879d72718e21ea517b/8365b65334e6b54ce10000000a174cb4.html?locale=en-us) und [Dynamics 365](https://learn.microsoft.com/en-us/dynamics365/supply-chain/sales-marketing/create-item-replacement-order). Für Rabatt, Lieferdatum und den Hinweis bei Papier plus PDF gelten die [sevDesk-API](https://api.sevdesk.de/), die [Rechnungsmerkmale](https://www.usp.gv.at/themen/steuern-finanzen/umsatzsteuer-ueberblick/weitere-informationen-zur-umsatzsteuer/vorsteuerabzug-und-rechnung/formerfordernisse.html) und die [USP-Hinweise zur elektronischen Rechnung](https://www.usp.gv.at/themen/steuern-finanzen/umsatzsteuer-ueberblick/weitere-informationen-zur-umsatzsteuer/vorsteuerabzug-und-rechnung/e-rechnung.html).
+
 ## Outlook-CoPilot – SENDUNG (25.12.2026)
 
 - 72 fokussierte pytest-Tests für Versandservice, CoPilot-Router und sevDesk-Client sowie Ruff und gezieltes mypy bestanden. Der Test prüft die getrennten Anschriften, den exakten Rechnungsbezug, die Prüfung des Rechnungskontakts bei einer Rechnung ohne Wix-Bestellung und den PDF-Abruf. Der Lieferschein enthält nur die Versanddaten und die explizite Kurznotiz.

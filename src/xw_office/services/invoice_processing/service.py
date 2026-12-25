@@ -61,7 +61,11 @@ from xw_office.services.invoice_processing.mail_content import (
     normalize_body_template,
     render_invoice_mail,
 )
+from xw_office.models.customer_aftercare import CustomerAftercareCase
 from xw_office.services.customer_aftercare.service import CustomerAftercareService
+from xw_office.services.customer_aftercare.wrong_delivery import (
+    is_retained_invoice, retained_plan, validate_retained_invoice,
+)
 from xw_office.services.mailing.service import MailAttachment, MailDeliveryService
 from xw_office.services.printing.invoice_printer import InvoicePrinter
 from xw_office.services.printing.label_printer import LabelPrinter
@@ -70,7 +74,7 @@ from xw_office.services.sevdesk.invoice_client import InvoiceClient, InvoiceSumm
 from xw_office.services.sevdesk.invoice_client import DEFAULT_SENSITIVE_COUNTRY_CODES
 from xw_office.services.sevdesk.invoice_search_index import InvoiceSearchIndexService
 from xw_office.services.sendungen.delivery_note import DeliveryNoteContext, DeliveryNoteService
-from xw_office.services.sendungen.service import OffeneSendungenService
+from xw_office.services.sendungen.service import OffeneSendungenService, SendungProductLine
 from xw_office.services.shipping.countries import country_label_for_address
 from xw_office.services.wix.client import WixOrdersClient
 
@@ -573,6 +577,8 @@ class InvoiceProcessingService:
     def delete_draft_invoice(self, invoice_id: str) -> None:
         """Delete one sevDesk draft invoice after basic guard checks."""
         summary = self._load_summary_by_id(invoice_id)
+        if is_retained_invoice(summary):
+            raise ValueError("Zusatzrechnung ist mit einer Falschlieferung verknüpft.")
         if summary.status_code != 100:
             raise RuntimeError("Nur Entwürfe können gelöscht werden.")
         if str(summary.invoice_number or "").strip():
@@ -1026,6 +1032,10 @@ class InvoiceProcessingService:
                 skipped_invoice_ids.append(original_id)
                 changed_review_invoice_ids.append(original_id)
                 continue
+            if is_retained_invoice(summary):
+                skipped += 1
+                skipped_invoice_ids.append(summary.id)
+                continue
             run_summaries.append(summary)
             if self.get_start_hold(str(summary.id)) is not None:
                 skipped += 1
@@ -1259,6 +1269,17 @@ class InvoiceProcessingService:
 
             try:
                 delivery_kind = delivery_kinds[id(original_summary)]
+                if is_retained_invoice(summary) or is_retained_invoice(original_summary):
+                    invoice_print_ids.append(summary.id)
+                    label_print_ids.append(summary.id)
+                    current, flags = self._run_retained_shipment(
+                        summary, flags, persist, unavailable_print_roles, finalize=True,
+                    )
+                    finalized_summaries[summary.id] = current
+                    if self._start_stock_booking_enabled and not flags.last_warning:
+                        stock_consumed_invoice_ids.append(summary.id)
+                    successful_ids.add(summary.id)
+                    continue
                 manual_licensed = delivery_kind == "manual-license"
                 digital_only = delivery_kind in {"digital", "manual-license"}
                 if manual_licensed or digital_only:
@@ -1393,6 +1414,8 @@ class InvoiceProcessingService:
                 )
             except Exception as exc:
                 failed_ids.add(str(summary.id))
+                if is_retained_invoice(summary) or is_retained_invoice(original_summary):
+                    flags = self.read_fulfillment_flags(summary.id)
                 flags = persist(summary, self._with_error(flags, exc))
                 if finalized and summary.order_reference.strip() and not flags.payment_booked:
                     # A confirmed invoice can be paid even if paper output
@@ -1696,7 +1719,9 @@ class InvoiceProcessingService:
         wix_available = self._wix_orders is not None and self._wix_orders.has_credentials()
         for summary in summaries:
             invoice_id = str(summary.id or "").strip()
-            if not invoice_id:
+            if not invoice_id or is_retained_invoice(summary):
+                # The retained part was already shipped. Its stock booking belongs to the
+                # invoice, but it must never trigger a new score print in the START preflight.
                 continue
             per_invoice: dict[str, int] = {}
             reference = str(summary.order_reference or "").strip()
@@ -2016,6 +2041,8 @@ class InvoiceProcessingService:
         """Finalize a sevDesk invoice without printing or sending an email."""
         current = self._resolve_current_start_summary(summary)
         self._assert_prepayment_allowed(current)
+        if is_retained_invoice(current):
+            raise ValueError("Für Falschlieferungen START mit Druck verwenden.")
         if int(current.status_code or 0) == 100:
             self._send_invoice_document_once(current.id, send_type="VPDF")
             current = self._resolve_current_start_summary(current)
@@ -2145,6 +2172,9 @@ class InvoiceProcessingService:
         lines = [
             str(line or "").strip() for line in (override_lines or []) if str(line or "").strip()
         ]
+        if is_retained_invoice(summary):
+            case = self._retained_case(summary)
+            lines = json.loads(case.address_lines_json)
         if not lines:
             full = self._invoices.fetch_invoice_by_id(summary.id)
             lines = self._shipping_lines_from_invoice(full, summary)
@@ -2218,7 +2248,28 @@ class InvoiceProcessingService:
             expected_source_updated_at=summary.source_updated_at,
         )
         route = self._edu_invoice_route(summary, invoice)
-        if route and str(invoice.get("invoiceType") or "").upper() == "MA":
+        if is_retained_invoice(summary) or is_retained_invoice(InvoiceSummary.from_api_object(invoice)):
+            case = self._retained_case(summary)
+            validate_retained_invoice(case, invoice, self._invoices.fetch_invoice_positions(summary.id))
+            recipient = str(retained_plan(case)["email"])
+            proof = self._operation_claims.get(summary.id, "retained_delivery_print")
+            if not recipient or not flags.invoice_printed or not flags.label_printed or route or (
+                proof is None or proof.state != "succeeded"
+            ):
+                raise ValueError("E-Mail für die Zusatzrechnung nicht freigegeben.")
+            if recipient_override and recipient_override != recipient:
+                raise ValueError("Abweichender Empfänger der Zusatzrechnung.")
+            if not self._invoices.contact_has_email(case.sevdesk_contact_id, recipient):
+                raise ValueError("Empfänger der Zusatzrechnung prüfen.")
+            recipient_override = recipient
+            subject = f"Zusatzrechnung {summary.invoice_number} zu {case.source_invoice_number}"
+            text_body = (
+                "Guten Tag,\n\nvielen Dank, dass Sie die versehentlich gelieferte Ausgabe übernehmen. "
+                "Im Anhang finden Sie die vereinbarte Zusatzrechnung für diese Ausgabe. "
+                "Die ursprünglich bestellten Noten liefern wir versandkostenfrei nach. "
+                "Die Rechnung liegt dem Paket auch in Papierform bei. Bitte begleichen Sie sie nur einmal."
+            )
+        elif route and str(invoice.get("invoiceType") or "").upper() == "MA":
             number = self._invoice_number(summary, invoice)
             subject, text_body = f"Mahnung {number}", "Guten Tag,\n\nanbei erhalten Sie Ihre Mahnung."
         else:
@@ -2265,7 +2316,7 @@ class InvoiceProcessingService:
                 html_body=html_body,
                 attachments=[attachment],
                 shared_sender_mailbox=SHOP_MAILBOX,
-                **({"cc_email": route.cc} if route and route.cc else {}),
+                **cast(Any, {"cc_email": route.cc} if route and route.cc else {}),
             )
         except Exception as exc:  # noqa: BLE001 - Graph may have accepted the message.
             self._operation_claims.finish(claim, "unknown", error=str(exc))
@@ -2726,7 +2777,8 @@ class InvoiceProcessingService:
             if (
                 (invoice_id not in paid_cases or int(summary.status_code or 0) == 1000)
                 and int(summary.status_code or 0) in {200, 300, 1000}
-                and (summary.order_reference.strip() or states[invoice_id].last_error.startswith("Druck nachholen:")
+                and (is_retained_invoice(summary) or summary.order_reference.strip()
+                     or states[invoice_id].last_error.startswith("Druck nachholen:")
                      or states[invoice_id].pending_delivery_note is not None)
             ):
                 summaries.append(summary)
@@ -2739,6 +2791,12 @@ class InvoiceProcessingService:
             if delivery_kind == "manual-license":
                 continue
             flags = states[str(summary.id)]
+            if is_retained_invoice(summary):
+                if flags.last_error or not flags.invoice_printed or not flags.label_printed or (
+                    flags.mail_applicable and not flags.mail_sent
+                ):
+                    resumable.append((summary, delivery_kind))
+                continue
             if str(summary.id) in paid_cases:
                 resumable.append((summary, delivery_kind))
                 continue
@@ -2861,6 +2919,14 @@ class InvoiceProcessingService:
             label = summary.invoice_number or summary.order_reference or summary.id
             processed += 1
             processed_summaries.append(summary)
+            if is_retained_invoice(summary):
+                try:
+                    self._run_retained_shipment(summary, flags, persist, unavailable_print_roles, finalize=False)
+                    successful_ids.append(summary.id)
+                except Exception as exc:
+                    failures += 1
+                    persist(summary, self._with_error(self.read_fulfillment_flags(summary.id), exc))
+                continue
             if delivery_kind == "digital":
                 logger.info("START resume digital invoice=%s", summary.id)
                 post_tasks.append(_StartPostTask(summary=summary, flags=flags, digital_only=True))
@@ -3781,6 +3847,119 @@ class InvoiceProcessingService:
             return self._next_flags(
                 stamped, payment_applicable=True, payment_booked=False, last_warning=str(exc)
             )
+
+    def _retained_case(self, summary: InvoiceSummary) -> CustomerAftercareCase:
+        service = self._customer_aftercare
+        case = service.wrong_delivery_for_invoice(summary.id) if service is not None else None
+        if (
+            case is None or case.status not in {"TRIGGERED", "RESOLVED"}
+            or case.invoice_status != "created" or summary.order_reference
+            or summary.sevdesk_reference != retained_plan(case)["invoice"]["customerInternalNote"]
+        ):
+            raise RuntimeError("Zusatzrechnung ohne eindeutige Versandfreigabe. Bitte Lieferkorrektur prüfen.")
+        return case
+
+    def _retained_output_once(self, invoice_id: str, operation: str, action: Callable[[], object]) -> None:
+        claim = self._operation_claims.acquire(invoice_id, operation)
+        if not claim.acquired:
+            if claim.state == "succeeded":
+                return
+            raise RuntimeError(f"Ausgabe unklar ({operation}). Druck vor einem erneuten START prüfen.")
+        try:
+            action()
+        except Exception as exc:
+            self._operation_claims.finish(claim, "unknown", error=str(exc))
+            raise
+        self._operation_claims.finish(claim, "succeeded")
+
+    def _run_retained_shipment(
+        self, summary: InvoiceSummary, flags: FulfillmentFlags,
+        persist: Callable[[InvoiceSummary, FulfillmentFlags], FulfillmentFlags],
+        unavailable: frozenset[str], *, finalize: bool,
+    ) -> tuple[InvoiceSummary, FulfillmentFlags]:
+        """Only the kept article is billed. The shipping list comes from the approved case."""
+        service = self._customer_aftercare
+        if service is None:
+            raise RuntimeError("Lieferkorrektur fehlt.")
+        case = self._retained_case(summary)
+        plan = retained_plan(case)
+        email = str(plan["email"])
+        address = tuple(json.loads(case.address_lines_json))
+        items = service.get_items(case.id)
+        products = [
+            SendungProductLine(
+                quantity=str(item.quantity), name=item.name, sku=item.sku, note=item.note,
+                free_delivery=True, delivery_price="0", no_return_required=True,
+            ) for item in items if item.role == "MISSING_TO_SEND"
+        ]
+        if not products or not OffeneSendungenService._is_usable_address(address):
+            raise ValueError("Lieferanschrift oder Nachlieferung fehlt.")
+        if ("invoice" in unavailable and not flags.invoice_printed) or (
+            "label" in unavailable and not flags.label_printed
+        ):
+            raise RuntimeError("Falschlieferung wartet auf Rechnungs- und Etikettendrucker.")
+        raw = self._invoices.fetch_invoice_by_id(summary.id)
+        validate_retained_invoice(case, raw, self._invoices.fetch_invoice_positions(summary.id))
+        if email and not self._invoices.contact_has_email(case.sevdesk_contact_id, email):
+            raise ValueError("Empfänger der Zusatzrechnung prüfen.")
+        if not finalize and self._inventory_booking_retry_pending(flags.last_warning):
+            context = self.load_invoice_work_context(summary, load_positions=True, force=True)
+            if not context.positions_loaded or not context.positions:
+                raise RuntimeError("Bestandsbuchung der Zusatzrechnung prüfen.")
+            if self._inventory is not None:
+                self._inventory.execute_start_invoice_consumption(
+                    {summary.id: self._legacy_invoice_stock_requirements(context.positions)},
+                    [summary.id], mirror_sales_to_hub=self._invoice_inventory is None,
+                )
+            if self._invoice_inventory is not None:
+                self._invoice_inventory.apply_invoice_context(document_id=summary.id, positions=context.positions)
+        flags = persist(summary, self._next_flags(
+            flags, mail_applicable=bool(email), wix_applicable=False, payment_applicable=False,
+            last_error="Falschlieferung: START noch nicht abgeschlossen.",
+        ))
+        if finalize:
+            flags = persist(summary, self._run_finalize_step(summary, flags, printed_copy=True))
+            summary = self._refresh_finalized_start_summary(summary)
+            self._retained_case(summary)
+            validate_retained_invoice(
+                case, self._invoices.fetch_invoice_by_id(summary.id),
+                self._invoices.fetch_invoice_positions(summary.id),
+            )
+        if not summary.invoice_number:
+            raise ValueError("Endgültige Rechnungsnummer fehlt.")
+        if flags.last_warning and self._inventory_booking_retry_pending(flags.last_warning):
+            raise RuntimeError(flags.last_warning)
+        if not flags.invoice_printed:
+            pdf = self._get_invoice_pdf_bytes(
+                summary.id, expected_invoice_number=summary.invoice_number,
+                source_updated_at=summary.source_updated_at,
+            )
+            if not pdf:
+                raise RuntimeError("Zusatzrechnung als PDF nicht verfügbar.")
+            self._retained_output_once(
+                summary.id, "retained_invoice_print",
+                lambda: self._invoice_printer.print_pdf_bytes(pdf, wait=True),
+            )
+            flags = persist(summary, self._next_flags(flags, invoice_printed=True))
+        note = OffeneSendungenService.delivery_note_bytes(
+            order_number=case.source_wix_order_number, invoice_number=case.source_invoice_number,
+            address_lines=list(address), products=products,
+            short_note=f"Kostenfreie Nachlieferung. Zusatzrechnung {summary.invoice_number} "
+                       "betrifft nur die bereits erhaltene Ausgabe.",
+        )
+        self._retained_output_once(
+            summary.id, "retained_delivery_print", lambda: self._invoice_printer.print_pdf_bytes(note, wait=True),
+        )
+        if not flags.label_printed:
+            self._retained_output_once(
+                summary.id, "retained_label_print",
+                lambda: self._run_label_print_step(summary, flags, shipping_lines_override=address),
+            )
+            flags = persist(summary, self._next_flags(flags, label_printed=True))
+        if email and not flags.mail_sent:
+            flags = persist(summary, self._run_mail_step(summary, flags, recipient_override=email))
+        service.complete_wrong_delivery(case)
+        return summary, persist(summary, self._next_flags(flags))
 
     def _run_aftercare_delivery_note_step(
         self, summary: InvoiceSummary, flags: FulfillmentFlags

@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from xw_office.models.customer_aftercare import CustomerAftercareCase, CustomerAftercareItem
+from xw_office.models.customer_aftercare import WRONG_ITEM_KEPT, CustomerAftercareCase, CustomerAftercareItem
 from xw_office.repositories.customer_aftercare import CustomerAftercareRepository
 from xw_office.services.customer_aftercare.service import CustomerAftercareService
 from xw_office.services.printing.label_printer import LabelPrinter
@@ -359,6 +359,8 @@ class CustomerAftercareTab(QWidget):
             f"Fällig: {case.due_at.strftime('%d.%m.%Y %H:%M') if case.due_at else '—'}\n"
             f"Status: {_STATUS_LABELS.get(case.status, case.status)} | Snooze: {snooze}\n"
             f"Grund/Notiz: {case.snooze_reason or case.note or '—'}"
+            + (f"\nZusatzrechnung: {case.sevdesk_invoice_number or case.invoice_status}"
+               if case.shipping_mode == WRONG_ITEM_KEPT else "")
         )
         self._mail.setPlainText(
             case.source_mail_body or "Keine Mailquelle – aus Rechnung erstellt."
@@ -411,12 +413,14 @@ class CustomerAftercareTab(QWidget):
         lines = []
         for item in self._items:
             marker = "✓" if item.role in {"MISSING_TO_SEND", "CORRECTED_ORDER_ITEM"} else "○"
+            if current.shipping_mode == WRONG_ITEM_KEPT:
+                marker = "Ins Paket" if item.role == "MISSING_TO_SEND" else "Bereits geliefert · Rechnung"
             component = f" · Stimme/Komponente aus {item.parent_sku}" if item.parent_sku else ""
             lines.append(
                 f"{marker} {item.quantity}× {item.name or item.sku} [{item.sku or 'ohne SKU'}]{component}"
             )
         self._positions.setPlainText("\n".join(lines) or "—")
-        self._set_case_actions_enabled(True)
+        self._set_case_actions_enabled(current.shipping_mode != WRONG_ITEM_KEPT)
         self._update_dispatch_actions(current)
 
     def _on_items_error(self, seq: int, exc: Exception) -> None:
