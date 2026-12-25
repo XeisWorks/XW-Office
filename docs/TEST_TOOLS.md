@@ -1,5 +1,10 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Outlook-CoPilot – SENDUNG (25.12.2026)
+
+- 72 fokussierte pytest-Tests für Versandservice, CoPilot-Router und sevDesk-Client sowie Ruff und gezieltes mypy bestanden. Der Test prüft die getrennten Anschriften, den exakten Rechnungsbezug, die Prüfung des Rechnungskontakts bei einer Rechnung ohne Wix-Bestellung und den PDF-Abruf. Der Lieferschein enthält nur die Versanddaten und die explizite Kurznotiz.
+- Ein synthetischer Posteingang prüft den ersten Snapshot mit bestätigten Nummern, die automatische Anreicherung und den erneuten Abgleich ohne doppelte Abfrage. XW-Flow prüft den direkten Versandfall und die Bedienung im Browser. Es wurden keine Kundenmails weitergeleitet und keine produktiven Belege abgerufen.
+
 ## Outlook-CoPilot – Gruppierte Produktausgaben (23.12.2026)
 
 - Lesender Live-Abgleich von `mnosch` und `Mnoschil`: Wix zeigt zwei Produktseiten. Die erste enthält vier sichtbare, verfügbare Besetzungen (Kleine Besetzung, Böhmische Besetzung, Blasmusik Supergroup und Musikkapelle), die zweite die 5-stimmige Ausgabe. Der CoPilot hatte die vier Optionen auf eine Produktseite reduziert. Die Suche projiziert nun die einzelnen Wix-Varianten einschließlich SKU und auswählbarer Option und behält die getrennte 5-stimmige Ausgabe. Die genaue Variante wird bei erneuter ID-Auflösung erneut auf Verfügbarkeit und Shop-Link geprüft.

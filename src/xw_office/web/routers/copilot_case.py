@@ -11,7 +11,7 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import httpx
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -27,6 +27,7 @@ from xw_office.repositories.customer_aftercare import CustomerAftercareItemInput
 from xw_office.services.invoice_processing.order_mail import normalize_invoice_number
 from xw_office.services.sevdesk.invoice_client import InvoiceClient, InvoiceSummary, extract_wix_order_number
 from xw_office.services.sevdesk.urls import sevdesk_invoice_url
+from xw_office.services.sendungen.service import OffeneSendungenService, SendungProductLine
 from xw_office.services.wix.client import WixOrdersClient
 from xw_office.services.product_hub.provider_links import provider_links
 from xw_office.services.product_hub.copilot_search import (
@@ -40,6 +41,7 @@ class CaseReadRequest(BaseModel):
     sender: str = Field(min_length=3, max_length=254)
     kind: Literal["order", "invoice"]
     number: str = Field(min_length=3, max_length=40)
+    shipping: bool = False
 
 
 class CaseArticle(BaseModel):
@@ -70,7 +72,28 @@ class CaseInvoice(BaseModel):
     url: str
 
 
+class ShipmentFacts(BaseModel):
+    delivery: list[str] = Field(default_factory=list)
+    billing: list[str] = Field(default_factory=list)
+    invoice_date: str = ""
+    invoice_status: str = ""
+    invoice_id: str = ""
+    invoice_number: str = ""
+    customer: str = ""
+
+
+class ShipmentDocument(BaseModel):
+    kind: Literal["invoice", "delivery"]
+    invoice_id: str = Field(default="", max_length=80)
+    invoice_number: str = Field(default="", max_length=120)
+    order_number: str = Field(default="", max_length=80)
+    address_lines: list[str] = Field(default_factory=list, max_length=8)
+    products: list[SendungProductLine] = Field(default_factory=list, max_length=50)
+    short_note: str = Field(default="", max_length=1000)
+
+
 class CaseResult(BaseModel):
+    shipment: ShipmentFacts | None = None
     state: Literal["matched", "missing", "conflict", "unavailable"]
     order_id: str | None = None
     order_number: str | None = None
@@ -235,6 +258,42 @@ def _validate_fulfillments(order: dict[str, Any], fulfillments: list[dict[str, A
                 raise ValueError("Wix fulfillment quantity exceeds order quantity")
 
 
+def _shipment_facts(
+    invoices: InvoiceClient, invoice: InvoiceSummary | None, order: dict[str, Any],
+    *, sender: str,
+) -> ShipmentFacts:
+    facts = ShipmentFacts(
+        delivery=WixOrdersClient.shipping_address_lines_from_order(order),
+        billing=WixOrdersClient.billing_address_lines_from_order(order),
+    )
+    if not invoice:
+        return facts
+    raw = invoices.fetch_invoice_by_id(invoice.id)
+    if normalize_invoice_number(str(raw.get("invoiceNumber") or "")) != normalize_invoice_number(invoice.invoice_number):
+        raise HTTPException(409, "Rechnungsnummer hat sich geändert.")
+    current = InvoiceSummary.from_api_object(raw)
+    linked_order = extract_wix_order_number(current.order_reference or current.sevdesk_reference)
+    if linked_order != str(order.get("number") or ""):
+        raise HTTPException(409, "Rechnungsbezug hat sich geändert.")
+    if not order:
+        contact_id = str(_object(raw.get("contact")).get("id") or "")
+        if not contact_id or invoices.contact_has_email(contact_id, sender) is not True:
+            raise HTTPException(409, "Rechnungskontakt nicht bestätigt.")
+    facts.customer = current.contact_name or invoice.contact_name
+    facts.invoice_number = invoice.invoice_number
+    facts.invoice_id = invoice.id
+    facts.invoice_date = str(current.invoice_date or invoice.invoice_date or "")
+    facts.invoice_status = current.status_label()
+    billing = OffeneSendungenService._invoice_address_lines(raw, invoice, billing=True)
+    if OffeneSendungenService._is_usable_address(billing):
+        facts.billing = billing
+    if not facts.delivery:
+        delivery = OffeneSendungenService._invoice_address_lines(raw, invoice, delivery_only=True)
+        if OffeneSendungenService._is_usable_address(delivery):
+            facts.delivery = delivery
+    return facts
+
+
 def build_copilot_case_router(
     wix: WixOrdersClient, invoices: InvoiceClient, repo: OrderMailRepository | None,
     *, token: str, mailbox: str, invoice_base_url: str,
@@ -266,6 +325,16 @@ def build_copilot_case_router(
                 invoice = matches[0]
                 order_number = extract_wix_order_number(invoice.order_reference or invoice.sevdesk_reference) or ""
             if not re.fullmatch(r"[0-9]{4,12}", order_number):
+                if payload.shipping and invoice and not order_number:
+                    standalone = _shipment_facts(invoices, invoice, {}, sender=payload.sender)
+                    positions = invoices.fetch_invoice_positions(invoice.id)
+                    lines = OffeneSendungenService._invoice_product_lines(positions)
+                    return CaseResult(
+                        state="matched", shipment=standalone,
+                        articles=[CaseArticle(id=str(i), title=line.name, sku=line.sku, variant=line.note,
+                                              quantity=int(line.quantity), digital=False)
+                                  for i, line in enumerate(lines) if line.quantity.isdigit() and int(line.quantity) > 0],
+                    )
                 return CaseResult(state="missing")
             assignment = repo.assignment_status(mailbox, payload.message_key)
             if assignment and assignment[0] != order_number:
@@ -282,7 +351,7 @@ def build_copilot_case_router(
             order_id = str(order["id"])
         except (httpx.HTTPError, ValueError, RuntimeError, SQLAlchemyError, SevdeskApiError):
             return CaseResult(state="unavailable")
-        if invoice is None and session_factory is not None:
+        if invoice is None and (session_factory is not None or payload.shipping):
             try:
                 invoice = _invoice_for_order(invoices, order_number, session_factory)
             except (httpx.HTTPError, ValueError, RuntimeError, SQLAlchemyError, SevdeskApiError):
@@ -321,8 +390,15 @@ def build_copilot_case_router(
                         license_state = states[0] if len(states) == 1 else None
             except SQLAlchemyError:
                 pass  # The independently verified order remains usable.
+        facts: ShipmentFacts | None = None
+        if payload.shipping:
+            try:
+                facts = _shipment_facts(invoices, invoice, order, sender=payload.sender)
+            except (httpx.HTTPError, ValueError, RuntimeError, SevdeskApiError):
+                # The verified Wix address remains usable during a sevDesk outage.
+                facts = _shipment_facts(invoices, None, order, sender=payload.sender)
         return CaseResult(
-            state="matched", order_id=order_id, order_number=order_number,
+            state="matched", order_id=order_id, order_number=order_number, shipment=facts,
             order_created_at=_local_time(order.get("createdDate")),
             order_url=wix.verified_order_dashboard_url(order_id), retrieved_at=datetime.now(timezone.utc),
             payment_status=order.get("paymentStatus"), fulfillment_status=order.get("fulfillmentStatus"),
@@ -334,6 +410,32 @@ def build_copilot_case_router(
                                 url=sevdesk_invoice_url(invoice_base_url, invoice.id, edit=invoice.status_code == 100))
                     if invoice else None,
         )
+
+    @router.post("/api/v1/copilot/shipment-document")
+    def shipment_document(payload: ShipmentDocument, authorization: str = Header(default="")) -> Response:
+        if len(token) < 32 or not secrets.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
+            raise HTTPException(401, "Dokumentabruf nicht autorisiert.")
+        try:
+            if payload.kind == "invoice":
+                if not payload.invoice_id.isdigit() or not payload.invoice_number:
+                    raise HTTPException(422, "Rechnungsbezug fehlt.")
+                raw = invoices.fetch_invoice_by_id(payload.invoice_id)
+                if str(raw.get("invoiceNumber") or "").casefold() != payload.invoice_number.casefold():
+                    raise HTTPException(409, "Rechnungsnummer stimmt nicht überein.")
+                data = invoices.get_invoice_pdf(payload.invoice_id)
+            else:
+                if not OffeneSendungenService._is_usable_address(payload.address_lines) or not payload.products:
+                    raise HTTPException(422, "Lieferanschrift oder Produkt fehlt.")
+                if any(not p.name.strip() or not p.quantity.isdigit() or int(p.quantity) <= 0
+                       for p in payload.products):
+                    raise HTTPException(422, "Positionen prüfen.")
+                data = OffeneSendungenService.delivery_note_bytes(
+                    order_number=payload.order_number, invoice_number=payload.invoice_number,
+                    address_lines=payload.address_lines, products=payload.products, short_note=payload.short_note,
+                )
+        except (ValueError, RuntimeError, httpx.HTTPError, SevdeskApiError):
+            raise HTTPException(502, "Dokument derzeit nicht verfügbar.") from None
+        return Response(data, media_type="application/pdf", headers={"Cache-Control": "no-store"})
 
     @router.post("/api/v1/copilot/products/search")
     def search_products(payload: ProductSearch, authorization: str = Header(default="")) -> dict[str, Any]:

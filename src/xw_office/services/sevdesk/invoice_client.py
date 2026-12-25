@@ -865,6 +865,20 @@ class InvoiceClient:
                     return item
         return {}
 
+    def contact_has_email(self, contact_id: str, email: str) -> bool:
+        """Verify a standalone invoice against the sender's exact sevDesk contact."""
+        if not contact_id.isdigit() or "@" not in email:
+            return False
+        response = self._conn.get("/CommunicationWay", params={
+            "contact[id]": contact_id, "contact[objectName]": "Contact", "type": "EMAIL",
+        })
+        rows = response.json().get("objects") or []
+        return any(
+            row.get("type") == "EMAIL" and str((row.get("contact") or {}).get("id")) == contact_id
+            and str(row.get("value") or "").strip().casefold() == email.strip().casefold()
+            for row in rows if isinstance(row, dict)
+        )
+
     def fetch_contact_name(self, contact_id: str) -> str:
         """Resolve a contact when an invoice response contains only its ID."""
         response = self._conn.get(f"/Contact/{str(contact_id).strip()}")

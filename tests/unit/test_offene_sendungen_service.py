@@ -1319,3 +1319,39 @@ def test_copilot_reference_prefers_verified_order_over_mail_history() -> None:
     assert context.invoice_number == ""
     assert context.address_lines == ("Testkunde GmbH", "Testweg 2", "1010 Wien")
     assert service._copilot_shipment_reference(case.subject, "external@example.test") is None  # noqa: SLF001
+
+
+def test_copilot_refresh_publishes_references_before_enrichment_and_keeps_billing_separate(monkeypatch):
+    from unittest.mock import Mock
+
+    flow = Mock()
+    flow.is_configured.return_value = True
+    flow.fetch_open_cases.return_value = []
+    invoices = Mock()
+    invoices.search_invoice_summaries.return_value = ([
+        InvoiceSummary(id="123", invoiceNumber="RE-123456", order_reference="22058", contact_name="Test Kunde")
+    ], 30)
+    invoices.fetch_invoice_by_id.return_value = {
+        "invoiceNumber": "RE-123456", "address": "Test GmbH\nRechnungsweg 9\n1010 Wien",
+    }
+    invoices.fetch_invoice_positions.return_value = [{"name": "Bier-Polka", "quantity": 2}]
+    wix = Mock()
+    wix.resolve_latest_shipping_address.return_value = {
+        "address_lines": ["Test Kunde", "Lieferweg 3", "4020 Linz"], "order_number": "22058",
+    }
+    service = OffeneSendungenService(_Repo(), _Secrets(), wix, flow, invoices)  # type: ignore[arg-type]
+    subject = "[XWC:" + "a" * 32 + "] [WIX:22058][RE:RE-123456] Ersatz"
+    message = _message("synthetic-id", subject, "Bitte nachliefern. Alte Bestellung #99999.",
+                       sender="office@xeisworks.at")
+    monkeypatch.setattr(service, "_fetch_graph_messages", lambda **kwargs: [message])
+    monkeypatch.setattr(service, "_graph_client", lambda **kwargs: None)
+    service.refresh_from_graph()
+    snapshots = [call.args[0][0].details for call in flow.sync_shipping_email_cases.call_args_list]
+    assert snapshots[0]["source"] == "copilot-pending"
+    assert snapshots[0]["order_number"] == "22058" and snapshots[0]["invoice_number"] == "RE-123456"
+    assert snapshots[-1]["invoice_id"] == "123"
+    assert "Rechnungsweg 9" in snapshots[-1]["billing_address_lines"]
+    assert "Lieferweg 3" in snapshots[-1]["address_lines"]
+    assert snapshots[-1]["products"] == []
+    service.refresh_from_graph()
+    invoices.fetch_invoice_by_id.assert_called_once_with("123")

@@ -9,7 +9,7 @@ import re
 import time
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
@@ -28,7 +28,7 @@ from xw_office.services.sendungen.xw_flow_client import (
     FlowShippingEmailCase,
     XwFlowShipmentClient,
 )
-from xw_office.services.sevdesk.invoice_client import InvoiceClient, InvoiceSummary
+from xw_office.services.sevdesk.invoice_client import InvoiceClient, InvoiceSummary, extract_wix_order_number
 from xw_office.services.shipping.countries import country_label_for_address
 from xw_office.services.wix.client import WixOrdersClient
 
@@ -112,6 +112,9 @@ class SendungExtraction:
     updated_at: str = ""
     thread_text: str = ""
     pdf_attachments: tuple[SendungPdfAttachment, ...] = ()
+    billing_address_lines: list[str] = field(default_factory=list)
+    invoice_id: str = ""
+    invoice_date: str = ""
 
 
 @dataclass(frozen=True)
@@ -121,6 +124,9 @@ class _SendungBusinessContext:
     invoice_number: str = ""
     order_number: str = ""
     customer_name: str = ""
+    billing_address_lines: tuple[str, ...] = ()
+    invoice_id: str = ""
+    invoice_date: str = ""
     address_lines: tuple[str, ...] = ()
     products: tuple[SendungProductLine, ...] = ()
     source: str = ""
@@ -248,6 +254,18 @@ class OffeneSendungenService:
         )
         open_cases = self.load_open_cases()
         self._sync_shipping_email_snapshot(open_cases)
+        if self._flow_shipments is not None and self._flow_shipments.is_configured():
+            for case in open_cases:
+                if (
+                    case.source_type == _SOURCE_GRAPH
+                    and case.sender.casefold().endswith("@xeisworks.at")
+                    and re.match(r"^\[XWC:[0-9a-f]{32}\]", case.subject, re.I)
+                    and not self._load_saved_extraction(case.id)
+                ):
+                    try:
+                        self.extract_case_details(case.id)
+                    except Exception:  # noqa: BLE001 - retry on next refresh, keep the reference visible
+                        logger.warning("CoPilot-Versanddetails konnten nicht geladen werden.")
         self.sync_aftercare_cases()
         return open_cases
 
@@ -373,7 +391,8 @@ class OffeneSendungenService:
         """Return editable, derived shipping facts without sending mail content to Flow."""
         extraction = self._load_saved_extraction(case.id)
         manual = self.load_manual_fields(case.id)
-        if extraction is None and not manual:
+        confirmed = self._copilot_shipment_reference(case.subject, case.sender)
+        if extraction is None and not manual and not confirmed:
             return None
 
         address_lines = list(extraction.address_lines) if extraction is not None else []
@@ -389,6 +408,10 @@ class OffeneSendungenService:
 
         details: dict[str, object] = {
             "summary": summary,
+            "billing_address_lines": extraction.billing_address_lines if extraction else [],
+            "source_invoice_date": extraction.invoice_date if extraction else "",
+            "invoice_id": extraction.invoice_id if extraction else "",
+            "short_note": extraction.short_note if extraction else "",
             "pdf_attachment_names": [pdf.name for pdf in extraction.pdf_attachments[:100]] if extraction else [],
             "customer_name": extraction.customer_name if extraction is not None else case.sender_name,
             "invoice_number": extraction.invoice_number if extraction is not None else case.invoice_number,
@@ -398,7 +421,7 @@ class OffeneSendungenService:
             "products": [self._product_to_dict(product) for product in products],
             "redelivery": case.id.startswith("nachlieferung-"),
             "confidence_notes": extraction.confidence_notes if extraction is not None else [],
-            "source": extraction.source if extraction is not None else "manual",
+            "source": extraction.source if extraction is not None else ("manual" if manual else "copilot-pending"),
             "updated_at": extraction.updated_at if extraction is not None else str(manual.get("updated_at") or ""),
         }
         if case.id.startswith("nachlieferung-") and self._aftercare_repo is not None:
@@ -1158,6 +1181,7 @@ class OffeneSendungenService:
             "System-Lieferadresse wortgetreu. Erfinde niemals eine Adresse.\n"
             "3. Bei eindeutig zugeordneten Rechnungspositionen verwende deren exakte Bezeichnung und "
             "SKU. Setze source_product_index auf die 1-basierte Nummer der passenden Position.\n"
+            "Kostenfrei oder Retoure nur bei belegter Angabe, Kundenwunsch als Wunsch beschreiben. "
             "4. Bei Reklamationen waehle nur konkret nachzusendende Positionen, niemals pauschal alle "
             "Positionen der urspruenglichen Rechnung. Versandkosten und digitale Downloads sind keine "
             "Versandprodukte.\n"
@@ -1408,6 +1432,7 @@ class OffeneSendungenService:
         invoice_summary: InvoiceSummary | None = None
         invoice_customer_name = ""
         invoice_address: list[str] = []
+        billing_address: list[str] = []
         wix_address: list[str] = []
         wix_customer_name = ""
         if self._invoice_client is not None and (invoice_number or order_number):
@@ -1421,22 +1446,36 @@ class OffeneSendungenService:
                 notes.append("sevDesk-Zuordnung konnte nicht geladen werden.")
 
         if confirmed is not None and order_number and invoice_summary is not None:
-            invoice_order = str(invoice_summary.order_reference or "").strip()
+            invoice_order = extract_wix_order_number(invoice_summary.order_reference or invoice_summary.sevdesk_reference)
             if invoice_order and invoice_order != order_number:
                 invoice_summary = None
                 notes.append("Rechnung gehört zu einer anderen Bestellung.")
 
+        if confirmed and invoice_number and not invoice_summary:
+            notes.append("Rechnung konnte nicht eindeutig zugeordnet werden.")
         if invoice_summary is not None and self._invoice_client is not None:
             invoice_number = str(invoice_summary.invoice_number or invoice_number).strip()
-            order_number = str(invoice_summary.order_reference or order_number).strip()
+            if confirmed:
+                order_number = order_number or extract_wix_order_number(
+                    invoice_summary.order_reference or invoice_summary.sevdesk_reference
+                )
+            else:
+                order_number = str(invoice_summary.order_reference or order_number).strip()
             invoice_customer_name = str(invoice_summary.contact_name or "").strip()
             try:
                 invoice = self._invoice_client.fetch_invoice_by_id(invoice_summary.id)
+                if confirmed and (
+                    self._normalize_invoice_reference(invoice.get("invoiceNumber"))
+                    != self._normalize_invoice_reference(invoice_number)
+                ):
+                    raise ValueError("Rechnungsnummer stimmt nicht überein.")
+                billing_address = self._invoice_address_lines(invoice, invoice_summary, billing=True)
+                invoice_address = self._invoice_address_lines(invoice, invoice_summary, delivery_only=bool(confirmed))
                 positions = self._invoice_client.fetch_invoice_positions(invoice_summary.id)
-                invoice_address = self._invoice_address_lines(invoice, invoice_summary)
                 if not self._is_usable_address(invoice_address):
                     invoice_address = []
-                    notes.append("sevDesk-Lieferanschrift ist unvollständig.")
+                    if not confirmed:
+                        notes.append("sevDesk-Lieferanschrift ist unvollständig.")
                 products = self._invoice_product_lines(positions)
                 sources.append("sevdesk-invoice")
             except Exception as exc:  # noqa: BLE001
@@ -1462,6 +1501,8 @@ class OffeneSendungenService:
         customer_email = next(iter(customer_emails)) if len(customer_emails) == 1 else ""
 
         wix = self._wix_orders
+        if confirmed:
+            customer_email = ""
         if wix is not None and (order_number or customer_email):
             try:
                 resolver = getattr(wix, "resolve_latest_shipping_address", None)
@@ -1496,6 +1537,10 @@ class OffeneSendungenService:
                 if isinstance(wix_summary, dict):
                     wix_customer_name = str(wix_summary.get("wix_customer_name") or "").strip()
 
+                if confirmed and order_number and not billing_address and hasattr(wix, "resolve_order"):
+                    order = wix.resolve_order(order_number)
+                    if str(order.get("number")) == order_number:
+                        billing_address = WixOrdersClient.billing_address_lines_from_order(order)
                 if not products:
                     item_loader = getattr(wix, "fetch_order_line_items", None)
                     wix_items = item_loader(order_number) if callable(item_loader) else []
@@ -1560,6 +1605,9 @@ class OffeneSendungenService:
             invoice_number=invoice_number,
             order_number=order_number,
             customer_name=customer_name,
+            billing_address_lines=tuple(billing_address),
+            invoice_id=invoice_summary.id if invoice_summary and "sevdesk-invoice" in sources else "",
+            invoice_date=str(invoice_summary.invoice_date or "") if invoice_summary else "",
             address_lines=tuple(address_lines),
             products=tuple(products),
             source="+".join(dict.fromkeys(source for source in sources if source)),
@@ -1666,14 +1714,27 @@ class OffeneSendungenService:
             )
             or (normalized_order and str(summary.order_reference or "").strip() == normalized_order)
         ]
-        return exact[0] if exact else None
+        if normalized_invoice:
+            exact = [
+                item for item in exact
+                if self._normalize_invoice_reference(item.invoice_number) == normalized_invoice
+            ]
+        exact = [item for item in exact if item.id]
+        return exact[0] if len({item.id for item in exact}) == 1 else None
 
     @classmethod
     def _invoice_address_lines(
         cls,
         invoice: dict[str, Any],
         summary: InvoiceSummary,
+        *,
+        billing: bool = False,
+        delivery_only: bool = False,
     ) -> list[str]:
+        if billing:
+            invoice = {key: value for key, value in invoice.items() if not key.startswith(("delivery", "shipping"))}
+        elif delivery_only:
+            invoice = {key: value for key, value in invoice.items() if key.startswith(("delivery", "shipping"))}
         contact = (
             cast(dict[str, Any], invoice.get("contact"))
             if isinstance(invoice.get("contact"), dict)
@@ -1711,7 +1772,7 @@ class OffeneSendungenService:
             for part in (name, street, " ".join(p for p in (zip_code, city) if p), country)
             if part
         ]
-        if cls._is_usable_address(structured):
+        if cls._is_usable_address(structured) and not (billing and invoice.get("address")):
             return structured
 
         for key in ("deliveryAddress", "shippingAddress", "address"):
@@ -1824,7 +1885,9 @@ class OffeneSendungenService:
             address_from_system = bool(address_lines)
 
         products = list(extraction.products)
-        if not products and extraction.case_type == "shipment" and context.products:
+        if confirmed and extraction.source.startswith("fallback"):
+            products = []
+        if not confirmed and not products and extraction.case_type == "shipment" and context.products:
             products = list(context.products)
 
         invoice_number = context.invoice_number if confirmed else (
@@ -1855,6 +1918,8 @@ class OffeneSendungenService:
             confidence_notes.append(
                 "Systemadresse gehört zu einem anderen Kunden; bitte Lieferanschrift prüfen."
             )
+        if confirmed and not address_lines:
+            confidence_notes.append("Lieferanschrift fehlt.")
         if context.invoice_number and not context.products:
             confidence_notes.append(
                 "Rechnung zugeordnet, aber keine versandfaehige Position gefunden."
@@ -1873,6 +1938,9 @@ class OffeneSendungenService:
             ),
             short_note=extraction.short_note,
             address_lines=address_lines,
+            billing_address_lines=list(context.billing_address_lines),
+            invoice_id=context.invoice_id,
+            invoice_date=context.invoice_date,
             products=products,
             order_number=order_number,
             invoice_number=invoice_number,
@@ -2220,11 +2288,6 @@ class OffeneSendungenService:
         products: list[SendungProductLine],
         short_note: str,
     ) -> Path:
-        try:
-            import fitz
-        except Exception as exc:  # pragma: no cover
-            raise RuntimeError("PyMuPDF fuer Lieferschein-PDF nicht verfuegbar") from exc
-
         out_dir = self._repo_root() / "state" / "generated" / "lieferscheine"
         out_dir.mkdir(parents=True, exist_ok=True)
         extraction = self._load_saved_extraction(case.id)
@@ -2240,10 +2303,23 @@ class OffeneSendungenService:
         )
         out_path = out_dir / f"lieferschein_{stem}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
 
+        out_path.write_bytes(self.delivery_note_bytes(
+            order_number=order_number, invoice_number=invoice_number, address_lines=address_lines,
+            products=products, short_note=short_note,
+        ))
+        return out_path
+
+    @classmethod
+    def delivery_note_bytes(
+        cls, *, order_number: str, invoice_number: str, address_lines: list[str],
+        products: list[SendungProductLine], short_note: str,
+    ) -> bytes:
+        import fitz
+
         doc = fitz.open()
         page = doc.new_page(width=595, height=842)
         margin = 50
-        logo_path = self._repo_root() / "icons" / "logo NEU.png"
+        logo_path = cls._repo_root() / "icons" / "logo NEU.png"
         if logo_path.exists():
             page.insert_image(
                 fitz.Rect(margin, 24, margin + 190, 115),
@@ -2405,9 +2481,9 @@ class OffeneSendungenService:
         for current_page in doc:
             draw_footer(current_page)
 
-        doc.save(str(out_path))
+        data = bytes(doc.tobytes())
         doc.close()
-        return out_path
+        return data
 
     def _load_saved_extraction(self, case_id: str) -> SendungExtraction | None:
         value = self._load_json_map(_EXTRACTIONS_KEY).get(str(case_id or "").strip())
@@ -2603,6 +2679,9 @@ class OffeneSendungenService:
         return SendungExtraction(
             summary=str(data.get("summary") or "").strip(),
             short_note=str(data.get("short_note") or "").strip(),
+            billing_address_lines=self._normalize_address_lines(data.get("billing_address_lines")),
+            invoice_id=str(data.get("invoice_id") or ""),
+            invoice_date=str(data.get("invoice_date") or ""),
             address_lines=self._normalize_address_lines(data.get("address_lines")),
             products=self._normalize_products(data.get("products")),
             order_number=str(data.get("order_number") or "").strip(),
@@ -2629,6 +2708,9 @@ class OffeneSendungenService:
             "pdf_attachments": [{"id": pdf.id, "name": pdf.name, "size": pdf.size} for pdf in extraction.pdf_attachments],
             "summary": extraction.summary,
             "short_note": extraction.short_note,
+            "billing_address_lines": extraction.billing_address_lines,
+            "invoice_id": extraction.invoice_id,
+            "invoice_date": extraction.invoice_date,
             "address_lines": extraction.address_lines,
             "products": [self._product_to_dict(product) for product in extraction.products],
             "order_number": extraction.order_number,
@@ -2657,7 +2739,7 @@ class OffeneSendungenService:
     def _copilot_shipment_reference(subject: str, sender: str) -> tuple[str, str] | None:
         if not sender.casefold().endswith("@xeisworks.at"):
             return None
-        match = re.match(r"^\[XWC:[0-9a-f]{32}\] \[WIX:([0-9]{4,12}|)\]\[RE:(RE-[0-9]{6}|)\]", subject, re.I)
+        match = re.match(r"^\[XWC:[0-9a-f]{32}\] \[WIX:([0-9]{4,12}|)\]\[RE:(RE-[0-9]{1,20}|)\]", subject, re.I)
         return (match.group(1), match.group(2).upper()) if match and any(match.groups()) else None
 
     @staticmethod

@@ -362,3 +362,64 @@ def test_case_distinguishes_handed_over_quantity_and_digital_workflow():
     assert result["articles"][0]["handed_over_quantity"] == 1
     assert result["articles"][1]["handed_over_quantity"] is None
     assert result["digital_license_state"] == "DRAFT_READY"
+
+
+def test_shipping_projects_distinct_addresses_and_standalone_invoice_only_for_verified_contact():
+    client, _, invoices, _, order = fixture()
+    order["shippingInfo"] = {"shippingAddress": {
+        "firstName": "Test", "lastName": "Empfänger", "addressLine1": "Lieferweg 3",
+        "postalCode": "4020", "city": "Linz", "country": "AT",
+    }}
+    order["billingInfo"] = {
+        "contactDetails": {"company": "Test GmbH"},
+        "address": {"addressLine1": "Rechnungsweg 9", "postalCode": "1010", "city": "Wien", "country": "AT"},
+    }
+    invoices.list_invoice_summaries.return_value = []
+    data = read(client, dict(REQUEST, shipping=True)).json()["shipment"]
+    assert "Lieferweg 3" in data["delivery"]
+    assert "Rechnungsweg 9" in data["billing"]
+    assert read(client).json()["shipment"] is None
+
+    invoice = InvoiceSummary(id="123", invoiceNumber="RE-123456", contact_name="Test GmbH")
+    invoices.search_by_invoice_number.return_value = [invoice]
+    invoices.fetch_invoice_by_id.return_value = {
+        "id": "123", "invoiceNumber": "RE-123456", "contact": {"id": "42"},
+        "address": "Test GmbH\nRechnungsweg 9\n1010 Wien",
+        "deliveryAddress": "Test Empfänger\nLieferweg 3\n4020 Linz",
+    }
+    invoices.fetch_invoice_positions.return_value = [{"name": "Heft", "quantity": 2}]
+    request = dict(REQUEST, kind="invoice", number="RE-123456", shipping=True)
+    invoices.contact_has_email.return_value = False
+    assert read(client, request).status_code == 409
+    invoices.contact_has_email.return_value = True
+    result = read(client, request).json()
+    assert result["shipment"]["invoice_id"] == "123"
+    assert result["articles"][0]["quantity"] == 2
+    assert "Lieferweg 3" in result["shipment"]["delivery"]
+    assert "Rechnungsweg 9" in result["shipment"]["billing"]
+
+
+def test_shipping_documents_use_exact_invoice_and_render_delivery_without_internal_summary():
+    import fitz
+
+    client, _, invoices, _, _ = fixture()
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    path = "/api/v1/copilot/shipment-document"
+    invoices.fetch_invoice_by_id.return_value = {"invoiceNumber": "RE-123456"}
+    payload = {"kind": "invoice", "invoice_id": "123", "invoice_number": "RE-111111"}
+    assert client.post(path, headers=headers, json=payload).status_code == 409
+    invoices.get_invoice_pdf.assert_not_called()
+    invoices.get_invoice_pdf.return_value = b"%PDF-1.7"
+    assert client.post(path, headers=headers, json=dict(payload, invoice_number="RE-123456")).content == b"%PDF-1.7"
+    data = {
+        "kind": "delivery", "order_number": "22058", "invoice_number": "RE-123456",
+        "address_lines": ["Test Empfänger", "Lieferweg 3", "4020 Linz"],
+        "products": [{"quantity": "2", "name": "Bier-Polka", "sku": "DEMO-1"}],
+        "summary": "Interne Notiz",
+    }
+    response = client.post(path, headers=headers, json=data)
+    assert response.status_code == 200
+    with fitz.open(stream=response.content, filetype="pdf") as doc:
+        text = doc[0].get_text()
+    assert "Bier-Polka" in text and "Lieferweg 3" in text and "RE-123456" in text
+    assert "Interne Notiz" not in text
