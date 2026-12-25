@@ -37,3 +37,9 @@
 - Web/PWA: vorhandene Vitest-Tests ergänzen, bei sichtbaren oder interaktiven Änderungen zusätzlich Playwright gegen lokale/staging Testdaten verwenden; relevante Figma-Referenzen mit der Figma-Integration lesen.
 - BrowserStack-Tests ausschließlich **Windows und Android**; niemals macOS, iOS, Linux oder andere Cloud-Plattformen auswählen. Keine produktiven Logins, echten Kundendaten oder schreibenden Zahlungs-/Versand-Tests im Cloud-Test.
 - Tool-Zugänge ausschließlich über autorisierte OAuth-Verbindungen bzw. Doppler (`xw-office/dev`) laden. Keine Produktionsgeheimnisse an gerendertes UI, Dritttool, Logs oder Git übergeben. Nicht jedes Tool für jeden Umbau erzwingen; wenn ein relevanter Test nicht möglich ist, konkreten Grund und Ersatzprüfung dokumentieren.
+
+# CodeScene CodeHealth MCP
+
+- For changes to supported source code, use the local CodeScene MCP. Skip documentation-only changes. On first use or connection problems, run `verify_installation` in the repository. Reuse an existing login and keep credentials out of Git and logs.
+- Before editing existing files, capture their baseline with `code_health_score`. Run `code_health_review` on affected files after editing and `pre_commit_code_health_safeguard` before committing. Check which files were actually covered.
+- Fix new maintainability problems within scope and recheck. Keep existing tests and release checks in force. If CodeScene is unavailable or skips relevant files, report the gap and the checks run instead. Never count an unchecked change as a pass.
