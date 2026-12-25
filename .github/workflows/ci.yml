@@ -14,7 +14,7 @@ jobs:
       python: ${{ steps.scope.outputs.python }}
       desktop: ${{ steps.scope.outputs.desktop }}
       web: ${{ steps.scope.outputs.web }}
-      hub_api: ${{ steps.scope.outputs.hub_api }}
+      hub_scope: ${{ steps.scope.outputs.hub_scope }}
       lean_web: ${{ steps.scope.outputs.lean_web }}
     steps:
       - uses: actions/checkout@v7
@@ -43,11 +43,45 @@ jobs:
           if unchanged src config requirements-web.txt Dockerfile.web .github/workflows/ci.yml; then
             echo "lean_web=false" >> "$GITHUB_OUTPUT"
           fi
-          # Only narrow the API suite for isolated desktop and document changes.
-          if unchanged . ':(exclude)src/xw_office/ui/**' ':(exclude)tests/ui/**' \
-            ':(exclude)resources/**' ':(exclude)icons/**' ':(exclude)docs/**' \
-            ':(exclude)markdowns/**' ':(exclude)*.md'; then
-            echo "hub_api=false" >> "$GITHUB_OUTPUT"
+          # Only narrow the suite for known, isolated domains. Shared code,
+          # mixed changes, new dependencies and manual runs keep every test.
+          desktop_paths=(
+            ':(exclude)src/xw_office/ui/**' ':(exclude)tests/ui/**'
+            ':(exclude)resources/**' ':(exclude)icons/**' ':(exclude)docs/**'
+            ':(exclude)markdowns/**' ':(exclude)*.md'
+          )
+          if unchanged . "${desktop_paths[@]}"; then
+            echo "hub_scope=desktop" >> "$GITHUB_OUTPUT"
+          elif unchanged . "${desktop_paths[@]}" \
+            ':(exclude)src/xw_office/services/product_hub/wix_*.py' \
+            ':(exclude)src/xw_office/services/product_hub/catalog_list.py' \
+            ':(exclude)src/xw_office/services/product_hub/catalog_worker_cli.py' \
+            ':(exclude)src/xw_office/services/product_hub/onboarding*.py' \
+            ':(exclude)src/xw_office/services/wix/product_details_client.py' \
+            ':(exclude)src/xw_office/web/routers/wix_catalog_edit.py' \
+            ':(exclude)src/xw_office/web/routers/products.py' \
+            ':(exclude)tests/unit/test_product_hub_edit_api.py' ':(exclude)tests/unit/test_product_hub_web_api.py' \
+            ':(exclude)tests/unit/test_catalog_list.py' \
+            ':(exclude)tests/unit/test_wix_*.py' ':(exclude)tests/unit/test_product_hub_wix_*.py' \
+            ':(exclude)tests/unit/test_product_hub_onboarding.py' ':(exclude)tests/unit/test_product_hub_catalog_worker.py'; then
+            echo "hub_scope=catalog" >> "$GITHUB_OUTPUT"
+          elif unchanged . "${desktop_paths[@]}" \
+            ':(exclude)src/xw_office/services/invoice_collection/**' \
+            ':(exclude)src/xw_office/services/invoice_processing/**' \
+            ':(exclude)src/xw_office/services/finanzonline/**' \
+            ':(exclude)src/xw_office/services/digital_licenses/**' \
+            ':(exclude)src/xw_office/services/printing/**' \
+            ':(exclude)src/xw_office/services/sendungen/**' \
+            ':(exclude)src/xw_office/services/customer_aftercare/**' \
+            ':(exclude)tests/unit/test_invoice_collection_*.py' \
+            ':(exclude)tests/unit/test_invoice_processing_*.py' \
+            ':(exclude)tests/unit/test_edu_invoice_routing.py' \
+            ':(exclude)tests/unit/test_digital_license_service.py' \
+            ':(exclude)tests/unit/test_uva_*.py' ':(exclude)tests/unit/test_oss_*.py' \
+            ':(exclude)tests/unit/test_customer_aftercare_*.py' \
+            ':(exclude)tests/unit/test_offene_sendungen_service.py' \
+            ':(exclude)tests/unit/test_printing_*.py'; then
+            echo "hub_scope=operations" >> "$GITHUB_OUTPUT"
           fi
 
   web-startup:
@@ -97,12 +131,14 @@ jobs:
         run: ruff check src/
       - name: Unit and integration tests
         env:
-          HUB_API: ${{ needs.changes.outputs.hub_api }}
+          HUB_SCOPE: ${{ needs.changes.outputs.hub_scope }}
         run: |
-          $selection = @()
-          if ($env:HUB_API -eq 'false') {
-            $selection += '--ignore-glob=tests/unit/test_product_hub_*api.py'
+          $excluded = switch ($env:HUB_SCOPE) {
+            'desktop'    { '*api' }
+            'catalog'    { 'sharing_api' }
+            'operations' { 'sharing_api'; 'sync_api'; 'edit_api'; 'web_api'; 'drafts' }
           }
+          $selection = @($excluded | ForEach-Object { "--ignore-glob=tests/unit/test_product_hub_$_.py" })
           pytest tests/unit tests/integration -q @selection
       - name: Desktop tests
         if: needs.changes.outputs.desktop != 'false'

@@ -1,5 +1,13 @@
 # Entwicklungs- und Testwerkzeuge
 
+## CI-Testauswahl (25.12.2026)
+
+Vor einer Freigabe den Workflow **CI** auf der Zielrevision manuell starten. Die vollständige Suite läuft auch bei gemeinsamen Modellen, geänderten Abhängigkeiten und gemischten Fachbereichen.
+
+Bei isolierten Katalogänderungen entfallen die Tests der API für geteilte Kataloge. Bei Änderungen an Rechnungen, FinanzOnline, digitalen Lizenzen, Versand, Druck und Kundenservice entfallen die Product-Hub-Tests für Freigaben, Synchronisierung, Bearbeitung, Kataloganzeige und Entwürfe. Die Bestands-API bleibt in beiden Fällen aktiv. Für reine Desktop-Änderungen gilt die bisherige Auswahl.
+
+Die Auswahl wurde mit synthetischen Git-Änderungen und lokaler pytest-Sammlung für die vier Varianten geprüft. In allen Varianten waren die Tests für Rechnungsverarbeitung, Versand, Nachlieferung, Bestandsbuchung und START enthalten.
+
 ## B2B-Falschlieferung und START (25.12.2026)
 
 - 206 Unit-Tests und 35 pytest-qt-Tests bei 125 % Skalierung bestanden. Ruff und gezieltes mypy bestanden. Der native Dialog wurde bei 640 × 490 und mit Scrollbereich geprüft. Die lokale Aufnahme liegt unter `.tmp/wrong-delivery-review.png`.
