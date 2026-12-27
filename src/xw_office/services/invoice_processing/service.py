@@ -5091,78 +5091,67 @@ class InvoiceProcessingService:
         cache_key = str(invoice_id)
         expected_revision = str(source_updated_at or "").strip()
         generation = self._current_invoice_snapshot_generation()
-        with self._invoice_snapshot_lock:
-            cached = self._invoice_pdf_cache.get(cache_key)
-            if cached:
-                cached_revision = self._invoice_pdf_cache_revisions.get(cache_key, "")
-                revision_matches = cached_revision == expected_revision
-                sanity_issue = self._invoice_pdf_sanity_issue(
-                    cached,
-                    expected_invoice_number=expected_invoice_number,
-                )
-                if revision_matches and not sanity_issue:
-                    self._invoice_pdf_cache.move_to_end(cache_key)
-                    return cached
-                if not revision_matches:
-                    logger.debug(
-                        "Invoice %s PDF cache revision changed; fetching current document",
-                        invoice_id,
-                    )
-                if sanity_issue:
-                    logger.debug("Invoice %s PDF cache rejected: %s", invoice_id, sanity_issue)
-                self._drop_invoice_pdf_cache_entry(cache_key)
-        extractor = getattr(self._invoices, "extract_pdf_from_payload", None)
+        cached = self._cached_invoice_pdf(cache_key, expected_revision, expected_invoice_number)
+        if cached:
+            return cached
+
         last_exc: Exception | None = None
         for attempt, delay in enumerate((0.0, 0.5, 1.0, 2.0, 4.0), start=1):
             if delay:
                 time.sleep(delay)
             try:
-                render_payload = self._invoices.render_invoice_pdf(invoice_id)
-                if callable(extractor):
-                    rendered_pdf_result = extractor(render_payload)
-                    rendered_pdf = (
-                        bytes(rendered_pdf_result)
-                        if isinstance(rendered_pdf_result, (bytes, bytearray))
-                        else b""
-                    )
-                    if rendered_pdf:
-                        sanity_issue = self._invoice_pdf_sanity_issue(
-                            rendered_pdf,
-                            expected_invoice_number=expected_invoice_number,
-                        )
-                        if sanity_issue:
-                            logger.info(
-                                "Invoice %s renderPdf ignored: %s", invoice_id, sanity_issue
-                            )
-                        else:
-                            with self._invoice_snapshot_lock:
-                                if generation == self._invoice_snapshot_generation:
-                                    self._cache_invoice_pdf(
-                                        cache_key,
-                                        rendered_pdf,
-                                        source_updated_at=expected_revision,
-                                    )
-                            return rendered_pdf
-                pdf_bytes = self._invoices.get_invoice_pdf(invoice_id)
-                if pdf_bytes:
-                    sanity_issue = self._invoice_pdf_sanity_issue(
-                        pdf_bytes,
-                        expected_invoice_number=expected_invoice_number,
-                    )
-                    if sanity_issue:
-                        raise ValueError(f"sevDesk PDF unplausibel: {sanity_issue}")
-                    with self._invoice_snapshot_lock:
-                        if generation == self._invoice_snapshot_generation:
-                            self._cache_invoice_pdf(
-                                cache_key,
-                                pdf_bytes,
-                                source_updated_at=expected_revision,
-                            )
-                    return pdf_bytes
+                pdf_bytes = self._fetch_invoice_pdf(invoice_id, expected_invoice_number)
             except Exception as exc:  # noqa: BLE001 - retry transient sevDesk render/getPdf states.
                 last_exc = exc
                 logger.info("Invoice %s PDF attempt %s failed: %s", invoice_id, attempt, exc)
-        raise RuntimeError("PDF nicht verfügbar") from last_exc
+                continue
+            if not pdf_bytes:
+                continue
+            with self._invoice_snapshot_lock:
+                if generation == self._invoice_snapshot_generation:
+                    self._cache_invoice_pdf(cache_key, pdf_bytes, source_updated_at=expected_revision)
+            return pdf_bytes
+        raise RuntimeError("PDF nicht verf?gbar") from last_exc
+
+    def _cached_invoice_pdf(
+        self, cache_key: str, expected_revision: str, expected_invoice_number: str
+    ) -> bytes | None:
+        with self._invoice_snapshot_lock:
+            cached = self._invoice_pdf_cache.get(cache_key)
+            if not cached:
+                return None
+            revision = self._invoice_pdf_cache_revisions.get(cache_key, "")
+            issue = self._invoice_pdf_sanity_issue(
+                cached, expected_invoice_number=expected_invoice_number
+            )
+            if revision == expected_revision and not issue:
+                self._invoice_pdf_cache.move_to_end(cache_key)
+                return cached
+            if revision != expected_revision:
+                logger.debug("Invoice %s PDF cache revision changed; fetching current document", cache_key)
+            if issue:
+                logger.debug("Invoice %s PDF cache rejected: %s", cache_key, issue)
+            self._drop_invoice_pdf_cache_entry(cache_key)
+            return None
+
+    def _fetch_invoice_pdf(self, invoice_id: str, expected_invoice_number: str) -> bytes:
+        extractor = getattr(self._invoices, "extract_pdf_from_payload", None)
+        payload = self._invoices.render_invoice_pdf(invoice_id)
+        rendered = extractor(payload) if callable(extractor) else None
+        if isinstance(rendered, (bytes, bytearray)) and rendered:
+            pdf = bytes(rendered)
+            issue = self._invoice_pdf_sanity_issue(pdf, expected_invoice_number=expected_invoice_number)
+            if not issue:
+                return pdf
+            logger.info("Invoice %s renderPdf ignored: %s", invoice_id, issue)
+
+        pdf = self._invoices.get_invoice_pdf(invoice_id)
+        if not pdf:
+            return pdf
+        issue = self._invoice_pdf_sanity_issue(pdf, expected_invoice_number=expected_invoice_number)
+        if issue:
+            raise ValueError(f"sevDesk PDF unplausibel: {issue}")
+        return pdf
 
     def _cache_invoice_pdf(
         self,

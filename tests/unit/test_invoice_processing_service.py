@@ -2467,6 +2467,36 @@ def test_invoice_pdf_cache_checks_expected_number_and_obeys_byte_limit(
     assert list(service._invoice_detail_cache) == ["two", "three"]  # noqa: SLF001
 
 
+@pytest.mark.parametrize("valid_render", [True, False])
+def test_invoice_pdf_only_caches_valid_document(
+    monkeypatch: pytest.MonkeyPatch, valid_render: bool
+) -> None:
+    summary = InvoiceSummary(id="pdf-render", invoiceNumber="RE-PDF")
+    client = _InvoiceClientStub([summary])
+    service = InvoiceProcessingService(AppConfig(), client, _RepoStub({}))  # type: ignore[arg-type]
+    monkeypatch.setattr(client, "extract_pdf_from_payload", lambda _: bytearray(b"render"), raising=False)
+    monkeypatch.setattr(
+        service,
+        "_invoice_pdf_sanity_issue",
+        lambda pdf, *, expected_invoice_number: "wrong invoice" if pdf == b"render" and not valid_render else "",
+    )
+    expected = b"render" if valid_render else b"%PDF-1.4\nstub"
+    for _ in range(2):
+        assert service._get_invoice_pdf_bytes(summary.id, expected_invoice_number="RE-PDF") == expected
+    assert client.render_calls == [summary.id]
+    assert service._invoice_pdf_cache[summary.id] == expected
+
+
+def test_invoice_pdf_refresh_during_fetch_prevents_stale_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    summary = InvoiceSummary(id="pdf-refresh", invoiceNumber="RE-PDF")
+    client = _InvoiceClientStub([summary])
+    service = InvoiceProcessingService(AppConfig(), client, _RepoStub({}))  # type: ignore[arg-type]
+    monkeypatch.setattr(service, "_invoice_pdf_sanity_issue", lambda *_args, **_kwargs: "")
+    monkeypatch.setattr(client, "render_invoice_pdf", service.invalidate_invoice_detail_cache)
+    assert service._get_invoice_pdf_bytes(summary.id) == b"%PDF-1.4\nstub"
+    assert summary.id not in service._invoice_pdf_cache
+
+
 def test_invoice_pdf_cache_refreshes_after_remote_source_revision_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
