@@ -15,7 +15,7 @@ from pytest import MonkeyPatch, mark
 from pytestqt.qtbot import QtBot
 from PySide6.QtWidgets import QCheckBox, QDialog, QLabel, QMessageBox, QSpinBox, QToolButton
 
-from xw_office.bootstrap import register_default_services
+from tests.ui.rechnungen_fixture import register_invoice_test_services
 from xw_office.core.config import AppConfig, InventorySection
 from xw_office.core.container import Container
 from xw_office.core.signals import AppSignals
@@ -79,7 +79,7 @@ def _build_container(*, start_stock_booking_enabled: bool = False) -> Container:
     )
     container = Container(cfg)
     container.register(AppSignals, lambda _: AppSignals())
-    register_default_services(container)
+    register_invoice_test_services(container)
     return container
 
 

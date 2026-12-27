@@ -5,7 +5,7 @@ import time
 
 from PySide6.QtWidgets import QToolButton
 
-from xw_office.bootstrap import register_default_services
+from tests.ui.rechnungen_fixture import register_invoice_test_services
 from xw_office.core.config import AppConfig
 from xw_office.core.container import Container
 from xw_office.core.signals import AppSignals
@@ -17,7 +17,7 @@ def _build_container() -> Container:
     cfg = AppConfig()
     container = Container(cfg)
     container.register(AppSignals, lambda _: AppSignals())
-    register_default_services(container)
+    register_invoice_test_services(container)
     return container
 
 
