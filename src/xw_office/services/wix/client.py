@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from xw_office.core.performance_metrics import performance_metrics
 from xw_office.services.shipping.countries import country_label_for_address, country_name_en
 from xw_office.services.wix.order_cache import WixOrderCache
+from xw_office.services.wix.order_payments import parse_order_payment_details
 from xw_office.services.wix.catalog_reads import query_cursor_rows, variant_identity
 
 if TYPE_CHECKING:
@@ -2780,128 +2781,7 @@ class WixOrdersClient:
                     "WixOrdersClient payment details order_id=%s failed: %s", real_id, exc
                 )
                 return {}
-        if not isinstance(payload, dict):
-            return {}
-        order_transactions = payload.get("orderTransactions")
-        if isinstance(order_transactions, list):
-            sources = [item for item in order_transactions if isinstance(item, dict)]
-        elif isinstance(order_transactions, dict):
-            sources = [order_transactions]
-        else:
-            sources = [payload]
-        if not sources:
-            return {}
-
-        provider_ids: list[str] = []
-        primary_provider_id = ""
-        provider_hint = ""
-        payment_status = ""
-        payment_created = ""
-        payment_updated = ""
-        amount = ""
-        payments_to_read: list[dict[str, Any]] = []
-        for source in sources:
-            for key in (
-                "paymentProviderTransactionId",
-                "paymentGatewayTransactionId",
-                "externalTransactionId",
-            ):
-                candidate = str(source.get(key) or payload.get(key) or "").strip()
-                if candidate:
-                    provider_ids.append(candidate)
-                    if not primary_provider_id:
-                        primary_provider_id = candidate
-            if not provider_hint:
-                provider_hint = str(
-                    source.get("paymentProvider")
-                    or source.get("provider")
-                    or payload.get("paymentProvider")
-                    or payload.get("provider")
-                    or ""
-                ).strip()
-            if not payment_status:
-                payment_status = str(
-                    source.get("paymentStatus") or payload.get("paymentStatus") or ""
-                ).strip()
-            if not payment_created:
-                payment_created = str(
-                    source.get("paymentCreatedDate") or payload.get("paymentCreatedDate") or ""
-                ).strip()
-            if not payment_updated:
-                payment_updated = str(
-                    source.get("paymentUpdatedDate") or payload.get("paymentUpdatedDate") or ""
-                ).strip()
-            if not amount:
-                amount = str(source.get("amount") or payload.get("amount") or "").strip()
-            payments = source.get("payments")
-            if isinstance(payments, list):
-                payments_to_read.extend(
-                    payment for payment in payments if isinstance(payment, dict)
-                )
-
-        # Wix currently returns the actual provider as
-        # regularPaymentDetails.paymentProvider (for example "Stripe").  Older
-        # payloads used provider, so accept both.  Prefer an approved payment
-        # when an order contains multiple attempts.
-        payments_to_read.sort(
-            key=lambda payment: (
-                str(payment.get("status") or "").strip().upper() not in {"APPROVED", "PAID"}
-            )
-        )
-        for payment in payments_to_read:
-            if not isinstance(payment, dict):
-                continue
-            regular = _dict_or_empty(payment.get("regularPaymentDetails"))
-            for key in ("providerTransactionId", "gatewayTransactionId", "paymentOrderId"):
-                candidate = str(regular.get(key) or payment.get(key) or "").strip()
-                if candidate:
-                    provider_ids.append(candidate)
-                    if not primary_provider_id:
-                        primary_provider_id = candidate
-            if not provider_hint:
-                provider_hint = str(
-                    regular.get("paymentProvider")
-                    or payment.get("paymentProvider")
-                    or payment.get("provider")
-                    or regular.get("provider")
-                    or regular.get("paymentMethodId")
-                    or regular.get("paymentMethod")
-                    or ""
-                ).strip()
-            if not payment_status:
-                payment_status = str(payment.get("status") or regular.get("status") or "").strip()
-            if not payment_created:
-                payment_created = str(
-                    payment.get("createdDate") or payment.get("createdAt") or ""
-                ).strip()
-            if not payment_updated:
-                payment_updated = str(
-                    payment.get("updatedDate") or payment.get("updatedAt") or ""
-                ).strip()
-            amount_obj = _dict_or_empty(payment.get("amount"))
-            if not amount:
-                amount = str(
-                    amount_obj.get("amount")
-                    or amount_obj.get("value")
-                    or source.get("amount")
-                    or ""
-                ).strip()
-
-        unique_provider_ids: list[str] = []
-        for candidate in provider_ids:
-            if candidate and candidate not in unique_provider_ids:
-                unique_provider_ids.append(candidate)
-        if not primary_provider_id and unique_provider_ids:
-            primary_provider_id = unique_provider_ids[0]
-        return {
-            "paymentStatus": payment_status,
-            "provider": provider_hint,
-            "providerTransactionId": primary_provider_id,
-            "providerTransactionIds": unique_provider_ids,
-            "paymentCreatedDate": payment_created,
-            "paymentUpdatedDate": payment_updated,
-            "amount": amount,
-        }
+        return parse_order_payment_details(payload)
 
     def get_fulfillable_items(self, reference: str) -> list[dict[str, Any]]:
         started = time.perf_counter()

@@ -10,6 +10,7 @@ import pytest
 from xw_office.services.wix.client import WixOrdersClient
 from xw_office.services.wix.client import _parse_order_line_item
 from xw_office.services.wix.order_cache import WixOrderCache
+from xw_office.services.wix.order_payments import parse_order_payment_details
 
 
 class _Secrets:
@@ -958,6 +959,24 @@ def test_fetch_order_payment_details_reads_current_wix_payment_provider(monkeypa
     assert details["provider"] == "Stripe"
     assert details["paymentStatus"] == "APPROVED"
     assert details["providerTransactionId"] == "08ede05f-1f9f-4c2a-a27a-2328b5fe5928"
+    assert details["amount"] == "29.90"
+
+
+def test_order_payment_attempts_prioritize_approved_and_deduplicate_ids() -> None:
+    details = parse_order_payment_details({"orderTransactions": [
+        {"payments": [{"status": "DECLINED", "providerTransactionId": "failed"}]},
+        {"payments": [
+            {"status": "APPROVED", "amount": {"value": "29.90"}, "regularPaymentDetails": {
+                "providerTransactionId": "approved", "gatewayTransactionId": "approved",
+                "paymentProvider": "Stripe",
+            }},
+            {"status": "PAID", "providerTransactionId": "second"},
+        ]},
+    ]})
+    assert details["providerTransactionIds"] == ["approved", "second", "failed"]
+    assert details["providerTransactionId"] == "approved"
+    assert details["paymentStatus"] == "APPROVED"
+    assert details["provider"] == "Stripe"
     assert details["amount"] == "29.90"
 
 
