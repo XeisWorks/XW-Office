@@ -2812,52 +2812,17 @@ class InvoiceProcessingService:
             if str(summary.id) in paid_cases:
                 resumable.append((summary, delivery_kind))
                 continue
-            if delivery_kind == "digital":
-                if not is_recent(
-                    flags.last_run_iso,
-                    max_age=_FULFILLMENT_RESUME_MAX_AGE,
-                ):
-                    continue
-                needs_work = bool(
-                    flags.last_error
-                    or not flags.mail_sent
-                    or (flags.payment_applicable and not flags.payment_booked)
-                    or (flags.wix_applicable and not flags.wix_fulfilled)
-                )
-            else:
-                needs_work = bool(
-                    flags.last_error
-                    or not flags.invoice_printed
-                    or not flags.label_printed
-                    or flags.pending_delivery_note is not None
-                    or not flags.mail_sent
-                    or (flags.payment_applicable and not flags.payment_booked)
-                    or (flags.wix_applicable and not flags.wix_fulfilled)
-                    or self._inventory_booking_retry_pending(flags.last_warning)
-                )
-            if needs_work:
-                # An uncertain Graph send cannot be replayed safely. Keep the
-                # journal error visible, but do not count the same blocked mail
-                # as a fresh failure on every later START.
-                if not flags.mail_sent:
-                    claim = self._operation_claims.get(summary.id, "invoice_mail")
-                    other_work = bool(
-                        (flags.payment_applicable and not flags.payment_booked)
-                        or (flags.wix_applicable and not flags.wix_fulfilled)
-                        or (
-                            delivery_kind != "digital"
-                            and (
-                                not flags.invoice_printed
-                                or not flags.label_printed
-                                or flags.pending_delivery_note is not None
-                                or self._inventory_booking_retry_pending(flags.last_warning)
-                            )
-                        )
-                    )
-                    if claim is not None and claim.state in {"running", "unknown"} and not other_work:
-                        blocked_mail_claim_ids.append(str(summary.id))
-                        continue
-                resumable.append((summary, delivery_kind))
+            if delivery_kind == "digital" and not is_recent(
+                flags.last_run_iso, max_age=_FULFILLMENT_RESUME_MAX_AGE,
+            ):
+                continue
+            other_work = self._resume_has_other_work(flags, delivery_kind)
+            if flags.mail_sent and not flags.last_error and not other_work:
+                continue
+            if not flags.mail_sent and self._resume_mail_is_blocked(summary.id) and not other_work:
+                blocked_mail_claim_ids.append(str(summary.id))
+                continue
+            resumable.append((summary, delivery_kind))
 
         resumable.sort(
             key=lambda item: self._start_processing_priority(
@@ -2866,6 +2831,26 @@ class InvoiceProcessingService:
             )
         )
         return states, resumable, blocked_mail_claim_ids, failures
+
+    def _resume_has_other_work(self, flags: FulfillmentFlags, delivery_kind: str) -> bool:
+        """Check outstanding steps independently of the mail claim and journal error."""
+        if flags.payment_applicable and not flags.payment_booked:
+            return True
+        if flags.wix_applicable and not flags.wix_fulfilled:
+            return True
+        if delivery_kind == "digital":
+            return False
+        return (
+            not flags.invoice_printed
+            or not flags.label_printed
+            or flags.pending_delivery_note is not None
+            or self._inventory_booking_retry_pending(flags.last_warning)
+        )
+
+    def _resume_mail_is_blocked(self, invoice_id: str) -> bool:
+        """An uncertain Graph send must not be replayed or counted as a fresh failure."""
+        claim = self._operation_claims.get(invoice_id, "invoice_mail")
+        return claim is not None and claim.state in {"running", "unknown"}
 
     def _resume_incomplete_fulfillment(
         self,

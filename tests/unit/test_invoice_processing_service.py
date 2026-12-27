@@ -1758,6 +1758,37 @@ def test_start_resume_retries_stock_warning_after_other_steps_completed() -> Non
     assert service.read_fulfillment_flags(summary.id).last_warning == ""
 
 
+@pytest.mark.parametrize(
+    ("kind", "printed", "booked", "expected_resume"),
+    [
+        ("digital", False, True, False),
+        ("physical", False, True, True),
+        ("physical", True, False, True),
+        ("physical", True, True, False),
+    ],
+)
+def test_start_resume_blocks_uncertain_mail_only_when_other_steps_are_complete(
+    monkeypatch: pytest.MonkeyPatch, kind: str, printed: bool, booked: bool, expected_resume: bool,
+) -> None:
+    summary = InvoiceSummary(id="resume", status=1000, order_reference="20530")
+    service = InvoiceProcessingService(
+        AppConfig(), _InvoiceClientStub([summary]), _ClaimRepoStub({})  # type: ignore[arg-type]
+    )
+    monkeypatch.setattr(service, "_load_summary_by_id", lambda _: summary)
+    monkeypatch.setattr(service, "_start_delivery_kind", lambda _: kind)
+    service.write_fulfillment_flags(summary.id, FulfillmentFlags(
+        last_run_iso=datetime.now(timezone.utc).isoformat(),
+        invoice_printed=printed, label_printed=printed,
+        payment_applicable=True, payment_booked=booked, mail_applicable=True,
+    ))
+    claim = service._operation_claims.acquire(summary.id, "invoice_mail")
+    service._operation_claims.finish(claim, "unknown", error="Uncertain")
+    _, pending, blocked, failures = service._prepare_start_resume(record_load_errors=False)
+    assert pending == ([(summary, kind)] if expected_resume else [])
+    assert blocked == ([] if expected_resume else [summary.id])
+    assert failures == 0
+
+
 def test_start_resume_reports_uncertain_mail_without_retry_or_refreshing_age() -> None:
     summary = InvoiceSummary(
         id="mail-resume-unknown",
