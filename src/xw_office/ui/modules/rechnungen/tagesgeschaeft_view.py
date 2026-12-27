@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import time
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, cast
@@ -106,6 +106,14 @@ def _string_items(value: object) -> list[str]:
     if not isinstance(value, (list, tuple, set)):
         return []
     return [text for item in value if (text := str(item).strip())]
+
+
+@dataclass(frozen=True)
+class _PrepaymentReview:
+    cases: list[dict[str, Any]]
+    candidates: list[dict[str, Any]]
+    error: str
+    paid_ids: set[str]
 
 
 class _QueueTabView(QWidget):
@@ -1475,6 +1483,48 @@ class TagesgeschaeftView(QWidget):
         dialog.finished.connect(finished)
         dialog.open()
 
+    def _load_start_invoices(
+        self, service: InvoiceProcessingService, order_mail: OrderMailService | None,
+    ) -> list[InvoiceSummary]:
+        if order_mail is not None:
+            if self._start_selected_only:
+                return service.load_start_review_scope(invoice_ids=self._start_selected_invoice_ids)
+            return service.load_start_review_scope()
+        if self._start_selected_only:
+            summaries = list(self._start_selected_summaries)
+        else:
+            summaries = service.load_invoice_summaries(status=100, limit=1000, offset=0)
+        return service.filter_start_ready(summaries)
+
+    def _load_prepayment_review(self, service: InvoiceProcessingService) -> _PrepaymentReview:
+        prepayment = getattr(service, "prepayment", None)
+        if prepayment is None:
+            return _PrepaymentReview([], [], "", set())
+        cases = prepayment.store.snapshot()["cases"]
+        scope = set(self._start_selected_invoice_ids) if self._start_selected_only else None
+        review = [
+            case for case in cases.values()
+            if case["state"] == "REVIEW_REQUIRED" and (scope is None or case["invoice_id"] in scope)
+        ]
+        paid_ids = {key for key, case in cases.items() if case["state"] in {"PAID_READY", "FULFILLING"}}
+        try:
+            candidates = prepayment.payment_candidates(service.prepayment_configuration()[1])
+            if scope is not None:
+                candidates = [item for item in candidates if item["case"]["invoice_id"] in scope]
+        except Exception as exc:
+            return _PrepaymentReview(review, [], str(exc), paid_ids)
+        return _PrepaymentReview(review, candidates, "", paid_ids)
+
+    def _load_resume_scope(
+        self, service: InvoiceProcessingService, order_mail: OrderMailService | None,
+    ) -> tuple[InvoiceSummary, ...] | None:
+        if getattr(service, "prepayment", None) is None and (order_mail is None or self._start_selected_only):
+            return None
+        resumes = service.load_start_resume_review_scope()
+        if self._start_selected_only:
+            return tuple(row for row in resumes if row.id in self._start_selected_invoice_ids)
+        return tuple(resumes)
+
     def _begin_start_preflight(self) -> None:
         signals: AppSignals = self._container.resolve(AppSignals)
         shipping_dialog = ShippingDateDialog(self)
@@ -1488,38 +1538,10 @@ class TagesgeschaeftView(QWidget):
         def job() -> StartPreflight | None:
             invoice_service: InvoiceProcessingService = self._container.resolve(InvoiceProcessingService)
             order_mail = self._configured_order_mail()
-            if self._start_selected_only and order_mail is not None:
-                summaries = invoice_service.load_start_review_scope(invoice_ids=self._start_selected_invoice_ids)
-            elif self._start_selected_only:
-                summaries = list(self._start_selected_summaries)
-            elif order_mail is not None:
-                summaries = invoice_service.load_start_review_scope()
-            else:
-                summaries = invoice_service.load_invoice_summaries(status=100, limit=1000, offset=0)
-            if order_mail is None:
-                summaries = invoice_service.filter_start_ready(summaries)
-            prepayment_cases = []
-            prepayment_candidates = []
-            prepayment_error = ""
-            prepayment = getattr(invoice_service, "prepayment", None)
-            if prepayment is not None:
-                data = prepayment.store.snapshot()
-                scope = set(self._start_selected_invoice_ids) if self._start_selected_only else None
-                prepayment_cases = [c for c in data["cases"].values()
-                    if c["state"] == "REVIEW_REQUIRED" and (scope is None or c["invoice_id"] in scope)]
-                try:
-                    prepayment_candidates = [c for c in prepayment.payment_candidates(invoice_service.prepayment_configuration()[1])
-                        if scope is None or c["case"]["invoice_id"] in scope]
-                except Exception as exc:
-                    prepayment_error = str(exc)
-            resume_scope = None
-            if (order_mail is not None and not self._start_selected_only) or prepayment is not None:
-                all_resumes = invoice_service.load_start_resume_review_scope()
-                if self._start_selected_only:
-                    all_resumes = [summary for summary in all_resumes if summary.id in self._start_selected_invoice_ids]
-                resume_scope = tuple(all_resumes)
-            paid_ids = {key for key, case in data["cases"].items() if case["state"] in {"PAID_READY", "FULFILLING"}} if prepayment is not None else set()
-            paid_resumes = [summary for summary in (resume_scope or ()) if summary.id in paid_ids]
+            summaries = self._load_start_invoices(invoice_service, order_mail)
+            review = self._load_prepayment_review(invoice_service)
+            resume_scope = self._load_resume_scope(invoice_service, order_mail)
+            paid_resumes = [summary for summary in (resume_scope or ()) if summary.id in review.paid_ids]
             shipping_scope = [*summaries, *paid_resumes]
             if self._start_abort_requested:
                 return None
@@ -1587,7 +1609,9 @@ class TagesgeschaeftView(QWidget):
                     order_mail_scope=mail_scope,
                     order_mail_resume_scope=resume_scope,
                     order_mail_scan_failed=mail_scan_failed,
-                    prepayment_cases=prepayment_cases, prepayment_candidates=prepayment_candidates, prepayment_error=prepayment_error,
+                    prepayment_cases=review.cases,
+                    prepayment_candidates=review.candidates,
+                    prepayment_error=review.error,
                 )
             inventory_service: InventoryService = self._container.resolve(InventoryService)
             invoice_requirements = invoice_service.build_invoice_inventory_requirements(
@@ -1615,7 +1639,9 @@ class TagesgeschaeftView(QWidget):
                 order_mail_scope=mail_scope,
                 order_mail_resume_scope=resume_scope,
                 order_mail_scan_failed=mail_scan_failed,
-                prepayment_cases=prepayment_cases, prepayment_candidates=prepayment_candidates, prepayment_error=prepayment_error,
+                prepayment_cases=review.cases,
+                prepayment_candidates=review.candidates,
+                prepayment_error=review.error,
             )
 
         self._start_worker = BackgroundWorker(job)

@@ -1670,6 +1670,29 @@ def test_plain_start_skips_inventory_dialog(qtbot: object, monkeypatch) -> None:
     assert called == {"product_check": 1, "dialog": 0}
 
 
+def test_selected_start_limits_prepayments_and_resumes(qtbot: QtBot, monkeypatch: MonkeyPatch) -> None:
+    container = _build_container()
+    view = TagesgeschaeftView(container)
+    qtbot.addWidget(view)
+    service = container.resolve(InvoiceProcessingService)
+    view._start_selected_only = True
+    view._start_selected_invoice_ids = ["1"]
+    cases = {key: {"invoice_id": key, "state": "REVIEW_REQUIRED"} for key in ("1", "2")}
+    prepayment = types.SimpleNamespace(
+        store=types.SimpleNamespace(snapshot=lambda: {"cases": cases}),
+        payment_candidates=lambda _: [{"case": case} for case in cases.values()],
+    )
+    monkeypatch.setattr(service, "prepayment", prepayment)
+    monkeypatch.setattr(service, "prepayment_configuration", lambda: (True, 1))
+    monkeypatch.setattr(service, "load_start_resume_review_scope", lambda: [
+        InvoiceSummary(id="1"), InvoiceSummary(id="2"),
+    ])
+    review = view._load_prepayment_review(service)
+    assert review.cases == [cases["1"]]
+    assert review.candidates == [{"case": cases["1"]}]
+    assert [row.id for row in view._load_resume_scope(service, None) or ()] == ["1"]
+
+
 def test_plain_start_checks_stock_in_preflight(qtbot: QtBot, monkeypatch: MonkeyPatch) -> None:
     container = _build_container(start_stock_booking_enabled=True)
     view = TagesgeschaeftView(container)
