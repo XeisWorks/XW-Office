@@ -136,6 +136,60 @@ def extract_wix_order_number(value: object) -> str:
     return matches[-1] if matches else ""
 
 
+def _contact_display_name(contact: dict[str, Any]) -> str:
+    company = str(contact.get("name") or "").strip()
+    first = str(contact.get("surename") or "").strip()  # sevDesk: Vorname
+    last = str(contact.get("familyname") or "").strip()
+    person = f"{first} {last}".strip()
+    return " | ".join(filter(None, (company, person)))
+
+
+def _first_country(data: dict[str, Any], *keys: str) -> str:
+    for key in keys:
+        code = _extract_country_code(data.get(key))
+        if code:
+            return code
+    return ""
+
+
+def _billing_country(raw: dict[str, Any], contact: dict[str, Any]) -> str:
+    country = _first_country(
+        raw, "addressCountry", "addressCountryCode", "country", "countryCode", "invoiceAddressCountry"
+    )
+    if country:
+        return country
+    country = _first_country(contact, "addressCountry", "country", "countryCode")
+    address = contact.get("address")
+    if country or not isinstance(address, dict):
+        return country
+    return _first_country(address, "country", "countryCode", "addressCountry")
+
+
+def _has_delivery_override(raw: dict[str, Any]) -> bool:
+    def signature(*keys: str) -> str:
+        return "|".join(str(raw.get(key) or "").strip().lower() for key in keys)
+
+    billing = signature("street", "zip", "city", "address")
+    delivery = signature(
+        "deliveryStreet", "deliveryZip", "deliveryCity", "deliveryAddress",
+        "shippingStreet", "shippingZip", "shippingCity", "shippingAddress",
+    )
+    return bool(delivery.strip("|") and delivery != billing)
+
+
+def _invoice_references(raw: dict[str, Any]) -> tuple[str, str]:
+    # The Wix bridge writes customerInternalNote. A separate reference can
+    # contain the customer's purchase order number.
+    reference = InvoiceClient.invoice_reference(raw)
+    bridge = str(raw.get("customerInternalNote") or raw.get("customerInternalNoteText") or "")
+    if bridge.startswith("LIEFERKORREKTUR:") and bridge.endswith(" | BEHALTEN"):
+        return bridge, ""
+    number = bridge.rsplit("|", 1)[-1].strip()
+    if re.fullmatch(r"\d{5}", number):
+        return reference, number
+    return reference, extract_wix_order_number(reference)
+
+
 class InvoiceSummary(BaseModel):
     """Normalized row for UI tables."""
 
@@ -196,99 +250,19 @@ class InvoiceSummary(BaseModel):
     @classmethod
     def from_api_object(cls, raw: dict[str, Any]) -> InvoiceSummary:
         contact = raw.get("contact")
-        contact_name = ""
-        if isinstance(contact, dict):
-            org = str(contact.get("name") or "").strip()
-            first = str(contact.get("surename") or "").strip()  # sevDesk: Vorname
-            last = str(contact.get("familyname") or "").strip()
-            person = f"{first} {last}".strip()
-            if org and person:
-                contact_name = f"{org} | {person}"
-            elif org:
-                contact_name = org
-            else:
-                contact_name = person
+        if not isinstance(contact, dict):
+            contact = {}
         cid = raw.get("id")
-
-        country_code = ""
-        for key in (
-            "addressCountry",
-            "addressCountryCode",
-            "country",
-            "countryCode",
-            "invoiceAddressCountry",
-        ):
-            country_code = _extract_country_code(raw.get(key))
-            if country_code:
-                break
-
-        if not country_code and isinstance(contact, dict):
-            for key in ("addressCountry", "country", "countryCode"):
-                country_code = _extract_country_code(contact.get(key))
-                if country_code:
-                    break
-            if not country_code:
-                address_obj = contact.get("address")
-                if isinstance(address_obj, dict):
-                    for key in ("country", "countryCode", "addressCountry"):
-                        country_code = _extract_country_code(address_obj.get(key))
-                        if country_code:
-                            break
-
-        delivery_country_code = ""
-        for key in ("deliveryAddressCountry", "deliveryCountry", "shippingCountry"):
-            delivery_country_code = _extract_country_code(raw.get(key))
-            if delivery_country_code:
-                break
-
-        def _norm_text(value: object) -> str:
-            return str(value or "").strip().lower()
-
-        billing_signature = "|".join(
-            _norm_text(raw.get(key))
-            for key in ("street", "zip", "city", "address")
-        )
-        delivery_signature = "|".join(
-            _norm_text(raw.get(key))
-            for key in (
-                "deliveryStreet",
-                "deliveryZip",
-                "deliveryCity",
-                "deliveryAddress",
-                "shippingStreet",
-                "shippingZip",
-                "shippingCity",
-                "shippingAddress",
-            )
-        )
-        has_delivery_override = bool(
-            delivery_signature.strip("|") and delivery_signature != billing_signature
-        )
-
-        buyer_note = str(raw.get("buyerNote") or "").strip()
-
-        sevdesk_reference = InvoiceClient.invoice_reference(raw)
-        # The Wix bridge writes customerInternalNote. A separate reference can
-        # contain the customer's purchase order number.
-        bridge_reference = str(raw.get("customerInternalNote") or raw.get("customerInternalNoteText") or "")
-        bridge_number = bridge_reference.rsplit("|", 1)[-1].strip()
-        if bridge_reference.startswith("LIEFERKORREKTUR:") and bridge_reference.endswith(" | BEHALTEN"):
-            sevdesk_reference = bridge_reference
-            order_reference = ""
-        else:
-            order_reference = (
-                bridge_number if re.fullmatch(r"\d{5}", bridge_number)
-                else extract_wix_order_number(sevdesk_reference)
-            )
-
+        country_code = _billing_country(raw, contact)
+        sevdesk_reference, order_reference = _invoice_references(raw)
         payload = {
             **raw,
             "id": str(cid) if cid is not None else "",
-            "contact_name": contact_name,
-            "buyer_note": buyer_note,
+            "contact_name": _contact_display_name(contact),
+            "buyer_note": str(raw.get("buyerNote") or "").strip(),
             "address_country_code": country_code,
-            "delivery_country_code": delivery_country_code,
-            "has_delivery_address_override": has_delivery_override,
+            "delivery_country_code": _first_country(raw, "deliveryAddressCountry", "deliveryCountry", "shippingCountry"),
+            "has_delivery_address_override": _has_delivery_override(raw),
             "is_sensitive_country": country_code.upper() in DEFAULT_SENSITIVE_COUNTRY_CODES,
             "order_reference": order_reference,
             "sevdesk_reference": sevdesk_reference,
@@ -909,14 +883,7 @@ class InvoiceClient:
             raw = next((item for item in raw if isinstance(item, dict)), {})
         if not isinstance(raw, dict):
             return ""
-        company = str(raw.get("name") or "").strip()
-        person = " ".join(
-            part for part in (
-                str(raw.get("surename") or "").strip(),
-                str(raw.get("familyname") or "").strip(),
-            ) if part
-        )
-        return f"{company} | {person}" if company and person else company or person
+        return _contact_display_name(raw)
 
     @staticmethod
     def invoice_reference(invoice: dict[str, Any]) -> str:

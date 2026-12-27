@@ -82,6 +82,28 @@ def test_invoice_summary_flags_delivery_override_and_sensitive_country() -> None
     assert "Achtung: heikles Land" in details
 
 
+def test_invoice_summary_country_precedence_and_bridge_reference() -> None:
+    raw = {
+        "id": "42", "reference": "PO 12345", "customerInternalNote": "Wix | 54321",
+        "contact": {"name": "Musikhaus", "familyname": "Muster", "country": "DE",
+                    "address": {"country": {"code": "AT"}}},
+        "invoiceAddressCountry": {"country": {"isoCode": "ch"}}, "shippingCountry": "IT",
+    }
+    summary = InvoiceSummary.from_api_object(raw)
+    assert summary.contact_name == "Musikhaus | Muster"
+    assert summary.address_country_code == "CH"
+    assert summary.delivery_country_code == "IT"
+    assert summary.order_reference == "54321"
+    del raw["invoiceAddressCountry"]
+    assert InvoiceSummary.from_api_object(raw).address_country_code == "DE"
+    del raw["contact"]["country"]
+    assert InvoiceSummary.from_api_object(raw).address_country_code == "AT"
+    raw["customerInternalNote"] = "LIEFERKORREKTUR: 12345 | BEHALTEN"
+    retained = InvoiceSummary.from_api_object(raw)
+    assert retained.order_reference == ""
+    assert retained.sevdesk_reference == raw["customerInternalNote"]
+
+
 def test_invoice_summary_highlights_draft_status() -> None:
     summary = InvoiceSummary.model_validate(
         {
