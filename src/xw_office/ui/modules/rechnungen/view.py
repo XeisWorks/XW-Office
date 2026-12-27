@@ -153,8 +153,13 @@ from xw_office.ui.modules.rechnungen.offene_sendungen_dialog import OffeneSendun
 from xw_office.ui.modules.rechnungen.redelivery_dialog import RedeliveryDialog, RedeliveryDialogOutcome
 from xw_office.ui.modules.rechnungen.offene_drucke_dialog import OffeneDruckeDialog
 from xw_office.ui.modules.rechnungen.special_order_dialog import SpecialOrderDialog
+from xw_office.ui.modules.rechnungen.legacy_run_repair import (
+    history_items,
+    invoice_ids,
+    restore_customers,
+    restore_products,
+)
 from xw_office.ui.modules.rechnungen.open_invoice_overview import (
-    _cached_order_customer_name,
     BuyerNote,
     OpenInvoiceOverview,
     PrintProductAggregate,
@@ -4336,127 +4341,63 @@ class RechnungenView(QWidget):
         service: InvoiceProcessingService,
         wix_client: WixOrdersClient,
     ) -> dict[str, object]:
-        """Recover run products and customer names from exact invoice IDs."""
-        schema_version = _int_or_default(payload.get("schema_version"), 0)
-        raw_runs = payload.get("runs")
-        if not isinstance(raw_runs, list):
+        version = _int_or_default(payload.get("schema_version"), 0)
+        runs = payload.get("runs")
+        if not isinstance(runs, list):
             if not str(payload.get("saved_at") or "").strip():
                 return payload
-            raw_runs = [payload]
-        repaired: list[object] = []
-        changed = False
-        retry_needed = False
-        for raw in raw_runs:
-            if not isinstance(raw, dict):
-                repaired.append(raw)
-                continue
-            run = dict(raw)
-            raw_ids = [
-                *[row.get("invoice_id") for row in _list_payload(run.get("customers")) if isinstance(row, dict)],
-                *_list_payload(run.get("invoice_print_ids")),
-                *_list_payload(run.get("label_print_ids")),
-            ]
-            ids = list(dict.fromkeys(
-                str(item).strip() for item in raw_ids
-                if item is not None and str(item).strip()
-            ))
-            customer_ids = {str(row.get("invoice_id") or "") for row in _list_payload(run.get("customers")) if isinstance(row, dict)}
-            if schema_version >= 3 and run.get("products_complete", True) and set(ids) <= customer_ids:
-                repaired.append(run)
-                continue
-            if not ids:
-                repaired.append(run)
-                continue
-            summaries: list[InvoiceSummary] = []
-            for invoice_id in ids:
-                try:
-                    summaries.append(service.load_invoice_summary_by_id(invoice_id))
-                except Exception as exc:  # noqa: BLE001 - preserve every other recoverable invoice.
-                    logger.warning("Historical START invoice %s could not be loaded: %s", invoice_id, exc)
-            old_customers = _list_payload(run.get("customers"))
-            old_by_id = {str(row.get("invoice_id")): row for row in old_customers if isinstance(row, dict) and row.get("invoice_id")}
-            unmapped = [row for row in old_customers if isinstance(row, dict) and not row.get("invoice_id")]
-            if len(unmapped) == len(ids) and not old_by_id:
-                # Legacy rows had no ID; the ordered print IDs were their only
-                # identity and the equal cardinality is required for mapping.
-                old_by_id = {invoice_id: {**row, "invoice_id": invoice_id} for invoice_id, row in zip(ids, unmapped)}
-                unmapped = []
-            # Customer reconstruction is independent of the Wix item lookup;
-            # retain exact rows even when the product list cannot be rebuilt.
-            rebuilt_by_id = dict(old_by_id)
-            for summary in summaries:
-                row = {
-                    "invoice_id": str(summary.id), "date": summary.formatted_date_short,
-                    "name": _cached_order_customer_name(wix_client, summary.order_reference) or summary.contact_name or "—",
-                    "gross": summary.formatted_brutto,
-                }
-                rebuilt_by_id[str(summary.id)] = {**row, **old_by_id.get(str(summary.id), {})}
-            rebuilt_customers = [*rebuilt_by_id.values(), *unmapped]
-            if rebuilt_by_id and rebuilt_customers != old_customers:
-                run["customers"] = rebuilt_customers
-                changed = True
-            overview: OpenInvoiceOverview | None = None
-            if summaries:
-                try:
-                    overview = resolve_open_invoice_overview(
-                        summaries,
-                        seq=0,
-                        invoice_service=service,
-                        wix_client=wix_client,
-                        sku_filter=service.is_flagged_sku,
-                    )
-                except Exception:
-                    logger.exception("Historical START products could not be reconstructed")
-            if overview is None or not overview.complete or len(summaries) != len(ids):
-                retry_needed = True
-                repaired.append(run)
-                continue
-            rebuilt_products = [
-                {
-                    "sku": item.sku, "title": item.title,
-                    "description": item.description, "quantity": item.quantity,
-                    "category_label": item.category_label,
-                }
-                for item in overview.print_products
-            ]
-            if not rebuilt_products and overview.physical and _list_payload(run.get("print_products")):
-                retry_needed = True
-                repaired.append(run)
-                continue
-            # An overview can classify every order while Wix still lacks its
-            # line items. Never replace a saved run's nonempty work list with
-            # that partial reconstruction.
-            if rebuilt_products or not _list_payload(run.get("print_products")):
-                run["print_products"] = rebuilt_products
-            rebuilt_notes = [
-                {
-                    "customer_name": item.customer_name, "note": item.note,
-                    "order_reference": item.order_reference, "source": item.source,
-                    "source_label": item.source_label,
-                }
-                for item in overview.buyer_notes
-            ]
-            if rebuilt_notes and not _list_payload(run.get("buyer_notes")):
-                run["buyer_notes"] = rebuilt_notes
-            rebuilt_assignments = [
-                {
-                    "title": item.title, "shipping_name": item.shipping_name,
-                    "order_reference": item.order_reference,
-                }
-                for item in overview.unreleased_assignments
-            ]
-            if rebuilt_assignments and not _list_payload(run.get("unreleased_assignments")):
-                run["unreleased_assignments"] = rebuilt_assignments
-            run["products_complete"] = True
-            if not run["products_complete"]:
-                retry_needed = True
-            repaired.append(run)
-            changed = True
-        if not changed and schema_version >= 4:
+            runs = [payload]
+        repaired = [dict(run) if isinstance(run, dict) else run for run in runs]
+        complete = True
+        for run in repaired:
+            if isinstance(run, dict) and not RechnungenView._repair_run(run, version, service, wix_client):
+                complete = False
+        changed = repaired != runs
+        if not changed and version >= 4:
             return payload
-        if retry_needed:
+        if not complete:
             return {**payload, "runs": repaired, "_legacy_repaired": changed or bool(payload.get("_legacy_repaired"))}
         return {**payload, "runs": repaired, "schema_version": 4, "_legacy_repaired": True}
+
+    @staticmethod
+    def _repair_run(
+        run: dict[str, Any], version: int, service: InvoiceProcessingService, wix_client: WixOrdersClient,
+    ) -> bool:
+        customers = history_items(run.get("customers"))
+        ids = invoice_ids(run, customers)
+        if not ids:
+            return True
+        known = {str(row.get("invoice_id")) for row in customers if isinstance(row, dict)}
+        if version >= 3 and run.get("products_complete", True) and set(ids) <= known:
+            return True
+        summaries = RechnungenView._load_history_summaries(service, ids)
+        restored = restore_customers(customers, ids, summaries, wix_client)
+        if restored != customers:
+            run["customers"] = restored
+        if len(summaries) != len(ids):
+            return False
+        try:
+            overview = resolve_open_invoice_overview(
+                summaries, seq=0, invoice_service=service, wix_client=wix_client,
+                sku_filter=service.is_flagged_sku,
+            )
+        except Exception:
+            logger.exception("Historical START products could not be reconstructed")
+            return False
+        return restore_products(run, overview)
+
+    @staticmethod
+    def _load_history_summaries(service: InvoiceProcessingService, ids: list[str]) -> list[InvoiceSummary]:
+        summaries = []
+        for invoice_id in ids:
+            try:
+                summary = service.load_invoice_summary_by_id(invoice_id)
+            except Exception as exc:  # noqa: BLE001 - other invoices can still be recovered
+                logger.warning("Historical START invoice %s could not be loaded: %s", invoice_id, exc)
+                continue
+            if str(summary.id) == invoice_id:
+                summaries.append(summary)
+        return summaries
 
     _enrich_run_history_customer_names = staticmethod(enrich_run_history_customer_names)
 

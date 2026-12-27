@@ -11,6 +11,7 @@ from xw_office.services.invoice_processing.shipping_plan import missing_customer
 from xw_office.services.wix.client import WixOrdersClient
 from xw_office.ui.modules.rechnungen.open_invoice_overview import (
     BuyerNote,
+    OpenInvoiceOverview,
     PrintProductAggregate,
     UnreleasedAssignment,
 )
@@ -53,35 +54,41 @@ class PrintRunSnapshot:
             "label_print_ids": list(self.label_print_ids),
             "customers": list(self.customers),
             "products_complete": self.products_complete,
-            "print_products": [
-                {
-                    "sku": item.sku,
-                    "title": item.title,
-                    "description": item.description,
-                    "quantity": item.quantity,
-                    "category_label": item.category_label,
-                }
-                for item in self.print_products
-            ],
-            "buyer_notes": [
-                {
-                    "customer_name": item.customer_name,
-                    "note": item.note,
-                    "order_reference": item.order_reference,
-                    "source": item.source,
-                    "source_label": item.source_label,
-                }
-                for item in self.buyer_notes
-            ],
-            "unreleased_assignments": [
-                {
-                    "title": item.title,
-                    "shipping_name": item.shipping_name,
-                    "order_reference": item.order_reference,
-                }
-                for item in self.unreleased_assignments
-            ],
+            **print_work_payload(self),
         }
+
+
+def print_work_payload(data: PrintRunSnapshot | OpenInvoiceOverview) -> dict[str, object]:
+    return {
+        "print_products": [
+            {
+                "sku": item.sku,
+                "title": item.title,
+                "description": item.description,
+                "quantity": item.quantity,
+                "category_label": item.category_label,
+            }
+            for item in data.print_products
+        ],
+        "buyer_notes": [
+            {
+                "customer_name": item.customer_name,
+                "note": item.note,
+                "order_reference": item.order_reference,
+                "source": item.source,
+                "source_label": item.source_label,
+            }
+            for item in data.buyer_notes
+        ],
+        "unreleased_assignments": [
+            {
+                "title": item.title,
+                "shipping_name": item.shipping_name,
+                "order_reference": item.order_reference,
+            }
+            for item in data.unreleased_assignments
+        ],
+    }
 
 
 def _text(value: object) -> str:

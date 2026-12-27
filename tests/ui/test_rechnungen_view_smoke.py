@@ -2728,6 +2728,26 @@ def test_legacy_start_history_rebuilds_products_from_saved_invoice_ids(
     assert repaired["_legacy_repaired"] is True
 
 
+def test_history_repair_rejects_foreign_invoice_and_retries_without_duplicating_rows(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    container, service = _build_rechnungen_test_container()
+    wix = container.resolve(WixOrdersClient)
+    monkeypatch.setattr(
+        service, "load_invoice_summary_by_id",
+        lambda key: InvoiceSummary(id="foreign" if key == "2" else key, contact_name="Muster"),
+        raising=False,
+    )
+    products = [{"title": "Original", "quantity": 3}]
+    payload = {"schema_version": 2, "runs": [{"invoice_print_ids": ["1", "2"], "print_products": products}]}
+    repaired = RechnungenView._repair_legacy_run_history(payload, service, wix)
+    assert repaired["schema_version"] == 2
+    assert repaired["runs"][0]["print_products"] == products
+    assert [row["invoice_id"] for row in repaired["runs"][0]["customers"]] == ["1"]
+    assert RechnungenView._repair_legacy_run_history(repaired, service, wix) == repaired
+    assert "customers" not in payload["runs"][0]
+
+
 def test_history_repair_keeps_saved_products_when_wix_result_is_empty(
     monkeypatch: MonkeyPatch,
 ) -> None:
