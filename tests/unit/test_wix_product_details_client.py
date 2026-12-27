@@ -79,6 +79,30 @@ def test_parse_detail_extracts_all_fields() -> None:
     assert "CAT-2" in detail.category_ids
 
 
+def test_parse_detail_mixed_category_formats_and_main_category_precedence() -> None:
+    detail = _parse_detail({
+        "categories": [" A ", {"categoryId": "B", "displayName": "Alt"}, None],
+        "mainCategoryId": "C",
+        "mainCategory": {"id": "B", "title": "Neu"},
+    })
+    assert detail.category_ids == ["C", "A", "B"]
+    assert detail.category_names_by_id == {"B": "Neu"}
+
+
+def test_parse_detail_invalid_variant_price_preserves_other_values() -> None:
+    detail = _parse_detail({
+        "variantsInfo": {"variants": [{"priceData": {"price": "?", "compareAtPrice": "15"}}]},
+        "priceGross": "12",
+        "cost": 0,
+        "cost_of_goods": 5,
+        "shippingWeight": "0.5",
+    })
+    assert detail.price == 12
+    assert detail.compare_at_price == 15
+    assert detail.cost == 0
+    assert detail.weight == 0.5
+
+
 def test_parse_detail_v1_flat_layout() -> None:
     raw = {
         "id": "P-v1",
@@ -911,6 +935,24 @@ def test_bulk_update_property_v1_falls_back_to_loop() -> None:
 # ---------------------------------------------------------------------------
 # Bulk adjust price — v3
 # ---------------------------------------------------------------------------
+
+
+def test_bulk_adjust_price_v3_continues_after_failed_chunk(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _client()
+    monkeypatch.setattr(client, "detect_catalog_version", lambda: CatalogVersion.V3)
+    responses = iter([{"results": [{"error": "invalid"}, {}]}, {}, {"results": []}])
+
+    def request(*args: object, **kwargs: object) -> dict:
+        response = next(responses)
+        if not response:
+            raise RuntimeError("unavailable")
+        return response
+
+    monkeypatch.setattr(client, "_do_request", request)
+    monkeypatch.setattr("xw_office.services.wix.product_details_client._BULK_CHUNK", 2)
+    result = client.bulk_adjust_price(["A", "B", "C", "D", "E"], adjust_value=5)
+    assert (result.requested, result.succeeded, result.failed) == (5, 2, 3)
+    assert result.errors == ["invalid", "unavailable"]
 
 
 def test_bulk_adjust_price_v3_sends_adjust_payload() -> None:

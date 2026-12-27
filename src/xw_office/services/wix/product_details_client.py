@@ -28,9 +28,15 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import BaseModel, ConfigDict
 
 from xw_office.services.wix.identifiers import canonical_wix_id
+from xw_office.services.wix.product_detail import (
+    WixProductDetail as WixProductDetail,
+    category_id,
+    category_label,
+    dict_or_empty,
+    parse_detail as _parse_detail,
+)
 from xw_office.services.wix.resumable_upload import SINGLE_UPLOAD_BYTES, MAX_SALES_UPLOAD_BYTES, upload_tus
 from xw_office.services.wix.catalog_reads import V3_DETAIL_FIELDS, query_cursor_rows, variant_identity
 
@@ -43,11 +49,6 @@ _TIMEOUT = 20.0
 _RETRY_ATTEMPTS = 3
 _RETRY_BACKOFF_SEC = 0.4
 _BULK_CHUNK = 100  # max products per bulk request
-
-
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    """Normalize an optional Wix object field before reading nested values."""
-    return value if isinstance(value, dict) else {}
 
 
 def _raw_fetch_failure(
@@ -135,177 +136,16 @@ class UpdateResult:
     errors: list[str] = field(default_factory=list)
     catalog_version: str = ""
 
-
-class WixProductDetail(BaseModel):
-    """Extended product detail model, richer than the list-level WixProduct."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    id: str = ""
-    revision: str = ""
-    name: str = ""
-    sku: str = ""
-    price: float | None = None
-    compare_at_price: float | None = None
-    cost: float | None = None
-    weight: float | None = None
-    visible: bool = True
-    description: str = ""
-    brand_name: str = ""
-    brand_id: str = ""
-    ribbon: str = ""
-    inventory_quantity: int = 0
-    category_ids: list[str] = field(default_factory=list)
-    category_names_by_id: dict[str, str] = field(default_factory=dict)
-
-
-# ---------------------------------------------------------------------------
-# Parsing helpers
-# ---------------------------------------------------------------------------
-
-
-def _parse_detail(raw: dict[str, Any]) -> WixProductDetail:
-    """Parse a raw Wix product dict into WixProductDetail."""
-    pid = str(raw.get("id") or "")
-    revision = str(raw.get("revision") or raw.get("_revision") or "")
-    name = str(raw.get("name") or "")
-    sku = ""
-    price: float | None = None
-    compare_at_price: float | None = None
-    cost: float | None = None
-    weight: float | None = None
-
-    # v3 layout
-    variants = raw.get("variants") or raw.get("variantsInfo", {}).get("variants") or []
-    if isinstance(variants, list) and variants and isinstance(variants[0], dict):
-        v = variants[0]
-        sku = str(v.get("sku") or "")
-        pd = v.get("priceData") or {}
-        if isinstance(pd, dict):
-            try:
-                price = float(pd.get("price") or 0)
-            except (TypeError, ValueError):
-                pass
-            try:
-                compare_at_price = float(pd.get("compareAtPrice") or 0) or None
-            except (TypeError, ValueError):
-                pass
-
-    # v1 layout fallback
-    if not sku:
-        sku = str(raw.get("sku") or "")
-    if price is None:
-        try:
-            price = float(raw.get("price") or raw.get("priceGross") or 0)
-        except (TypeError, ValueError):
-            price = None
-
-    # cost / weight — v3 top-level or v1 top-level
-    for key in ("cost", "cost_of_goods"):
-        val = raw.get(key)
-        if val is not None:
-            try:
-                cost = float(val)
-            except (TypeError, ValueError):
-                pass
-            break
-    for key in ("weight", "shippingWeight"):
-        val = raw.get(key)
-        if val is not None:
-            try:
-                weight = float(val)
-            except (TypeError, ValueError):
-                pass
-            break
-
-    visible = bool(raw.get("visible", True))
-    description = str(raw.get("description") or raw.get("plainDescription") or "")
-
-    raw_brand = raw.get("brand")
-    brand_name = ""
-    brand_id = ""
-    if isinstance(raw_brand, str):
-        brand_name = raw_brand.strip()
-    elif isinstance(raw_brand, dict):
-        brand_name = str(raw_brand.get("name") or "").strip()
-        brand_id = str(raw_brand.get("id") or "").strip()
-    if not brand_name:
-        brand_name = str(raw.get("brandName") or "").strip()
-
-    ribbon_raw = raw.get("ribbon") or raw.get("ribbonText") or ""
-    ribbon = str(ribbon_raw).strip() if isinstance(ribbon_raw, str) else ""
-
-    # stock / inventory
-    qty = 0
-    inv = raw.get("stock") or raw.get("inventoryItem") or {}
-    if isinstance(inv, dict):
-        try:
-            qty = int(inv.get("quantity") or inv.get("totalQuantity") or 0)
-        except (TypeError, ValueError):
-            pass
-
-    # categories
-    raw_cats = raw.get("categories") or raw.get("categoryIds") or raw.get("collectionIds") or []
-    category_ids: list[str] = []
-    category_names_by_id: dict[str, str] = {}
-    if isinstance(raw_cats, list):
-        for cat in raw_cats:
-            if isinstance(cat, str) and cat.strip():
-                category_ids.append(cat.strip())
-            elif isinstance(cat, dict):
-                cid = str(cat.get("id") or cat.get("categoryId") or "").strip()
-                if cid:
-                    category_ids.append(cid)
-                    category_name = str(
-                        cat.get("name")
-                        or cat.get("displayName")
-                        or cat.get("label")
-                        or cat.get("title")
-                        or ""
-                    ).strip()
-                    if category_name:
-                        category_names_by_id[cid] = category_name
-    main_category_id = str(raw.get("mainCategoryId") or raw.get("main_category_id") or "").strip()
-    if main_category_id and main_category_id not in category_ids:
-        category_ids.insert(0, main_category_id)
-    main_category_raw = raw.get("mainCategory")
-    if isinstance(main_category_raw, dict):
-        cid = str(main_category_raw.get("id") or main_category_raw.get("categoryId") or main_category_id or "").strip()
-        category_name = str(
-            main_category_raw.get("name")
-            or main_category_raw.get("displayName")
-            or main_category_raw.get("label")
-            or main_category_raw.get("title")
-            or ""
-        ).strip()
-        if cid and cid not in category_ids:
-            category_ids.insert(0, cid)
-        if cid and category_name:
-            category_names_by_id[cid] = category_name
-
-    return WixProductDetail(
-        id=pid,
-        revision=revision,
-        name=name,
-        sku=sku,
-        price=price if price else None,
-        compare_at_price=compare_at_price,
-        cost=cost,
-        weight=weight,
-        visible=visible,
-        description=description,
-        brand_name=brand_name,
-        brand_id=brand_id,
-        ribbon=ribbon,
-        inventory_quantity=qty,
-        category_ids=category_ids,
-        category_names_by_id=category_names_by_id,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Client
-# ---------------------------------------------------------------------------
+    def add_chunk(self, rows: list[object], chunk_size: int) -> None:
+        if not rows:
+            self.succeeded += chunk_size
+            return
+        for row in rows:
+            if isinstance(row, dict) and row.get("error"):
+                self.failed += 1
+                self.errors.append(str(row["error"]))
+            else:
+                self.succeeded += 1
 
 
 class WixProductDetailsClient:
@@ -430,7 +270,7 @@ class WixProductDetailsClient:
             raise RuntimeError("Wix credentials missing")
         response = self._do_request("GET", "https://www.wixapis.com/ecom/v1/ecommerce-settings?fields=BUSINESS_LOCALE",
                                     headers=self._headers())
-        locale = _dict_or_empty(_dict_or_empty(response.get("ecommerceSettings")).get("businessLocale"))
+        locale = dict_or_empty(dict_or_empty(response.get("ecommerceSettings")).get("businessLocale"))
         currency, unit = locale.get("currency"), locale.get("weightUnit")
         if response.get("errors") or not isinstance(currency, str) or not currency:
             raise RuntimeError("Wix business locale currency unavailable")
@@ -831,14 +671,8 @@ class WixProductDetailsClient:
                 logger.debug("WixProductDetailsClient category query failed at %s: %s", url, exc)
                 continue
             for raw in self._extract_category_rows(data):
-                cid = str(raw.get("id") or raw.get("categoryId") or "").strip()
-                name = str(
-                    raw.get("name")
-                    or raw.get("displayName")
-                    or raw.get("label")
-                    or raw.get("title")
-                    or ""
-                ).strip()
+                cid = category_id(raw)
+                name = category_label(raw)
                 if cid and name:
                     names[cid] = name
             if names:
@@ -1041,7 +875,7 @@ class WixProductDetailsClient:
         if any(not isinstance(row.get("name"), str) or not row["name"] or not isinstance(row.get("visible"), bool) for row in rows):
             raise RuntimeError("Wix category names or visibility unavailable")
         return [{"id": canonical_wix_id(row["id"]), "name": row["name"], "visible": row["visible"],
-                 "path": [item["categoryName"] for item in (_dict_or_empty(row.get("breadcrumbsInfo")).get("breadcrumbs") or [])
+                 "path": [item["categoryName"] for item in (dict_or_empty(row.get("breadcrumbsInfo")).get("breadcrumbs") or [])
                           if isinstance(item, dict) and isinstance(item.get("categoryName"), str)] + [row["name"]]}
                 for row in rows]
 
@@ -1095,8 +929,8 @@ class WixProductDetailsClient:
         results, summary = data.get("results"), data.get("bulkActionMetadata")
         if not isinstance(results, list) or len(results) != 1 or not isinstance(summary, dict):
             raise RuntimeError("Wix category change result unavailable")
-        metadata = _dict_or_empty(results[0].get("itemMetadata")) if isinstance(results[0], dict) else {}
-        item = _dict_or_empty(metadata.get("item"))
+        metadata = dict_or_empty(results[0].get("itemMetadata")) if isinstance(results[0], dict) else {}
+        item = dict_or_empty(metadata.get("item"))
         if canonical_wix_id(item.get("catalogItemId")) != pid or item.get("appId") != app:
             raise RuntimeError("Wix category change result identity mismatch")
         if metadata.get("success") is True and summary.get("totalSuccesses") == 1 and summary.get("totalFailures") == 0:
@@ -1234,32 +1068,16 @@ class WixProductDetailsClient:
         result = UpdateResult(requested=len(ids), catalog_version=version.value)
 
         if version == CatalogVersion.V3:
-            headers = self._headers()
-            bulk_url = f"{self._V3_BASE}/products/bulkAdjustProperty"
-            for chunk_start in range(0, len(ids), _BULK_CHUNK):
-                chunk = ids[chunk_start : chunk_start + _BULK_CHUNK]
-                body: dict[str, Any] = {
-                    "productIds": chunk,
+            self._post_bulk_chunks(
+                ids,
+                result,
+                endpoint="bulkAdjustProperty",
+                properties={
                     "property": "price",
                     "adjustValue": adjust_value,
                     "adjustType": adjust_type.upper(),
-                }
-                try:
-                    resp = self._do_request("POST", bulk_url, headers=headers, json_body=body)
-                    chunk_results = resp.get("results") or []
-                    if chunk_results:
-                        for r in chunk_results:
-                            if isinstance(r, dict) and r.get("error"):
-                                result.failed += 1
-                                result.errors.append(str(r["error"]))
-                            else:
-                                result.succeeded += 1
-                    else:
-                        # Empty results list but no exception → count all as succeeded
-                        result.succeeded += len(chunk)
-                except Exception as exc:  # noqa: BLE001
-                    result.failed += len(chunk)
-                    result.errors.append(str(exc))
+                },
+            )
         else:
             # v1 fallback: fetch-then-patch per product
             for pid in ids:
@@ -1347,34 +1165,33 @@ class WixProductDetailsClient:
     def _bulk_update_v3(self, ids: list[str], *, field: str, value: Any) -> UpdateResult:
         """v3 bulk property update via ``POST /bulkUpdateProperty``."""
         result = UpdateResult(requested=len(ids), catalog_version=CatalogVersion.V3.value)
-        headers = self._headers()
-        bulk_url = f"{self._V3_BASE}/products/bulkUpdateProperty"
-        wix_field = self._v3_field_name(field)
+        self._post_bulk_chunks(
+            ids,
+            result,
+            endpoint="bulkUpdateProperty",
+            properties={"property": self._v3_field_name(field), "value": self._coerce_value(field, value)},
+        )
+        return result
 
-        for chunk_start in range(0, len(ids), _BULK_CHUNK):
-            chunk = ids[chunk_start : chunk_start + _BULK_CHUNK]
-            body: dict[str, Any] = {
-                "productIds": chunk,
-                "property": wix_field,
-                "value": self._coerce_value(field, value),
-            }
+    def _post_bulk_chunks(
+        self,
+        ids: list[str],
+        result: UpdateResult,
+        *,
+        endpoint: str,
+        properties: dict[str, Any],
+    ) -> None:
+        headers = self._headers()
+        url = f"{self._V3_BASE}/products/{endpoint}"
+        for start in range(0, len(ids), _BULK_CHUNK):
+            chunk = ids[start : start + _BULK_CHUNK]
+            body = {"productIds": chunk, **properties}
             try:
-                resp = self._do_request("POST", bulk_url, headers=headers, json_body=body)
-                chunk_results = resp.get("results") or []
-                for r in chunk_results:
-                    if isinstance(r, dict) and r.get("error"):
-                        result.failed += 1
-                        result.errors.append(str(r["error"]))
-                    else:
-                        result.succeeded += 1
-                # If results is empty but no error, count all as succeeded
-                if not chunk_results:
-                    result.succeeded += len(chunk)
-            except Exception as exc:  # noqa: BLE001
+                response = self._do_request("POST", url, headers=headers, json_body=body)
+                result.add_chunk(response.get("results") or [], len(chunk))
+            except Exception as exc:  # noqa: BLE001 - continue with the next chunk
                 result.failed += len(chunk)
                 result.errors.append(str(exc))
-
-        return result
 
     def _bulk_update_v1_loop(self, ids: list[str], *, field: str, value: Any) -> UpdateResult:
         """v1 fallback: individual PATCH calls for each product."""
