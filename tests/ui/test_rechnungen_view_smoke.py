@@ -2901,6 +2901,39 @@ def test_slow_start_history_restore_keeps_existing_runs_when_start_finishes(
     assert "Tag 2" in view._open_products_text.toPlainText()  # noqa: SLF001
 
 
+def test_history_restore_preserves_selected_run_and_local_shipping_date(qtbot: QtBot) -> None:
+    container, _service = _build_rechnungen_test_container()
+    view = RechnungenView(container)
+    qtbot.addWidget(view)
+    old_run = {
+        "saved_at": "2026-11-15",
+        "invoice_print_ids": ["42"],
+        "customers": [{"invoice_id": "42", "name": "Musterkunde"}],
+        "unreleased_assignments": [{"title": "Musterstück"}],
+        "print_products": [None, {"title": "Noten", "quantity": "ungültig"}],
+    }
+    view._restore_last_start_overview(old_run)
+    tabs = view._print_products_tabs
+    assert tabs is not None
+    assert tabs.currentIndex() == 1
+    assert not view._print_run_history[0].products_complete
+    assert view._print_run_history[0].print_products[0].quantity == 0
+    assert view._print_run_history[0].unreleased_assignments[0].shipping_name == "Versandname nicht verfügbar"
+
+    view._shipping_dates_cache["42"] = {"shipped_date": "2026-11-20"}
+    view._restore_last_start_overview({
+        "schema_version": 4,
+        "runs": [{"run_id": "new", "saved_at": "2026-11-21"}],
+        "_shipping_dates": {"42": {"planned_date": "2026-11-18", "shipped_date": "2026-11-19"}},
+    })
+    assert tabs.currentIndex() == 2
+    assert view._active_run_output_ids(labels=False) == ["42"]
+    assert "Musterkunde" in view._run_customers_text.toPlainText()
+    customer = view._print_run_history[1].customers[0]
+    assert customer["planned_date"] == "2026-11-18"
+    assert customer["shipped_date"] == "2026-11-20"
+
+
 def test_run_customer_shows_planned_and_actual_shipping_date(qtbot: object, monkeypatch: MonkeyPatch) -> None:
     container, _invoice_service = _build_rechnungen_test_container()
     view = RechnungenView(container)
@@ -5091,6 +5124,7 @@ def test_invoice_desktop_layout_dark(qtbot, monkeypatch, qapp):
                                           shipping_dates={summaries[0].id: "2026-12-09"})
         qtbot.wait(50)
         assert "09.12.26" in view._run_customers_text.toPlainText()
+        assert view._unreleased_status.text() == "Keine Unreleased-Zuordnungen im gewählten Lauf gefunden."
         assert window.grab().save(str(output_dir / f"invoice-desktop-run{suffix}.png"))
     finally:
         window.hide()

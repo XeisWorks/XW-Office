@@ -172,6 +172,10 @@ from xw_office.ui.modules.rechnungen.plc_label_dialog import (
     queue_packing_lists,
 )
 from xw_office.ui.modules.rechnungen.plc_statistics_dialog import PlcStatisticsDialog
+from xw_office.ui.modules.rechnungen.print_run_history import (
+    PrintRunSnapshot,
+    restore_print_runs,
+)
 from xw_office.ui.modules.rechnungen.product_preflight_dialog import ProductPreflightDialog
 from xw_office.ui.dialogs.unreleased_title_dialog import (
     UnreleasedProductEditDialog,
@@ -201,26 +205,6 @@ def _int_or_default(value: object, default: int) -> int:
 
 def _list_payload(value: object) -> list[object]:
     return value if isinstance(value, list) else []
-
-
-@dataclass
-class _PrintRunSnapshot:
-    print_products: list[PrintProductAggregate]
-    buyer_notes: list[BuyerNote]
-    unreleased_assignments: list[UnreleasedAssignment]
-    customers: list[dict[str, str]]
-    products_complete: bool
-    saved_at: str
-    invoice_print_ids: list[str]
-    label_print_ids: list[str]
-    run_id: str = ""
-    mode_label: str = "START"
-    processed: int = 0
-    failures: int = 0
-    blocked_mail_claims: int = 0
-    deferred_outputs: int = 0
-    membership_verified: bool = False
-    selected_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -1473,7 +1457,7 @@ class RechnungenView(QWidget):
         self._last_run_buyer_notes: list[BuyerNote] = []
         self._last_run_unreleased: list[UnreleasedAssignment] = []
         self._print_products_last_run = False
-        self._print_run_history: list[_PrintRunSnapshot] = []
+        self._print_run_history: list[PrintRunSnapshot] = []
         self._shipping_dates_cache: dict[str, dict[str, str]] = {}
         self._shipping_dates_revision = 0
         self._run_shipping_worker: BackgroundWorker | None = None
@@ -3904,7 +3888,7 @@ class RechnungenView(QWidget):
         products = list(overview.print_products) if overview else []
         notes = list(overview.buyer_notes) if overview else []
         assignments = list(overview.unreleased_assignments) if overview else []
-        snapshot = _PrintRunSnapshot(
+        snapshot = PrintRunSnapshot(
             print_products=products if exact_run else list(self._session_print_products),
             buyer_notes=notes if exact_run else list(self._session_buyer_notes),
             unreleased_assignments=assignments if exact_run else list(self._session_unreleased),
@@ -4345,51 +4329,6 @@ class RechnungenView(QWidget):
             str(item.order_reference or "").strip().casefold(),
         )
 
-    def _snapshot_payload(self, snapshot: _PrintRunSnapshot) -> dict[str, object]:
-        return {
-            "run_id": snapshot.run_id,
-            "saved_at": snapshot.saved_at,
-            "mode_label": snapshot.mode_label,
-            "processed": snapshot.processed,
-            "failures": snapshot.failures,
-            "blocked_mail_claims": snapshot.blocked_mail_claims,
-            "deferred_outputs": snapshot.deferred_outputs,
-            "membership_verified": snapshot.membership_verified,
-            "selected_only": snapshot.selected_only,
-            "invoice_print_ids": list(snapshot.invoice_print_ids),
-            "label_print_ids": list(snapshot.label_print_ids),
-            "customers": list(snapshot.customers),
-            "products_complete": snapshot.products_complete,
-            "print_products": [
-                {
-                    "sku": item.sku,
-                    "title": item.title,
-                    "description": item.description,
-                    "quantity": item.quantity,
-                    "category_label": item.category_label,
-                }
-                for item in snapshot.print_products
-            ],
-            "buyer_notes": [
-                {
-                    "customer_name": item.customer_name,
-                    "note": item.note,
-                    "order_reference": item.order_reference,
-                    "source": item.source,
-                    "source_label": item.source_label,
-                }
-                for item in snapshot.buyer_notes
-            ],
-            "unreleased_assignments": [
-                {
-                    "title": item.title,
-                    "shipping_name": item.shipping_name,
-                    "order_reference": item.order_reference,
-                }
-                for item in snapshot.unreleased_assignments
-            ],
-        }
-
     @staticmethod
     def _repair_legacy_run_history(
         payload: dict[str, object],
@@ -4591,7 +4530,7 @@ class RechnungenView(QWidget):
         payload = {
             "schema_version": 4,
             "saved_at": self._print_run_history[0].saved_at if self._print_run_history else "",
-            "runs": [self._snapshot_payload(snapshot) for snapshot in self._print_run_history],
+            "runs": [snapshot.to_payload() for snapshot in self._print_run_history],
         }
         if self._print_history_worker is not None:
             self._pending_print_history_payload = payload
@@ -4669,134 +4608,31 @@ class RechnungenView(QWidget):
         )
         worker.start()
 
+    def _merge_history_shipping_dates(self, ledger: dict[object, object]) -> None:
+        incoming = {str(key): dict(row) for key, row in ledger.items() if isinstance(row, dict)}
+        for key, cached_row in self._shipping_dates_cache.items():
+            incoming.setdefault(key, {}).update(cached_row)
+        self._shipping_dates_cache = incoming
+        self._refresh_shipping_column()
+        self._render_detail_shipping_date()
+
     def _apply_print_run_history(self, payload: object) -> None:
         if self._shutting_down or not isinstance(payload, dict):
             return
         legacy_repaired = payload.get("_legacy_repaired")
-        local_runs = [self._snapshot_payload(run) for run in self._print_run_history]
+        local_runs = [run.to_payload() for run in self._print_run_history]
         selected = self._active_print_history_index
-        selected_id = start_run_identity(local_runs[selected]) if selected is not None and local_runs else None
+        selected_id = None
+        if selected is not None and 0 <= selected < len(local_runs):
+            selected_id = start_run_identity(local_runs[selected])
         ledger_payload = payload.get("_shipping_dates")
         if isinstance(ledger_payload, dict):
-            incoming_dates = {
-                str(key): row for key, row in ledger_payload.items() if isinstance(row, dict)
-            }
-            for key, cached_row in self._shipping_dates_cache.items():
-                incoming_dates.setdefault(key, {}).update(cached_row)
-            self._shipping_dates_cache = incoming_dates
-            self._refresh_shipping_column()
-            self._render_detail_shipping_date()
+            self._merge_history_shipping_dates(ledger_payload)
         if local_runs:
             payload = merge_start_history(payload, {"schema_version": 4, "runs": local_runs})
             if not legacy_repaired and not isinstance(ledger_payload, dict) and payload["runs"] == local_runs:
                 return
-        raw_runs = payload.get("runs")
-        if not isinstance(raw_runs, list):
-            raw_runs = [payload] if str(payload.get("saved_at") or "").strip() else []
-        restored: list[_PrintRunSnapshot] = []
-        shipping_dates = self._shipping_dates_cache
-        selected_tab = 0
-        for raw in raw_runs[:START_HISTORY_LIMIT]:
-            if not isinstance(raw, dict) or not raw:
-                continue
-            products: list[PrintProductAggregate] = []
-            for row in _list_payload(raw.get("print_products")):
-                if not isinstance(row, dict):
-                    continue
-                sku = str(row.get("sku") or "").strip()
-                title = str(row.get("title") or "").strip()
-                if not sku and not title:
-                    continue
-                try:
-                    quantity = max(0, int(row.get("quantity") or 0))
-                except (TypeError, ValueError):
-                    quantity = 0
-                products.append(PrintProductAggregate(
-                    sku=sku,
-                    title=title,
-                    description=str(row.get("description") or "").strip(),
-                    quantity=quantity,
-                    category_label=str(row.get("category_label") or "").strip(),
-                ))
-            buyer_notes: list[BuyerNote] = []
-            for row in _list_payload(raw.get("buyer_notes")):
-                if not isinstance(row, dict):
-                    continue
-                note = str(row.get("note") or "").strip()
-                if note:
-                    buyer_notes.append(BuyerNote(
-                        customer_name=str(row.get("customer_name") or "").strip() or "Käufer nicht verfügbar",
-                        note=note,
-                        order_reference=str(row.get("order_reference") or "").strip(),
-                        source=str(row.get("source") or "unknown").strip() or "unknown",
-                        source_label=str(row.get("source_label") or "Quelle unbekannt").strip() or "Quelle unbekannt",
-                    ))
-            assignments: list[UnreleasedAssignment] = []
-            for row in _list_payload(raw.get("unreleased_assignments")):
-                if not isinstance(row, dict):
-                    continue
-                title = str(row.get("title") or "").strip()
-                if title:
-                    assignments.append(UnreleasedAssignment(
-                        title=title,
-                        shipping_name=str(row.get("shipping_name") or "").strip() or "Versandname nicht verfÃ¼gbar",
-                        order_reference=str(row.get("order_reference") or "").strip(),
-                    ))
-            try:
-                processed = max(0, int(raw.get("processed") or 0))
-            except (TypeError, ValueError):
-                processed = 0
-            try:
-                failures = max(0, int(raw.get("failures") or 0))
-            except (TypeError, ValueError):
-                failures = 0
-            restored.append(_PrintRunSnapshot(
-                print_products=products,
-                buyer_notes=buyer_notes,
-                unreleased_assignments=assignments,
-                customers=[
-                    {
-                        "invoice_id": str(row.get("invoice_id") or "").strip(),
-                        "date": str(row.get("date") or "").strip(),
-                        "name": str(row.get("name") or "").strip(),
-                        "gross": str(row.get("gross") or "").strip(),
-                        "planned_date": str(
-                            (shipping_dates.get(str(row.get("invoice_id") or "")) or {}).get("planned_date")
-                            or row.get("planned_date") or ""
-                        ).strip(),
-                        "shipped_date": str(
-                            (shipping_dates.get(str(row.get("invoice_id") or "")) or {}).get("shipped_date")
-                            or row.get("shipped_date") or ""
-                        ).strip(),
-                    }
-                    for row in _list_payload(raw.get("customers")) if isinstance(row, dict)
-                ],
-                products_complete=bool(raw.get(
-                    "products_complete",
-                    _int_or_default(payload.get("schema_version"), 0) >= 3,
-                )),
-                saved_at=str(raw.get("saved_at") or ""),
-                run_id=str(raw.get("run_id") or ""),
-                invoice_print_ids=[
-                    str(item).strip()
-                    for item in (_list_payload(raw.get("invoice_print_ids")))
-                    if str(item).strip()
-                ],
-                label_print_ids=[
-                    str(item).strip()
-                    for item in (_list_payload(raw.get("label_print_ids")))
-                    if str(item).strip()
-                ],
-                mode_label=str(raw.get("mode_label") or "START"),
-                processed=processed,
-                failures=failures,
-                blocked_mail_claims=max(0, _int_or_default(raw.get("blocked_mail_claims"), 0)),
-                deferred_outputs=max(0, _int_or_default(raw.get("deferred_outputs"), 0)),
-                membership_verified=bool(raw.get("membership_verified")),
-                selected_only=bool(raw.get("selected_only")),
-            ))
-            if selected_id == start_run_identity(raw):
-                selected_tab = len(restored)
+        restored, selected_tab = restore_print_runs(payload, self._shipping_dates_cache, selected_id)
         if not restored:
             return
         self._print_run_history = restored
@@ -4884,7 +4720,7 @@ class RechnungenView(QWidget):
             return
         if not assignments:
             message = (
-                "Keine Unreleased-Zuordnungen im gewÃ¤hlten Lauf gefunden."
+                "Keine Unreleased-Zuordnungen im gewählten Lauf gefunden."
                 if historical
                 else "Keine Unreleased-Zuordnungen in offenen Rechnungen gefunden."
             )
