@@ -174,6 +174,7 @@ from xw_office.ui.modules.rechnungen.plc_label_dialog import (
 from xw_office.ui.modules.rechnungen.plc_statistics_dialog import PlcStatisticsDialog
 from xw_office.ui.modules.rechnungen.print_run_history import (
     PrintRunSnapshot,
+    enrich_run_history_customer_names,
     restore_print_runs,
 )
 from xw_office.ui.modules.rechnungen.product_preflight_dialog import ProductPreflightDialog
@@ -4457,74 +4458,7 @@ class RechnungenView(QWidget):
             return {**payload, "runs": repaired, "_legacy_repaired": changed or bool(payload.get("_legacy_repaired"))}
         return {**payload, "runs": repaired, "schema_version": 4, "_legacy_repaired": True}
 
-    @staticmethod
-    def _enrich_run_history_customer_names(
-        payload: dict[str, object],
-        service: InvoiceProcessingService,
-        wix_client: WixOrdersClient,
-        ledger: dict[str, dict[str, str]],
-    ) -> dict[str, object]:
-        """Fill old blank buyer rows without rewriting products or other run data."""
-        raw_runs = payload.get("runs")
-        if not isinstance(raw_runs, list):
-            return payload
-        updated_runs: list[object] = []
-        changed = False
-        for raw in raw_runs:
-            if not isinstance(raw, dict):
-                updated_runs.append(raw)
-                continue
-            run = dict(raw)
-            customers = _list_payload(run.get("customers"))
-            ids = [str(item).strip() for item in _list_payload(run.get("invoice_print_ids"))]
-            if not ids:
-                ids = [str(item).strip() for item in _list_payload(run.get("label_print_ids"))]
-            mapped_ids = ids if len(ids) == len(customers) else []
-            fixed_customers: list[object] = []
-            for index, item in enumerate(customers):
-                if not isinstance(item, dict):
-                    fixed_customers.append(item)
-                    continue
-                row = dict(item)
-                invoice_id = str(row.get("invoice_id") or "").strip()
-                if not invoice_id and mapped_ids:
-                    invoice_id = mapped_ids[index]
-                    row["invoice_id"] = invoice_id
-                    changed = True
-                if invoice_id and missing_customer_name(row.get("name")):
-                    record = ledger.get(invoice_id, {})
-                    name = str(record.get("customer_name") or "").strip()
-                    if missing_customer_name(name):
-                        load_summary = getattr(service, "load_invoice_summary_by_id", None)
-                        summary: InvoiceSummary | None = None
-                        if callable(load_summary):
-                            try:
-                                summary = load_summary(invoice_id)
-                            except Exception as exc:  # noqa: BLE001 - preserve other rows.
-                                logger.warning("Run customer lookup failed id=%s: %s", invoice_id, exc)
-                        if summary is not None:
-                            name = str(summary.contact_name or "").strip()
-                            if missing_customer_name(name) and summary.order_reference:
-                                resolve_order = getattr(wix_client, "resolve_order_summary", None)
-                                if callable(resolve_order):
-                                    try:
-                                        wix = resolve_order(summary.order_reference)
-                                        if isinstance(wix, dict):
-                                            name = str(
-                                                wix.get("wix_customer_company")
-                                                or wix.get("wix_customer_name") or ""
-                                            ).strip()
-                                    except Exception as exc:  # noqa: BLE001
-                                        logger.warning("Wix customer lookup failed ref=%s: %s", summary.order_reference, exc)
-                    if not missing_customer_name(name):
-                        row["name"] = name
-                        changed = True
-                fixed_customers.append(row)
-            run["customers"] = fixed_customers
-            updated_runs.append(run)
-        if not changed:
-            return payload
-        return {**payload, "runs": updated_runs, "_legacy_repaired": True}
+    _enrich_run_history_customer_names = staticmethod(enrich_run_history_customer_names)
 
     def _persist_print_run_history(self) -> None:
         payload = {

@@ -2794,6 +2794,33 @@ def test_history_restore_recovers_blank_last_run_names(monkeypatch: MonkeyPatch)
     assert fixed["runs"][0]["print_products"] == payload["runs"][0]["print_products"]
 
 
+def test_history_customer_recovery_isolates_failures_and_ambiguous_ids(monkeypatch: MonkeyPatch) -> None:
+    container, service = _build_rechnungen_test_container()
+    wix = container.resolve(WixOrdersClient)
+    calls = []
+
+    def lookup(invoice_id):
+        calls.append(invoice_id)
+        if invoice_id == "2":
+            raise RuntimeError("offline")
+        return InvoiceSummary(id=invoice_id, order_reference="100")
+
+    monkeypatch.setattr(service, "load_invoice_summary_by_id", lookup, raising=False)
+    monkeypatch.setattr(wix, "resolve_order_summary", lambda ref: {"wix_customer_company": "Musikhaus"}, raising=False)
+    rows = [{"invoice_id": "1"}, {"invoice_id": "2"}, {"invoice_id": "3"}, {"name": "—"}]
+    payload = {"runs": [{"customers": rows, "invoice_print_ids": ["1", "2", "3"]}]}
+    fixed = RechnungenView._enrich_run_history_customer_names(
+        payload, service, wix, {"1": {"customer_name": "Lokal"}}
+    )
+    assert calls == ["2", "3"]
+    assert fixed["runs"][0]["customers"] == [
+        {"invoice_id": "1", "name": "Lokal"}, rows[1],
+        {"invoice_id": "3", "name": "Musikhaus"}, {"name": "—"},
+    ]
+    assert rows[0] == {"invoice_id": "1"}
+    assert fixed["_legacy_repaired"]
+
+
 def test_start_history_keeps_five_exact_runs_with_customers(qtbot: object) -> None:
     container, invoice_service = _build_rechnungen_test_container()
     view = RechnungenView(container)
