@@ -2,7 +2,7 @@
 
 **Entscheidungsvorlage und Umsetzungsplan für die Desktop-App** · 28.12.2026 · [Analysierter Stand auf main](https://github.com/XeisWorks/XW-Office/commit/5d9a2a14406624a63b3a17c93f85d30dd4523608)
 
-**Empfehlung** — Der vorhandene Product Hub soll den Bestand je Ausgabe führen. XW-Office zeigt dann nach START eine Packliste im bestehenden Tab **LAST RUN**. Bei regelmäßig verkauften Eigendrucken druckt die App im Engpass mindestens drei Exemplare. Bei seltenen Titeln reicht die Fehlmenge. Für Druckereiware meldet sie rechtzeitig, was nachzubestellen ist.
+**Empfehlung** — Der vorhandene Product Hub soll den Bestand je Ausgabe führen. XW-Office zeigt dann nach START eine Packliste im bestehenden Tab **LAST RUN**. Für jeden Eigendruck schlägt die App anhand der tatsächlichen sevdesk-Verkaufszahlen je SKU automatisch die passende Mindestdruckmenge vor. Drei Exemplare sind ein möglicher Vergleichswert. Für Druckereiware meldet sie rechtzeitig, was nachzubestellen ist.
 
 Dieser Plan beschreibt den Sollzustand. Die Prüfung umfasst Quellcode, Tests als Spezifikation und isolierte Mengenberechnungen. Produktivschalter, reale Lagerzahlen, Absatz und Druckkosten wurden nicht erhoben. Die nachfolgenden Zahlen sind Beispiele. Für die Umsetzung gelten die Fachregeln in Abschnitt 5, die Arbeitspakete in Abschnitt 6 und die Abnahme in Abschnitt 7. Das kopierbare Goal steht am Ende.
 
@@ -31,9 +31,9 @@ Für jede **exakte verkaufsfähige Variante** zuerst den freien Bestand einsetze
 
 | Profil | Wenn zu wenig da ist | Nachdruckalarm als Startwert |
 |---|---|---|
-| Regelmäßig verkaufter Eigendruck (POD) | Mindestens 3, darüber exakt die Fehlmenge | Bei 0, Ziel 3, als Sammelvorschlag |
+| Regelmäßig verkaufter Eigendruck (POD) | Vorschlag je SKU, z. B. mindestens 3, darüber exakt die Fehlmenge | Bei 0, Ziel 3, als Sammelvorschlag |
 | Selten, teuer, umfangreich oder bald neue Auflage | Genau die Fehlmenge, Mindestmenge 1 | Aus, akute Fehlmengen bleiben sichtbar |
-| Häufiger Eigendruck mit Vorrat | Mindestmenge 3, optional auf Ziel auffüllen | Beispiel 2, Ziel 6, separat freigeben |
+| Häufiger Eigendruck mit Vorrat | Empfohlene Mindestmenge je SKU, optional auf Ziel auffüllen | Beispiel 2, Ziel 6, separat freigeben |
 | Druckereiware, etwa extern produzierte Hefte | Offene Menge melden, kein automatischer Hausdruck | Fixwert oder Absatzprognose, Ziel je Ausgabe |
 | Individuelle Anfertigung ohne eigenen Lagerartikel | Nur freigegebene Auftragsmenge | Aus, kein Sammelbestand |
 | Digital, Lizenz, Porto, Rabatt, Dienstleistung | Keine physische Disposition | Aus |
@@ -54,9 +54,35 @@ Je Zelle stehen **Druckstarts / produzierte Exemplare / Rest**. Jede Zahl links 
 
 Bei sechs Einzelverkäufen entfallen im Beispiel vier Druckstarts. Der [Druckplan](../src/xw_office/services/printing/planned_pdf_printer.py) übergibt weiterhin jedes Exemplar an jedes Druckziel. Eingespart wird vor allem das wiederholte Einrichten, Kontrollieren und Nachbearbeiten. Bei 4, 1, 1 schneidet das volle Dreierlos besser ab. Bei einem einmaligen Verkauf verursacht schon die Mindestmenge zwei zusätzliche Exemplare.
 
-**Praktischer Einstieg** — Nur bestätigte, stabile Wiederholungstitel per Mehrfachauswahl auf „Mindestens 3“ stellen. Neue oder ungeklärte Eigendrucke zunächst bedarfsgenau führen. Nach 8–12 Wochen die Zahl der eingesparten Starts, ungenutzte Mehrdrucke, Fehldrucke und veraltete Auflagen vergleichen.
+### Automatische Mindestdruckmenge je SKU
 
-**Optionale Auswertung ohne Schreibzugriff** — Die letzten 12 vollständigen Monate pro Variante chronologisch mit Mindestmenge 1, 2, 3 und vollen Dreierlosen durchspielen. Echte RUNs verwenden, ersatzweise pro Verkaufstag gruppieren und das kennzeichnen. Gleicher Startbestand, identische Zugänge und nur belegte Retouren. Bei unbekanntem Anfangswert mit 0 als Szenario rechnen. Pro Regel Starts, Stück, durchschnittlichen Bestand, Rest und ältesten Überhang ausweisen. Ein einziger Großauftrag ist kein Beleg für wiederkehrenden Bedarf. Für eine Kostenentscheidung eingesparte Rüstzeit × Zeitwert mit zusätzlicher Lagerung, Handling und erwarteten Verlusten aus Restexemplaren vergleichen. Keine Euro-Ersparnis ohne Kostendaten behaupten. Vorschläge bleiben manuell übernehmbar.
+**Pflichtfunktion ab der ersten Version.** Der vorhandene Inventory-Worker ermittelt beim ersten vollständigen Lauf und danach regelmäßig aus den tatsächlichen sevdesk-Verkäufen für jede aktive SKU einen Vorschlag oder einen begründeten Status. Der Bediener muss keine Verkaufslisten exportieren. Die folgenden Startwerte und das Rechenverfahren dürfen nach einem nachvollziehbaren Vergleich verbessert werden.
+
+**Beispiel in Produkte → Lager & Druck**
+
+> **Mindestdruck 1 → Vorschlag 3** · 6 Stück in 6 RUNs · 12 Monate
+>
+> Mit 3 wären 2 statt 6 Druckstarts nötig gewesen. Kein Rest am Ende.
+>
+> **Übernehmen** · **Fixieren** · **Vergleich anzeigen**
+
+Die App berechnet Vorschläge automatisch. Eine Übernahme ändert nur die Regel für künftige Planungen. Es entstehen weder Druckaufträge noch Lagerbewegungen. Meldepunkt und Zielbestand bleiben unabhängig. Unter **Neue Vorschläge** lassen sich mehrere Änderungen nach Vorschau gemeinsam übernehmen. Fixierte Werte bleiben geschützt. Eine bewusst gewählte Losrundung oder ein Wechsel des Druckmodus muss ausdrücklich bestätigt werden.
+
+#### Welche Daten zählen
+
+- Den vorhandenen [Abruf der sevdesk-Historie](../src/xw_office/services/product_hub/inventory_forecast_refresh.py) gemeinsam mit der Alarmprognose nutzen. Die letzten 12 abgeschlossenen Kalendermonate einschließlich der Monate ohne Verkauf auswerten. Bei saisonalen Titeln möglichst das Vorjahr zum Vergleich anzeigen. Bei neuen Ausgaben nur den belegten Verkaufszeitraum berücksichtigen. Keine Abfrage pro SKU oder beim Öffnen eines RUNs.
+- Ganze Stückzahlen finaler Rechnungspositionen je exakter Variante verwenden. [Status- und Mengenprüfung](../src/xw_office/services/product_hub/sevdesk_feed_validation.py) wiederverwenden. Der heutige Ausschluss von Entwürfen allein reicht dafür nicht. Unbekannte Belegzustände oder Bruchteile markieren, keinesfalls abrunden. Belegart, Beleg-ID und Positions-ID gegen Doppelzählung nutzen. Eine korrigierte Position ersetzt die frühere Fassung. Keine zusätzliche Addition aus Wix oder dem Lagerjournal.
+- Eindeutige mengenbezogene Stornos und Gutschriften genau einmal auf den Ursprungsverkauf anrechnen. Reine Wertgutschriften und Nebenkosten zählen nicht. Bereits abgezogene Retouren in der Simulation nicht nochmals als Zugang einspielen. Bei ungeklärtem Bezug Datenqualität kennzeichnen. Sammel-SKUs wie `XW-010` nur nach eindeutiger Werkzuordnung auswerten.
+- Für jede lokal gedruckte Lagerausgabe einen eigenen Wert berechnen. Bei vollständig erfasster Historie ohne Verkäufe, neuen Titeln oder nur einem Bestellereignis vorläufig **1 · wenig Daten** anzeigen. Ein einzelner Großauftrag rechtfertigt keinen Vorrat. Bei Druckereiware, Digitalartikeln und individuellen Anfertigungen ohne Lagerbezug „nicht anwendbar“ mit Grund anzeigen. Bei fehlender Zuordnung „Prüfen“.
+
+#### Wie der Vorschlag entsteht
+
+1. **Nachfrage nachspielen.** Pro SKU die finalen Nettomengen in zeitlicher Folge durchspielen. Belegte RUN-Zuordnung verwenden, sonst nach Verkaufstag bündeln und die Näherung ausweisen. Mehrere Positionen im selben RUN ergeben einen Bedarf. Für alle getesteten Mindestmengen einer SKU denselben Anfangsbestand und dieselben unabhängigen Zugänge ansetzen. Bei unbekanntem Anfangsbestand 0 als Annahme kennzeichnen. Historische Eigenproduktionen durch die simulierten Drucke ersetzen.
+2. **Alternativen vergleichen.** Die aktuelle Regel, bedarfsgenauen Druck und ganzzahlige Mindestmengen von 1 bis zunächst 10 prüfen. Bei häufigen Verkäufen und gutem Ergebnis am oberen Rand den Vergleich sinnvoll erweitern. Bestätigte Produktionsgrenzen beachten. Bei Bedarf aus dem Lager bedienen, nur im Engpass `max(Fehlmenge, Mindestmenge)` produzieren. Je Kandidat Druckstarts, Gesamtproduktion, durchschnittlichen Bestand, Rest und Liegedauer der zusätzlichen Exemplare berechnen.
+3. **Überbestand begrenzen.** Als nachvollziehbare Startregel ohne Kostendaten nur Mengen über 1 empfehlen, wenn sie gegenüber bedarfsgenauem Druck Starts sparen und mindestens 80 % der zusätzlich gedruckten Exemplare binnen 90 Tagen verbraucht wurden. Für diese Quote nur Mehrdrucke mit vollen 90 Tagen Beobachtungszeit einbeziehen und ältere Exemplare zuerst verbrauchen. Fehlt diese Grundlage, keine Erhöhung empfehlen. Unter geeigneten Mengen gewinnt die mit den wenigsten Starts, bei Gleichstand der niedrigere Durchschnittsbestand und danach die kleinere Menge. Bei belastbaren Kosten dürfen Rüstzeit, Material, Lagerdauer und veraltete Auflagen in die Bewertung eingehen. Keine unbelegten Einsparungen in Euro ausweisen.
+4. **Erklären und prüfen.** Aktive Regel und Empfehlung getrennt speichern. Zeitraum, Nettoabsatz, Zahl unabhängiger Bestellereignisse, erwartete Änderung gegenüber der aktiven Regel, Rest, Datengüte, Berechnungsstand und Regelversion anzeigen oder in Details anbieten. Das Ergebnis ist ein historischer Vergleich. Nach 8–12 Wochen tatsächlich eingesparte Starts und liegen gebliebene Mehrdrucke kontrollieren.
+
+**Aktualität** — Beim regulären Hintergrundlauf nach erfolgreichem vollständigem Datenabruf neu bewerten, insbesondere bei Monatswechsel, Korrekturen und geänderter SKU-Zuordnung. Gleiche Eingaben ergeben denselben Vorschlag. Bei unvollständigem Abruf den letzten gültigen Vorschlag mit Stand und „veraltet“ behalten, sonst „Daten fehlen“. Veraltete Werte aus der Sammelübernahme ausschließen. Keine personenbezogenen Daten für die Empfehlung speichern oder in Tests und Logs ausgeben.
 
 ## 3. Was der aktuelle Code bereits leistet und wo er auseinanderläuft
 
@@ -146,7 +172,9 @@ Die Aufteilung gilt für einen vollständig verarbeiteten Bedarf. Bei Abbruch, T
 
 ## 6. Arbeitspakete für Codex
 
-Ziel ist die funktionierende native PySide6-App mit kleinem Pflegeaufwand. Die Pakete nacheinander umsetzen und prüfen. Ein abgeschlossener Analyseschritt reicht nicht als Umsetzung. Die optionale Absatzsimulation, neue Shop-Synchronisierung, zusätzliche Lager, Web-Redesign und automatische Lieferantenbestellungen gehören nicht zum ersten Ausbau.
+Ziel ist die funktionierende native PySide6-App mit kleinem Pflegeaufwand. Die automatische, verkaufsbasierte Empfehlung je SKU aus Abschnitt 2 gehört zum ersten Ausbau. Neue Shop-Synchronisierung, zusätzliche Lager, Web-Redesign und automatische Lieferantenbestellungen liegen außerhalb dieses Auftrags.
+
+**Entscheidungsspielraum für GPT-6.2** — Untersuche den aktuellen Code und setze eigene sinnvolle Verbesserungen innerhalb des Auftrags selbständig um. Du darfst Architektur, Rechenverfahren, Parameter, UI, Tests und Reihenfolge der Arbeitspakete anpassen, wenn das Ergebnis dadurch leichter zu pflegen, verlässlicher oder einfacher zu bedienen ist. Vergleiche bei Änderungen am Vorschlagsverfahren die Ergebnisse mit der beschriebenen Startregel. Dokumentiere wesentliche Abweichungen und deren Nutzen kurz. Die fachlichen Ziele, einmalige Buchungen, Schutz manueller Entscheidungen, geprüfte Migration und Grenzen für Produktivaktionen bleiben verbindlich.
 
 ### P0 · Ausgangslage absichern
 
@@ -159,10 +187,12 @@ Ziel ist die funktionierende native PySide6-App mit kleinem Pflegeaufwand. Die P
 - [ ] Lokale Druckclaims über die eindeutige Hub-Variante ermöglichen. Bestandspflege und Produktion dürfen ohne sevdesk-Lagerfunktion laufen. Kein externes Anlegen eines Artikels allein für einen lokalen Druck. Eigenständige Druckcenter-Artikel ohne Lagerbezug bleiben ungebucht. **Drucken + Bestand** ist eine eindeutige Produktionsaktion. Test- und Probedrucke bleiben getrennt.
 - [ ] Interne Bestandsführung und Kanalprojektionen unabhängig absichern. Im internen Modus keine sevdesk-Stock-GETs/-PUTs, kein Wix-Bestandswrite und kein Legacy-Spiegel. Auch CLI, Worker, Abgleich, Alarmberechnung und Artikelimport berücksichtigen. Ausgehende Projektionen müssen zusätzlich je Kanal ausdrücklich aktiviert sein. Die bestehende Belegintegration bleibt funktionsfähig.
 
-### P2 · Regeln und Pflege
+### P2 · Regeln, automatische Mindestdruckmenge und Pflege
 
 - [ ] Gemeinsamen Planer mit Mengeninvarianten und Belegzuordnung implementieren. Bestehende Adapter als dünne Aufrufer behalten. Erst nach gemeinsamer Planung auf Positionen verteilen. Den globalen Puffer im neuen Modus nicht zusätzlich anwenden. Verfügbarkeits- und Reservierungsprüfung bei konkurrierenden PCs absichern.
 - [ ] Produkte, Schnellkorrektur, Mehrfachpflege und Alarmdialog aus Abschnitt 5 umsetzen. Vorhandene Tabellen zuerst nutzen. Nur erforderliche additive, rückwärtskompatible Migrationen ab dem tatsächlichen Alembic-Head erstellen. Altdatenkonflikte im lesenden Probelauf ausweisen. Keine Bestandsänderung durch das Speichern von Regeln.
+- [ ] Die Empfehlung aus Abschnitt 2 im bestehenden Worker mit dem echten sevdesk-Belegabruf verbinden. Mit denselben normalisierten Eingaben einen rein lesenden Probelauf ermöglichen. Vorschläge unabhängig von der Alarmprognose aktualisieren. Weder ein aktives Inventar-Add-on noch ein ausgelöster Lageralarm dürfen Voraussetzung sein.
+- [ ] Vergleich, Begründung und Datenstand in der Produktpflege anzeigen. Einzelübernahme, Sammelvorschau, Fixierung und Schutz vor veralteten Vorschlägen implementieren. Nach Übernahme die aktive Mindestmenge in allen künftigen Druckwegen berücksichtigen.
 
 ### P3 · START und LAST RUN verbinden
 
@@ -194,6 +224,10 @@ Ziel ist die funktionierende native PySide6-App mit kleinem Pflegeaufwand. Die P
 | 2 von 3 Exemplaren bestätigt, dann Fehler | +2, Rest offen. Nur vollständige Hefte zählen. Bei Bedarf 1 ist der Auftrag gedeckt, bei Bedarf 3 bleibt 1 offen. |
 | Druck erfolgreich, Buchung oder Rechnungsfreigabe scheitert | Keine erneute Ausgabe auf Retry. Offene Arbeit bleibt nach Neustart sichtbar. Kein Verkauf bei nicht finaler Rechnung. |
 | START, Vorkasse, Wiederaufnahme, Worker-Replay, direktes Fulfillment | Pro Belegposition genau ein Nettoabgang. Auch bei zwei PCs, gedoppelten Events und späterem Labeldruck. |
+| 6 Verkäufe zu je 1 an den Tagen 0, 40, 80, 120, 160, 200 im vollständigen Jahr, Startbestand 0 | Referenzregel aus Abschnitt 2 ergibt Mindestmenge 3, zwei statt sechs Starts, Rest 0. Ein einzelner Verkauf von 6 Stück ergibt vorläufig 1. |
+| Zwei Stimmen desselben Werks, doppelter Import, Teilgutschrift, Entwurf, Wertgutschrift | Getrennte Vorschläge, nur eindeutige finale Nettostückzahlen. Keine Doppelzählung oder Veränderung des Lagerjournals. |
+| Neuanlage, echter Nullabsatz, Ausfall der Quelle, nachgereichte Korrektur | Wenig Nachfrage von fehlenden Daten unterscheiden. Keine Überschreibung bei Teilausfall. Nach erfolgreicher Korrektur neu berechnen. |
+| Fixierte 2, Vorschlag 3, Sammelübernahme, Neustart | Fixwert bleibt 2. Nur bestätigte freie Varianten ändern sich. Erst ein künftiger Engpass nutzt die neue Regel. Keine automatische Produktion. |
 | Alarm 2, Bestand 3 → 2 → 0 → 3 | Ein Fall, Schwere wechselt, dann geschlossen. Fix 0 und Aus bleiben nach Prognoselauf erhalten. Keine doppelte Task. |
 | Inventur, Wareneingang, Fehldruck, Teilgutschrift, Wertgutschrift | Nur bestätigte Differenz einmal buchen. Rückmenge begrenzen, Wertkorrektur ändert den Bestand nicht. |
 | Neustart, alte Snapshots, sechster RUN, verspätete Antwort | Historische Herkunft bleibt korrekt. Keine Neuberechnung aus heutigem Bestand. Offene Ausnahmen bleiben erreichbar. |
@@ -203,5 +237,13 @@ Ziel ist die funktionierende native PySide6-App mit kleinem Pflegeaufwand. Die P
 ## 8. Goal für die Codex-Extension
 
 ~~~text
-Setze in XeisWorks/XW-Office den Plan markdowns/XW-Office_Bestand_und_Nachdruck_2026-12-28.md vollständig von P0 bis P4 um. Beachte AGENTS.md. Nutze das vorhandene Hub-Journal ohne sevdesk Inventar. Sichere zuerst genau eine Buchung je Verkauf und Produktion. Verbinde dann START, Lagerentnahme, bestätigten Fehlmengendruck, Regeln je Variante, Lageralarme und die dauerhafte Packliste in LAST RUN. Erhalte den manuellen Druck. Prüfe Abschnitt 7 mit isolierten Daten, echten PostgreSQL-Paralleltests und nativen Qt-Tests. Behebe Fehler und dokumentiere Nachweise, Grenzen und Umstellung. Nach erfolgreichen Prüfungen auf main committen, ohne Force pushen und Commit sowie CI prüfen. Keine Live-Umschaltung oder Produktivmigration durchführen. Für Tests Drucker, externe Bestandsänderungen, Mail und Lieferantenbestellungen simulieren. Schließe mit einem kurzen Testbericht und den noch nötigen betrieblichen Schritten.
+Setze in XeisWorks/XW-Office den Plan markdowns/XW-Office_Bestand_und_Nachdruck_2026-12-28.md vollständig um (P0–P4, Abnahme in Abschnitt 7). Beachte AGENTS.md.
+
+Nutze das vorhandene Hub-Journal ohne sevdesk Inventar. Sichere genau eine Buchung je Verkauf und Produktion. Verbinde START, Lagerentnahme, bestätigten Fehlmengendruck, individuelle Alarme und die kompakte Packliste in LAST RUN. Erhalte den manuellen Druck.
+
+Ermittle automatisch je SKU aus den tatsächlichen sevdesk-Verkäufen die sinnvollste Mindestdruckmenge. Vergleiche Druckstarts und Überbestand, erkläre den Vorschlag und ermögliche Einzel- und Sammelübernahme. Schütze manuelle Regeln.
+
+Du darfst eigene Verbesserungen an Berechnung, Architektur, Bedienung und Tests selbständig umsetzen und begründet vom Plan abweichen. Bewahre die fachlichen Ziele und Sicherheitsgrenzen. Dokumentiere wesentliche Entscheidungen kurz.
+
+Teste mit isolierten Daten, PostgreSQL und nativer Qt-Oberfläche. Behebe Fehler. Nach erfolgreichen Prüfungen auf main committen, ohne Force pushen und Commit sowie CI prüfen. Keine Produktivmigration oder Live-Umschaltung. Druck, Mail und externe Schreibvorgänge im Test simulieren. Berichte kurz über Ergebnisse, Grenzen und die Schritte zur Erstinventur.
 ~~~
