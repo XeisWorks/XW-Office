@@ -63,7 +63,7 @@ from xw_office.services.invoice_collection.journal import CollectionRunSummary, 
 from xw_office.services.invoice_collection.bootstrap import build_connector_factories
 from xw_office.services.invoice_collection.pipeline import DocumentPipeline
 from xw_office.services.invoice_collection.ports import CancelToken
-from xw_office.services.invoice_collection.registry import ProviderCatalog
+from xw_office.services.invoice_collection.registry import ProviderCatalog, RouteManifest
 from xw_office.services.invoice_collection.security import ensure_invoice_collection_dirs
 from xw_office.services.invoice_collection.service import InvoiceCollectionService, CollectionRun
 from xw_office.services.invoice_collection.review import (
@@ -1241,6 +1241,55 @@ class InvoiceCollectorDialog(QDialog):
         self._cancel_manual_import()
         super().closeEvent(event)  # type: ignore[arg-type]
 
+    def _validated_route_options(self, selected_route: RouteManifest) -> dict[str, str] | None:
+        route_options = {"connector": str(selected_route.connector)}
+        if selected_route.capabilities.mailbox_probe:
+            mailbox = self._mailbox.text().strip()
+            domains = _parse_sender_domains(self._sender_domains.text())
+            addresses = _parse_sender_addresses(self._sender_addresses.text())
+            if not _looks_like_mailbox(mailbox) or not domains or addresses is None:
+                self._status.setText(
+                    "Für Mailabruf müssen ein Rechnungs-Postfach und mindestens eine "
+                    "bestätigte Absenderdomain eingetragen sein."
+                )
+                return None
+            route_options.update(
+                {
+                    "mailbox": mailbox,
+                    "mailbox_mode": str(self._mailbox_mode.currentData() or "user"),
+                    "sender_domains": ",".join(sorted(domains)),
+                    "sender_addresses": ",".join(sorted(addresses)),
+                }
+            )
+        route_options["document_type"] = self._selected_document_type().value
+        return route_options
+
+    def _route_credentials(
+        self, selected_route: RouteManifest, connection_id: uuid.UUID, secret_ref: str | None,
+    ) -> tuple[str | None, bool] | None:
+        credential_ready = True
+        if selected_route.capabilities.protected_credential:
+            api_token = self._api_token.text().strip()
+            if api_token:
+                secret_ref = secret_ref or (
+                    f"invoice-collection:{connection_id}:{selected_route.route_key}"
+                )
+                try:
+                    self._secret_store_for_ui().set(secret_ref, api_token)
+                except Exception as exc:  # noqa: BLE001 - do not surface secret-bearing errors
+                    self._status.setText(
+                        f"API-Zugang konnte nicht geschützt gespeichert werden: {type(exc).__name__}."
+                    )
+                    return None
+            elif secret_ref:
+                try:
+                    self._secret_store_for_ui().get(secret_ref)
+                except Exception:  # noqa: BLE001 - keep disabled if secret cannot be read
+                    credential_ready = False
+            else:
+                credential_ready = False
+        return secret_ref, credential_ready
+
     def _save_connection(self) -> None:
         provider_id = str(self._provider.currentData() or "").strip()
         account_alias = self._account_alias.text().strip()
@@ -1259,26 +1308,9 @@ class InvoiceCollectorDialog(QDialog):
         if amazon_pilot and self._tenant.currentData() != TenantId.XW.value:
             self._status.setText("Der Amazon-API-Zugang ist für XeisWorks vorgesehen.")
             return
-        route_options = {"connector": str(selected_route.connector)}
-        if selected_route.capabilities.mailbox_probe:
-            mailbox = self._mailbox.text().strip()
-            domains = _parse_sender_domains(self._sender_domains.text())
-            addresses = _parse_sender_addresses(self._sender_addresses.text())
-            if not _looks_like_mailbox(mailbox) or not domains or addresses is None:
-                self._status.setText(
-                    "Für Mailabruf müssen ein Rechnungs-Postfach und mindestens eine "
-                    "bestätigte Absenderdomain eingetragen sein."
-                )
-                return
-            route_options.update(
-                {
-                    "mailbox": mailbox,
-                    "mailbox_mode": str(self._mailbox_mode.currentData() or "user"),
-                    "sender_domains": ",".join(sorted(domains)),
-                    "sender_addresses": ",".join(sorted(addresses)),
-                }
-            )
-        route_options["document_type"] = self._selected_document_type().value
+        route_options = self._validated_route_options(selected_route)
+        if route_options is None:
+            return
         connection_id = (
             self._editing_connection.connection_id
             if self._editing_connection is not None
@@ -1294,27 +1326,10 @@ class InvoiceCollectorDialog(QDialog):
         }
         previous_setting = route_settings_by_key.get(str(selected_route.route_key))
         secret_ref = previous_setting.secret_ref if previous_setting is not None else None
-        credential_ready = True
-        if selected_route.capabilities.protected_credential:
-            api_token = self._api_token.text().strip()
-            if api_token:
-                secret_ref = secret_ref or (
-                    f"invoice-collection:{connection_id}:{selected_route.route_key}"
-                )
-                try:
-                    self._secret_store_for_ui().set(secret_ref, api_token)
-                except Exception as exc:  # noqa: BLE001 - do not surface secret-bearing errors
-                    self._status.setText(
-                        f"API-Zugang konnte nicht geschützt gespeichert werden: {type(exc).__name__}."
-                    )
-                    return
-            elif secret_ref:
-                try:
-                    self._secret_store_for_ui().get(secret_ref)
-                except Exception:  # noqa: BLE001 - keep disabled if secret cannot be read
-                    credential_ready = False
-            else:
-                credential_ready = False
+        credentials = self._route_credentials(selected_route, connection_id, secret_ref)
+        if credentials is None:
+            return
+        secret_ref, credential_ready = credentials
         route_settings_by_key[str(selected_route.route_key)] = RouteSettings(
             route_key=str(selected_route.route_key),
             options=route_options,
@@ -1339,7 +1354,12 @@ class InvoiceCollectorDialog(QDialog):
         self._connection_repository.save(connection)
         self._api_token.clear()
         self._load_saved_connections(select_id=str(connection.connection_id))
-        if not route_collectable:
+        self._show_connection_status(connection, selected_route, credential_ready)
+
+    def _show_connection_status(
+        self, connection: ProviderConnection, route: RouteManifest, credential_ready: bool,
+    ) -> None:
+        if not route.can_collect:
             self._status.setText(
                 "Verbindung als deaktivierter Entwurf gespeichert. Aktivierung erst nach "
                 "Live-Verifikation der Route; Secretwerte werden separat hinterlegt."
@@ -1352,7 +1372,7 @@ class InvoiceCollectorDialog(QDialog):
             self._status.setText(
                 "Verbindung lokal gespeichert und deaktiviert; Secretwerte werden separat hinterlegt."
             )
-        elif amazon_pilot:
+        elif route.auth == "amazon_business_api":
             self._status.setText(
                 "Amazon-Pilot aktiviert. Mit „Alle abrufen“ werden Rechnungen und Gutschriften "
                 "über den zentralen OAuth-Zugang geladen. Live-Abgleich steht noch aus."

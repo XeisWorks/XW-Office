@@ -575,6 +575,33 @@ def test_api_token_is_saved_only_through_secret_store(
     assert "deaktivierter Entwurf" in dialog._status.text()
 
 
+def test_secret_store_failure_stops_connection_save_without_exposing_token(qtbot, tmp_path) -> None:
+    class UnavailableStore:
+        def set(self, secret_ref, value):
+            raise RuntimeError(value)
+
+    repository = ConnectionRepository(tmp_path / "connections.sqlite3")
+    dialog = InvoiceCollectorDialog(
+        tenant_id="xw", connection_repository=repository, secret_store=UnavailableStore(),
+    )
+    qtbot.addWidget(dialog)
+    provider = next(
+        item for item in dialog._catalog.providers
+        if any(route.capabilities.protected_credential for route in item.routes)
+    )
+    dialog._provider.setCurrentIndex(dialog._provider.findData(provider.provider_id))
+    dialog._route.setCurrentIndex(next(
+        index for index in range(dialog._route.count())
+        if dialog._route.itemData(index).capabilities.protected_credential
+    ))
+    dialog._account_alias.setText("test")
+    dialog._api_token.setText("synthetic-value")
+    dialog._save_connection()
+    assert repository.list_all_with_issues()[0] == []
+    assert "RuntimeError" in dialog._status.text()
+    assert "synthetic-value" not in dialog._status.text()
+
+
 def test_invoice_collector_dialog_does_not_save_provider_without_automated_route(
     qtbot: object, tmp_path: Path
 ) -> None:
