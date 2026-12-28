@@ -2008,6 +2008,57 @@ def test_finalize_does_not_check_or_book_stock_while_start_switch_is_off() -> No
     ) is False
 
 
+@pytest.mark.parametrize("legacy_fails", [False, True])
+def test_start_resume_keeps_hub_error_when_legacy_booking_also_runs(
+    monkeypatch: pytest.MonkeyPatch, legacy_fails: bool,
+) -> None:
+    summary = InvoiceSummary(id="stock", status=1000, order_reference="20529")
+    calls = []
+
+    def book_hub(**kwargs):
+        calls.append(kwargs["document_id"])
+        raise RuntimeError("hub offline")
+
+    def book_legacy(requirements, invoice_ids, **kwargs):
+        calls.extend(invoice_ids)
+        assert requirements == {"stock": {"XW-100": 1}}
+        assert kwargs["mirror_sales_to_hub"] is False
+        if legacy_fails:
+            raise RuntimeError("warehouse offline")
+
+    service = InvoiceProcessingService(
+        _stock_enabled_config(), _InvoiceClientStub([summary]), _RepoStub({}),  # type: ignore[arg-type]
+        invoice_inventory=SimpleNamespace(apply_invoice_context=book_hub),  # type: ignore[arg-type]
+        inventory_service=SimpleNamespace(execute_start_invoice_consumption=book_legacy),  # type: ignore[arg-type]
+    )
+    monkeypatch.setattr(service, "load_invoice_work_context", lambda *_a, **_kw: SimpleNamespace(
+        positions_loaded=True, positions=(),
+    ))
+    monkeypatch.setattr(service, "_legacy_invoice_stock_requirements", lambda _: {"XW-100": 1})
+    warning = service._resume_inventory_booking(summary)
+    assert calls == ["stock", "stock"]
+    assert "hub offline" in warning
+    assert ("warehouse offline" in warning) is legacy_fails
+    assert service._inventory_booking_retry_pending(warning)
+
+
+def test_fulfillment_updates_preserve_pending_delivery_note_and_payment_warning() -> None:
+    service = InvoiceProcessingService(AppConfig(), _InvoiceClientStub([]), _RepoStub({}))  # type: ignore[arg-type]
+    original = FulfillmentFlags(
+        invoice_printed=True, payment_applicable=True, payment_warning="pending",
+        pending_delivery_note={"printed": True}, last_warning="stock", last_error="output",
+    )
+    failed = service._with_error(original, RuntimeError("retry"))
+    assert failed == replace(original, last_run_iso=failed.last_run_iso, last_error="retry")
+    warned = service._with_warning(failed, " stock retry ")
+    assert warned == replace(original, last_run_iso=warned.last_run_iso, last_error="", last_warning="stock retry")
+    booked = service._next_flags(warned, payment_booked=True)
+    assert booked == replace(
+        original, last_run_iso=booked.last_run_iso, payment_booked=True,
+        payment_warning="", last_error="", last_warning="",
+    )
+
+
 def test_start_resume_after_legacy_failure_replays_hub_booking_idempotently() -> None:
     summary = InvoiceSummary(
         id="split-stock-resume-1",

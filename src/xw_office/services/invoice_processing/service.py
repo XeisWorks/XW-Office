@@ -17,7 +17,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock, RLock
-from typing import TYPE_CHECKING, Any, Callable, cast
+from typing import TYPE_CHECKING, Any, Callable, TypeVar, cast
 
 from xw_office.repositories.settings_kv import SettingKvRepository
 from xw_office.core.app_paths import state_dir
@@ -91,6 +91,8 @@ except Exception:  # pragma: no cover - optional at import time
 logger = logging.getLogger(__name__)
 _INVOICE_PDF_CACHE_MAX_BYTES = 64 * 1024 * 1024
 _INVOICE_CONTEXT_CACHE_MAX_ENTRIES = 256
+_Snapshot = TypeVar("_Snapshot")
+
 _INVENTORY_BOOKING_WARNING_PREFIXES = (
     "START-Lagerbuchung fehlgeschlagen:",
     "Product-Hub-Bestandsbuchung fehlgeschlagen:",
@@ -2408,6 +2410,10 @@ class InvoiceProcessingService:
     def get_invoice_detail_context(self, summary: InvoiceSummary) -> dict[str, object]:
         """Return sevDesk-backed customer/shipping fallback data for the detail panel."""
         context = self.load_invoice_work_context(summary)
+        return self._detail_context_payload(context)
+
+    @staticmethod
+    def _detail_context_payload(context: InvoiceWorkContext) -> dict[str, object]:
         return {
             "customer_name": context.customer_name,
             "customer_email": context.customer_email,
@@ -2428,18 +2434,7 @@ class InvoiceProcessingService:
         context = self.get_cached_invoice_work_context(summary)
         if context is None:
             return None
-        return {
-            "customer_name": context.customer_name,
-            "customer_email": context.customer_email,
-            "shipping_lines": list(context.shipping_address_lines),
-            "billing_lines": list(context.billing_address_lines),
-            "shipping_source": context.shipping_address_source,
-            "origin": context.origin,
-            "wix_order_number": context.wix_order_number,
-            "positions": [position.__dict__.copy() for position in context.positions],
-            "capabilities": context.capabilities.__dict__.copy(),
-            "warnings": list(context.warnings),
-        }
+        return self._detail_context_payload(context)
 
     def load_invoice_work_context(
         self,
@@ -2852,6 +2847,45 @@ class InvoiceProcessingService:
         claim = self._operation_claims.get(invoice_id, "invoice_mail")
         return claim is not None and claim.state in {"running", "unknown"}
 
+    def _resume_inventory_booking(self, summary: InvoiceSummary) -> str:
+        """Retry independent, idempotent bookings without blocking paper output."""
+        if not self._start_stock_booking_enabled:
+            return ""
+        hub_warning = self._resume_hub_booking(summary)
+        legacy_warning = self._resume_legacy_booking(summary)
+        return "; ".join(filter(None, (legacy_warning, hub_warning)))
+
+    def _resume_hub_booking(self, summary: InvoiceSummary) -> str:
+        if self._invoice_inventory is None:
+            return ""
+        try:
+            context = self.load_invoice_work_context(summary, load_positions=True, force=True)
+            self._invoice_inventory.apply_invoice_context(
+                document_id=str(summary.id or ""), positions=context.positions,
+            )
+        except Exception as exc:  # noqa: BLE001 - preserve the warning and continue the run
+            logger.warning("START resume invoice=%s inventory booking failed: %s", summary.id, exc, exc_info=True)
+            return f"{_INVENTORY_BOOKING_WARNING_PREFIXES[1]} {exc}"
+        return ""
+
+    def _resume_legacy_booking(self, summary: InvoiceSummary) -> str:
+        if self._inventory is None:
+            return ""
+        try:
+            context = self.load_invoice_work_context(summary, load_positions=True, force=True)
+            if not context.positions_loaded:
+                raise RuntimeError(context.positions_error or "Rechnungspositionen fehlen")
+            requirements = self._legacy_invoice_stock_requirements(context.positions)
+            if requirements:
+                self._inventory.execute_start_invoice_consumption(
+                    {str(summary.id): requirements}, [str(summary.id)],
+                    mirror_sales_to_hub=self._invoice_inventory is None,
+                )
+        except Exception as exc:  # noqa: BLE001 - finalized invoices still need paper output
+            logger.warning("START resume invoice=%s legacy stock consumption failed: %s", summary.id, exc, exc_info=True)
+            return f"{_INVENTORY_BOOKING_WARNING_PREFIXES[0]} {exc}"
+        return ""
+
     def _resume_incomplete_fulfillment(
         self,
         *,
@@ -2934,56 +2968,7 @@ class InvoiceProcessingService:
                 progress_callback(f"START: Unvollstaendige Rechnung {label} wird gedruckt...")
             inventory_warning = ""
             try:
-                # Retrying is safe because invoice inventory bookings are
-                # idempotent per document position.  A local stock discrepancy
-                # remains a warning and must never strand paper output again.
-                if self._start_stock_booking_enabled and self._invoice_inventory is not None:
-                    try:
-                        context = self.load_invoice_work_context(
-                            summary,
-                            load_positions=True,
-                            force=True,
-                        )
-                        self._invoice_inventory.apply_invoice_context(
-                            document_id=str(summary.id or ""),
-                            positions=context.positions,
-                        )
-                    except Exception as exc:  # noqa: BLE001
-                        inventory_warning = f"Product-Hub-Bestandsbuchung fehlgeschlagen: {exc}"
-                        logger.warning(
-                            "START resume invoice=%s inventory booking failed: %s",
-                            summary.id,
-                            exc,
-                            exc_info=True,
-                        )
-                if self._start_stock_booking_enabled and self._inventory is not None:
-                    try:
-                        context = self.load_invoice_work_context(
-                            summary,
-                            load_positions=True,
-                            force=True,
-                        )
-                        if not context.positions_loaded:
-                            raise RuntimeError(
-                                context.positions_error or "Rechnungspositionen fehlen"
-                            )
-                        requirements = self._legacy_invoice_stock_requirements(
-                            context.positions
-                        )
-                        if requirements:
-                            self._inventory.execute_start_invoice_consumption(
-                                {str(summary.id): requirements},
-                                [str(summary.id)],
-                                mirror_sales_to_hub=self._invoice_inventory is None,
-                            )
-                    except Exception as exc:  # noqa: BLE001 - finalized invoice must be printed.
-                        inventory_warning = f"START-Lagerbuchung fehlgeschlagen: {exc}"
-                        logger.warning(
-                            "START resume invoice=%s legacy stock consumption failed: %s",
-                            summary.id,
-                            exc,
-                            exc_info=True,
-                        )
+                inventory_warning = self._resume_inventory_booking(summary)
                 if not inventory_warning and self._inventory_booking_retry_pending(flags.last_warning):
                     flags = persist(summary, self._next_flags(flags, last_warning=""))
                 if not flags.invoice_printed and "invoice" not in unavailable_print_roles:
@@ -3228,44 +3213,10 @@ class InvoiceProcessingService:
         return refreshed
 
     def _stamp(self, flags: FulfillmentFlags) -> FulfillmentFlags:
-        return FulfillmentFlags(
-            label_printed=flags.label_printed,
-            invoice_printed=flags.invoice_printed,
-            product_ready=flags.product_ready,
-            mail_sent=flags.mail_sent,
-            wix_fulfilled=flags.wix_fulfilled,
-            payment_applicable=flags.payment_applicable,
-            payment_booked=flags.payment_booked,
-            payment_warning=flags.payment_warning,
-            last_run_iso=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            last_error=flags.last_error,
-            last_warning=flags.last_warning,
-            product_applicable=flags.product_applicable,
-            wix_applicable=flags.wix_applicable,
-            mail_applicable=flags.mail_applicable,
-            pending_delivery_note=flags.pending_delivery_note,
-        )
+        return replace(flags, last_run_iso=datetime.now(timezone.utc).isoformat(timespec="seconds"))
 
     def _next_flags(self, flags: FulfillmentFlags, **overrides: object) -> FulfillmentFlags:
-        stamped = self._stamp(flags)
-        data: dict[str, object] = {
-            "label_printed": stamped.label_printed,
-            "invoice_printed": stamped.invoice_printed,
-            "product_ready": stamped.product_ready,
-            "mail_sent": stamped.mail_sent,
-            "wix_fulfilled": stamped.wix_fulfilled,
-            "payment_applicable": stamped.payment_applicable,
-            "payment_booked": stamped.payment_booked,
-            "payment_warning": stamped.payment_warning,
-            "last_run_iso": stamped.last_run_iso,
-            "last_error": "",
-            "last_warning": "",
-            "product_applicable": stamped.product_applicable,
-            "wix_applicable": stamped.wix_applicable,
-            "mail_applicable": stamped.mail_applicable,
-            "pending_delivery_note": stamped.pending_delivery_note,
-        }
-        data.update(overrides)
+        data: dict[str, object] = {"last_error": "", "last_warning": "", **overrides}
         if overrides.get("payment_applicable") is False:
             data["payment_warning"] = ""
         elif "payment_booked" in overrides:
@@ -3273,47 +3224,13 @@ class InvoiceProcessingService:
                 data["payment_warning"] = ""
             elif str(overrides.get("last_warning") or "").strip():
                 data["payment_warning"] = str(overrides.get("last_warning") or "").strip()
-        return FulfillmentFlags(**cast(dict[str, Any], data))
+        return replace(self._stamp(flags), **cast(dict[str, Any], data))
 
     def _with_error(self, flags: FulfillmentFlags, exc: Exception) -> FulfillmentFlags:
-        stamped = self._stamp(flags)
-        return FulfillmentFlags(
-            label_printed=stamped.label_printed,
-            invoice_printed=stamped.invoice_printed,
-            product_ready=stamped.product_ready,
-            mail_sent=stamped.mail_sent,
-            wix_fulfilled=stamped.wix_fulfilled,
-            payment_applicable=stamped.payment_applicable,
-            payment_booked=stamped.payment_booked,
-            payment_warning=stamped.payment_warning,
-            last_run_iso=stamped.last_run_iso,
-            last_error=str(exc),
-            last_warning=stamped.last_warning,
-            product_applicable=stamped.product_applicable,
-            wix_applicable=stamped.wix_applicable,
-            mail_applicable=stamped.mail_applicable,
-            pending_delivery_note=stamped.pending_delivery_note,
-        )
+        return replace(self._stamp(flags), last_error=str(exc))
 
     def _with_warning(self, flags: FulfillmentFlags, message: str) -> FulfillmentFlags:
-        stamped = self._stamp(flags)
-        return FulfillmentFlags(
-            label_printed=stamped.label_printed,
-            invoice_printed=stamped.invoice_printed,
-            product_ready=stamped.product_ready,
-            mail_sent=stamped.mail_sent,
-            wix_fulfilled=stamped.wix_fulfilled,
-            payment_applicable=stamped.payment_applicable,
-            payment_booked=stamped.payment_booked,
-            payment_warning=stamped.payment_warning,
-            last_run_iso=stamped.last_run_iso,
-            last_error="",
-            last_warning=str(message or "").strip(),
-            product_applicable=stamped.product_applicable,
-            wix_applicable=stamped.wix_applicable,
-            mail_applicable=stamped.mail_applicable,
-            pending_delivery_note=stamped.pending_delivery_note,
-        )
+        return replace(self._stamp(flags), last_error="", last_warning=str(message or "").strip())
 
     def _inventory_booking_retry_pending(self, message: str) -> bool:
         if not self._start_stock_booking_enabled:
@@ -5027,14 +4944,22 @@ class InvoiceProcessingService:
             invoice.get("update") or invoice.get("updatedAt") or invoice.get("updated") or ""
         ).strip()
 
-    def _put_invoice_detail_cache(self, invoice_id: str, value: dict[str, Any]) -> None:
+    def _put_invoice_snapshot(
+        self, cache: OrderedDict[str, _Snapshot], updated_at: dict[str, float],
+        invoice_id: str, value: _Snapshot,
+    ) -> None:
         with self._invoice_snapshot_lock:
-            self._drop_invoice_detail_cache(invoice_id)
-            self._invoice_detail_cache[invoice_id] = value
-            self._invoice_detail_cache_updated_at[invoice_id] = time.monotonic()
-            while len(self._invoice_detail_cache) > _INVOICE_CONTEXT_CACHE_MAX_ENTRIES:
-                expired_id, _ = self._invoice_detail_cache.popitem(last=False)
-                self._invoice_detail_cache_updated_at.pop(expired_id, None)
+            cache[invoice_id] = value
+            cache.move_to_end(invoice_id)
+            updated_at[invoice_id] = time.monotonic()
+            while len(cache) > _INVOICE_CONTEXT_CACHE_MAX_ENTRIES:
+                expired_id, _ = cache.popitem(last=False)
+                updated_at.pop(expired_id, None)
+
+    def _put_invoice_detail_cache(self, invoice_id: str, value: dict[str, Any]) -> None:
+        self._put_invoice_snapshot(
+            self._invoice_detail_cache, self._invoice_detail_cache_updated_at, invoice_id, value,
+        )
 
     def _drop_invoice_detail_cache(self, invoice_id: str) -> None:
         with self._invoice_snapshot_lock:
@@ -5053,13 +4978,9 @@ class InvoiceProcessingService:
         invoice_id: str,
         value: InvoiceWorkContext,
     ) -> None:
-        with self._invoice_snapshot_lock:
-            self._drop_invoice_work_context_cache(invoice_id)
-            self._invoice_work_context_cache[invoice_id] = value
-            self._invoice_work_context_cache_updated_at[invoice_id] = time.monotonic()
-            while len(self._invoice_work_context_cache) > _INVOICE_CONTEXT_CACHE_MAX_ENTRIES:
-                expired_id, _ = self._invoice_work_context_cache.popitem(last=False)
-                self._invoice_work_context_cache_updated_at.pop(expired_id, None)
+        self._put_invoice_snapshot(
+            self._invoice_work_context_cache, self._invoice_work_context_cache_updated_at, invoice_id, value,
+        )
 
     def _drop_invoice_work_context_cache(self, invoice_id: str) -> None:
         with self._invoice_snapshot_lock:
