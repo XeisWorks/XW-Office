@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSplitter,
     QVBoxLayout,
     QWidget,
@@ -36,6 +37,7 @@ from xw_office.services.sevdesk.invoice_client import InvoiceClient
 from xw_office.services.sendungen.service import OffeneSendungenService, SendungProductLine
 from xw_office.core.worker import BackgroundWorker
 from xw_office.ui.modules.rechnungen.redelivery_dialog import RedeliveryDialog
+from xw_office.ui.modules.rechnungen.shipment_overview import redelivery_cases
 from xw_office.ui.widgets.actions import ActionButton
 
 
@@ -50,6 +52,16 @@ _STATUS_LABELS = {
 }
 
 logger = logging.getLogger(__name__)
+
+
+def _address_lines(case: CustomerAftercareCase) -> list[str]:
+    try:
+        raw = json.loads(case.address_lines_json or "[]")
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(raw, list):
+        return []
+    return [str(line).strip() for line in raw if str(line).strip()]
 
 
 class CustomerAftercareTab(QWidget):
@@ -74,6 +86,7 @@ class CustomerAftercareTab(QWidget):
         self._invoice_worker: BackgroundWorker | None = None
         self._dispatch_worker: BackgroundWorker | None = None
         self._build_ui()
+        self._set_case_actions_enabled(False)
         self.refresh()
 
     def _build_ui(self) -> None:
@@ -98,73 +111,83 @@ class CustomerAftercareTab(QWidget):
         detail = QWidget()
         detail_lay = QVBoxLayout(detail)
         self._meta = QLabel("Keine Nachlieferung ausgewählt")
+        self._meta.setTextFormat(Qt.TextFormat.PlainText)
         self._meta.setWordWrap(True)
         self._meta.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        detail_lay.addWidget(self._meta)
-        detail_lay.addWidget(QLabel("Nachzuliefernde Positionen / Stimmen:"))
+        facts = QScrollArea()
+        facts.setWidgetResizable(True)
+        facts.setMaximumHeight(175)
+        facts.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        facts.setWidget(self._meta)
+        detail_lay.addWidget(facts)
+        detail_lay.addWidget(QLabel("INS PAKET · NACHLIEFERUNG"))
         self._positions = QPlainTextEdit()
         self._positions.setReadOnly(True)
         self._positions.setMaximumHeight(180)
         detail_lay.addWidget(self._positions)
-        detail_lay.addWidget(QLabel("Originaler Mailtext:"))
+        detail_lay.addWidget(QLabel("MAILVERLAUF"))
         self._mail = QPlainTextEdit()
         self._mail.setReadOnly(True)
         detail_lay.addWidget(self._mail, stretch=1)
         self._ai = QLabel("")
+        self._ai.setTextFormat(Qt.TextFormat.PlainText)
+        self._ai.setMaximumHeight(48)
         self._ai.setWordWrap(True)
         detail_lay.addWidget(self._ai)
 
+        self._add_actions(detail_lay)
+        splitter.addWidget(detail)
+        splitter.setStretchFactor(0, 2)
+        splitter.setStretchFactor(1, 5)
+        root.addWidget(splitter)
+
+    def _add_actions(self, detail_lay: QVBoxLayout) -> None:
         actions = QHBoxLayout()
-        self._case_action_buttons: list[QPushButton] = []
-        for label, icon, role, callback in (
-            ("Bearbeiten", "settings", "secondary", self._edit),
-            ("Rechnung", "eye", "secondary", self._show_invoice),
-            ("Später", "next", "secondary", self._snooze),
-            ("Sofort versenden", "send", "warning", self._immediate),
+        self._btn_edit = ActionButton("Versand bearbeiten", "settings", role="primary")
+        self._btn_invoice = ActionButton("Originalrechnung", "eye")
+        self._btn_later = ActionButton("Später", "next")
+        self._btn_immediate = ActionButton("Sofort aktivieren", "send", role="warning")
+        for button, callback in (
+            (self._btn_edit, self._edit),
+            (self._btn_invoice, self._show_invoice),
+            (self._btn_later, self._snooze),
+            (self._btn_immediate, self._immediate),
         ):
-            button = ActionButton(label, icon, role=role)
             button.clicked.connect(callback)
-            self._case_action_buttons.append(button)
             actions.addWidget(button)
         actions.addStretch(1)
         detail_lay.addLayout(actions)
 
         dispatch_actions = QHBoxLayout()
-        self._btn_delivery_show = ActionButton("Lieferschein", "eye")
+        self._btn_delivery_show = ActionButton("Lieferschein anzeigen", "eye")
         self._btn_delivery_show.setToolTip(
             "Erstellt den Lieferschein im selben Layout wie OFFENE SENDUNGEN"
         )
         self._btn_delivery_show.clicked.connect(self._show_delivery_note)
         dispatch_actions.addWidget(self._btn_delivery_show)
-        self._btn_delivery_print = ActionButton("Lieferschein", "print")
+        self._btn_delivery_print = ActionButton("Lieferschein drucken", "print")
         self._btn_delivery_print.setToolTip(
             "Druckt den Lieferschein über den Rechnungsdrucker"
         )
         self._btn_delivery_print.clicked.connect(self._print_delivery_note)
         dispatch_actions.addWidget(self._btn_delivery_print)
-        self._btn_label_print = ActionButton("Label", "print")
+        self._btn_label_print = ActionButton("Label drucken", "print")
         self._btn_label_print.setToolTip("Druckt ein Versandlabel mit der bestätigten Lieferadresse")
         self._btn_label_print.clicked.connect(self._print_label)
         dispatch_actions.addWidget(self._btn_label_print)
         dispatch_actions.addStretch(1)
         self._btn_resolve = ActionButton("Erledigt", "check")
         self._btn_resolve.clicked.connect(self._resolve)
-        self._case_action_buttons.append(self._btn_resolve)
         dispatch_actions.addWidget(self._btn_resolve)
         self._btn_cancel = ActionButton("Stornieren", "close", role="danger")
         self._btn_cancel.clicked.connect(self._cancel)
-        self._case_action_buttons.append(self._btn_cancel)
         dispatch_actions.addWidget(self._btn_cancel)
         detail_lay.addLayout(dispatch_actions)
-        splitter.addWidget(detail)
-        splitter.setStretchFactor(0, 2)
-        splitter.setStretchFactor(1, 5)
-        root.addWidget(splitter)
 
     def select_case(self, case_id: str) -> None:
         self._initial_case_id = case_id
         for row, case in enumerate(self._cases):
-            if str(case.id) == case_id:
+            if case_id in (str(case.id), case.dispatch_id):
                 self._list.setCurrentRow(row)
                 self._initial_case_id = ""
                 break
@@ -188,7 +211,7 @@ class CustomerAftercareTab(QWidget):
             service: CustomerAftercareService = current_service or container.resolve(  # type: ignore[attr-defined]
                 CustomerAftercareService
             )
-            return service, service.list_cases_for_filter("alle")
+            return service, redelivery_cases(service.list_cases_for_filter("alle"))
 
         worker = BackgroundWorker(job)
         worker.signals.result.connect(
@@ -234,6 +257,12 @@ class CustomerAftercareTab(QWidget):
         self._cases = cases
         selected_id = self._initial_case_id or selected_id
         self._initial_case_id = ""
+        self._fill_case_list(selected_id)
+        self._count.setText("1 Nachlieferung" if len(self._cases) == 1 else f"{len(self._cases)} Nachlieferungen")
+        if not self._cases:
+            self._select(-1)
+
+    def _fill_case_list(self, selected_id: str) -> None:
         self._list.clear()
         selected_row = -1
         for row, case in enumerate(self._cases):
@@ -252,13 +281,10 @@ class CustomerAftercareTab(QWidget):
             item.setToolTip(label)
             item.setData(Qt.ItemDataRole.UserRole, str(case.id))
             self._list.addItem(item)
-            if str(case.id) == selected_id:
+            if selected_id and selected_id in (str(case.id), case.dispatch_id):
                 selected_row = row
-        self._count.setText(f"{len(self._cases)} Nachlieferungen")
         if self._cases:
             self._list.setCurrentRow(selected_row if selected_row >= 0 else 0)
-        else:
-            self._select(-1)
 
     def _on_refresh_error(self, exc: Exception) -> None:
         if not self._ui_alive:
@@ -283,12 +309,25 @@ class CustomerAftercareTab(QWidget):
             self._read_workers.remove(worker)
 
     def _set_case_actions_enabled(self, enabled: bool) -> None:
-        action_enabled = enabled and not (
-            self._case_action_worker is not None and self._case_action_worker.isRunning()
-        )
-        for button in self._case_action_buttons:
-            button.setEnabled(action_enabled)
-        self._update_dispatch_actions(self._current())
+        action_enabled = enabled and self._case_action_worker is None
+        case = self._current()
+        status = case.status if case else ""
+        active = action_enabled and status in {"PENDING_REVIEW", "WAITING", "SNOOZED", "TRIGGERED"}
+        self._btn_edit.setEnabled(active)
+        self._btn_cancel.setEnabled(active)
+        self._btn_invoice.setEnabled(bool(action_enabled and case and case.source_invoice_id))
+        self._btn_later.setEnabled(active and status != "PENDING_REVIEW")
+        self._set_activation_buttons(case, active)
+        self._update_dispatch_actions(case)
+
+    def _set_activation_buttons(self, case: CustomerAftercareCase | None, active: bool) -> None:
+        status = case.status if case else ""
+        separate = case is not None and status == "TRIGGERED" and not case.trigger_wix_order_number
+        prepared = bool(case and case.dispatch_id)
+        needs_dispatch = separate and not prepared
+        self._btn_immediate.setText("Versand vorbereiten" if needs_dispatch else "Sofort aktivieren")
+        self._btn_immediate.setEnabled(active and (status == "WAITING" or needs_dispatch))
+        self._btn_resolve.setEnabled(active and separate and prepared)
 
     def _run_case_action(self, label: str, job: Callable[[], object]) -> None:
         if self._case_action_worker is not None and self._case_action_worker.isRunning():
@@ -344,12 +383,27 @@ class CustomerAftercareTab(QWidget):
             self._mail.clear()
             self._ai.clear()
             self._set_case_actions_enabled(False)
-            self._update_dispatch_actions(None)
             return
         self._items = []
         self._items_loaded_case_id = ""
         self._positions.setPlainText("Positionen werden geladen…")
         self._set_case_actions_enabled(False)
+        self._show_case_facts(case)
+        case_id = case.id
+        service = self._require_service()
+        worker = BackgroundWorker(lambda: service.get_items(case_id))
+        worker.signals.result.connect(
+            lambda payload, selected_case_id=str(case_id), current_seq=seq: self._on_items_loaded(
+                selected_case_id, current_seq, payload
+            )
+        )
+        worker.signals.error.connect(
+            lambda exc, current_seq=seq: self._on_items_error(current_seq, exc)
+        )
+        self._track_read_worker(worker)
+        worker.start()
+
+    def _show_case_facts(self, case: CustomerAftercareCase) -> None:
         snooze = case.snooze_mode or "—"
         if case.snoozed_until:
             snoozed_until = case.snoozed_until
@@ -364,20 +418,30 @@ class CustomerAftercareTab(QWidget):
         created_at = (
             case.created_at.strftime("%d.%m.%Y %H:%M") if case.created_at is not None else "—"
         )
-        self._meta.setText(
-            f"Kunde: {case.customer_name or case.customer_email or '—'}\n"
-            f"Originalrechnung: {case.source_invoice_number or '—'} vom {case.source_invoice_date or '—'}\n"
-            f"Wix-Bestellung: {case.source_wix_order_number or '—'}\n"
-            + (f"Mit Wix #{case.trigger_wix_order_number} versenden\n" if case.trigger_wix_order_number else "")
-            + f"Nachlieferung erstellt: {created_at}\n"
-            f"Fällig: {case.due_at.strftime('%d.%m.%Y %H:%M') if case.due_at else '—'}\n"
-            f"Status: {_STATUS_LABELS.get(case.status, case.status)} | Snooze: {snooze}\n"
-            f"Grund/Notiz: {case.snooze_reason or case.note or '—'}"
-            + (f"\nZusatzrechnung: {case.sevdesk_invoice_number or case.invoice_status}"
-               if case.shipping_mode == WRONG_ITEM_KEPT else "")
-        )
+        status = _STATUS_LABELS.get(case.status, case.status)
+        facts = [f"{status} · {case.customer_name or case.customer_email or '—'}"]
+        refs = [f"Originalrechnung {case.source_invoice_number}" if case.source_invoice_number else "",
+                f"Wix #{case.source_wix_order_number}" if case.source_wix_order_number else ""]
+        if any(refs):
+            facts.append(" · ".join(filter(None, refs)))
+        if case.trigger_wix_order_number:
+            facts.append(f"START · zusammen mit Wix #{case.trigger_wix_order_number}")
+        elif case.status == "TRIGGERED":
+            facts.append("Separater Versand · Lieferschein und Label drucken")
+        elif case.status == "WAITING":
+            facts.append("Wartet auf die nächste Bestellung")
+        if case.due_at:
+            facts.append(f"Fällig am {case.due_at:%d.%m.%Y %H:%M}")
+        if case.snooze_mode:
+            facts.append(f"Zurückgestellt · {snooze}")
+        address = _address_lines(case)
+        if address:
+            facts.append("Lieferanschrift · " + " · ".join(address))
+        facts.append(case.snooze_reason or case.note or "")
+        self._meta.setText("\n".join(filter(None, facts)))
+        self._meta.setToolTip(f"Angelegt am {created_at} · Rechnungsdatum {case.source_invoice_date or '—'}")
         self._mail.setPlainText(
-            case.source_mail_body or "Keine Mailquelle – aus Rechnung erstellt."
+            case.source_mail_body or "Kein Mailverlauf hinterlegt."
         )
         try:
             payload = json.loads(case.ai_payload_json or "{}")
@@ -385,24 +449,9 @@ class CustomerAftercareTab(QWidget):
             payload = {}
         evidence = str(payload.get("evidence_quote") or "").strip()
         confidence = payload.get("confidence")
-        self._ai.setText(
-            f"OpenAI-Vorschlag: {confidence if confidence is not None else '—'}"
-            + (f" · Belegstelle: „{evidence}“" if evidence else "")
-        )
-        self._update_dispatch_actions(case)
-        case_id = case.id
-        service = self._require_service()
-        worker = BackgroundWorker(lambda: service.get_items(case_id))
-        worker.signals.result.connect(
-            lambda payload, selected_case_id=str(case_id), current_seq=seq: self._on_items_loaded(
-                selected_case_id, current_seq, payload
-            )
-        )
-        worker.signals.error.connect(
-            lambda exc, current_seq=seq: self._on_items_error(current_seq, exc)
-        )
-        self._track_read_worker(worker)
-        worker.start()
+        self._ai.setText(f"KI-Vorschlag {confidence or ''} · „{evidence}“" if evidence else "")
+        self._ai.setToolTip(self._ai.text())
+        self._ai.setVisible(bool(evidence))
 
     def _on_items_loaded(self, case_id: str, seq: int, payload: object) -> None:
         if not self._ui_alive:
@@ -424,18 +473,19 @@ class CustomerAftercareTab(QWidget):
             return
         self._items = payload
         self._items_loaded_case_id = case_id
+        self._show_package_items()
+        self._set_case_actions_enabled(True)
+
+    def _show_package_items(self) -> None:
         lines = []
         for item in self._items:
-            marker = "✓" if item.role in {"MISSING_TO_SEND", "CORRECTED_ORDER_ITEM"} else "○"
-            if current.shipping_mode == WRONG_ITEM_KEPT:
-                marker = "Ins Paket" if item.role == "MISSING_TO_SEND" else "Bereits geliefert · Rechnung"
+            if item.role not in {"MISSING_TO_SEND", "CORRECTED_ORDER_ITEM"}:
+                continue
             component = f" · Stimme/Komponente aus {item.parent_sku}" if item.parent_sku else ""
             lines.append(
-                f"{marker} {item.quantity}× {item.name or item.sku} [{item.sku or 'ohne SKU'}]{component}"
+                f"{item.quantity} × {item.name or item.sku} [{item.sku or 'ohne SKU'}]{component}"
             )
-        self._positions.setPlainText("\n".join(lines) or "—")
-        self._set_case_actions_enabled(current.shipping_mode != WRONG_ITEM_KEPT)
-        self._update_dispatch_actions(current)
+        self._positions.setPlainText("\n".join(lines) or "Bitte Positionen unter „Versand bearbeiten“ auswählen.")
 
     def _on_items_error(self, seq: int, exc: Exception) -> None:
         if not self._ui_alive:
@@ -450,6 +500,8 @@ class CustomerAftercareTab(QWidget):
         enabled = bool(
             case is not None
             and case.status == "TRIGGERED"
+            and not case.trigger_wix_order_number
+            and case.shipping_mode != WRONG_ITEM_KEPT
             and str(case.dispatch_id or "").strip()
             and self._dispatch_worker is None
             and self._items_loaded_case_id == str(case.id)
@@ -466,11 +518,13 @@ class CustomerAftercareTab(QWidget):
             button.setEnabled(enabled)
         if case is None:
             tip = "Bitte zuerst eine Nachlieferung auswählen."
-        elif case.trigger_wix_order_number and case.trigger_reason == "NEW_ORDER":
+        elif case.trigger_wix_order_number:
             tip = f"START druckt den Lieferschein mit Wix #{case.trigger_wix_order_number}."
-        elif case.status != "TRIGGERED" or not case.dispatch_id:
+        elif case.status == "TRIGGERED" and not case.dispatch_id:
+            tip = "Bitte zuerst „Versand vorbereiten“ wählen."
+        elif case.status != "TRIGGERED":
             tip = (
-                "Zum Drucken die Positionen bestätigen und „Sofort versenden“ wählen "
+                "Zum Drucken die Positionen bestätigen und „Sofort aktivieren“ wählen "
                 "bzw. die fällige Nachlieferung auslösen."
             )
         else:
@@ -507,24 +561,18 @@ class CustomerAftercareTab(QWidget):
         if (
             case is None
             or case.status != "TRIGGERED"
+            or case.trigger_wix_order_number
+            or case.shipping_mode == WRONG_ITEM_KEPT
             or not case.dispatch_id
             or self._items_loaded_case_id != str(case.id)
         ):
             QMessageBox.information(
                 self,
                 "Nachlieferung drucken",
-                "Bitte die Nachlieferung zuerst aktivieren (Sofort versenden oder Fälligkeit).",
+                "Für den separaten Druck muss die Nachlieferung aktiviert und vorbereitet sein.",
             )
             return None
-        try:
-            raw_address = json.loads(case.address_lines_json or "[]")
-        except (TypeError, ValueError):
-            raw_address = []
-        address = (
-            [str(line).strip() for line in raw_address if str(line).strip()]
-            if isinstance(raw_address, list)
-            else []
-        )
+        address = _address_lines(case)
         if not address:
             QMessageBox.information(
                 self, "Nachlieferung drucken", "Keine zustellfähige Lieferadresse vorhanden."
@@ -670,14 +718,10 @@ class CustomerAftercareTab(QWidget):
         case = self._current()
         if case is None or self._items_loaded_case_id != str(case.id):
             return
-        try:
-            address = json.loads(case.address_lines_json or "[]")
-        except (TypeError, ValueError):
-            address = []
         dialog = RedeliveryDialog(
             case,
             self._items,
-            address_lines=address if isinstance(address, list) else [],
+            address_lines=_address_lines(case),
             address_source=case.address_source,
             parent=self,
         )
@@ -716,7 +760,7 @@ class CustomerAftercareTab(QWidget):
             "Bis Datum/Uhrzeit",
         ]
         choice, ok = QInputDialog.getItem(
-            self, "Nachlieferung snoozen", "Snooze:", labels, 0, False
+            self, "Nachlieferung zurückstellen", "Bis wann?", labels, 0, False
         )
         if not ok:
             return
@@ -730,7 +774,7 @@ class CustomerAftercareTab(QWidget):
                 "%d.%m.%Y %H:%M"
             )
             value, accepted = QInputDialog.getText(
-                self, "Snooze bis", "Datum/Uhrzeit (TT.MM.JJJJ HH:MM):", text=default
+                self, "Nachlieferung zurückstellen", "Datum/Uhrzeit (TT.MM.JJJJ HH:MM):", text=default
             )
             if not accepted:
                 return
@@ -740,14 +784,14 @@ class CustomerAftercareTab(QWidget):
                 )
                 until = local.astimezone(datetime.timezone.utc)
             except ValueError:
-                QMessageBox.warning(self, "Snooze", "Bitte Datum als TT.MM.JJJJ HH:MM eingeben.")
+                QMessageBox.warning(self, "Nachlieferung", "Bitte Datum als TT.MM.JJJJ HH:MM eingeben.")
                 return
-        reason, accepted = QInputDialog.getText(self, "Snooze-Grund", "Grund (optional):")
+        reason, accepted = QInputDialog.getText(self, "Nachlieferung zurückstellen", "Grund (optional)")
         if not accepted:
             return
         case_id = case.id
         self._run_case_action(
-            "Snooze wird gespeichert…",
+            "Nachlieferung wird zurückgestellt…",
             lambda: self._require_service().snooze_case(
                 case_id, mode=mode, until=until, reason=reason
             ),
@@ -793,12 +837,14 @@ class CustomerAftercareTab(QWidget):
 
     def _immediate(self) -> None:
         case = self._current()
-        if case is not None:
-            case_id = case.id
-            self._run_case_action(
-                "Nachlieferung wird ausgelöst…",
-                lambda: self._require_service().make_immediate(case_id),
-            )
+        if case is None:
+            return
+        case_id = case.id
+        service = self._require_service()
+        if case.status == "TRIGGERED":
+            self._run_case_action("Versand wird vorbereitet…", lambda: service.prepare_redelivery_dispatch(case_id))
+        else:
+            self._run_case_action("Nachlieferung wird aktiviert…", lambda: service.make_immediate(case_id))
 
     def _resolve(self) -> None:
         case = self._current()

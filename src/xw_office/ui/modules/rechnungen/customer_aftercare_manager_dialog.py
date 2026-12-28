@@ -40,6 +40,7 @@ from xw_office.ui.modules.rechnungen.customer_aftercare_review_dialog import (
     ReviewDialogOutcome,
 )
 from xw_office.ui.modules.rechnungen.redelivery_dialog import RedeliveryDialog
+from xw_office.ui.modules.rechnungen.shipment_overview import redelivery_cases
 from xw_office.ui.modules.rechnungen.offene_sendungen_dialog import OffeneSendungenDialog
 
 if TYPE_CHECKING:
@@ -222,7 +223,7 @@ class CustomerAftercareManagerDialog(QDialog):
 
         def job() -> tuple[CustomerAftercareService, list[CustomerAftercareCase]]:
             service = current_service or container.resolve(CustomerAftercareService)
-            return service, service.list_cases_for_filter(filter_key)
+            return service, redelivery_cases(service.list_cases_for_filter(filter_key))
 
         def on_result(result: object) -> None:
             if self._closing or seq != self._load_seq:

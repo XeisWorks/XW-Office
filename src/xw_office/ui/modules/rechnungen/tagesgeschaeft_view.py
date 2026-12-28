@@ -50,7 +50,7 @@ from xw_office.services.inventory.service import (
 )
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
 from xw_office.services.printer_status.service import PrinterStatusService
-from xw_office.services.invoice_processing.shipping_plan import ShippingCandidate
+from xw_office.services.invoice_processing.shipping_plan import ShippingCandidate, pending_abroad
 from xw_office.repositories.plc_shipment import PlcShipmentRepository
 from xw_office.services.invoice_processing.buyer_notes import BUYER_NOTE_SKIP, BuyerNoteCase, BuyerNoteReviewSelection
 from xw_office.services.invoice_processing.order_mail import OrderMailService
@@ -58,6 +58,7 @@ from xw_office.services.b2b_credit import B2bCreditService
 from xw_office.services.b2b_credit.prepayment import vienna_today
 from xw_office.models.customer_aftercare import WRONG_ITEM_KEPT, CustomerAftercareCase, CustomerAftercareItem
 from xw_office.services.customer_aftercare.service import CustomerAftercareService
+from xw_office.services.customer_aftercare.wrong_delivery import is_retained_invoice
 from xw_office.services.digital_licenses import DigitalLicenseCase, DigitalLicenseService
 from xw_office.services.sendungen.service import OffeneSendungenService
 from xw_office.services.drucke.service import OffeneDruckeService
@@ -381,6 +382,7 @@ class TagesgeschaeftView(QWidget):
         self._start_selected_invoice_ids: list[str] = []
         self._start_selected_summaries: list[InvoiceSummary] = []
         self._start_selected_only = False
+        self._supplement_id = ""
         self._start_buyer_note_actions: dict[str, tuple[BuyerNoteCase, BuyerNoteReviewSelection]] = {}
         self._sendungen_count = 0
         self._drucke_count = 0
@@ -663,6 +665,7 @@ class TagesgeschaeftView(QWidget):
         if self._shutdown_requested or self._rechnungen_view is not None:
             return
         view = RechnungenView(self._container)
+        view.supplement_start_requested.connect(self._start_supplement)
         view.set_badge_refresh_managed_externally(True)
         view.set_top_actions_managed_externally(True)
         self._rechnungen_view = view
@@ -1153,7 +1156,11 @@ class TagesgeschaeftView(QWidget):
         if self._b2b_credit_action_worker is not None and self._b2b_credit_action_worker.isRunning():
             QTimer.singleShot(100, self, self._restart_after_prepayment)
             return
-        self._on_start_clicked(self._start_requested_mode, selected_only=self._start_selected_only, include_product_print=self._start_include_product_print, _prepayment_skips=self._prepayment_skips)
+        self._on_start_clicked(
+            self._start_requested_mode, selected_only=self._start_selected_only,
+            supplement_id=self._supplement_id, include_product_print=self._start_include_product_print,
+            _prepayment_skips=self._prepayment_skips,
+        )
 
     def _on_b2b_credit_alert_clicked(self) -> None:
         """Re-run the read-only gate in a worker and show its result on the UI thread."""
@@ -1268,7 +1275,7 @@ class TagesgeschaeftView(QWidget):
         self._open_lieferkorrekturen_dialog(initial_filter="zu_pruefen")
 
     def _on_lieferkorrektur_due_alert_clicked(self) -> None:
-        self._open_lieferkorrekturen_dialog(initial_filter="faellig")
+        self._open_shipment("redelivery")
 
     def _open_lieferkorrekturen_dialog(self, *, initial_filter: str) -> None:
         if self._rechnungen_view is None:
@@ -1384,11 +1391,19 @@ class TagesgeschaeftView(QWidget):
         self._lieferkorrektur_popup_apply_worker = worker
         worker.start()
 
+    def _start_supplement(self, invoice_id: str) -> None:
+        if self._start_shipping_dialog is not None or self.has_active_flow():
+            QMessageBox.information(self, "Zusatzrechnung", "Bitte START beenden und den Entwurf erneut öffnen.")
+            return
+        if invoice_id.strip():
+            self._on_start_clicked(supplement_id=invoice_id.strip())
+
     def _on_start_clicked(
         self,
         requested_mode: StartMode = StartMode.INVOICES_AND_PRINT,
         *,
         selected_only: bool = False,
+        supplement_id: str = "",
         include_product_print: bool = False,
         _prepayment_skips: set[str] | None = None,
     ) -> None:
@@ -1397,31 +1412,14 @@ class TagesgeschaeftView(QWidget):
         self._prepayment_skips = set(_prepayment_skips or ())
         self._start_requested_mode = requested_mode
         self._start_include_product_print = bool(include_product_print)
-        self._start_selected_only = bool(selected_only)
-        self._start_selected_invoice_ids = []
-        self._start_selected_summaries = []
+        if not self._select_start_scope(selected_only, supplement_id):
+            return
         self._start_buyer_note_actions = {}
         self._pending_start_preflight = None
         self._start_shipping_candidates = []
         self._start_shipping_pending = []
         self._start_shipping_dates = None
         self._start_unavailable_print_roles = frozenset()
-        if selected_only:
-            if self._rechnungen_view is None:
-                return
-            selected = self._rechnungen_view.selected_summaries()
-            self._start_selected_summaries = list(selected)
-            self._start_selected_invoice_ids = [
-                str(summary.id).strip() for summary in selected if str(summary.id).strip()
-            ]
-            if not self._start_selected_invoice_ids:
-                QMessageBox.information(
-                    self,
-                    "START SELECTED",
-                    "Bitte zuerst eine oder mehrere Rechnungen markieren.",
-                )
-                return
-
         self._start_abort_requested = False
         self._set_start_running(True, allow_stop=True)
         scope = (
@@ -1441,6 +1439,28 @@ class TagesgeschaeftView(QWidget):
             self._check_start_printers()
         else:
             self._begin_start_preflight()
+
+    def _select_start_scope(self, selected_only: bool, supplement_id: str) -> bool:
+        self._supplement_id = supplement_id
+        self._start_selected_only = selected_only or bool(supplement_id)
+        self._start_selected_invoice_ids = []
+        self._start_selected_summaries = []
+        if supplement_id:
+            self._start_selected_invoice_ids = [supplement_id]
+            return True
+        if not selected_only:
+            return True
+        if self._rechnungen_view is None:
+            return False
+        selected = self._rechnungen_view.selected_summaries()
+        self._start_selected_summaries = list(selected)
+        self._start_selected_invoice_ids = [
+            str(summary.id).strip() for summary in selected if str(summary.id).strip()
+        ]
+        if not self._start_selected_invoice_ids:
+            QMessageBox.information(self, "START SELECTED", "Bitte zuerst eine oder mehrere Rechnungen markieren.")
+            return False
+        return True
 
     def _check_start_printers(self) -> None:
         signals: AppSignals = self._container.resolve(AppSignals)
@@ -1486,15 +1506,24 @@ class TagesgeschaeftView(QWidget):
     def _load_start_invoices(
         self, service: InvoiceProcessingService, order_mail: OrderMailService | None,
     ) -> list[InvoiceSummary]:
+        if self._supplement_id:
+            return self._load_supplement(service)
         if order_mail is not None:
-            if self._start_selected_only:
-                return service.load_start_review_scope(invoice_ids=self._start_selected_invoice_ids)
-            return service.load_start_review_scope()
+            ids = self._start_selected_invoice_ids if self._start_selected_only else None
+            return service.load_start_review_scope(invoice_ids=ids)
         if self._start_selected_only:
             summaries = list(self._start_selected_summaries)
         else:
             summaries = service.load_invoice_summaries(status=100, limit=1000, offset=0)
         return service.filter_start_ready(summaries)
+
+    def _load_supplement(self, service: InvoiceProcessingService) -> list[InvoiceSummary]:
+        summaries = service.load_start_review_scope(invoice_ids=[self._supplement_id])
+        if [row.id for row in summaries] != [self._supplement_id]:
+            raise ValueError("Die Zusatzrechnung ist nicht als freigegebener Entwurf verfügbar.")
+        if not is_retained_invoice(summaries[0]):
+            raise ValueError("Die Zusatzrechnung ist kein freigegebener Entwurf. Bitte den Status prüfen.")
+        return summaries
 
     def _load_prepayment_review(self, service: InvoiceProcessingService) -> _PrepaymentReview:
         prepayment = getattr(service, "prepayment", None)
@@ -1568,16 +1597,7 @@ class TagesgeschaeftView(QWidget):
 
             with ThreadPoolExecutor(max_workers=min(4, max(1, len(shipping_scope)))) as executor:
                 shipping_candidates = list(executor.map(classify, shipping_scope))
-            existing = invoice_service.read_shipping_dates()
-            current_ids = {str(summary.id) for summary in shipping_scope}
-            pending = [
-                {**row, "invoice_id": invoice_id}
-                for invoice_id, row in existing.items()
-                if invoice_id not in current_ids
-                and row.get("lane") == "abroad"
-                and row.get("planned_date")
-                and not row.get("shipped_date")
-            ]
+            pending = self._pending_abroad_shipments(invoice_service, shipping_scope)
             if self._start_abort_requested:
                 return None
             alerts = self._delivery_alerts(shipping_scope)
@@ -1597,9 +1617,9 @@ class TagesgeschaeftView(QWidget):
                 else invoice_service.load_buyer_note_cases(summaries, resuming=resume_scope)
                 if resume_scope else invoice_service.load_buyer_note_cases(summaries)
             )
-            mail_scope = tuple(summaries) if order_mail is not None else None
+            mail_scope = tuple(summaries) if order_mail is not None or self._supplement_id else None
             mail_scan_failed = bool(mail_check and mail_check.scan_failed)
-            if order_mail is not None or not self._container.config.inventory.start_stock_booking_enabled:
+            if mail_scope is not None or not self._container.config.inventory.start_stock_booking_enabled:
                 return StartPreflight(
                     open_invoice_count=open_count,
                     decisions=[],
@@ -1648,6 +1668,19 @@ class TagesgeschaeftView(QWidget):
         self._start_worker.signals.result.connect(self._on_start_preflight_ready)
         self._start_worker.signals.error.connect(self._on_initial_start_preflight_error)
         self._start_worker.start()
+
+    def _pending_abroad_shipments(
+        self, service: InvoiceProcessingService, shipping_scope: list[InvoiceSummary],
+    ) -> list[dict[str, str]]:
+        if self._supplement_id:
+            return []
+        current_ids = {str(summary.id) for summary in shipping_scope}
+        remaining = {
+            invoice_id: {**row, "invoice_id": invoice_id}
+            for invoice_id, row in service.read_shipping_dates().items()
+            if invoice_id not in current_ids
+        }
+        return pending_abroad(remaining)
 
     def _configured_order_mail(self) -> OrderMailService | None:
         try:
@@ -1716,7 +1749,6 @@ class TagesgeschaeftView(QWidget):
             texts = sendungen.load_cached_summaries(shipments)
             cases = aftercare.list_cases_for_filter("faellig") + aftercare.list_cases_for_filter("zu_pruefen")
             linked = {case.dispatch_id for case in cases if case.dispatch_id}
-            shipment_ids = {row.id for row in shipments}
             orders = {summary.order_reference for summary in summaries}
             for case in cases:
                 wrong = case.shipping_mode == WRONG_ITEM_KEPT
@@ -1733,8 +1765,9 @@ class TagesgeschaeftView(QWidget):
                 )
                 name = case.customer_name or case.customer_email or case.source_invoice_number
                 text = f"{label} · {name} · {action}\n{products or case.note or case.source_subject}"
-                kind = "wrong_delivery" if wrong and case.dispatch_id in shipment_ids else "aftercare"
-                alerts.append((kind, case.dispatch_id if kind == "wrong_delivery" else str(case.id), text))
+                kind = "wrong_delivery" if wrong else "aftercare"
+                case_id = case.dispatch_id if wrong and case.dispatch_id else str(case.id)
+                alerts.append((kind, case_id, text))
             for shipment in shipments:
                 if shipment.id in linked:
                     continue

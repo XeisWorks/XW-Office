@@ -23,9 +23,11 @@ from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import (
     QDialog,
+    QCheckBox,
     QComboBox,
     QAbstractItemView,
     QFrame,
+    QHeaderView,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -36,7 +38,8 @@ from PySide6.QtWidgets import (
     QSplitter,
     QScrollArea,
     QTableView,
-    QTabWidget,
+    QStackedWidget,
+    QTabBar,
     QVBoxLayout,
     QWidget,
 )
@@ -44,6 +47,8 @@ from shiboken6 import isValid
 
 from xw_office.core.container import Container
 from xw_office.core.worker import BackgroundWorker
+from xw_office.models.customer_aftercare import CustomerAftercareCase
+from xw_office.services.customer_aftercare.service import CustomerAftercareService
 from xw_office.services.customer_aftercare.wrong_delivery import WrongDeliveryService
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
 from xw_office.services.printing.label_printer import LabelPrinter
@@ -55,7 +60,9 @@ from xw_office.services.sendungen.service import (
     SendungPdfAttachment,
     SendungProductLine,
 )
+from xw_office.ui.design_tokens import ACCENT
 from xw_office.ui.modules.rechnungen.customer_aftercare_tab import CustomerAftercareTab
+from xw_office.ui.modules.rechnungen.shipment_overview import SupplementDetails, shipment_rows, supplement_details
 from xw_office.ui.modules.rechnungen.wrong_delivery_dialog import WrongDeliveryDialog
 
 
@@ -177,6 +184,9 @@ class OffeneSendungenDialog(QDialog):
         self._container = container
         self._service: OffeneSendungenService | None = None
         self._cases: list[SendungCase] = []
+        self._shipments: list[SendungCase] = []
+        self._linked: dict[str, CustomerAftercareCase] = {}
+        self.start_invoice_id = ""
         self._open_case_count = 0
         self._initial_case_id = ""
         self._load_worker: BackgroundWorker | None = None
@@ -197,6 +207,7 @@ class OffeneSendungenDialog(QDialog):
             lambda: self._load_cases(refresh=True, preserve=True, silent=True)
         )
         self._wrong_delivery_locked = False
+        self._supplement_id = ""
         self._products_model = _SendungProductsModel(self)
         self._build_ui()
         QTimer.singleShot(0, lambda: self._load_cases(refresh=False))
@@ -226,25 +237,28 @@ class OffeneSendungenDialog(QDialog):
         self._detail_seq += 1
 
     def _build_ui(self) -> None:
-        self.setWindowTitle("OFFENE SENDUNGEN")
-        self.setMinimumSize(1100, 700)
+        self.setWindowTitle("Rechnungen · Versand")
+        self.setMinimumSize(1000, 620)
         self.resize(1500, 920)
 
         outer = QVBoxLayout(self)
-        tabs = QTabWidget()
-        self._tabs = tabs
+        self._tabs = QTabBar()
+        self._tabs.setExpanding(False)
+        self._tabs.setDrawBase(False)
+        self._tabs.setStyleSheet(
+            "QTabBar::tab { padding: 8px 14px; }"
+            f"QTabBar::tab:selected {{ border-bottom: 3px solid {ACCENT}; font-weight: 700; }}"
+        )
+        for label in ("OFFENE SENDUNGEN", "FALSCHLIEFERUNGEN", "NACHLIEFERUNGEN"):
+            self._tabs.addTab(label)
+        outer.addWidget(self._tabs)
+        self._pages = QStackedWidget()
+        outer.addWidget(self._pages)
         sendungen_tab = QWidget()
         root = QVBoxLayout(sendungen_tab)
         top = QHBoxLayout()
         self._status = QLabel("-")
         top.addWidget(self._status, stretch=1)
-        self._filter = QComboBox()
-        self._filter.addItem("Alle Sendungen", "")
-        self._filter.addItem("Lieferung", "delivery")
-        self._filter.addItem("Falschlieferung", "wrong_delivery")
-        self._filter.addItem("Nachlieferung", "redelivery")
-        self._filter.currentIndexChanged.connect(lambda: self._load_cases(refresh=False))
-        top.addWidget(self._filter)
         self._btn_refresh = ActionButton("Aktualisieren", "refresh")
         self._btn_refresh.clicked.connect(
             lambda: self._load_cases(refresh=True, preserve=True)
@@ -263,8 +277,11 @@ class OffeneSendungenDialog(QDialog):
         left.setMaximumWidth(310)
         left_lay = QVBoxLayout(left)
         left_lay.setContentsMargins(0, 0, 0, 0)
-        left_lay.addWidget(QLabel("SENDUNGEN"))
+        self._list_heading = QLabel("SENDUNGEN")
+        left_lay.addWidget(self._list_heading)
         self._list = QListWidget()
+        self._list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._list.currentRowChanged.connect(self._on_case_selected)
         left_lay.addWidget(self._list)
         splitter.addWidget(left)
@@ -273,10 +290,12 @@ class OffeneSendungenDialog(QDialog):
         mail_lay = QVBoxLayout(mail_panel)
         mail_lay.setContentsMargins(8, 0, 8, 0)
         mail_lay.setSpacing(7)
-        mail_lay.addWidget(QLabel("KI-ZUSAMMENFASSUNG"))
+        self._summary_heading = QLabel("KI-ZUSAMMENFASSUNG")
+        mail_lay.addWidget(self._summary_heading)
 
         self._summary = QLabel("Keine Sendung ausgewählt")
         self._summary.setWordWrap(True)
+        self._summary.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self._summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self._summary.setStyleSheet(
             "background-color: rgba(22, 163, 74, 0.16);"
@@ -289,10 +308,12 @@ class OffeneSendungenDialog(QDialog):
         summary_scroll.setFrameShape(QFrame.Shape.NoFrame)
         summary_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         summary_scroll.setMinimumHeight(170)
+        summary_scroll.setMaximumHeight(240)
         summary_scroll.setWidget(self._summary)
         mail_lay.addWidget(summary_scroll, stretch=3)
 
         self._meta = QLabel("")
+        self._meta.setTextFormat(Qt.TextFormat.PlainText)
         self._meta.setWordWrap(True)
         self._meta.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self._meta.setObjectName("desktopMuted")
@@ -328,6 +349,28 @@ class OffeneSendungenDialog(QDialog):
         mail_lay.addWidget(self._detail_status)
         splitter.addWidget(mail_panel)
 
+        work_panel = self._build_shipping_panel()
+
+        splitter.addWidget(work_panel)
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        splitter.setStretchFactor(2, 1)
+        splitter.setSizes([235, 570, 695])
+        root.addWidget(splitter)
+        self._pages.addWidget(sendungen_tab)
+        try:
+            aftercare_tab: QWidget = CustomerAftercareTab(self._container, self._pages)
+        except KeyError:
+            aftercare_tab = QWidget()
+            fallback_layout = QVBoxLayout(aftercare_tab)
+            fallback_layout.addWidget(
+                QLabel("Nachlieferungen benötigen eine konfigurierte Datenbank.")
+            )
+        self._pages.addWidget(aftercare_tab)
+        self._tabs.currentChanged.connect(self._change_tab)
+        self._set_actions_enabled(False)
+
+    def _build_shipping_panel(self) -> QWidget:
         work_panel = QWidget()
         work_lay = QVBoxLayout(work_panel)
         work_lay.setContentsMargins(8, 0, 0, 0)
@@ -340,7 +383,13 @@ class OffeneSendungenDialog(QDialog):
         work_content_lay = QVBoxLayout(work_content)
         work_content_lay.setContentsMargins(0, 0, 6, 0)
         work_content_lay.setSpacing(8)
-        work_content_lay.addWidget(QLabel("PRODUKTE"))
+        self._retained = QLabel()
+        self._retained.setTextFormat(Qt.TextFormat.PlainText)
+        self._retained.setWordWrap(True)
+        self._retained.setStyleSheet("padding: 10px; border-left: 3px solid #d6aa54; font-weight: 600;")
+        work_content_lay.addWidget(self._retained)
+        self._products_heading = QLabel("PRODUKTE")
+        work_content_lay.addWidget(self._products_heading)
 
         self._products = QTableView()
         self._products.setModel(self._products_model)
@@ -348,7 +397,7 @@ class OffeneSendungenDialog(QDialog):
         self._products.horizontalHeader().setFixedHeight(30)
         self._products.setAlternatingRowColors(True)
         self._products.setShowGrid(False)
-        self._products.setMinimumHeight(180)
+        self._products.setMinimumHeight(150)
         self._products.setMaximumHeight(300)
         self._products.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         for column, width in enumerate((45, 190, 75, 120, 55, 70, 95)):
@@ -373,24 +422,26 @@ class OffeneSendungenDialog(QDialog):
         self._address.setMinimumHeight(105)
         self._address.setMaximumHeight(150)
         work_content_lay.addWidget(self._address)
-        self._btn_label = ActionButton("Label", "label")
+        self._btn_label = ActionButton("Label drucken", "label")
         self._btn_label.clicked.connect(self._print_label)
         work_content_lay.addWidget(self._btn_label, alignment=Qt.AlignmentFlag.AlignLeft)
 
-        work_content_lay.addWidget(QLabel("KURZNOTIZ"))
+        self._note_heading = QLabel("KURZNOTIZ")
+        work_content_lay.addWidget(self._note_heading)
         self._manual_text = QPlainTextEdit()
         self._manual_text.setPlaceholderText("Notiz für den Lieferschein")
         self._manual_text.setMinimumHeight(65)
         self._manual_text.setMaximumHeight(100)
         work_content_lay.addWidget(self._manual_text)
 
-        work_content_lay.addWidget(QLabel("LIEFERSCHEIN"))
+        self._delivery_heading = QLabel("LIEFERSCHEIN")
+        work_content_lay.addWidget(self._delivery_heading)
 
         delivery_row = QHBoxLayout()
-        self._btn_delivery_show = ActionButton("Vorschau", "eye")
+        self._btn_delivery_show = ActionButton("Lieferschein anzeigen", "eye")
         self._btn_delivery_show.clicked.connect(self._show_delivery_note)
         delivery_row.addWidget(self._btn_delivery_show)
-        self._btn_delivery_print = ActionButton("Drucken", "print")
+        self._btn_delivery_print = ActionButton("Lieferschein drucken", "print")
         self._btn_delivery_print.clicked.connect(self._print_delivery_note)
         delivery_row.addWidget(self._btn_delivery_print)
         delivery_row.addStretch(1)
@@ -399,13 +450,20 @@ class OffeneSendungenDialog(QDialog):
         work_scroll.setWidget(work_content)
         work_lay.addWidget(work_scroll, stretch=1)
 
+        self._free_replacement = QCheckBox("Nur Ersatz versenden · keine Zusatzrechnung")
+        self._free_replacement.toggled.connect(lambda: self._set_actions_enabled(self._current_detail() is not None))
+        work_lay.addWidget(self._free_replacement)
         done_row = QHBoxLayout()
-        self._btn_wrong_delivery = ActionButton("Falschlieferung", "exchange")
+        self._btn_wrong_delivery = ActionButton("Zusatzrechnung prüfen", "exchange", role="primary")
         self._btn_wrong_delivery.setToolTip(
             "B2B · Behaltene Ausgabe verrechnen und kostenfreie Nachlieferung für START vorbereiten"
         )
         self._btn_wrong_delivery.clicked.connect(self._wrong_delivery)
+        self._btn_start = ActionButton("Zusatzrechnung und Versand drucken", "print", role="primary")
+        self._btn_start.clicked.connect(self._start_supplement)
+        self._btn_start.setToolTip("Öffnet START für diese Zusatzrechnung mit Lieferschein und Label.")
         done_row.addWidget(self._btn_wrong_delivery)
+        done_row.addWidget(self._btn_start)
         done_row.addStretch(1)
         self._btn_done = ActionButton("Erledigt", "check", role="primary")
         self._btn_done.setToolTip("Sendung erledigt")
@@ -413,36 +471,26 @@ class OffeneSendungenDialog(QDialog):
         self._btn_done.clicked.connect(self._mark_done)
         done_row.addWidget(self._btn_done)
         work_lay.addLayout(done_row)
-
-        splitter.addWidget(work_panel)
-        splitter.setStretchFactor(0, 0)
-        splitter.setStretchFactor(1, 1)
-        splitter.setStretchFactor(2, 1)
-        splitter.setSizes([235, 570, 695])
-        root.addWidget(splitter)
-        tabs.addTab(sendungen_tab, "OFFENE SENDUNGEN")
-        try:
-            aftercare_tab: QWidget = CustomerAftercareTab(self._container, tabs)
-        except KeyError:
-            aftercare_tab = QWidget()
-            fallback_layout = QVBoxLayout(aftercare_tab)
-            fallback_layout.addWidget(
-                QLabel("Nachlieferungen benötigen eine konfigurierte Datenbank.")
-            )
-        tabs.addTab(aftercare_tab, "NACHLIEFERUNGEN")
-        outer.addWidget(tabs)
+        return work_panel
 
     def focus_shipment(self, kind: str, case_id: str = "") -> None:
-        if kind == "aftercare":
-            self._tabs.setCurrentIndex(1)
-            tab = self._tabs.currentWidget()
+        if kind in {"aftercare", "redelivery"}:
+            self._tabs.setCurrentIndex(2)
+            tab = self._pages.currentWidget()
             if isinstance(tab, CustomerAftercareTab):
                 tab.select_case(case_id)
             return
         self._initial_case_id = case_id
-        self._filter.blockSignals(True)
-        self._filter.setCurrentIndex(max(0, self._filter.findData(kind)))
-        self._filter.blockSignals(False)
+        index = 1 if kind == "wrong_delivery" else 0
+        if self._tabs.currentIndex() != index:
+            self._tabs.setCurrentIndex(index)
+        elif self._service is not None:
+            self._populate_shipments(preserve=False)
+
+    def _change_tab(self, index: int) -> None:
+        self._pages.setCurrentIndex(int(index == 2))
+        if index != 2:
+            self._populate_shipments(preserve=False)
 
     def open_count(self) -> int:
         return self._open_case_count
@@ -469,7 +517,6 @@ class OffeneSendungenDialog(QDialog):
             "Aktualisiere offene Sendungen..." if preserve else "Lade offene Sendungen..."
         )
         if not preserve:
-            self._filter.setEnabled(False)
             self._list.setEnabled(False)
             self._list.clear()
             self._clear_detail("Lade offene Sendungen...")
@@ -478,7 +525,7 @@ class OffeneSendungenDialog(QDialog):
         current_service = self._service
 
         def job() -> tuple[
-            OffeneSendungenService, list[SendungCase], dict[str, str], dict[str, str]
+            OffeneSendungenService, list[SendungCase], dict[str, str], dict[str, str], dict[str, CustomerAftercareCase]
         ]:
             service = current_service or container.resolve(OffeneSendungenService)
             if refresh:
@@ -487,7 +534,9 @@ class OffeneSendungenDialog(QDialog):
                     max_items=150,
                     allow_interactive_auth=not silent,
                 )
-            cases = service.load_open_cases()
+            cases, linked = service.shipment_overview() if isinstance(service, OffeneSendungenService) else (
+                service.load_open_cases(), {}
+            )
             names_loader = getattr(service, "load_cached_recipient_names", None)
             names = names_loader(cases) if callable(names_loader) else {}
             summaries_loader = getattr(service, "load_cached_summaries", None)
@@ -497,6 +546,7 @@ class OffeneSendungenDialog(QDialog):
                 cases,
                 names if isinstance(names, dict) else {},
                 summaries if isinstance(summaries, dict) else {},
+                linked,
             )
 
         self._load_worker = BackgroundWorker(job)
@@ -530,58 +580,54 @@ class OffeneSendungenDialog(QDialog):
         if preserve:
             current = self._current_case()
             selected_id = current.id if current is not None else ""
-        if isinstance(result, tuple) and len(result) == 4:
-            service, cases, names, summaries = result
-            self._cached_summaries = dict(summaries)
-            self._service = service
-        elif isinstance(result, tuple) and len(result) == 3:
-            service, cases, names = result
-            self._cached_summaries = {}
-            self._service = service
-        else:
-            cases, names = result, {}
-        self._cases = list(cases) if isinstance(cases, list) else []
-        self._open_case_count = len(self._cases)
-        kind = self._filter.currentData()
-        if kind:
-            self._cases = [case for case in self._cases if case.delivery_kind == kind]
+        if not isinstance(result, tuple) or len(result) != 5:
+            return
+        self._service, self._shipments, names, self._cached_summaries, self._linked = result
+        self._open_case_count = len(self._shipments)
+        self._recipient_names = (self._recipient_names if preserve else {}) | dict(names)
+        self._populate_shipments(preserve=preserve, selected_id=selected_id)
+        if not preserve and not self._silent_refresh_scheduled:
+            self._silent_refresh_pending = True
+            self._schedule_silent_refresh()
+
+    def _populate_shipments(self, *, preserve: bool, selected_id: str = "") -> None:
+        wrong = self._tabs.currentIndex() == 1
+        self._cases = shipment_rows(self._shipments, self._linked, wrong=wrong)
+        self._list_heading.setText("FALSCHLIEFERUNGEN" if wrong else "SENDUNGEN")
         selected_id = self._initial_case_id or selected_id
-        self._initial_case_id = ""
-        loaded_names = dict(names) if isinstance(names, dict) else {}
-        previous_names = self._recipient_names if preserve else {}
-        self._recipient_names = {
-            case.id: loaded_names.get(case.id) or previous_names.get(case.id, "")
-            for case in self._cases
-        }
+        if self._service is not None:
+            self._initial_case_id = ""
+        selected_row = self._fill_list(selected_id)
+        labels = ("Falschlieferung", "Falschlieferungen") if wrong else ("offene Sendung", "offene Sendungen")
+        self._status.setText(f"{len(self._cases)} {labels[int(len(self._cases) != 1)]}")
+        if not self._cases:
+            self._invalidate_detail_load()
+            self._clear_detail("Keine offenen Falschlieferungen." if wrong else "Keine offenen Sendungen.")
+            return
+        if preserve and self._selection_unchanged(selected_row, selected_id):
+            return
+        self._on_case_selected(selected_row)
+
+    def _selection_unchanged(self, selected_row: int, selected_id: str) -> bool:
+        if self._cases[selected_row].id != selected_id:
+            return False
+        return (selected_id in self._linked) == self._wrong_delivery_locked
+
+    def _fill_list(self, selected_id: str) -> int:
         self._list.blockSignals(True)
         self._list.clear()
         selected_row = 0
         for row, case in enumerate(self._cases):
             item = QListWidgetItem(self._case_list_text(case))
+            item.setToolTip(item.text())
             item.setData(Qt.ItemDataRole.UserRole, case.id)
             self._list.addItem(item)
-            if selected_id and case.id == selected_id:
+            if case.id == selected_id:
                 selected_row = row
-        self._list.setEnabled(True)
-        self._filter.setEnabled(True)
-        self._status.setText(f"{len(self._cases)} offene Sendungen")
-        if self._cases:
-            self._list.setCurrentRow(selected_row)
-        else:
-            self._invalidate_detail_load()
-            self._clear_detail("Keine offenen Sendungen.")
+        self._list.setCurrentRow(selected_row if self._cases else -1)
         self._list.blockSignals(False)
-        selection_preserved = bool(
-            preserve
-            and selected_id
-            and self._cases
-            and self._cases[selected_row].id == selected_id
-        )
-        if not preserve and not self._silent_refresh_scheduled:
-            self._silent_refresh_pending = True
-            self._schedule_silent_refresh()
-        if self._cases and not selection_preserved:
-            self._on_case_selected(selected_row)
+        self._list.setEnabled(self._action_worker is None)
+        return selected_row
 
     def _schedule_silent_refresh(self) -> None:
         if not self._silent_refresh_pending or self._silent_refresh_scheduled:
@@ -605,10 +651,10 @@ class OffeneSendungenDialog(QDialog):
             or str(case.sender or "").strip()
             or "Unbekannt"
         )
-        badge = {"redelivery": "[NACHLIEFERUNG] ", "wrong_delivery": "[FALSCHLIEFERUNG] "}.get(
-            case.delivery_kind, ""
-        )
-        return f"{badge}{short_date} {display_name}"
+        linked = self._linked.get(case.id)
+        if linked:
+            return f"{linked.customer_name or display_name}\n{linked.sevdesk_invoice_number or 'Entwurf prüfen'}"
+        return f"{short_date} {display_name}"
 
     def _on_cases_load_error(
         self, exc: Exception, *, seq: int | None = None, preserve: bool = False
@@ -616,7 +662,6 @@ class OffeneSendungenDialog(QDialog):
         if self._closing or not isValid(self) or (seq is not None and seq != self._load_seq):
             return
         self._list.setEnabled(True)
-        self._filter.setEnabled(True)
         self._status.setText(
             f"{len(self._cases)} offene Sendungen · Aktualisierung fehlgeschlagen"
             if preserve else "Laden fehlgeschlagen"
@@ -641,17 +686,59 @@ class OffeneSendungenDialog(QDialog):
         case = self._current_case()
         if case is None:
             return
+        self._wrong_delivery_locked = case.id in self._linked
+        self._supplement_id = ""
+        self._free_replacement.setChecked(False)
         is_flow_share = case.source_type == "xw_flow_share"
         self._set_case_metadata(case)
         original_text = case.thread_text or case.body or case.snippet
         self._thread.setPlainText(
-            original_text if is_flow_share else self._compact_thread_text(original_text)
+            (original_text if is_flow_share else self._compact_thread_text(original_text)) or "Kein Mailverlauf hinterlegt."
         )
-        self._extract_selected(force=False)
+        linked = self._linked.get(case.id)
+        if linked is not None:
+            self._show_linked(linked)
+        else:
+            self._extract_selected(force=False)
+
+    def _show_linked(self, linked: CustomerAftercareCase) -> None:
+        self._invalidate_detail_load()
+        self._set_detail_loading("Zusatzrechnung wird geladen …")
+        self._summary.setText(linked.note or "Behaltene Ware und kostenfreier Ersatz sind erfasst.")
+        self._meta.setText(f"{linked.customer_name} · Originalrechnung {linked.source_invoice_number}")
+        self._retained.setText("Zusatzrechnung wird geprüft …")
+        seq = self._detail_seq
+
+        def job() -> SupplementDetails:
+            items = self._container.resolve(CustomerAftercareService).get_items(linked.id)
+            return supplement_details(linked, items)
+
+        def ready(details: SupplementDetails) -> None:
+            if self._closing or seq != self._detail_seq:
+                return
+            self._set_products(details.replacements)
+            self._address.setPlainText("\n".join(details.address))
+            self._manual_text.setPlainText(details.note)
+            self._retained.setText(f"BEHALTEN · ZUSATZRECHNUNG {linked.sevdesk_invoice_number}\n{details.retained}")
+            self._supplement_id = details.invoice_id
+            if self._supplement_id:
+                self._detail_status.setText("START prüft und druckt Rechnung, Lieferschein und Label.")
+            else:
+                self._detail_status.setText("Entwurf in sevDesk prüfen. Druck gesperrt.")
+            self._set_actions_enabled(True)
+            self._schedule_silent_refresh()
+
+        worker = BackgroundWorker(job)
+        self._detail_worker = worker
+        self._detail_workers.append(worker)
+        worker.signals.result.connect(ready)
+        worker.signals.error.connect(lambda exc: self._on_detail_error(seq, exc))
+        worker.signals.finished.connect(lambda: self._on_detail_worker_finished(worker))
+        worker.start()
 
     def _extract_selected(self, *, force: bool) -> None:
         case = self._current_case()
-        if case is None:
+        if case is None or self._wrong_delivery_locked:
             return
         self._invalidate_detail_load()
         seq = self._detail_seq
@@ -783,11 +870,10 @@ class OffeneSendungenDialog(QDialog):
         notes = "\n".join(extraction.confidence_notes or [])
         self._detail_status.setText(notes)
         self._loaded_detail = (case_id, extraction)
-        linked = manual.get("_wrong_delivery") if isinstance(manual, dict) else None
-        self._wrong_delivery_locked = bool(linked)
+        if isinstance(manual, dict) and manual.get("_wrong_delivery"):
+            self._wrong_delivery_locked = True
+            self._detail_status.setText("Zusatzrechnung vorhanden. Bitte aktualisieren.")
         self._set_actions_enabled(True)
-        if linked:
-            self._detail_status.setText(f"Falschlieferung · Zusatzrechnung {linked} · Ausgabe über START")
         self._schedule_silent_refresh()
 
     def _set_case_metadata(
@@ -829,7 +915,7 @@ class OffeneSendungenDialog(QDialog):
         if seq != self._detail_seq:
             return
         self._detail_status.setText("Laden fehlgeschlagen")
-        self._btn_extract.setEnabled(True)
+        self._btn_extract.setEnabled(not self._wrong_delivery_locked)
         self._schedule_silent_refresh()
         QMessageBox.warning(self, "OFFENE SENDUNGEN", f"Details konnten nicht geladen werden:\n\n{exc}")
 
@@ -843,6 +929,9 @@ class OffeneSendungenDialog(QDialog):
         self._set_actions_enabled(False)
 
     def _clear_detail(self, message: str) -> None:
+        self._wrong_delivery_locked = False
+        self._supplement_id = ""
+        self._free_replacement.setChecked(False)
         self._set_pdf_attachments(())
         self._summary.setText(message)
         self._meta.setText("")
@@ -933,26 +1022,63 @@ class OffeneSendungenDialog(QDialog):
 
     def _set_actions_enabled(self, enabled: bool) -> None:
         case = self._current_case()
-        self._btn_wrong_delivery.setEnabled(bool(
-            enabled and not self._wrong_delivery_locked and case and case.source_type == "graph_mail"
-        ))
-        for button in (
-            self._btn_extract,
-            self._btn_label,
-            self._btn_delivery_show,
-            self._btn_delivery_print,
-            self._btn_done,
-            self._btn_add_product,
-            self._btn_remove_product,
-        ):
-            button.setEnabled(enabled and not self._wrong_delivery_locked)
-        self._address.setReadOnly(self._wrong_delivery_locked)
-        self._products.setEnabled(not self._wrong_delivery_locked)
+        wrong = self._tabs.currentIndex() == 1
+        locked = self._wrong_delivery_locked
+        editable = enabled and not locked
+        manual = not wrong or self._free_replacement.isChecked()
+        self._summary_heading.setText("FALLÜBERSICHT" if locked else "KI-ZUSAMMENFASSUNG")
+        self._products_heading.setText("INS PAKET · KOSTENFREIER ERSATZ" if wrong else "PRODUKTE")
+        self._set_invoice_actions(enabled, wrong and case is not None, manual)
+        self._btn_extract.setEnabled(editable)
+        self._btn_extract.setVisible(not locked)
+        for button in (self._btn_add_product, self._btn_remove_product):
+            button.setVisible(not locked)
+            button.setEnabled(editable)
+        self._set_shipping_actions(manual and not locked, editable)
+        self._manual_text.setVisible(manual or locked)
+        self._note_heading.setVisible(manual or locked)
+        self._manual_text.setReadOnly(locked)
+        self._address.setReadOnly(locked)
+        self._products.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers if locked else QAbstractItemView.EditTrigger.DoubleClicked
+        )
+        self._products.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.Stretch if wrong else QHeaderView.ResizeMode.Interactive
+        )
+        for column in range(3, self._products_model.columnCount()):
+            self._products.setColumnHidden(column, wrong and not manual)
+
+    def _set_invoice_actions(self, enabled: bool, wrong: bool, manual: bool) -> None:
+        locked = self._wrong_delivery_locked
+        editable = enabled and not locked
+        self._retained.setVisible(wrong and not manual)
+        if not locked:
+            self._retained.setText("BEHALTEN · Artikel und Preis in der Zusatzrechnung prüfen")
+        can_choose = wrong and not locked
+        self._free_replacement.setVisible(can_choose)
+        self._free_replacement.setEnabled(editable)
+        self._btn_wrong_delivery.setVisible(can_choose and not manual)
+        self._btn_wrong_delivery.setEnabled(editable and not manual)
+        self._btn_start.setVisible(locked)
+        self._btn_start.setEnabled(bool(enabled and self._supplement_id))
+
+    def _set_shipping_actions(self, visible: bool, editable: bool) -> None:
+        for button in (self._btn_label, self._btn_delivery_show, self._btn_delivery_print, self._btn_done):
+            button.setVisible(visible)
+            button.setEnabled(editable and visible)
+        self._delivery_heading.setVisible(visible)
+
+    def _start_supplement(self) -> None:
+        if self._supplement_id and self._btn_start.isEnabled():
+            self.start_invoice_id = self._supplement_id
+            self.accept()
 
     def _wrong_delivery(self) -> None:
         case = self._current_case()
         detail = self._current_detail()
-        if case is None or detail is None or self._wrong_delivery_locked:
+        if case is None or detail is None or not self._btn_wrong_delivery.isEnabled():
+            return
+        if case.source_type != "graph_mail":
             return
         extraction = detail[1]
         address = tuple(self._address_lines())
@@ -971,13 +1097,25 @@ class OffeneSendungenDialog(QDialog):
                 return
             service, origin = payload
             dialog = WrongDeliveryDialog(service, origin, self)
-            if dialog.exec() == QDialog.DialogCode.Accepted and dialog.result_invoice:
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            if accepted and dialog.result_invoice:
                 self._wrong_delivery_locked = True
+                self._supplement_id = dialog.result_invoice.invoice_id
                 self._set_actions_enabled(True)
                 self._container.resolve(InvoiceProcessingService).invalidate_invoice_batch_cache()
-                self._detail_status.setText(
-                    f"Zusatzrechnung {dialog.result_invoice.invoice_number} · Druck und Versand über START"
-                )
+                self._retained.setText(f"BEHALTEN · ZUSATZRECHNUNG {dialog.result_invoice.invoice_number}\n"
+                                       + dialog.price.text())
+                self._manual_text.setPlainText(dialog.delivery_note.text())
+                self._set_products([
+                    SendungProductLine(name=item.name, sku=item.sku, quantity=str(item.quantity))
+                    for item in origin.replacements
+                ])
+                self._detail_status.setText("START prüft und druckt Rechnung, Lieferschein und Label.")
+                if dialog.print_requested:
+                    self._allow_action_close = True
+                    self._start_supplement()
+            elif dialog.creation_attempted:
+                self._load_cases(refresh=False)
 
         self._start_action(self._btn_wrong_delivery, "Prüfen …", job, ready)
 
@@ -1038,6 +1176,8 @@ class OffeneSendungenDialog(QDialog):
         return str(value or "").strip()
 
     def _current_detail(self) -> tuple[str, SendungExtraction] | None:
+        if self._wrong_delivery_locked:
+            return None
         case = self._current_case()
         detail = self._loaded_detail
         return detail if case is not None and detail is not None and detail[0] == case.id else None
@@ -1217,6 +1357,9 @@ class OffeneSendungenDialog(QDialog):
         button.setText(busy_text)
         self._detail_status.setText(busy_text)
         self._action_worker = BackgroundWorker(job)
+        self._tabs.setEnabled(False)
+        self._list.setEnabled(False)
+        self._free_replacement.setEnabled(False)
         worker = self._action_worker
         worker.signals.result.connect(
             lambda payload: on_result(payload)
@@ -1245,7 +1388,10 @@ class OffeneSendungenDialog(QDialog):
             self._action_worker = None
         if self._closing or not isValid(self) or not isValid(button):
             return
-        button.setEnabled(self._current_detail() is not None and not self._wrong_delivery_locked)
+        self._tabs.setEnabled(True)
+        self._list.setEnabled(True)
+        self._set_actions_enabled(self._current_detail() is not None or bool(self._supplement_id))
         button.setText(idle_text)
-        if self._loaded_detail is not None and not self._wrong_delivery_locked:
-            self._detail_status.setText("\n".join(self._loaded_detail[1].confidence_notes or []))
+        detail = self._current_detail()
+        if detail is not None:
+            self._detail_status.setText("\n".join(detail[1].confidence_notes or []))

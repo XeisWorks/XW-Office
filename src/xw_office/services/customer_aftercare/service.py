@@ -425,6 +425,20 @@ class CustomerAftercareService:
             except Exception:  # noqa: BLE001 - Flow mirroring must not block Office
                 return
 
+    def prepare_redelivery_dispatch(self, case_id: uuid.UUID) -> None:
+        """Prepare just the selected due case, without waiting for the polling interval."""
+        case = self.get_case(case_id)
+        if (
+            case is None or case.status != "TRIGGERED" or case.shipping_mode == WRONG_ITEM_KEPT
+            or case.trigger_wix_order_number or case.trigger_reason not in {"MAX_WAIT_EXPIRED", "IMMEDIATE", "SNOOZE_EXPIRED"}
+        ):
+            raise ValueError("Der Fall ist nicht für einen separaten Versand freigegeben.")
+        if case.dispatch_id:
+            return
+        if not self._ensure_dispatch_for_case(case):
+            raise ValueError("Versandauftrag fehlt. Bitte die Positionen und die Versandkonfiguration prüfen.")
+        self._sync_flow_aftercare()
+
     def ensure_asap_dispatches(self) -> int:
         """Expose due/immediate cases in OFFENE SENDUNGEN exactly once."""
         if self._repo is None or self._sendungen is None:

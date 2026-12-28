@@ -2,6 +2,7 @@
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import Mock
+import pytest
 
 from PySide6.QtWidgets import QScrollArea
 
@@ -13,7 +14,8 @@ from xw_office.services.sevdesk.part_client import SevdeskPart
 from xw_office.ui.modules.rechnungen.wrong_delivery_dialog import WrongDeliveryDialog
 
 
-def test_wrong_delivery_review_requires_price_and_agreement(qtbot):
+@pytest.mark.parametrize("print_requested", [False, True])
+def test_wrong_delivery_review_requires_price_and_agreement(qtbot, print_requested):
     service = Mock()
     origin = WrongDeliveryOrigin(
         shipment=Mock(), summary=InvoiceSummary(id="1", invoiceNumber="RE-123456", order_reference="22058"),
@@ -39,12 +41,14 @@ def test_wrong_delivery_review_requires_price_and_agreement(qtbot):
     dialog.show()
     qtbot.waitExposed(dialog)
     assert not dialog.create_button.isEnabled() and not dialog.email_enabled.isChecked()
+    assert not dialog.print_button.isEnabled()
     dialog.article.setCurrentIndex(0)
     dialog.preview.click()
     qtbot.waitUntil(dialog.agreed.isEnabled)
     assert "60,00" in dialog.price.text() and "25 %" in dialog.price.text()
     dialog.agreed.setChecked(True)
     assert dialog.create_button.isEnabled()
+    assert dialog.print_button.isEnabled()
     dialog.email_enabled.setChecked(True)
     assert not dialog.create_button.isEnabled()
     dialog.agreed.setChecked(True)
@@ -62,7 +66,9 @@ def test_wrong_delivery_review_requires_price_and_agreement(qtbot):
     dialog.preview.click()
     qtbot.waitUntil(dialog.agreed.isEnabled)
     dialog.agreed.setChecked(True)
-    dialog.create_button.click()
+    button = dialog.print_button if print_requested else dialog.create_button
+    button.click()
     qtbot.waitUntil(lambda: dialog.result_invoice is not None)
     assert service.create.call_args.kwargs["email"] == "bookkeeping@example.test"
     service.create.assert_called_once()
+    assert dialog.print_requested == print_requested

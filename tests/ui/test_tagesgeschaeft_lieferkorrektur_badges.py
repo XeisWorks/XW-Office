@@ -5,6 +5,9 @@ from threading import Event, get_ident
 import time
 from types import SimpleNamespace
 from uuid import uuid4
+from unittest.mock import Mock
+
+import pytest
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -18,6 +21,7 @@ from xw_office.services.customer_aftercare.service import CustomerAftercareServi
 from xw_office.services.b2b_credit import B2bCreditService
 from xw_office.bootstrap import register_default_services
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
+from xw_office.services.sevdesk.invoice_client import InvoiceSummary
 from xw_office.ui.modules.rechnungen.customer_aftercare_review_dialog import ReviewDialogOutcome
 from xw_office.ui.modules.rechnungen.tagesgeschaeft_view import TagesgeschaeftView
 
@@ -317,7 +321,7 @@ def test_review_alert_click_opens_dialog_prefiltered_and_refreshes_badges_async(
     assert badge_refreshes == [True]
 
 
-def test_due_alert_click_opens_dialog_prefiltered_to_faellig(qtbot: object, monkeypatch) -> None:
+def test_due_alert_click_opens_redelivery_tab(qtbot: object, monkeypatch) -> None:
     container = _build_container()
     view = TagesgeschaeftView(container)
     qtbot.addWidget(view)
@@ -325,18 +329,49 @@ def test_due_alert_click_opens_dialog_prefiltered_to_faellig(qtbot: object, monk
 
     calls: list[dict[str, object]] = []
 
-    def fake_open(*, initial_filter: str) -> None:
-        calls.append({"initial_filter": initial_filter})
+    def fake_open(**kwargs: object) -> None:
+        calls.append(kwargs)
 
     badge_refreshes: list[bool] = []
     monkeypatch.setattr(view, "_refresh_badges", lambda: badge_refreshes.append(True))  # noqa: SLF001
 
-    monkeypatch.setattr(view._rechnungen_view, "open_lieferkorrekturen_dialog", fake_open)  # noqa: SLF001
+    monkeypatch.setattr(view._rechnungen_view, "open_sendungen_dialog", fake_open)  # noqa: SLF001
 
     view._on_lieferkorrektur_due_alert_clicked()  # noqa: SLF001
 
-    assert calls == [{"initial_filter": "faellig"}]
+    assert calls == [{"kind": "redelivery", "case_id": ""}]
     assert badge_refreshes == [True]
+
+
+def test_supplement_start_uses_exact_invoice_and_rejects_other_drafts(qtbot, monkeypatch):
+    view = TagesgeschaeftView(_build_container())
+    qtbot.addWidget(view)
+    _wait_embedded_rechnungen(qtbot, view)
+    monkeypatch.setattr(view, "_begin_start_preflight", lambda: None)
+    monkeypatch.setattr(view, "_check_start_printers", lambda: None)
+    monkeypatch.setattr(view._rechnungen_view, "selected_summaries", lambda: [InvoiceSummary(id="99")])
+    view._rechnungen_view.supplement_start_requested.emit("42")
+    assert view._start_selected_only and view._start_selected_invoice_ids == ["42"]
+    service = Mock()
+    draft = InvoiceSummary(id="42", sevdesk_reference="LIEFERKORREKTUR:123 | BEHALTEN")
+    service.load_start_review_scope.return_value = [draft]
+    assert view._load_start_invoices(service, None) == [draft]
+    assert view._pending_abroad_shipments(service, [draft]) == []
+    service.read_shipping_dates.assert_not_called()
+    view._supplement_id = ""
+    service.read_shipping_dates.return_value = {
+        "42": {"lane": "abroad", "planned_date": "2026-12-29"},
+        "99": {"lane": "abroad", "planned_date": "2026-12-30"},
+    }
+    assert [row["invoice_id"] for row in view._pending_abroad_shipments(service, [draft])] == ["99"]
+    view._supplement_id = "42"
+    service.load_start_review_scope.return_value = [InvoiceSummary(id="42")]
+    with pytest.raises(ValueError, match="Zusatzrechnung"):
+        view._load_start_invoices(service, None)
+    service.load_start_review_scope.assert_called_with(invoice_ids=["42"])
+    service.load_start_review_scope.return_value = []
+    with pytest.raises(ValueError, match="Zusatzrechnung"):
+        view._load_start_invoices(service, None)
 
 
 def test_b2b_credit_check_keeps_event_loop_responsive(qtbot: object, monkeypatch) -> None:

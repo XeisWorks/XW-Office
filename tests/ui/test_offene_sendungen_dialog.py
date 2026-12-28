@@ -4,12 +4,16 @@ from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from time import sleep
+from uuid import uuid4
+from unittest.mock import Mock
 
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtWidgets import QDialog, QSplitter, QTabWidget
+from PySide6.QtWidgets import QDialog, QSplitter, QTabBar
 
 from xw_office.core.config import AppConfig, PrintingSection
 from xw_office.core.worker import BackgroundWorker
+from xw_office.models.customer_aftercare import WRONG_ITEM_KEPT, CustomerAftercareCase, CustomerAftercareItem
+from xw_office.services.customer_aftercare.service import CustomerAftercareService
 from xw_office.services.printing.print_queue import PrintQueueService
 from xw_office.services.sendungen.service import (
     OffeneSendungenService,
@@ -19,6 +23,7 @@ from xw_office.services.sendungen.service import (
     SendungProductLine,
 )
 from xw_office.ui.modules.rechnungen.offene_sendungen_dialog import OffeneSendungenDialog
+from xw_office.ui.modules.rechnungen.customer_aftercare_tab import CustomerAftercareTab
 
 
 class _FakeSendungenService:
@@ -136,7 +141,7 @@ def test_refresh_keeps_selection_changed_while_loading(qtbot: object) -> None:
 
     # The refresh started with m1 selected, but m2 is selected when it completes.
     dialog._on_cases_loaded(  # noqa: SLF001
-        dialog._load_seq, (service, list(service._cases), {}, {}),  # noqa: SLF001
+        dialog._load_seq, (service, list(service._cases), {}, {}, {}),  # noqa: SLF001
         preserve=True, selected_id="m1",
     )
 
@@ -173,25 +178,127 @@ def test_service_resolution_for_initial_load_runs_off_ui_thread(qtbot: object) -
     assert dialog._status.text() == "Lade offene Sendungen..."  # noqa: SLF001
     release.set()
     qtbot.waitUntil(
-        lambda: dialog._status.text() == "1 offene Sendungen",
+        lambda: dialog._status.text() == "1 offene Sendung",
         timeout=2000,
     )
 
 
-def test_dialog_has_separate_open_shipments_and_redelivery_tabs(qtbot: object) -> None:
+def test_dialog_has_three_shipment_tabs(qtbot: object) -> None:
     dialog = OffeneSendungenDialog(_FakeContainer(_FakeSendungenService()))  # type: ignore[arg-type]
     qtbot.addWidget(dialog)
 
-    tabs = dialog.findChild(QTabWidget)
+    tabs = dialog.findChild(QTabBar)
 
     assert tabs is not None
     assert [tabs.tabText(index) for index in range(tabs.count())] == [
         "OFFENE SENDUNGEN",
+        "FALSCHLIEFERUNGEN",
         "NACHLIEFERUNGEN",
     ]
     columns = dialog.findChild(QSplitter, "shipments_columns")
     assert columns is not None and columns.count() == 3
     assert columns.widget(0).maximumWidth() == 310
+
+
+def test_wrong_delivery_actions_are_separate_and_reset_on_selection(qtbot):
+    service = _FakeSendungenService()
+    normal = service._cases[0]
+    wrong = replace(normal, id="wrong", sender="office@xeisworks.at",
+                    subject=f"[XWC:{'a' * 32}] [FALSCHLIEFERUNG] Bestellung")
+    service._cases.extend([wrong, replace(normal, id="nachlieferung-1")])
+    dialog = OffeneSendungenDialog(_FakeContainer(service))
+    qtbot.addWidget(dialog)
+    dialog.show()
+    _wait_dialog_loaded(qtbot, dialog)
+    assert dialog._list.count() == 1
+    assert dialog._btn_done.isVisible() and not dialog._btn_wrong_delivery.isVisible()
+    dialog.focus_shipment("wrong_delivery", "wrong")
+    qtbot.waitUntil(dialog._btn_wrong_delivery.isEnabled)
+    assert dialog._list.count() == 1 and dialog._current_case() == wrong
+    assert not dialog._btn_done.isVisible() and not dialog._btn_delivery_print.isEnabled()
+    dialog._free_replacement.click()
+    assert dialog._btn_label.isEnabled() and dialog._btn_delivery_print.isEnabled()
+    assert not dialog._btn_wrong_delivery.isVisible()
+    dialog.focus_shipment("delivery")
+    dialog.focus_shipment("wrong_delivery")
+    qtbot.waitUntil(dialog._btn_wrong_delivery.isEnabled)
+    assert not dialog._free_replacement.isChecked()
+    dialog.focus_shipment("redelivery")
+    assert dialog._tabs.currentIndex() == 2
+
+
+def test_linked_wrong_delivery_without_mail_uses_only_saved_items(qtbot, monkeypatch):
+    linked = CustomerAftercareCase(
+        id=uuid4(), dispatch_id="old-mail", shipping_mode=WRONG_ITEM_KEPT, status="TRIGGERED",
+        source_invoice_number="RE-1", sevdesk_invoice_id="42", sevdesk_invoice_number="RE-2",
+        customer_name="Musikhaus Test", invoice_status="created",
+        address_lines_json='["Testkunde", "Testweg 3", "4020 Linz"]', ai_payload_json='{"delivery_note":"Ersatz"}',
+    )
+    service = OffeneSendungenService.__new__(OffeneSendungenService)
+    monkeypatch.setattr(service, "shipment_overview", lambda: ([], {"old-mail": linked}))
+    monkeypatch.setattr(service, "load_cached_recipient_names", lambda cases: {})
+    monkeypatch.setattr(service, "load_cached_summaries", lambda cases: {})
+    container = _FakeContainer(service)
+    aftercare = CustomerAftercareService.__new__(CustomerAftercareService)
+    monkeypatch.setattr(aftercare, "list_cases_for_filter", lambda key: [linked])
+    monkeypatch.setattr(aftercare, "get_items", lambda key: [
+        CustomerAftercareItem(role="MISSING_TO_SEND", quantity=1, name="Ersatz", sku="A"),
+        CustomerAftercareItem(role="WRONG_DELIVERED", quantity=2, name="Behalten", sku="B"),
+    ])
+    resolve = container.resolve
+    monkeypatch.setattr(container, "resolve", lambda typ: aftercare if typ is CustomerAftercareService else resolve(typ))
+    dialog = OffeneSendungenDialog(container)
+    qtbot.addWidget(dialog)
+    dialog.focus_shipment("wrong_delivery", "old-mail")
+    dialog.show()
+    qtbot.waitUntil(dialog._btn_start.isEnabled)
+    assert dialog._cell_text(0, 1) == "Ersatz"
+    assert "2 × Behalten" in dialog._retained.text()
+    assert dialog._manual_text.isReadOnly() and dialog._address.isReadOnly()
+    assert not dialog._btn_done.isEnabled() and not dialog._btn_label.isEnabled()
+    assert not dialog._btn_wrong_delivery.isEnabled()
+    assert dialog._pages.widget(1)._list.count() == 0
+    assert dialog.grab().save(".tmp/wrong-delivery-linked.png")
+    dialog._btn_start.click()
+    assert dialog.start_invoice_id == "42"
+
+
+def test_redelivery_dispatch_depends_on_order_binding(qtbot):
+    standalone = CustomerAftercareCase(id=uuid4(), status="TRIGGERED", trigger_reason="IMMEDIATE")
+    combined = CustomerAftercareCase(
+        id=uuid4(), status="TRIGGERED", dispatch_id="nachlieferung-1", trigger_wix_order_number="22222",
+    )
+    service = Mock(spec=CustomerAftercareService)
+    service.list_cases_for_filter.return_value = [standalone, combined]
+    service.get_items.return_value = [
+        CustomerAftercareItem(role="MISSING_TO_SEND", quantity=1, name="Notenheft B", sku="B"),
+        CustomerAftercareItem(role="WRONG_DELIVERED", quantity=1, name="Notenheft A", sku="A"),
+    ]
+
+    def prepare(case_id):
+        assert case_id == standalone.id
+        standalone.dispatch_id = f"nachlieferung-{case_id}"
+
+    service.prepare_redelivery_dispatch.side_effect = prepare
+    container = Mock()
+    container.resolve.return_value = service
+    tab = CustomerAftercareTab(container)
+    qtbot.addWidget(tab)
+    tab.select_case(combined.dispatch_id)
+    qtbot.waitUntil(lambda: tab._items_loaded_case_id == str(combined.id))
+    assert "Wix #22222" in tab._meta.text()
+    assert "Notenheft B" in tab._positions.toPlainText()
+    assert "Notenheft A" not in tab._positions.toPlainText()
+    assert not tab._btn_label_print.isEnabled()
+    assert not tab._btn_delivery_print.isEnabled()
+    assert not tab._btn_resolve.isEnabled()
+    tab.select_case(str(standalone.id))
+    qtbot.waitUntil(tab._btn_immediate.isEnabled)
+    assert tab._btn_immediate.text() == "Versand vorbereiten"
+    assert not tab._btn_delivery_print.isEnabled()
+    tab._btn_immediate.click()
+    qtbot.waitUntil(tab._btn_delivery_print.isEnabled)
+    assert not tab._btn_immediate.isEnabled()
 
 
 def test_dialog_loads_cases_and_prefills_shipping_fields(qtbot: object) -> None:
@@ -203,10 +310,10 @@ def test_dialog_loads_cases_and_prefills_shipping_fields(qtbot: object) -> None:
     # The worker increments the fake before its result signal updates the UI.
     # Wait for the rendered completion state instead of racing that side effect.
     qtbot.waitUntil(
-        lambda: service.refresh_called == 1 and dialog._status.text() == "1 offene Sendungen",  # noqa: SLF001
+        lambda: service.refresh_called == 1 and dialog._status.text() == "1 offene Sendung",  # noqa: SLF001
         timeout=3000,
     )
-    assert dialog._status.text() == "1 offene Sendungen"  # noqa: SLF001
+    assert dialog._status.text() == "1 offene Sendung"  # noqa: SLF001
     assert "Ein Musikbuch" in dialog._summary.text()  # noqa: SLF001
     assert dialog._list.item(0).text() == "10.07. Max Muster"  # noqa: SLF001
     assert dialog._manual_text.toPlainText() == "Viel Freude mit dem Musikbuch!"  # noqa: SLF001
@@ -422,7 +529,7 @@ def test_unknown_mark_done_payload_reloads_without_synchronous_count(qtbot: obje
 
     dialog._on_mark_done_finished(object())  # noqa: SLF001
 
-    qtbot.waitUntil(lambda: dialog._status.text() == "1 offene Sendungen", timeout=2000)  # noqa: SLF001
+    qtbot.waitUntil(lambda: dialog._status.text() == "1 offene Sendung", timeout=2000)  # noqa: SLF001
 
 
 def test_open_count_uses_loaded_cases(qtbot: object, monkeypatch: object) -> None:

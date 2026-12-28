@@ -525,6 +525,14 @@ def test_redelivery_preview_tolerates_missing_optional_table_cells(qtbot: object
     service = _FakeService()
     dialog = RedeliveryDialog(service.case, service.items)
     qtbot.addWidget(dialog)
+    dialog.resize(640, 490)
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    from PySide6.QtWidgets import QScrollArea
+    scroll = dialog.findChild(QScrollArea)
+    assert scroll.verticalScrollBar().maximum() > 0
+    assert scroll.horizontalScrollBar().maximum() == 0
+    assert dialog.grab().save(".tmp/redelivery-edit.png")
     dialog._table.takeItem(0, 1)  # noqa: SLF001
     dialog._table.takeItem(0, 2)  # noqa: SLF001
     dialog._table.takeItem(0, 3)  # noqa: SLF001

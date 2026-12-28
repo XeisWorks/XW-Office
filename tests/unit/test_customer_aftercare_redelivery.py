@@ -49,7 +49,10 @@ def test_copilot_partial_redelivery_is_atomic_and_dispatches_once() -> None:
         repo.create_copilot_redelivery(**{**inputs, "note": "Different reason"})
     sendungen = Mock()
     service = CustomerAftercareService(repo, Mock(), Mock(), AppConfig(), sendungen=sendungen)
-    assert service.ensure_asap_dispatches() == 1
+    with pytest.raises(ValueError, match="separaten Versand"):
+        service.prepare_redelivery_dispatch(waiting.id)
+    service.prepare_redelivery_dispatch(case.id)
+    service.prepare_redelivery_dispatch(case.id)
     assert service.ensure_asap_dispatches() == 0
     sendungen.create_manual_case.assert_called_once()
     assert sendungen.create_manual_case.call_args.kwargs["products"][0].quantity == "2"

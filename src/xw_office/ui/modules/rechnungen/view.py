@@ -1316,6 +1316,8 @@ class _PieceDelegate(QStyledItemDelegate):
 class RechnungenView(QWidget):
     """Load and display sevDesk invoices (non-blocking)."""
 
+    supplement_start_requested = Signal(str)
+
     def __init__(self, container: Container, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._container = container
@@ -1530,7 +1532,7 @@ class RechnungenView(QWidget):
         self._btn_shipping = self._toolbar.add_button(
             "shipping",
             "Versand",
-            tooltip="Offene Sendungen und Nachlieferungen bearbeiten",
+            tooltip="Offene Sendungen, Falschlieferungen und Nachlieferungen bearbeiten",
         )
         self._btn_shipping.clicked.connect(self.open_sendungen_dialog)
         self._btn_custom_label = self._toolbar.add_button(
@@ -1573,7 +1575,7 @@ class RechnungenView(QWidget):
         self._btn_redelivery_alert = self._toolbar.add_button(
             "redelivery_alert", "Nachlieferung", tooltip="Fällige Nachlieferungen prüfen",
         )
-        self._btn_redelivery_alert.clicked.connect(lambda: self.open_sendungen_dialog(kind="aftercare"))
+        self._btn_redelivery_alert.clicked.connect(lambda: self.open_sendungen_dialog(kind="redelivery"))
         self._btn_redelivery_alert.hide()
         self._btn_drucke_alert = self._toolbar.add_button(
             "drucke_alert",
@@ -2485,6 +2487,8 @@ class RechnungenView(QWidget):
         dlg.exec()
         count = dlg.open_count()
         self._refresh_mollie_alert_count()
+        if dlg.start_invoice_id:
+            self.supplement_start_requested.emit(dlg.start_invoice_id)
         return count
 
     def open_drucke_dialog(self) -> int:

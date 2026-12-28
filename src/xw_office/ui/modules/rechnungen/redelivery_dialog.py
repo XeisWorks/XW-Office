@@ -17,10 +17,13 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QHeaderView,
+    QHBoxLayout,
     QInputDialog,
     QLabel,
     QMessageBox,
     QPlainTextEdit,
+    QScrollArea,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -54,8 +57,9 @@ class RedeliveryDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Nachlieferung erstellen")
-        self.setMinimumSize(820, 680)
+        self.setWindowTitle("Nachlieferung · Positionen und Versand")
+        self.setMinimumSize(620, 460)
+        self.resize(880, 750)
         self._case = case
         self._items = list(items)
         self._address_source = str(address_source or "").strip()
@@ -66,32 +70,26 @@ class RedeliveryDialog(QDialog):
         return self._outcome
 
     def _build_ui(self, address_lines: list[str] | tuple[str, ...]) -> None:
-        root = QVBoxLayout(self)
-        root.addWidget(
-            QLabel(
-                f"Rechnung: {self._case.source_invoice_number or '-'}  |  "
-                f"Wix-Order: {self._case.source_wix_order_number or '-'}  |  "
-                f"Kunde: {self._case.customer_name or self._case.customer_email or '-'}"
-            )
+        layout = QVBoxLayout(self)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        layout.addWidget(scroll)
+        body = QWidget()
+        root = QVBoxLayout(body)
+        scroll.setWidget(body)
+        reference = QLabel(
+            f"{self._case.customer_name or self._case.customer_email or '—'}\n"
+            f"Originalrechnung {self._case.source_invoice_number or '—'} · "
+            f"Wix #{self._case.source_wix_order_number or '—'}"
         )
+        reference.setTextFormat(Qt.TextFormat.PlainText)
+        reference.setWordWrap(True)
+        root.addWidget(reference)
         if self._case.source_mail_body:
-            source = QPlainTextEdit()
-            source.setReadOnly(True)
-            source.setMaximumHeight(130)
-            source.setPlainText(self._case.source_mail_body)
-            root.addWidget(QLabel("Mail an nachlieferung@ / shop@:"))
-            root.addWidget(source)
-            try:
-                ai_payload = json.loads(self._case.ai_payload_json or "{}")
-            except (TypeError, ValueError):
-                ai_payload = {}
-            evidence = str(ai_payload.get("evidence_quote") or "").strip()
-            if evidence:
-                hint = QLabel(f"OpenAI-Belegstelle: „{evidence}“")
-                hint.setWordWrap(True)
-                root.addWidget(hint)
+            self._add_mail(root)
 
         form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self._mode = QComboBox()
         self._mode.addItem("Mit nächster Bestellung dieses Kunden", "WAIT_NEXT_ORDER")
         self._mode.addItem("Nächste Bestellung oder nach 20 Tagen", "WAIT_NEXT_ORDER_OR_DEADLINE")
@@ -101,43 +99,38 @@ class RedeliveryDialog(QDialog):
             current = "WAIT_NEXT_ORDER"
         index = self._mode.findData(current)
         self._mode.setCurrentIndex(index if index >= 0 else 0)
-        form.addRow("Versandmodus:", self._mode)
+        form.addRow("Versandmodus", self._mode)
 
         self._address = QPlainTextEdit()
         self._address.setPlaceholderText("Name\nStraße\nPLZ Ort\nLand")
         self._address.setPlainText("\n".join(address_lines) or self._decode_address(self._case))
         self._address.setFixedHeight(100)
-        form.addRow(f"Lieferadresse ({self._address_source or 'manuell'}):", self._address)
+        form.addRow("Lieferanschrift", self._address)
+        self._address.setToolTip(self._address_source)
 
         self._note = QPlainTextEdit()
         self._note.setPlainText(self._case.note or "")
         self._note.setFixedHeight(90)
-        form.addRow("Lieferschein-Notiz:", self._note)
+        form.addRow("Lieferschein-Notiz", self._note)
         root.addLayout(form)
 
-        root.addWidget(QLabel("Nachzuliefernde Produkte / Product-Hub-Komponenten:"))
+        root.addWidget(QLabel("INS PAKET · POSITIONEN AUSWÄHLEN"))
         self._table = QTableWidget(0, 5)
         self._table.setHorizontalHeaderLabels(
-            ["", "Produkt / Stimme", "SKU / Komponente", "Menge", "Quelle"]
+            ["", "Produkt / Stimme", "SKU", "Menge", "Quelle"]
         )
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self._table.horizontalHeader().setStretchLastSection(True)
+        self._table.setMinimumHeight(190)
+        header = self._table.horizontalHeader()
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        for column, width in ((0, 38), (2, 135), (3, 86), (4, 125)):
+            self._table.setColumnWidth(column, width)
         root.addWidget(self._table, stretch=1)
         for item in self._items:
             if item.role != "WRONG_DELIVERED":
                 self._add_item_row(item, checked=item.role in {"MISSING_TO_SEND", "CORRECTED_ORDER_ITEM"})
 
-        add_button = ActionButton("Position", "draft")
-        add_button.clicked.connect(self._add_manual_item)
-        root.addWidget(add_button)
-
-        remove_button = ActionButton("Entfernen", "close")
-        remove_button.clicked.connect(self._remove_selected_items)
-        root.addWidget(remove_button)
-
-        preview_button = ActionButton("Lieferschein", "eye")
-        preview_button.clicked.connect(self._preview)
-        root.addWidget(preview_button)
+        self._add_position_actions(root)
 
         buttons = QDialogButtonBox()
         save = ActionButton("Speichern", "save", role="primary")
@@ -146,7 +139,41 @@ class RedeliveryDialog(QDialog):
         buttons.addButton(cancel, QDialogButtonBox.ButtonRole.RejectRole)
         save.clicked.connect(self._save)
         cancel.clicked.connect(self.reject)
-        root.addWidget(buttons)
+        layout.addWidget(buttons)
+
+    def _add_position_actions(self, root: QVBoxLayout) -> None:
+        actions = QHBoxLayout()
+        add_button = ActionButton("Position hinzufügen", "draft")
+        add_button.clicked.connect(self._add_manual_item)
+        actions.addWidget(add_button)
+
+        remove_button = ActionButton("Entfernen", "close")
+        remove_button.clicked.connect(self._remove_selected_items)
+        actions.addWidget(remove_button)
+
+        actions.addStretch()
+        preview_button = ActionButton("Lieferschein anzeigen", "eye")
+        preview_button.clicked.connect(self._preview)
+        actions.addWidget(preview_button)
+        root.addLayout(actions)
+
+    def _add_mail(self, root: QVBoxLayout) -> None:
+        source = QPlainTextEdit()
+        source.setReadOnly(True)
+        source.setMaximumHeight(130)
+        source.setPlainText(self._case.source_mail_body)
+        root.addWidget(QLabel("MAILVERLAUF"))
+        root.addWidget(source)
+        try:
+            ai_payload = json.loads(self._case.ai_payload_json or "{}")
+        except (TypeError, ValueError):
+            ai_payload = {}
+        evidence = str(ai_payload.get("evidence_quote") or "").strip()
+        if evidence:
+            hint = QLabel(f"KI-Belegstelle · „{evidence}“")
+            hint.setTextFormat(Qt.TextFormat.PlainText)
+            hint.setWordWrap(True)
+            root.addWidget(hint)
 
     def _preview(self) -> None:
         products: list[SendungProductLine] = []
@@ -265,6 +292,22 @@ class RedeliveryDialog(QDialog):
         )
         self._add_item_row(item, checked=True)
 
+    def _quantity(self, row: int, original: CustomerAftercareItem | None) -> int | None:
+        try:
+            quantity = int(self._cell_text(row, 3, ""))
+        except ValueError:
+            quantity = 0
+        if not 1 <= quantity <= 999:
+            QMessageBox.warning(
+                self, "Menge ungültig",
+                f"Bitte für Zeile {row + 1} eine ganze Zahl zwischen 1 und 999 eingeben.",
+            )
+            self._table.setCurrentCell(row, 3)
+            return None
+        if original is not None and original.source_kind != "manual":
+            return min(quantity, max(1, int(original.quantity or 1)))
+        return quantity
+
     def _save(self) -> None:
         selected: list[CustomerAftercareItemInput] = []
         selected_count = 0
@@ -278,26 +321,9 @@ class RedeliveryDialog(QDialog):
             name = self._cell_text(row, 1)
             sku = self._cell_text(row, 2)
             sku = sku.split(" / ", 1)[0].strip()
-            try:
-                quantity = int(self._cell_text(row, 3, ""))
-            except ValueError:
-                QMessageBox.warning(
-                    self,
-                    "Menge ungueltig",
-                    f"Bitte fuer Zeile {row + 1} eine ganzzahlige Menge zwischen 1 und 999 eingeben.",
-                )
-                self._table.setCurrentCell(row, 3)
+            quantity = self._quantity(row, original)
+            if quantity is None:
                 return
-            if not 1 <= quantity <= 999:
-                QMessageBox.warning(
-                    self,
-                    "Menge ungueltig",
-                    f"Bitte fuer Zeile {row + 1} eine ganzzahlige Menge zwischen 1 und 999 eingeben.",
-                )
-                self._table.setCurrentCell(row, 3)
-                return
-            if isinstance(original, CustomerAftercareItem) and str(original.source_kind or "") != "manual":
-                quantity = min(quantity, max(1, int(original.quantity or 1)))
             if is_selected:
                 selected_count += 1
             selected.append(
@@ -320,9 +346,14 @@ class RedeliveryDialog(QDialog):
                 )
             )
         if not selected_count:
+            QMessageBox.information(self, "Nachlieferung", "Bitte mindestens eine Position auswählen.")
             self._table.setFocus()
             return
         address = tuple(line.strip() for line in self._address.toPlainText().splitlines() if line.strip())
+        if self._mode.currentData() == "IMMEDIATE" and not address:
+            QMessageBox.information(self, "Nachlieferung", "Bitte die Lieferanschrift für den Sofortversand eintragen.")
+            self._address.setFocus()
+            return
         self._outcome = RedeliveryDialogOutcome(
             action="save",
             shipping_mode=str(self._mode.currentData() or "WAIT_NEXT_ORDER_OR_DEADLINE"),

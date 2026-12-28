@@ -191,18 +191,22 @@ class OffeneSendungenService:
         self.load_cached_recipient_names(cases)
         return len(cases)
 
-    def shipment_alert_counts(self) -> dict[str, int]:
+    def shipment_overview(self) -> tuple[list[SendungCase], dict[str, CustomerAftercareCase]]:
+        """Include approved cases even when the mail is outside the Graph refresh window."""
         shipments = self.load_open_cases()
-        loader = getattr(self._aftercare_repo, "list_by_statuses", None)
+        loader = getattr(getattr(self, "_aftercare_repo", None), "list_by_statuses", None)
         cases: list[CustomerAftercareCase] = loader(("TRIGGERED",)) if callable(loader) else []
-        wrong_ids = {row.dispatch_id or str(row.id) for row in cases if row.shipping_mode == WRONG_ITEM_KEPT}
+        linked = {row.dispatch_id or str(row.id): row for row in cases}
+        return shipments, linked
+
+    def shipment_alert_counts(self) -> dict[str, int]:
+        shipments, linked = self.shipment_overview()
+        wrong_ids = {key for key, row in linked.items() if row.shipping_mode == WRONG_ITEM_KEPT}
         wrong_ids.update(row.id for row in shipments if row.delivery_kind == "wrong_delivery")
-        redelivery_ids = {
-            row.dispatch_id or str(row.id) for row in cases if row.shipping_mode != WRONG_ITEM_KEPT
-        }
+        redelivery_ids = set(linked) - wrong_ids
         redelivery_ids.update(row.id for row in shipments if row.delivery_kind == "redelivery")
         return {
-            "sendungen": sum(row.delivery_kind == "delivery" and row.id not in wrong_ids for row in shipments),
+            "sendungen": sum(row.delivery_kind == "delivery" and row.id not in linked for row in shipments),
             "wrong_delivery": len(wrong_ids),
             "lieferkorrektur_due": len(redelivery_ids),
         }
