@@ -5371,3 +5371,51 @@ def test_run_shipping_click_confirms_displayed_date_and_steps_persist(qtbot, mon
     assert len(set(tips)) == 6
     assert "Drucknachweis" in tips[2]
     assert "nicht anwendbar" in tips[-1]
+
+
+def test_invoice_control_click_keeps_both_rows(qtbot: QtBot, monkeypatch: pytest.MonkeyPatch) -> None:
+    container, _ = _build_rechnungen_test_container()
+    view = RechnungenView(container)
+    qtbot.addWidget(view)
+    monkeypatch.setattr(view, "showEvent", lambda event: None)
+    monkeypatch.setattr(view, "_refresh_detail_for_selection", lambda: None)
+    view.resize(1200, 800)
+    view.show()
+    table = view._table
+    view._summaries = [InvoiceSummary(id=str(i), invoiceNumber=f"RE-{i}") for i in range(2)]
+    table.set_data([item.as_table_row() for item in view._summaries])
+    table.selectRow(0)
+    index = table.model().index(1, 0)
+    qtbot.mouseClick(
+        table.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier,
+        pos=table.visualRect(index).center(),
+    )
+    assert sorted(item.row() for item in table.selectionModel().selectedRows()) == [0, 1]
+
+
+def test_sorted_invoice_action_requires_left_click(qtbot: QtBot, monkeypatch: pytest.MonkeyPatch) -> None:
+    from xw_office.ui.modules.rechnungen.view import _TABLE_COLUMNS
+
+    container, _ = _build_rechnungen_test_container()
+    view = RechnungenView(container)
+    qtbot.addWidget(view)
+    monkeypatch.setattr(view, "showEvent", lambda event: None)
+    monkeypatch.setattr(view, "_refresh_detail_for_selection", lambda: None)
+    calls = []
+    monkeypatch.setattr(view, "_run_row_action", lambda summary, action: calls.append((summary.id, action)))
+    monkeypatch.setattr(view._actions_delegate, "visible_action_at_x", lambda *args: "post")
+    view.resize(1200, 800)
+    view.show()
+    table = view._table
+    view._summaries = [InvoiceSummary(id=str(i), invoiceNumber=f"RE-{i}") for i in range(2)]
+    table.set_data([item.as_table_row() for item in view._summaries])
+    model = table.model()
+    model.sort(_TABLE_COLUMNS.index("sevDesk"), Qt.SortOrder.DescendingOrder)
+    index = model.index(0, _TABLE_COLUMNS.index("AKTIONEN"))
+    assert model.mapToSource(index).row() == 1
+    table.scrollTo(index)
+    point = table.visualRect(index).center()
+    qtbot.mouseClick(table.viewport(), Qt.MouseButton.RightButton, pos=point)
+    assert not calls
+    qtbot.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    assert calls == [("1", "post")]

@@ -6471,153 +6471,111 @@ class RechnungenView(QWidget):
         layout.addWidget(self._action_state, 4, 0, 1, columns)
         layout.addWidget(self._plc_last, 5, 0, 1, columns)
 
-    def eventFilter(self, watched: Any, event: QEvent) -> bool:
-        if (hasattr(self, "_detail_scroll") and watched is self._detail_scroll.viewport()
-                and event.type() == QEvent.Type.Resize):
-            self._reflow_detail_actions()
-        if watched is self._table.viewport() and event.type() == QEvent.Type.Resize:
-            self._update_customer_column_width()
-        if watched is self._table.viewport() and isinstance(event, QHelpEvent):
-            index = self._table.indexAt(event.pos())
-            if index.isValid():
-                rect = self._table.visualRect(index)
-                if index.column() == _TABLE_COLUMNS.index("FULFILLMENT"):
-                    row = index.data(Qt.ItemDataRole.UserRole)
-                    flags = row.get("__fulfillment__", {}) if isinstance(row, dict) else {}
-                    tip = self._fulfillment_delegate.tooltip_at_x(event.pos().x() - rect.x(), rect.width(), rect.height(), flags)
-                    if tip:
-                        QToolTip.showText(event.globalPos(), tip, self._table.viewport())
-                        return True
-                elif index.column() == _TABLE_COLUMNS.index("AKTIONEN"):
-                    key = self._actions_delegate.visible_action_at_x(event.pos().x() - rect.x(), rect.width(), rect.height())
-                    tip = {"post": "Post / PLC-Versandlabel", "customs": "Zollerklärung", "redelivery": "Nachlieferung"}.get(key, "")
-                    if tip:
-                        QToolTip.showText(event.globalPos(), tip, self._table.viewport())
-                        return True
-        if watched is self._table.viewport() and event.type() in (
-            QEvent.Type.MouseMove,
-            QEvent.Type.MouseButtonPress,
-            QEvent.Type.MouseButtonRelease,
-            QEvent.Type.Leave,
-        ):
-            if event.type() == QEvent.Type.Leave:
-                self._table.viewport().unsetCursor()
-                return super().eventFilter(watched, event)
-            if isinstance(event, QMouseEvent):
-                index = self._table.indexAt(event.position().toPoint())
-                if index.isValid():
-                    if event.type() == QEvent.Type.MouseButtonPress:
-                        multi_select_modifier = event.modifiers() & (
-                            Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
-                        )
-                        if (
-                            event.button() == Qt.MouseButton.LeftButton
-                            and not multi_select_modifier
-                        ):
-                            self._select_visible_table_row(int(index.row()))
-                        return super().eventFilter(watched, event)
-                    actions_col = _TABLE_COLUMNS.index("AKTIONEN")
-                    sevdesk_col = _TABLE_COLUMNS.index("sevDesk")
-                    start_col = _TABLE_COLUMNS.index("START")
-                    if event.type() == QEvent.Type.MouseMove:
-                        if int(index.column()) == start_col:
-                            row_data = index.data(Qt.ItemDataRole.UserRole)
-                            self._table.viewport().setCursor(
-                                Qt.CursorShape.PointingHandCursor
-                                if isinstance(row_data, dict) and row_data.get("__start_selectable__")
-                                else Qt.CursorShape.ArrowCursor
-                            )
-                        elif int(index.column()) == sevdesk_col:
-                            rect = self._table.visualRect(index)
-                            row_data = index.data(Qt.ItemDataRole.UserRole)
-                            can_remove = bool(isinstance(row_data, dict) and row_data.get("__draft_remove_enabled__"))
-                            hovered_remove = can_remove and self._sevdesk_delegate.hit_remove_action(
-                                local_x=event.position().x() - rect.x(),
-                                local_y=event.position().y() - rect.y(),
-                                width=rect.width(),
-                                height=rect.height(),
-                            )
-                            if hovered_remove:
-                                self._table.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
-                            else:
-                                self._table.viewport().unsetCursor()
-                        elif int(index.column()) == actions_col:
-                            rect = self._table.visualRect(index)
-                            action = self._actions_delegate.visible_action_at_x(
-                                local_x=event.position().x() - rect.x(),
-                                width=rect.width(),
-                                height=rect.height(),
-                            )
-                            if action:
-                                self._table.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
-                            else:
-                                self._table.viewport().unsetCursor()
-                        else:
-                            self._table.viewport().unsetCursor()
-                        return super().eventFilter(watched, event)
+    def _table_tooltip(self, event: QHelpEvent) -> str:
+        index = self._table.indexAt(event.pos())
+        if not index.isValid():
+            return ""
+        rect = self._table.visualRect(index)
+        x = event.pos().x() - rect.x()
+        if index.column() == _TABLE_COLUMNS.index("FULFILLMENT"):
+            row = index.data(Qt.ItemDataRole.UserRole)
+            flags = row.get("__fulfillment__", {}) if isinstance(row, dict) else {}
+            return self._fulfillment_delegate.tooltip_at_x(x, rect.width(), rect.height(), flags)
+        if index.column() == _TABLE_COLUMNS.index("AKTIONEN"):
+            key = self._actions_delegate.visible_action_at_x(x, rect.width(), rect.height())
+            tip = {"post": "Post / PLC-Versandlabel", "customs": "Zollerklärung", "redelivery": "Nachlieferung"}.get(key, "")
+            return tip
+        return ""
 
-                    self._select_visible_table_row(int(index.row()))
-                    if int(index.column()) == start_col:
-                        if event.button() != Qt.MouseButton.LeftButton:
-                            return super().eventFilter(watched, event)
-                        row_data = index.data(Qt.ItemDataRole.UserRole)
-                        if isinstance(row_data, dict) and row_data.get("__start_selectable__"):
-                            model = self._table.model()
-                            source_index = model.mapToSource(index) if isinstance(model, QSortFilterProxyModel) else index
-                            row = int(source_index.row())
-                            if 0 <= row < len(self._summaries):
-                                self._toggle_start_hold(
-                                    self._summaries[row],
-                                    expected_checked=bool(row_data.get("__start_checked__")),
-                                )
-                        return True
-                    if int(index.column()) == sevdesk_col:
-                        rect = self._table.visualRect(index)
-                        row_data = index.data(Qt.ItemDataRole.UserRole)
-                        can_remove = bool(isinstance(row_data, dict) and row_data.get("__draft_remove_enabled__"))
-                        if can_remove and self._sevdesk_delegate.hit_remove_action(
-                            local_x=event.position().x() - rect.x(),
-                            local_y=event.position().y() - rect.y(),
-                            width=rect.width(),
-                            height=rect.height(),
-                        ):
-                            model = self._table.model()
-                            source_index = model.mapToSource(index) if isinstance(model, QSortFilterProxyModel) else index
-                            row = int(source_index.row())
-                            if 0 <= row < len(self._summaries):
-                                self._confirm_delete_draft(self._summaries[row])
-                            return True
-                    fulfillment_col = _TABLE_COLUMNS.index("FULFILLMENT")
-                    if int(index.column()) == fulfillment_col:
-                        rect = self._table.visualRect(index)
-                        chip = self._fulfillment_delegate.chip_at_x(
-                            local_x=event.position().x() - rect.x(),
-                            width=rect.width(),
-                            height=rect.height(),
-                        )
-                        if chip:
-                            model = self._table.model()
-                            source_index = model.mapToSource(index) if isinstance(model, QSortFilterProxyModel) else index
-                            row = int(source_index.row())
-                            if 0 <= row < len(self._summaries):
-                                row_payload = self._table.selected_row_data() or {}
-                                flags = row_payload.get("__fulfillment__")
-                                self._run_fulfillment_chip_action(self._summaries[row], chip, flags)
-                    if int(index.column()) == actions_col:
-                        rect = self._table.visualRect(index)
-                        action = self._actions_delegate.visible_action_at_x(
-                            local_x=event.position().x() - rect.x(),
-                            width=rect.width(),
-                            height=rect.height(),
-                        )
-                        if action:
-                            model = self._table.model()
-                            source_index = model.mapToSource(index) if isinstance(model, QSortFilterProxyModel) else index
-                            row = int(source_index.row())
-                            if 0 <= row < len(self._summaries):
-                                self._run_row_action(self._summaries[row], action)
-                else:
-                    self._table.viewport().unsetCursor()
+    def _table_action_at(self, index: QModelIndex, point: QPoint, row: dict[str, Any]) -> str:
+        rect = self._table.visualRect(index)
+        local = point - rect.topLeft()
+        if index.column() == _TABLE_COLUMNS.index("AKTIONEN"):
+            return self._actions_delegate.visible_action_at_x(local.x(), rect.width(), rect.height())
+        if index.column() != _TABLE_COLUMNS.index("sevDesk") or not row.get("__draft_remove_enabled__"):
+            return ""
+        if self._sevdesk_delegate.hit_remove_action(
+            local_x=local.x(), local_y=local.y(), width=rect.width(), height=rect.height(),
+        ):
+            return "remove_draft"
+        return ""
+
+    def _table_mouse_move(self, index: QModelIndex, point: QPoint, row: dict[str, Any]) -> None:
+        viewport = self._table.viewport()
+        if index.column() == _TABLE_COLUMNS.index("START"):
+            viewport.setCursor(
+                Qt.CursorShape.PointingHandCursor if row.get("__start_selectable__") else Qt.CursorShape.ArrowCursor
+            )
+        elif self._table_action_at(index, point, row):
+            viewport.setCursor(Qt.CursorShape.PointingHandCursor)
+        else:
+            viewport.unsetCursor()
+
+    def _table_mouse_release(self, index: QModelIndex, point: QPoint, row: dict[str, Any]) -> bool:
+        self._select_visible_table_row(index.row())
+        model = self._table.model()
+        source = model.mapToSource(index) if isinstance(model, QSortFilterProxyModel) else index
+        if not 0 <= source.row() < len(self._summaries):
+            return False
+        summary = self._summaries[source.row()]
+        if index.column() == _TABLE_COLUMNS.index("START"):
+            if row.get("__start_selectable__"):
+                self._toggle_start_hold(summary, expected_checked=bool(row.get("__start_checked__")))
+            return True
+        if index.column() == _TABLE_COLUMNS.index("FULFILLMENT"):
+            rect = self._table.visualRect(index)
+            chip = self._fulfillment_delegate.chip_at_x(point.x() - rect.x(), rect.width(), rect.height())
+            if chip:
+                self._run_fulfillment_chip_action(summary, chip, row.get("__fulfillment__"))
+            return False
+        action = self._table_action_at(index, point, row)
+        if action == "remove_draft":
+            self._confirm_delete_draft(summary)
+            return True
+        if action:
+            self._run_row_action(summary, action)
+        return False
+
+    def _table_mouse_event(self, event: QMouseEvent) -> bool:
+        point = event.position().toPoint()
+        index = self._table.indexAt(point)
+        if not index.isValid():
+            self._table.viewport().unsetCursor()
+            return False
+        data = index.data(Qt.ItemDataRole.UserRole)
+        row = data if isinstance(data, dict) else {}
+        if event.type() == QEvent.Type.MouseMove:
+            self._table_mouse_move(index, point, row)
+            return False
+        if event.button() != Qt.MouseButton.LeftButton:
+            return False
+        if event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier):
+            return False
+        if event.type() == QEvent.Type.MouseButtonPress:
+            self._select_visible_table_row(index.row())
+            return False
+        return self._table_mouse_release(index, point, row)
+
+    def eventFilter(self, watched: Any, event: QEvent) -> bool:
+        kind = event.type()
+        if hasattr(self, "_detail_scroll") and watched is self._detail_scroll.viewport() and kind == QEvent.Type.Resize:
+            self._reflow_detail_actions()
+        if watched is not self._table.viewport():
+            return super().eventFilter(watched, event)
+        if kind == QEvent.Type.Resize:
+            self._update_customer_column_width()
+        elif kind == QEvent.Type.Leave:
+            self._table.viewport().unsetCursor()
+        elif isinstance(event, QHelpEvent):
+            tip = self._table_tooltip(event)
+            if tip:
+                QToolTip.showText(event.globalPos(), tip, watched)
+                return True
+        elif isinstance(event, QMouseEvent) and kind in (
+            QEvent.Type.MouseMove, QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
+        ):
+            if self._table_mouse_event(event):
+                return True
         return super().eventFilter(watched, event)
 
     def _run_fulfillment_chip_action(
