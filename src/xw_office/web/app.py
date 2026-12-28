@@ -23,7 +23,7 @@ from starlette.types import Scope
 
 from xw_office import __version__
 from xw_office.content import BrandProfile, BrandProfileCatalog
-from xw_office.core.config import load_config
+from xw_office.core.config import AppConfig, load_config
 from xw_office.core.database import session_scope
 from xw_office.models.product_hub_sync import OutboxEvent
 from xw_office.repositories.order_mail import OrderMailRepository
@@ -770,6 +770,12 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
     def list_brands() -> tuple[BrandProfile, ...]:
         return catalog.load()
 
+    _register_clearing(app, resolved)
+    _register_customer_services(app, resolved, _CustomerServices(_session_factory, _runtime_config, _wix_client))
+    return app
+
+
+def _register_clearing(app: FastAPI, resolved: ContentWebSettings) -> None:
     clearing_engine = (
         create_engine(resolved.flow_clearing_database_url, pool_pre_ping=True, future=True)
         if resolved.flow_clearing_database_url else None
@@ -810,11 +816,24 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
         read_enabled=resolved.flow_clearing_read_enabled,
         write_enabled=resolved.flow_clearing_write_enabled,
     ))
+
+
+@dataclass(frozen=True)
+class _CustomerServices:
+    session_factory: sessionmaker[Session] | None
+    runtime_config: AppConfig
+    wix_client: WixProductDetailsClient
+
+
+def _register_customer_services(app: FastAPI, resolved: ContentWebSettings, services: _CustomerServices) -> None:
+    session_factory = services.session_factory
+    runtime_config = services.runtime_config
+    wix_client = services.wix_client
     if resolved.order_mail_token or resolved.order_mail_status_read_token or resolved.copilot_order_mail_assign_token:
         app.include_router(build_order_mail_router(
-            OrderMailRepository(_session_factory) if _session_factory is not None else None,
+            OrderMailRepository(session_factory) if session_factory is not None else None,
             WixOrdersClient(secret_service=_EnvSecretSource()),  # type: ignore[arg-type]
-            InvoiceClient(build_sevdesk_connection(_runtime_config)),
+            InvoiceClient(build_sevdesk_connection(runtime_config)),
             token=resolved.order_mail_token,
             public_url=resolved.public_url,
             mailbox=resolved.order_mail_mailbox,
@@ -824,32 +843,28 @@ def create_app(settings: ContentWebSettings | None = None) -> FastAPI:
     if resolved.copilot_case_read_token:
         app.include_router(build_copilot_case_router(
             WixOrdersClient(secret_service=_EnvSecretSource()),  # type: ignore[arg-type]
-            InvoiceClient(build_sevdesk_connection(_runtime_config)),
-            OrderMailRepository(_session_factory) if _session_factory is not None else None,
+            InvoiceClient(build_sevdesk_connection(runtime_config)),
+            OrderMailRepository(session_factory) if session_factory is not None else None,
             token=resolved.copilot_case_read_token, mailbox=resolved.order_mail_mailbox,
-            invoice_base_url=_runtime_config.sevdesk.base_url,
-            aftercare=CustomerAftercareRepository(_session_factory)
-                if _session_factory is not None and resolved.copilot_redelivery_enabled else None,
+            invoice_base_url=runtime_config.sevdesk.base_url,
+            aftercare=CustomerAftercareRepository(session_factory)
+                if session_factory is not None and resolved.copilot_redelivery_enabled else None,
             redelivery_token=resolved.copilot_redelivery_token,
-            session_factory=_session_factory,
-            products=ProductHubRepository(_session_factory) if _session_factory is not None else None,
+            session_factory=session_factory,
+            products=ProductHubRepository(session_factory) if session_factory is not None else None,
             site_id=os.getenv("WIX_SITE_ID", ""),
-            read_storefront=lambda external_id: _wix_client.get_product_raw(external_id),
-            search_storefront=_wix_client.search_catalog_products,
+            read_storefront=lambda external_id: wix_client.get_product_raw(external_id),
+            search_storefront=wix_client.search_catalog_products,
         ))
     coupon_token = os.getenv("XW_COPILOT_COUPON_TOKEN", "").strip()
     if coupon_token:
         app.include_router(build_copilot_coupon_router(
             token=coupon_token, api_key=os.getenv("WIX_API_KEY", ""), site_id=os.getenv("WIX_SITE_ID", ""),
-            read_product=_wix_client.get_product_raw,
+            read_product=wix_client.get_product_raw,
         ))
     if resolved.copilot_print_user_token or resolved.copilot_print_station_tokens:
         app.include_router(build_copilot_print_router(
-            _session_factory, enabled=resolved.copilot_print_enabled, user_token=resolved.copilot_print_user_token,
+            session_factory, enabled=resolved.copilot_print_enabled, user_token=resolved.copilot_print_user_token,
             station_tokens=resolved.copilot_print_station_tokens,
         ))
-
-    return app
-
-
 app = create_app()
