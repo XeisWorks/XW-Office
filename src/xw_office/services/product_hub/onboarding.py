@@ -302,9 +302,7 @@ class ProductOnboardingService:
             return ChannelOnboardingResult("wix", "error", message="Das Hauptprodukt ist nicht mit Wix verknüpft.")
         try:
             parent_id = canonical_wix_id(parent_mapping.external_id)
-            raw = self._wix_details.get_product_raw(parent_id)
-            if not raw or canonical_wix_id(raw.get("id")) != parent_id:
-                raise RuntimeError("Wix parent readback unavailable")
+            raw = self._read_mapped_wix_product(parent_id)
             version = self._wix_details.detect_catalog_version()
             repo = ProductHubRepository(self._session_factory)
             default = repo.get_default_variant(product_id)
@@ -352,9 +350,7 @@ class ProductOnboardingService:
                     raise RuntimeError("Wix variant operation already claimed; read again")
                 self._wix_details.patch_reviewed_variant_matrix(parent_id, revision=plan["revision"],
                     options=plan["options"], variants=plan["variants"])
-                raw = self._wix_details.get_product_raw(parent_id)
-                if not raw or canonical_wix_id(raw.get("id")) != parent_id:
-                    raise RuntimeError("Wix variant readback unavailable")
+                raw = self._read_mapped_wix_product(parent_id)
                 identities = verify_add_plan(raw, plan)
                 external_id = identities.get(sku.casefold(), "")
                 operation = "created"
@@ -585,9 +581,9 @@ class ProductOnboardingService:
             text = f"[{confirmed_category_name}]"
             if self._sevdesk_receipt_text_verified():
                 parent_mapping = self._existing_mapping(channel="wix", entity_type="product", internal_id=product_id)
-                raw_source = self._wix_details.get_product_raw(parent_mapping.external_id) if parent_mapping else None
-                if raw_source is None:
+                if parent_mapping is None:
                     raise RuntimeError("Wix receipt text source unavailable")
+                raw_source = self._read_mapped_wix_product(parent_mapping.external_id)
                 text = part_receipt_text(raw_source, fallback=text)
             desired = {"name": name, "partNumber": sku, "text": text,
                        "priceGross": format(price_gross.normalize(), "f"),
@@ -690,14 +686,21 @@ class ProductOnboardingService:
                 repo.update_product(product_id, expected_row_version=product.row_version,
                                     attributes=attributes)
 
+    def _read_mapped_wix_product(self, external_id: str) -> dict[str, Any]:
+        expected_id = canonical_wix_id(external_id)
+        if not expected_id:
+            raise RuntimeError("Wix product identity unavailable")
+        raw = self._wix_details.get_product_raw(external_id)
+        if not raw or canonical_wix_id(raw.get("id")) != expected_id:
+            raise RuntimeError("Wix product identity unavailable")
+        return raw
+
     def _readback_wix_product(
         self, external_id: str, *, sku: str, name: str, product_type: str,
         price_gross: Decimal, brand_name: str, weight_grams: Decimal | None,
         version: CatalogVersion, new_parent: bool,
     ) -> tuple[dict[str, Any], dict[str, Any], str]:
-        raw = self._wix_details.get_product_raw(external_id)
-        if raw is None or canonical_wix_id(raw.get("id")) != canonical_wix_id(external_id):
-            raise RuntimeError("Wix product identity unavailable")
+        raw = self._read_mapped_wix_product(external_id)
         if str(raw.get("name") or "").strip() != name:
             raise RuntimeError("Wix name differs from approved draft")
         if str(raw.get("productType") or "").casefold() != product_type.casefold():

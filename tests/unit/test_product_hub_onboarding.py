@@ -550,6 +550,29 @@ def test_sevdesk_field_readback_mismatch_is_not_success_and_retry_does_not_creat
     assert repo.list_channel_mappings(entity_type="variant",internal_entity_id=first.variant_id)[0].sync_status=="synced"
 
 
+def test_receipt_text_rejects_foreign_wix_product_before_creating_part(tmp_path, monkeypatch):
+    service, _, parts, _, details = _service(tmp_path)
+    monkeypatch.setattr(service, "_sevdesk_receipt_text_verified", lambda: True)
+    original = details.get_product_raw
+    reads = 0
+
+    def read_product(product_id):
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            return {"id": "foreign", "description": "Foreign product"}
+        return original(product_id)
+
+    monkeypatch.setattr(details, "get_product_raw", read_product)
+    first = _onboard(service)
+    assert first.channels[0].state == "created"
+    assert first.channels[1].state == "error"
+    assert not parts.parts
+    resumed = _onboard(service, resume_product_id=first.product_id)
+    assert resumed.complete
+    assert details.create_calls == len(parts.parts) == 1
+
+
 def test_sevdesk_tenant_mismatch_prevents_part_creation(tmp_path):
     service, _factory, parts, catalog, _details = _service(tmp_path)
     parts.tenant_ok=False
