@@ -322,6 +322,22 @@ def test_invoice_client_preserves_a_linked_or_booked_transaction(
     assert status_updates == expected_status_updates
 
 
+@pytest.mark.parametrize("wrong_path", ["/Invoice/123", "/CheckAccountTransaction/99"])
+def test_booking_rejects_foreign_object_before_write(wrong_path: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        path = request.url.path
+        if path.endswith(wrong_path):
+            return httpx.Response(200, json={"objects": [{"id": 555, "status": 200}]})
+        assert path.endswith("/Invoice/123")
+        return httpx.Response(200, json={"objects": {"id": 123, "status": 200}})
+
+    with httpx.Client(transport=httpx.MockTransport(handler), base_url="https://example.test/api/v1") as client:
+        inv = InvoiceClient(SevdeskConnection(client=client, config=AppConfig()))
+        with pytest.raises(RuntimeError, match="ID"):
+            inv.book_invoice_with_transaction(123, 29.9, check_account_id=11, transaction_id=99, booking_date=1)
+
+
 def test_invoice_client_search_matches_wix_order_and_customer_within_initial_window() -> None:
     today = date.today()
 

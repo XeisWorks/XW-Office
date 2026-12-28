@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from xw_office.services.http_client import SevdeskConnection
 from xw_office.services.sevdesk.payment_booking import (
     book_amount_payload,
+    first_object,
     is_paid_invoice_object,
     normalize_booking_amount,
     raise_on_error_envelope,
@@ -824,24 +825,19 @@ class InvoiceClient:
             ages.append((today - dt).days)
         return max(ages, default=0)
 
+    @staticmethod
+    def _checked_object(payload: object, expected_id: str) -> dict[str, Any]:
+        objects = first_object(payload)
+        actual_id = str(objects.get("id") or "").strip()
+        if actual_id and actual_id != expected_id:
+            raise RuntimeError("sevDesk: Die gelieferte ID stimmt nicht mit der angeforderten ID überein.")
+        return objects
+
     def fetch_invoice_by_id(self, invoice_id: str) -> dict[str, Any]:
         """Return one invoice object as returned by sevDesk."""
-        response = self._conn.get(f"/Invoice/{str(invoice_id).strip()}")
-        payload = response.json()
-        if isinstance(payload, dict):
-            objects = payload.get("objects")
-            if isinstance(objects, list):
-                for item in objects:
-                    if isinstance(item, dict):
-                        return item
-            if isinstance(objects, dict):
-                return objects
-            return payload
-        if isinstance(payload, list):
-            for item in payload:
-                if isinstance(item, dict):
-                    return item
-        return {}
+        requested_id = str(invoice_id).strip()
+        response = self._conn.get(f"/Invoice/{requested_id}")
+        return self._checked_object(response.json(), requested_id)
 
     def contact_matches_wix(self, contact_id: str, wix_contact_id: str) -> bool:
         """Mirror the connector's wixCustomerId lookup, including its person-before-company rule."""
@@ -1064,22 +1060,10 @@ class InvoiceClient:
                     continue
         raise RuntimeError("sevDesk lieferte keine Transaktions-ID")
 
-    @staticmethod
-    def _is_paid_invoice_object(invoice: dict[str, Any]) -> bool:
-        return is_paid_invoice_object(invoice)
-
     def get_check_account_transaction_by_id(self, transaction_id: int) -> dict[str, Any]:
         response = self._conn.get(f"/CheckAccountTransaction/{int(transaction_id)}")
         payload = response.json() if response.content else {}
-        if isinstance(payload, dict):
-            objects = payload.get("objects", payload)
-            if isinstance(objects, list):
-                return next((item for item in objects if isinstance(item, dict)), {})
-            if isinstance(objects, dict):
-                return objects
-        if isinstance(payload, list):
-            return next((item for item in payload if isinstance(item, dict)), {})
-        return {}
+        return self._checked_object(payload, str(int(transaction_id)))
 
     def change_check_account_transaction_status(self, transaction_id: int, status: int) -> dict[str, Any]:
         response = self._conn.put(
@@ -1098,7 +1082,7 @@ class InvoiceClient:
         booking_date: int,
     ) -> dict[str, Any]:
         invoice_before = self.fetch_invoice_by_id(str(invoice_id))
-        if self._is_paid_invoice_object(invoice_before):
+        if is_paid_invoice_object(invoice_before):
             return {
                 "status": "invoice_already_paid",
                 "transaction_id": int(transaction_id),
@@ -1147,7 +1131,7 @@ class InvoiceClient:
         tx_after = self.get_check_account_transaction_by_id(int(transaction_id))
         tx_status_after = str(tx_after.get("status") or "").strip()
 
-        if not self._is_paid_invoice_object(invoice_after):
+        if not is_paid_invoice_object(invoice_after):
             return {
                 "status": "not_booked",
                 "transaction_id": int(transaction_id),
