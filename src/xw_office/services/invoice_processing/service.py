@@ -2710,69 +2710,86 @@ class InvoiceProcessingService:
         _, candidates, _, _ = self._prepare_start_resume(record_load_errors=False)
         return [summary for summary, _kind in candidates]
 
+    @staticmethod
+    def _resume_age(last_run_iso: str, now: datetime) -> timedelta | None:
+        try:
+            stamp = datetime.fromisoformat(last_run_iso)
+        except (TypeError, ValueError):
+            return None
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return now - stamp
+
+    def _paid_resume_cases(self) -> dict[str, dict[str, Any]]:
+        if not self.prepayment:
+            return {}
+        cases = self.prepayment.store.snapshot()["cases"]
+        return {key: case for key, case in cases.items() if case["state"] in {"PAID_READY", "FULFILLING"}}
+
+    def _resume_candidate_ids(
+        self, states: dict[str, FulfillmentFlags], paid_ids: list[str], now: datetime,
+        held: dict[str, StartHold],
+    ) -> list[str]:
+        blocked = self.prepayment.discover([]) if self.prepayment else {}
+        candidates: list[str] = []
+        stale_count = 0
+        for invoice_id, flags in states.items():
+            if not flags.last_run_iso:
+                continue
+            age = self._resume_age(flags.last_run_iso, now)
+            if age is None or age > _PHYSICAL_FULFILLMENT_RESUME_MAX_AGE:
+                stale_count += 1
+                continue
+            if invoice_id in held or invoice_id in blocked:
+                continue
+            if age > _FULFILLMENT_RESUME_MAX_AGE and not flags.last_error:
+                continue
+            if self._has_resume_work(flags):
+                candidates.append(invoice_id)
+        if stale_count:
+            logger.info("START resume skipped stale fulfillment states=%s", stale_count)
+        for key in paid_ids:
+            if key not in candidates:
+                candidates.append(key)
+            prior = states.get(key, FulfillmentFlags())
+            states[key] = self._next_flags(
+                prior, mail_sent=True, payment_booked=True, payment_applicable=True,
+                wix_applicable=True, product_applicable=True,
+            )
+        candidates.sort(key=lambda key: (key in paid_ids, states[key].last_run_iso), reverse=True)
+        return candidates
+
+    def _has_resume_work(self, flags: FulfillmentFlags) -> bool:
+        return bool(
+            flags.last_error
+            or not flags.mail_sent
+            or (flags.payment_applicable and not flags.payment_booked)
+            or (flags.wix_applicable and not flags.wix_fulfilled)
+            or flags.pending_delivery_note is not None
+            or self._inventory_booking_retry_pending(flags.last_warning)
+        )
+
+    @staticmethod
+    def _eligible_resume_summary(summary: InvoiceSummary, flags: FulfillmentFlags, paid: bool) -> bool:
+        if summary.status_code not in {200, 300, 1000}:
+            return False
+        if paid and summary.status_code != 1000:
+            return False
+        return bool(
+            is_retained_invoice(summary) or summary.order_reference.strip()
+            or flags.last_error.startswith("Druck nachholen:")
+            or flags.pending_delivery_note is not None
+        )
+
     def _prepare_start_resume(
         self, *, record_load_errors: bool,
     ) -> tuple[dict[str, FulfillmentFlags], list[tuple[InvoiceSummary, str]], list[str], int]:
         states = self._load_fulfillment_flags_map()
         now = datetime.now(timezone.utc)
 
-        def is_recent(
-            last_run_iso: str,
-            *,
-            max_age: timedelta = _PHYSICAL_FULFILLMENT_RESUME_MAX_AGE,
-        ) -> bool:
-            try:
-                stamp = datetime.fromisoformat(last_run_iso)
-            except (TypeError, ValueError):
-                return False
-            if stamp.tzinfo is None:
-                stamp = stamp.replace(tzinfo=timezone.utc)
-            return now - stamp <= max_age
-
-        held_ids = self.list_start_holds()
-        blocked = self.prepayment.discover([]) if self.prepayment else {}
-        candidate_ids = [
-            invoice_id
-            for invoice_id, flags in states.items()
-            if invoice_id not in held_ids and invoice_id not in blocked
-            if flags.last_run_iso
-            and (
-                is_recent(
-                    flags.last_run_iso,
-                    max_age=_FULFILLMENT_RESUME_MAX_AGE,
-                )
-                or (flags.last_error and is_recent(flags.last_run_iso))
-            )
-            and (
-                flags.last_error
-                or not flags.mail_sent
-                or (flags.payment_applicable and not flags.payment_booked)
-                or flags.pending_delivery_note is not None
-                or self._inventory_booking_retry_pending(flags.last_warning)
-            )
-        ]
-        stale_count = sum(
-            1
-            for flags in states.values()
-            if flags.last_run_iso and not is_recent(flags.last_run_iso)
-        )
-        if stale_count:
-            logger.info(
-                "START resume skipped stale fulfillment states=%s max_age_hours=%s",
-                stale_count,
-                int(_PHYSICAL_FULFILLMENT_RESUME_MAX_AGE.total_seconds() // 3600),
-            )
-        paid_cases = {}
-        if self.prepayment:
-            paid_cases = {key: case for key, case in self.prepayment.store.snapshot()["cases"].items()
-                if case["state"] in {"PAID_READY", "FULFILLING"} and key not in held_ids}
-            for key in paid_cases:
-                if key not in candidate_ids:
-                    candidate_ids.append(key)
-                prior = states.get(key, FulfillmentFlags())
-                states[key] = self._next_flags(prior, mail_sent=True, payment_booked=True, payment_applicable=True,
-                    wix_applicable=True, product_applicable=True)
-        candidate_ids.sort(key=lambda invoice_id: (invoice_id in paid_cases, states[invoice_id].last_run_iso), reverse=True)
+        held = self.list_start_holds()
+        paid_ids = [key for key in self._paid_resume_cases() if key not in held]
+        candidate_ids = self._resume_candidate_ids(states, paid_ids, now, held)
         if not candidate_ids:
             return states, [], [], 0
 
@@ -2781,21 +2798,15 @@ class InvoiceProcessingService:
         for invoice_id in candidate_ids[:100]:
             try:
                 summary = self._load_summary_by_id(invoice_id)
+                if summary.id != invoice_id:
+                    raise ValueError(f"Abweichende Rechnungs-ID: {invoice_id}")
             except Exception as exc:
                 failures += 1
                 if record_load_errors:
                     self.write_fulfillment_flags(invoice_id, self._with_error(states[invoice_id], exc))
                 logger.warning("START resume invoice=%s load failed: %s", invoice_id, exc)
                 continue
-            # Only active accounting states are eligible. In particular, never
-            # revive a cancelled invoice (1001) from an old journal.
-            if (
-                (invoice_id not in paid_cases or int(summary.status_code or 0) == 1000)
-                and int(summary.status_code or 0) in {200, 300, 1000}
-                and (is_retained_invoice(summary) or summary.order_reference.strip()
-                     or states[invoice_id].last_error.startswith("Druck nachholen:")
-                     or states[invoice_id].pending_delivery_note is not None)
-            ):
+            if self._eligible_resume_summary(summary, states[invoice_id], invoice_id in paid_ids):
                 summaries.append(summary)
 
         self._prefetch_wix_order_context(summaries)
@@ -2812,13 +2823,13 @@ class InvoiceProcessingService:
                 ):
                     resumable.append((summary, delivery_kind))
                 continue
-            if str(summary.id) in paid_cases:
+            if summary.id in paid_ids:
                 resumable.append((summary, delivery_kind))
                 continue
-            if delivery_kind == "digital" and not is_recent(
-                flags.last_run_iso, max_age=_FULFILLMENT_RESUME_MAX_AGE,
-            ):
-                continue
+            if delivery_kind == "digital":
+                age = self._resume_age(flags.last_run_iso, now)
+                if age is None or age > _FULFILLMENT_RESUME_MAX_AGE:
+                    continue
             other_work = self._resume_has_other_work(flags, delivery_kind)
             if flags.mail_sent and not flags.last_error and not other_work:
                 continue
@@ -2938,8 +2949,7 @@ class InvoiceProcessingService:
             record_load_errors=True,
         )
         prepayment = self.prepayment
-        paid_cases = {key: case for key, case in prepayment.store.snapshot()["cases"].items()
-            if case["state"] in {"PAID_READY", "FULFILLING"}} if prepayment else {}
+        paid_cases = self._paid_resume_cases()
         if selected_prepayment_ids is not None:
             resumable = [(summary, kind) for summary, kind in resumable if summary.id in selected_prepayment_ids and summary.id in paid_cases]
         reviewed_by_id = None if reviewed_resumes is None else {item.id: item for item in reviewed_resumes}

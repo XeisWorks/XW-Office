@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -1853,6 +1853,46 @@ def test_resume_stops_after_payment_when_reviewed_identity_changes(monkeypatch, 
     flags = service.read_fulfillment_flags(summary.id)
     assert flags.payment_booked and not flags.wix_fulfilled and not flags.mail_sent
     assert flags.last_error == "Rechnungsdaten geändert. START erneut prüfen."
+
+
+@pytest.mark.parametrize(
+    ("kind", "hours", "error", "eligible"),
+    [
+        ("digital", 23, "", True),
+        ("digital", 25, "retry", False),
+        ("physical", 25, "", False),
+        ("physical", 25, "retry", True),
+        ("physical", 169, "retry", False),
+    ],
+)
+def test_resume_selects_wix_only_work_within_existing_time_limits(
+    monkeypatch, kind, hours, error, eligible,
+) -> None:
+    summary = InvoiceSummary(id="1", status=1000, order_reference="20530")
+    service = InvoiceProcessingService(AppConfig(), _InvoiceClientStub([summary]), _RepoStub({}))
+    monkeypatch.setattr(service, "_load_summary_by_id", lambda _: summary)
+    monkeypatch.setattr(service, "_start_delivery_kind", lambda _: kind)
+    service.write_fulfillment_flags(summary.id, FulfillmentFlags(
+        last_run_iso=(datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(),
+        last_error=error, invoice_printed=True, label_printed=True,
+        payment_booked=True, mail_sent=True, wix_applicable=True,
+    ))
+    assert service.load_start_resume_review_scope() == ([summary] if eligible else [])
+
+
+def test_resume_rejects_mismatched_invoice_without_changing_review_journal(monkeypatch) -> None:
+    service = InvoiceProcessingService(AppConfig(), _InvoiceClientStub([]), _RepoStub({}))
+    flags = FulfillmentFlags(last_run_iso=datetime.now(timezone.utc).isoformat())
+    service.write_fulfillment_flags("1", flags)
+    monkeypatch.setattr(service, "_load_summary_by_id", lambda _: InvoiceSummary(
+        id="2", status=200, order_reference="20530",
+    ))
+    assert service.load_start_resume_review_scope() == []
+    assert service.read_fulfillment_flags("1") == flags
+    _, pending, _, failures = service._prepare_start_resume(record_load_errors=True)
+    assert failures == 1 and not pending
+    assert "Abweichende Rechnungs-ID" in service.read_fulfillment_flags("1").last_error
+    assert not service.read_fulfillment_flags("2").last_error
 
 
 def test_start_resume_reports_uncertain_mail_without_retry_or_refreshing_age() -> None:
