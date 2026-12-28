@@ -1832,6 +1832,29 @@ def test_start_resume_blocks_uncertain_mail_only_when_other_steps_are_complete(
     assert failures == 0
 
 
+@pytest.mark.parametrize("changed", ["order_reference", "invoice_number"])
+def test_resume_stops_after_payment_when_reviewed_identity_changes(monkeypatch, changed) -> None:
+    summary = InvoiceSummary(id="1", invoiceNumber="RE-1", status=1000, order_reference="20530")
+    service = InvoiceProcessingService(AppConfig(), _InvoiceClientStub([summary]), _RepoStub({}))  # type: ignore[arg-type]
+    monkeypatch.setattr(service, "_load_summary_by_id", lambda _: summary)
+    monkeypatch.setattr(service, "_start_delivery_kind", lambda _: "digital")
+    monkeypatch.setattr(service, "_run_payment_step", lambda _, flags: replace(flags, payment_booked=True))
+    monkeypatch.setattr(service, "_refresh_finalized_start_summary", lambda row: row.model_copy(update={changed: "other"}))
+    monkeypatch.setattr(service, "_run_product_step_compat", lambda *_: pytest.fail("unexpected Wix output"))
+    monkeypatch.setattr(service, "_run_mail_step", lambda *_a, **_kw: pytest.fail("unexpected mail"))
+    service.write_fulfillment_flags(summary.id, FulfillmentFlags(
+        last_run_iso=datetime.now(timezone.utc).isoformat(), payment_applicable=True, wix_applicable=True,
+    ))
+    result = service._resume_incomplete_fulfillment(
+        should_abort=None, progress_callback=None, mail_recipient_override=None, reviewed_resumes=[summary],
+    )
+    assert result["changed_review_invoice_ids"] == [summary.id]
+    assert result["successful"] == 0
+    flags = service.read_fulfillment_flags(summary.id)
+    assert flags.payment_booked and not flags.wix_fulfilled and not flags.mail_sent
+    assert flags.last_error
+
+
 def test_start_resume_reports_uncertain_mail_without_retry_or_refreshing_age() -> None:
     summary = InvoiceSummary(
         id="mail-resume-unknown",

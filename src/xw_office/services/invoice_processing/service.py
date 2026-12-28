@@ -303,6 +303,14 @@ class _StartPostTask:
     deferred_output: str = ""
 
 
+@dataclass(frozen=True)
+class _ResumePostContext:
+    persist: Callable[[InvoiceSummary, FulfillmentFlags], FulfillmentFlags]
+    progress_callback: Callable[[str], None] | None
+    mail_recipient_override: str | None
+    paid_ids: frozenset[str]
+
+
 class InvoiceProcessingService:
     prepayment: PrepaymentService | None = None
     """Facade over sevDesk invoice clients for the Rechnungen module."""
@@ -3036,77 +3044,27 @@ class InvoiceProcessingService:
                     "START resume physical invoice=%s outcome=failed: %s", summary.id, exc
                 )
 
-        def run_post_task(task: _StartPostTask) -> tuple[str, bool | None | str]:
-            summary = task.summary
-            flags = task.flags
-            label = summary.invoice_number or summary.order_reference or summary.id
-            try:
-                if task.payment_only:
-                    persist(summary, self._run_payment_after_output_failure(task))
-                    return str(summary.id), False
-                if self.get_start_hold(str(summary.id)) is not None:
-                    return str(summary.id), None
-                if progress_callback is not None:
-                    progress_callback(
-                        f"START: Unvollstaendige Rechnung {label} wird fortgesetzt..."
-                    )
-                if not flags.payment_booked:
-                    flags = persist(summary, self._run_payment_step(summary, flags))
-                    summary = self._refresh_finalized_start_summary(summary)
-                if not flags.wix_fulfilled:
-                    flags = persist(summary, self._run_product_step_compat(summary, flags))
-                if not flags.mail_sent:
-                    claim = self._operation_claims.get(summary.id, "invoice_mail")
-                    if claim is not None and claim.state in {"running", "unknown"}:
-                        persist(summary, replace(
-                            flags,
-                            last_error=flags.last_error or (
-                                f"Rechnungs-Mail unklar (Claim-Status {claim.state}); "
-                                "Postausgang pruefen und Claim manuell abgleichen."
-                            ),
-                        ))
-                        return str(summary.id), "blocked"
-                    flags = persist(
-                        summary,
-                        self._run_mail_step(
-                            summary,
-                            flags,
-                            recipient_override=mail_recipient_override,
-                        ),
-                    )
-                if task.deferred_warning:
-                    flags = self._next_flags(flags, last_warning=task.deferred_warning)
-                elif flags.last_error:
-                    flags = self._next_flags(flags)
-                if task.deferred_output:
-                    flags = self._with_error(flags, RuntimeError(task.deferred_output))
-                persist(summary, flags)
-                if str(summary.id) in paid_cases and prepayment is not None:
-                    if not (flags.mail_sent and flags.payment_booked and flags.wix_fulfilled
-                            and (task.digital_only or (flags.invoice_printed and flags.label_printed))):
-                        return str(summary.id), False
-                    prepayment.store.transition(str(summary.id), "FULFILLING", "COMPLETED")
-                    self.invalidate_invoice_batch_cache()
-                logger.info("START resume invoice=%s outcome=ok", summary.id)
-                return str(summary.id), True
-            except Exception as exc:
-                persist(summary, self._with_error(flags, exc))
-                logger.warning("START resume invoice=%s outcome=failed: %s", summary.id, exc)
-                return str(summary.id), False
-
+        post_context = _ResumePostContext(
+            persist, progress_callback, mail_recipient_override, frozenset(paid_cases),
+        )
         if post_tasks:
             workers = min(_START_POST_WORKERS, len(post_tasks))
             with ThreadPoolExecutor(
                 max_workers=workers,
                 thread_name_prefix="invoice-start-resume",
             ) as executor:
-                futures = [executor.submit(run_post_task, task) for task in post_tasks]
+                futures = {
+                    executor.submit(self._run_resume_post_task, task, post_context): str(task.summary.id)
+                    for task in post_tasks
+                }
                 for future in as_completed(futures):
-                    _invoice_id, ok = future.result()
+                    _invoice_id, ok = futures[future], future.result()
                     if ok is True:
                         successful_ids.append(_invoice_id)
                     elif ok == "blocked":
                         blocked_mail_claim_ids.append(_invoice_id)
+                    elif ok == "changed":
+                        changed_review_ids.append(_invoice_id)
                     elif ok is None:
                         pass
                     else:
@@ -3131,6 +3089,76 @@ class InvoiceProcessingService:
             "blocked_mail_claim_ids": blocked_mail_claim_ids,
             "aborted": aborted,
         }
+
+    def _run_resume_post_task(
+        self, task: _StartPostTask, context: _ResumePostContext,
+    ) -> bool | None | str:
+        summary = task.summary
+        flags = task.flags
+        persist = context.persist
+        try:
+            if task.payment_only:
+                persist(summary, self._run_payment_after_output_failure(task))
+                return False
+            if self.get_start_hold(summary.id) is not None:
+                return None
+            if context.progress_callback is not None:
+                label = summary.invoice_number or summary.order_reference or summary.id
+                context.progress_callback(f"START: Unvollstaendige Rechnung {label} wird fortgesetzt...")
+            if not flags.payment_booked:
+                flags = persist(summary, self._run_payment_step(summary, flags))
+                refreshed = self._refresh_finalized_start_summary(summary)
+                if not self._matches_reviewed_invoice(refreshed, summary):
+                    persist(summary, self._with_error(flags, RuntimeError("Rechnungsdaten ge?ndert. START erneut pr?fen.")))
+                    return "changed"
+                summary = refreshed
+            if not flags.wix_fulfilled:
+                flags = persist(summary, self._run_product_step_compat(summary, flags))
+            if not flags.mail_sent:
+                blocked = self._blocked_resume_mail(summary.id, flags)
+                if blocked is not None:
+                    persist(summary, blocked)
+                    return "blocked"
+                flags = persist(summary, self._run_mail_step(
+                    summary, flags, recipient_override=context.mail_recipient_override,
+                ))
+            flags = persist(summary, self._resume_result_flags(task, flags))
+            if summary.id in context.paid_ids:
+                return self._finish_paid_resume(summary.id, flags, task.digital_only)
+            return True
+        except Exception as exc:
+            persist(summary, self._with_error(flags, exc))
+            logger.warning("START resume invoice=%s outcome=failed: %s", summary.id, exc)
+            return False
+
+    def _blocked_resume_mail(self, invoice_id: str, flags: FulfillmentFlags) -> FulfillmentFlags | None:
+        claim = self._operation_claims.get(invoice_id, "invoice_mail")
+        if claim is None or claim.state not in {"running", "unknown"}:
+            return None
+        return replace(flags, last_error=flags.last_error or (
+            f"Rechnungs-Mail unklar (Claim-Status {claim.state}); "
+            "Postausgang pruefen und Claim manuell abgleichen."
+        ))
+
+    def _resume_result_flags(self, task: _StartPostTask, flags: FulfillmentFlags) -> FulfillmentFlags:
+        if task.deferred_warning:
+            flags = self._next_flags(flags, last_warning=task.deferred_warning)
+        elif flags.last_error:
+            flags = self._next_flags(flags)
+        if task.deferred_output:
+            return self._with_error(flags, RuntimeError(task.deferred_output))
+        return flags
+
+    def _finish_paid_resume(self, invoice_id: str, flags: FulfillmentFlags, digital_only: bool) -> bool:
+        if self.prepayment is None:
+            return False
+        if not (flags.mail_sent and flags.payment_booked and flags.wix_fulfilled):
+            return False
+        if not digital_only and not (flags.invoice_printed and flags.label_printed):
+            return False
+        self.prepayment.store.transition(invoice_id, "FULFILLING", "COMPLETED")
+        self.invalidate_invoice_batch_cache()
+        return True
 
     def _load_summary_by_id(self, invoice_id: str) -> InvoiceSummary:
         raw = self._invoices.fetch_invoice_by_id(invoice_id)

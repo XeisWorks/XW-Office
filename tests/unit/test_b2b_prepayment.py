@@ -221,7 +221,8 @@ def test_unknown_mail_can_be_reconciled_only_after_explicit_evidence():
     assert service.read_fulfillment_flags("1").mail_sent
 
 
-def test_paid_case_full_resume_does_not_finalize_mail_or_book_again(monkeypatch):
+@pytest.mark.parametrize("defer_label", [True, False])
+def test_paid_case_full_resume_does_not_finalize_mail_or_book_again(monkeypatch, defer_label):
     from xw_office.core.config import AppConfig
     from xw_office.services.invoice_processing.service import InvoiceProcessingService
     from xw_office.services.sevdesk.invoice_client import InvoiceSummary
@@ -245,9 +246,19 @@ def test_paid_case_full_resume_does_not_finalize_mail_or_book_again(monkeypatch)
     monkeypatch.setattr(service, "_run_product_step_compat", Mock(side_effect=lambda _, flags: service._next_flags(flags, wix_fulfilled=True, product_ready=True)))
     monkeypatch.setattr(service, "_run_payment_step", Mock(side_effect=AssertionError("payment repeated")))
     monkeypatch.setattr(service, "_run_mail_step", Mock(side_effect=AssertionError("mail repeated")))
-    result = service._resume_incomplete_fulfillment(should_abort=None, progress_callback=None, mail_recipient_override=None, reviewed_resumes=[summary], selected_prepayment_ids=["1"])
+    options = dict(should_abort=None, progress_callback=None, mail_recipient_override=None,
+                   reviewed_resumes=[summary], selected_prepayment_ids=["1"])
+    if defer_label:
+        partial = service._resume_incomplete_fulfillment(**options, unavailable_print_roles=frozenset({"label"}))
+        assert partial["successful"] == 0
+        assert store.snapshot()["cases"]["1"]["state"] == "FULFILLING"
+        service._run_label_print_step_compat.assert_not_called()
+    result = service._resume_incomplete_fulfillment(**options)
     assert result["successful"] == 1
     assert store.snapshot()["cases"]["1"]["state"] == "COMPLETED"
+    service._run_invoice_print_step.assert_called_once()
+    service._run_label_print_step_compat.assert_called_once()
+    service._run_product_step_compat.assert_called_once()
     invoices.send_invoice_document.assert_not_called()
     service._run_payment_step.assert_not_called()
     service._run_mail_step.assert_not_called()
