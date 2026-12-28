@@ -1566,14 +1566,16 @@ class OffeneSendungenService:
                     != self._normalize_invoice_reference(invoice_number)
                 ):
                     raise ValueError("Rechnungsnummer stimmt nicht überein.")
-                billing_address = self._invoice_address_lines(invoice, invoice_summary, billing=True)
-                invoice_address = self._invoice_address_lines(invoice, invoice_summary, delivery_only=bool(confirmed))
                 positions = self._invoice_client.fetch_invoice_positions(invoice_summary.id)
+                loaded_products = self._invoice_product_lines(positions)
+                loaded_billing = self._invoice_address_lines(invoice, invoice_summary, billing=True)
+                invoice_address = self._invoice_address_lines(invoice, invoice_summary, delivery_only=bool(confirmed))
+                billing_address = loaded_billing
+                products = loaded_products
                 if not self._is_usable_address(invoice_address):
                     invoice_address = []
                     if not confirmed:
                         notes.append("sevDesk-Lieferanschrift ist unvollständig.")
-                products = self._invoice_product_lines(positions)
                 sources.append("sevdesk-invoice")
             except Exception as exc:  # noqa: BLE001
                 logger.warning(

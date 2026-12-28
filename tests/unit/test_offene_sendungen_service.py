@@ -1060,6 +1060,29 @@ def test_reference_extraction_distinguishes_invoice_order_and_postal_code() -> N
     assert OffeneSendungenService._extract_order_number("93012") == ""  # noqa: SLF001
 
 
+def test_shipping_context_discards_partial_invoice_when_positions_fail() -> None:
+    class Invoices:
+        def search_invoice_summaries(self, query):
+            return [InvoiceSummary(id="99", invoiceNumber=query, contact_name="Test Kunde")], 100
+
+        def fetch_invoice_by_id(self, invoice_id):
+            return {"id": invoice_id, "address": "Test Kunde\nMusterweg 1\n12345 Musterstadt\nDE"}
+
+        def fetch_invoice_positions(self, invoice_id):
+            raise RuntimeError("positions unavailable")
+
+    service = OffeneSendungenService(_Repo(), _Secrets(), invoice_client=Invoices())  # type: ignore[arg-type]
+    case = SendungCase(
+        id="demo", received_at="2026-10-14T06:22:18Z", sender="kunde@example.test",
+        subject="RE-262363", snippet="", body="", thread_id="", order_number="", invoice_number="RE-262363",
+    )
+    context = service._resolve_business_context(case, "Test Kunde")
+    assert not context.invoice_id
+    assert not context.billing_address_lines
+    assert not context.address_lines
+    assert not context.products
+
+
 def test_sevdesk_invoice_context_resolves_customer_order_address_and_exact_products() -> None:
     class _Invoices:
         def search_invoice_summaries(self, query: str) -> tuple[list[InvoiceSummary], int]:
