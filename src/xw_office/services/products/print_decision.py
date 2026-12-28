@@ -36,6 +36,10 @@ class ProductPrintLinkageError(RuntimeError):
     """No stock article could be verified before dispatch."""
 
 
+class MissingPrintArticle(ProductPrintLinkageError):
+    """A fresh, unambiguous lookup confirmed that the physical SKU is absent."""
+
+
 class PrintInventoryRecorder(Protocol):
     @property
     def master_enabled(self) -> bool: ...
@@ -436,25 +440,40 @@ class PrintDecisionEngine:
         product = piece.product
         part_id = str(product.sevdesk_part_id if product is not None else "").strip()
         if not part_id and sku:
-            # The locally configured print PDF may exist before the next product
-            # synchronization. At print time, resolve the exact article instead
-            # of physically printing something that cannot be booked afterwards.
-            try:
-                part = self._part_client.find_part_by_sku(sku, strict=True)
-            except Exception as exc:
-                raise ProductPrintLinkageError(
-                    f"{sku}: sevDesk-Artikel konnte nicht geprueft werden. Kein Druck gestartet."
-                ) from exc
-            if part is not None and part.sku.strip().upper() == sku and part.id.strip() and part.stock_enabled:
-                part_id = part.id.strip()
-                product = product or self._catalog.upsert_from_sevdesk(part)
-                piece.product = replace(product, sevdesk_part_id=part_id)
-                logger.info("Resolved missing sevDesk print linkage: sku=%s part=%s", sku, part_id)
+            part_id = self._resolve_print_article(piece, sku)
         if not part_id:
             raise ProductPrintLinkageError(
                 f"{sku}: kein sevDesk-Artikel fuer die Bestandsbuchung gefunden. Kein Druck gestartet."
             )
         return self._print_claims.acquire_new_run(part_id, _PRODUCT_PRINT_OPERATION)
+
+    def _resolve_print_article(self, piece: PieceBlock, sku: str) -> str:
+        # A local PDF can be configured before the next catalog synchronization.
+        try:
+            part = self._part_client.find_unique_part_by_sku(sku)
+        except Exception as exc:
+            raise ProductPrintLinkageError(
+                f"{sku}: sevDesk-Artikel konnte nicht geprüft werden. Kein Druck gestartet."
+            ) from exc
+        if part is not None:
+            return self.link_print_article(piece, part)
+        if sku == "XW-010":
+            return ""
+        if piece.product and piece.product.is_digital:
+            return ""
+        raise MissingPrintArticle(f"{sku}: Artikel fehlt in sevDesk. Kein Druck gestartet.")
+
+    def link_print_article(self, piece: PieceBlock, part: SevdeskPart) -> str:
+        sku = piece.sku.strip().upper()
+        part_id = part.id.strip()
+        if not part_id or part.sku.strip().upper() != sku:
+            raise ProductPrintLinkageError(f"{sku}: Artikelzuordnung unklar. Kein Druck gestartet.")
+        if not part.stock_enabled:
+            raise ProductPrintLinkageError(f"{sku}: Bestandsführung in sevDesk deaktiviert. Kein Druck gestartet.")
+        product = self._catalog.upsert_from_sevdesk(part)
+        piece.product = replace(piece.product or product, sevdesk_part_id=part_id)
+        logger.info("Resolved missing sevDesk print linkage: sku=%s part=%s", sku, part_id)
+        return part_id
 
     def reconcile_missing_part_print(self, claim: OperationClaim) -> OperationClaim:
         """Release only an old confirmed print after operator stock readback."""

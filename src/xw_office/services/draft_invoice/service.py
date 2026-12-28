@@ -402,15 +402,22 @@ class DraftInvoiceService:
         )
         return ProductPreflightPlan(issues=[issue], part_categories=part_categories)
 
-    def create_part_from_decision(self, issue: ProductIssue, decision: ProductIssueDecision) -> SevdeskPart:
+    def create_part_from_decision(
+        self, issue: ProductIssue, decision: ProductIssueDecision, *, verify_unique: bool = False
+    ) -> SevdeskPart:
         """Create a sevDesk part from a dialog decision for one manual product issue."""
         if decision.action != "create_part":
             raise ValueError(f"Nur create_part wird unterstuetzt, nicht {decision.action!r}")
-        existing = self._parts.find_part_by_sku(issue.sku)
+        existing = self._find_print_article(issue, decision) if verify_unique else self._parts.find_part_by_sku(issue.sku)
         if existing is not None and existing.id.strip():
             return existing
         payload = self._draft_to_part_payload(decision.draft, issue)
         return self._parts.create_part(payload)
+
+    def _find_print_article(self, issue: ProductIssue, decision: ProductIssueDecision) -> SevdeskPart | None:
+        if decision.draft.sku.strip().upper() != issue.sku or issue.is_digital:
+            raise ValueError("Für den Produktdruck ist die ursprüngliche physische SKU erforderlich.")
+        return self._parts.find_unique_part_by_sku(issue.sku)
 
     def repair_draft_product_mapping(
         self,

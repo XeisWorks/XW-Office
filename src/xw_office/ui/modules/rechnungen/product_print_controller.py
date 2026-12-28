@@ -5,9 +5,10 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from xw_office.services.draft_invoice.service import DraftInvoiceService, ProductIssueDecision, ProductPreflightPlan
 from xw_office.services.inventory import InventoryService
 from xw_office.services.products.print_decision import (
-    MISSING_PART_AFTER_PRINT, PieceBlock, PrintDecisionEngine, ProductPrintLinkageError,
+    MISSING_PART_AFTER_PRINT, MissingPrintArticle, PieceBlock, PrintDecisionEngine, ProductPrintLinkageError,
 )
 from xw_office.services.printing.planned_pdf_printer import PrintPlanPartialFailure
 
@@ -16,6 +17,14 @@ logger = logging.getLogger(__name__)
 
 class ProductPdfPreparationError(RuntimeError):
     """A product PDF failed validation before a printer job was submitted."""
+
+
+@dataclass(frozen=True)
+class IndividualPrintRequest:
+    piece: PieceBlock
+    quantity: int
+    invoice_ref: str
+    print_job: Callable[[], None]
 
 
 @dataclass(frozen=True)
@@ -82,6 +91,33 @@ class InvoiceProductPrintController:
             warnings=tuple(warnings),
             claim_warnings=tuple(claim_warnings),
         )
+
+    def execute_individual(
+        self,
+        request: IndividualPrintRequest,
+        *,
+        draft_service: Callable[[], DraftInvoiceService],
+        creation: tuple[ProductPreflightPlan, ProductIssueDecision] | None = None,
+    ) -> dict[str, object] | ProductPreflightPlan:
+        """Return a dialog plan only before dispatch, and only on the first attempt."""
+        piece = request.piece
+        if creation is not None:
+            plan, decision = creation
+            part = draft_service().create_part_from_decision(plan.issues[0], decision, verify_unique=True)
+            self._engine.link_print_article(piece, part)
+        try:
+            return self.execute(
+                piece, request.quantity, invoice_ref=request.invoice_ref, print_job=request.print_job,
+            )
+        except MissingPrintArticle:
+            if creation is not None:
+                raise
+            return draft_service().build_manual_wix_product_plan(
+                sku=piece.sku,
+                wix_name=piece.name,
+                wix_description=piece.note,
+                wix_product_id=piece.product.wix_product_id if piece.product else "",
+            )
 
     def execute(
         self,

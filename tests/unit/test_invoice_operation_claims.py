@@ -431,8 +431,7 @@ def test_new_product_with_pdf_only_resolves_exact_part_before_claim() -> None:
     from xw_office.services.sevdesk.part_client import SevdeskPart
 
     class Parts:
-        def find_part_by_sku(self, sku: str, *, strict: bool = False) -> SevdeskPart:
-            assert strict
+        def find_unique_part_by_sku(self, sku: str) -> SevdeskPart:
             return SevdeskPart(id="part-new", sku=sku, stock_enabled=True)
 
     engine = PrintDecisionEngine(ProductCatalogService(), Parts(), settings_repo=_repository())  # type: ignore[arg-type]
@@ -472,7 +471,7 @@ def test_missing_part_fails_before_creating_claim() -> None:
     from xw_office.services.sevdesk.part_client import SevdeskPart
 
     class Parts:
-        def find_part_by_sku(self, sku: str, *, strict: bool = False) -> SevdeskPart:
+        def find_unique_part_by_sku(self, sku: str) -> SevdeskPart:
             return SevdeskPart(id="wrong-part", sku="OTHER")
 
     repository = _repository()

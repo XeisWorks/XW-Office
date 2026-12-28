@@ -3600,6 +3600,116 @@ def test_individual_product_print_rejects_duplicate_active_sku(
     assert not view._active_individual_print_keys  # noqa: SLF001
 
 
+def _answer_print_article(dialog, action):
+    from xw_office.ui.widgets.actions import ActionButton
+
+    if action == "close":
+        dialog.reject()
+        return
+    buttons = {button.text(): button for button in dialog.findChildren(ActionButton)}
+    if action == "skip":
+        buttons["Überspringen"].click()
+        return
+    dialog._price.setText("€ 12,50")
+    if action == "create":
+        dialog._wix_description.setPlainText("Beschreibung\n" * 100)
+        assert dialog._wix_description.verticalScrollBar().maximum() > 0
+        Path(".tmp").mkdir(exist_ok=True)
+        dialog.grab().save(".tmp/product-print-sevdesk.png")
+    buttons["Produkt anlegen und drucken"].click()
+
+
+def _mock_print_articles(monkeypatch, parts, action, events):
+    from xw_office.services.sevdesk.part_client import SevdeskPart
+    lookups = []
+
+    def lookup(sku):
+        lookups.append(sku)
+        if action == "offline":
+            raise RuntimeError("offline")
+        if action == "disabled":
+            return SevdeskPart(id="42", sku=sku, stock_enabled=False)
+        if action == "existing" and len(lookups) > 1:
+            return SevdeskPart(id="42", sku=sku)
+        return None
+
+    def create(payload):
+        events.append(("create", payload["partNumber"], payload["stockEnabled"]))
+        return SevdeskPart(id="42", sku=payload["partNumber"])
+
+    monkeypatch.setattr(parts, "find_unique_part_by_sku", lookup)
+    monkeypatch.setattr(parts, "create_part", create)
+
+
+@mark.parametrize("action", ["close", "skip", "create", "existing", "disabled", "offline"])
+def test_individual_print_missing_sevdesk_article(qtbot, qapp, monkeypatch, action):
+    from xw_office.ui.modules.rechnungen.product_preflight_dialog import ProductPreflightDialog
+    from xw_office.ui.theme import apply_app_theme
+
+    container, _ = _build_rechnungen_test_container()
+    parts = container.resolve(PartClient)
+    engine = PrintDecisionEngine(ProductCatalogService(), parts)
+    container.register(PrintDecisionEngine, lambda _: engine)
+    view = RechnungenView(container)
+    qtbot.addWidget(view)
+    view._on_printer_status(True)
+    block = PieceBlock(sku="XW-7006", name="Notenausgabe", qty_needed=3)
+    events = []
+    warnings = []
+    _mock_print_articles(monkeypatch, parts, action, events)
+    monkeypatch.setattr(engine, "record_confirmed_print", lambda piece, qty, *a, **kw: events.append(("book", qty)))
+    monkeypatch.setattr(
+        "xw_office.ui.modules.rechnungen.print_dialog.prepare_piece_pdf_print",
+        lambda *a, **kw: lambda: events.append(("print", kw["copies"])),
+    )
+    monkeypatch.setattr(QMessageBox, "warning", lambda parent, title, text: warnings.append(text))
+    monkeypatch.setattr(QMessageBox, "critical", lambda parent, title, text: warnings.append(text))
+    style, palette = qapp.styleSheet(), qapp.palette()
+    apply_app_theme(qapp, "dark_gold")
+    shown = []
+
+    def answer():
+        dialog = qapp.activeModalWidget()
+        if not isinstance(dialog, ProductPreflightDialog):
+            return
+        shown.append((dialog._sku.text(), dialog._sku.isReadOnly(), dialog.size()))
+        try:
+            _answer_print_article(dialog, action)
+        finally:
+            if dialog.isVisible():
+                dialog.reject()
+
+    timer = QTimer(view)
+    timer.timeout.connect(answer)
+    timer.start(20)
+    try:
+        view._on_product_print_clicked(block, 3)
+        qtbot.waitUntil(lambda: not view._product_print_handles, timeout=5000)
+    finally:
+        timer.stop()
+        qapp.setStyleSheet(style)
+        qapp.setPalette(palette)
+
+    assert not view._active_individual_print_keys
+    _assert_print_article_result(action, shown, warnings, events)
+    if action in {"create", "existing"}:
+        assert block.product.sevdesk_part_id == "42"
+
+
+def _assert_print_article_result(action, shown, warnings, events):
+    if action in {"disabled", "offline"}:
+        assert not shown and not events
+        assert len(warnings) == 1 and "Kein Druck gestartet" in warnings[0]
+        return
+    assert not warnings
+    assert len(shown) == 1 and shown[0][:2] == ("XW-7006", True)
+    assert shown[0][2].width() >= 980 and shown[0][2].height() >= 640
+    expected = [("create", "XW-7006", True)] if action == "create" else []
+    if action in {"create", "existing"}:
+        expected.extend([("print", 3), ("book", 3)])
+    assert events == expected
+
+
 def test_product_print_partial_failure_books_completed_copies(qtbot: object, monkeypatch: object) -> None:
     """Regression test for the XW-6612 reorder's failure path.
 

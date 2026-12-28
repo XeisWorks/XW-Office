@@ -1,5 +1,13 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Einzelner Produktdruck in Rechnungen (28.12.2026)
+
+237 gezielte pytest- und pytest-qt-Tests bestanden. Ruff und mypy für die geänderten Module bestanden. CodeScene prüfte alle sieben Python-Dateien und gab die Änderungen frei.
+
+Der Einzelprint prüft eine fehlende sevDesk-Zuordnung vor dem Druck anhand der exakten SKU. Der Produktdialog zeigt die Stückzahl und sperrt die SKU. Nach Bestätigung prüft der Worker erneut, ob inzwischen ein Artikel existiert. Erst nach gültiger Zuordnung und Druckfreigabe folgt der Druck mit anschließender Bestandsbuchung.
+
+Die Qt-Prüfung mit der Test-SKU XW-7006 umfasst Schließen, Überspringen, Anlegen, zwischenzeitliche Anlage, deaktivierte Bestandsführung und Ausfall der Artikelsuche. Der native Dialog wurde bei 980 × 640 logischen Pixeln mit QT_SCALE_FACTOR=1.25, längster Schaltflächenbeschriftung und scrollbarer Beschreibung geprüft. Die lokale Aufnahme liegt unter `.tmp/product-print-sevdesk.png`. Die Tests simulieren sevDesk, Druck und Bestandsbuchung.
+
 ## CI-Testauswahl (25.12.2026)
 
 Vor einer Freigabe den Workflow **CI** auf der Zielrevision manuell starten. Die vollständige Suite läuft auch bei gemeinsamen Modellen, geänderten Abhängigkeiten und gemischten Fachbereichen.

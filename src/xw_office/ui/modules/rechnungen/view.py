@@ -129,6 +129,7 @@ from xw_office.services.products.print_decision import (
     MISSING_PART_AFTER_PRINT,
     PieceBlock,
     PrintDecisionEngine,
+    ProductPrintLinkageError,
     resolve_piece_print_config,
 )
 from xw_office.services.customer_aftercare.service import CustomerAftercareService
@@ -183,6 +184,7 @@ from xw_office.ui.modules.rechnungen.print_run_history import (
     restore_print_runs,
 )
 from xw_office.ui.modules.rechnungen.product_preflight_dialog import ProductPreflightDialog
+from xw_office.ui.modules.rechnungen.product_print_controller import IndividualPrintRequest
 from xw_office.ui.dialogs.unreleased_title_dialog import (
     UnreleasedProductEditDialog,
     UnreleasedTitleDialog,
@@ -9265,32 +9267,57 @@ class RechnungenView(QWidget):
         signals: AppSignals = self._container.resolve(AppSignals)
         signals.status_message.emit(f"Produktdruck fuer {block.sku} eingereiht ({qty}x).", 5000)
 
-        def worker_job() -> dict[str, object]:
+        request = IndividualPrintRequest(block, qty, invoice_ref, job)
+        self._queue_individual_product_print(request, print_key)
+
+    def _queue_individual_product_print(
+        self,
+        request: IndividualPrintRequest,
+        print_key: str,
+        *,
+        creation: tuple[ProductPreflightPlan, ProductIssueDecision] | None = None,
+    ) -> None:
+        def worker_job() -> dict[str, object] | ProductPreflightPlan:
             engine: PrintDecisionEngine = self._container.resolve(PrintDecisionEngine)
             inventory: InventoryService = self._container.resolve(InventoryService)
             from xw_office.ui.modules.rechnungen.product_print_controller import (
                 InvoiceProductPrintController,
             )
 
-            return InvoiceProductPrintController(engine, inventory).execute(
-                block,
-                qty,
-                invoice_ref=invoice_ref,
-                print_job=job,
+            return InvoiceProductPrintController(engine, inventory).execute_individual(
+                request,
+                draft_service=lambda: self._container.resolve(DraftInvoiceService),
+                creation=creation,
             )
 
         handle: JobHandle
+        pending_plan: ProductPreflightPlan | None = None
+
+        def result(payload: object) -> None:
+            nonlocal pending_plan
+            if isinstance(payload, ProductPreflightPlan):
+                pending_plan = payload
+            else:
+                self._on_product_print_result(payload)
 
         def finished() -> None:
-            self._on_individual_product_print_finished(handle, print_key)
+            try:
+                decision = self._confirm_print_article(pending_plan, request.quantity)
+            finally:
+                self._on_individual_product_print_finished(handle, print_key)
+            if pending_plan is not None and decision is not None:
+                self._active_individual_print_keys.add(print_key)
+                self._queue_individual_product_print(
+                    request, print_key, creation=(pending_plan, decision),
+                )
 
         try:
             handle = self._background_jobs.submit_callable(
                 queue="printing",
                 priority=20,
-                key=f"product-print:{block.sku}:{time.monotonic_ns()}",
+                key=f"product-print:{request.piece.sku}:{time.monotonic_ns()}",
                 fn=lambda _token: worker_job(),
-                on_result=self._on_product_print_result,
+                on_result=result,
                 on_error=self._on_product_print_error,
                 on_finished=finished,
                 owner=self,
@@ -9300,6 +9327,23 @@ class RechnungenView(QWidget):
             self._active_individual_print_keys.discard(print_key)
             raise
         self._product_print_handles.append(handle)
+
+    def _confirm_print_article(
+        self, plan: ProductPreflightPlan | None, qty: int
+    ) -> ProductIssueDecision | None:
+        if plan is None or self._shutting_down:
+            return None
+        issue = plan.issues[0]
+        dialog = ProductPreflightDialog(
+            issue, part_categories=plan.part_categories, parent=self, print_quantity=qty,
+        )
+        decision = dialog.show_dialog()
+        if self._shutting_down:
+            return None
+        if decision is None or decision.action != "create_part":
+            self._container.resolve(AppSignals).status_message.emit(f"{issue.sku}: Druck abgebrochen.", 5000)
+            return None
+        return decision
 
     def _on_product_print_result(self, payload: object) -> None:
         data = payload if isinstance(payload, dict) else {}
@@ -9376,6 +9420,9 @@ class RechnungenView(QWidget):
 
     def _on_product_print_error(self, exc: Exception) -> None:
         if self._shutting_down:
+            return
+        if isinstance(exc, ProductPrintLinkageError):
+            QMessageBox.warning(self, "Produktdruck · sevDesk", str(exc))
             return
         QMessageBox.critical(
             self,
