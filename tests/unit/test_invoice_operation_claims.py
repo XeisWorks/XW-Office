@@ -13,6 +13,7 @@ from xw_office.models.base import Base
 from xw_office.models.settings_kv import SettingKV
 from xw_office.repositories.settings_kv import SettingKvRepository
 from xw_office.services.products.catalog import Product, ProductCatalogService
+from xw_office.services.sevdesk.part_client import SevdeskPart
 from xw_office.services.products.print_decision import PieceBlock, PrintDecisionEngine
 from xw_office.services.invoice_processing.operation_claims import InvoiceOperationClaimStore
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
@@ -392,6 +393,9 @@ def test_print_decision_engine_persists_product_print_claims() -> None:
     repository = _repository()
 
     class PartClient:
+        def get_part_by_id(self, part_id: str) -> SevdeskPart:
+            return SevdeskPart(id=part_id, sku="XW-1")
+
         def get_part_stock(self, _part_id: str) -> int:
             return 0
 
@@ -428,11 +432,12 @@ def test_print_decision_engine_persists_product_print_claims() -> None:
 
 
 def test_new_product_with_pdf_only_resolves_exact_part_before_claim() -> None:
-    from xw_office.services.sevdesk.part_client import SevdeskPart
-
     class Parts:
         def find_unique_part_by_sku(self, sku: str) -> SevdeskPart:
             return SevdeskPart(id="part-new", sku=sku, stock_enabled=True)
+
+        def get_part_by_id(self, part_id: str) -> SevdeskPart:
+            return SevdeskPart(id=part_id, sku="XW-NEW", stock_enabled=False)
 
     engine = PrintDecisionEngine(ProductCatalogService(), Parts(), settings_repo=_repository())  # type: ignore[arg-type]
     piece = PieceBlock(sku="XW-NEW", name="Test", qty_needed=1,
@@ -444,6 +449,7 @@ def test_new_product_with_pdf_only_resolves_exact_part_before_claim() -> None:
     engine.finish_product_print_claim(first, "succeeded")
     second = engine.acquire_product_print_claim(piece)
     assert second.acquired and second.operation_id != first.operation_id
+    assert not piece.product.stock_enabled
 
 
 def test_old_unbooked_sku_print_blocks_even_after_part_link_found() -> None:
@@ -453,7 +459,11 @@ def test_old_unbooked_sku_print_blocks_even_after_part_link_found() -> None:
     store = InvoiceOperationClaimStore(repository)
     old = store.acquire_new_run("XW-NEW", "physical_product_print")
     store.finish(old, "unknown", error=MISSING_PART_AFTER_PRINT)
-    engine = PrintDecisionEngine(ProductCatalogService(), object(), settings_repo=repository)  # type: ignore[arg-type]
+    class Parts:
+        def get_part_by_id(self, part_id: str) -> SevdeskPart:
+            return SevdeskPart(id=part_id, sku="XW-NEW")
+
+    engine = PrintDecisionEngine(ProductCatalogService(), Parts(), settings_repo=repository)  # type: ignore[arg-type]
     piece = PieceBlock(sku="XW-NEW", name="Test", qty_needed=1,
                        product=Product(id="p", sku="XW-NEW", name="Test", sevdesk_part_id="part-new"))
     blocked = engine.acquire_product_print_claim(piece)
@@ -468,8 +478,6 @@ def test_old_unbooked_sku_print_blocks_even_after_part_link_found() -> None:
 
 
 def test_missing_part_fails_before_creating_claim() -> None:
-    from xw_office.services.sevdesk.part_client import SevdeskPart
-
     class Parts:
         def find_unique_part_by_sku(self, sku: str) -> SevdeskPart:
             return SevdeskPart(id="wrong-part", sku="OTHER")

@@ -3646,6 +3646,10 @@ def _mock_print_articles(monkeypatch, parts, action, events):
         events.append(("create", payload["partNumber"], payload["stockEnabled"]))
         return SevdeskPart(id="42", sku=payload["partNumber"])
 
+    def by_id(part_id):
+        return SevdeskPart(id=part_id, stock_enabled=part_id != "42" or action != "disabled")
+
+    monkeypatch.setattr(parts, "get_part_by_id", by_id)
     monkeypatch.setattr(parts, "find_unique_part_by_sku", lookup)
     monkeypatch.setattr(parts, "create_part", create)
 
@@ -3674,7 +3678,15 @@ def test_print_missing_sevdesk_article(qtbot, qapp, monkeypatch, scenario):
     events = []
     warnings = []
     _mock_print_articles(monkeypatch, parts, action, events)
-    monkeypatch.setattr(engine, "record_confirmed_print", lambda piece, qty, *a, **kw: events.append(("book", qty)))
+    record = engine.record_confirmed_print
+
+    def book(piece, qty, *args, **kwargs):
+        if not piece.product.stock_enabled:
+            return record(piece, qty, *args, **kwargs)
+        events.append(("book", qty))
+        return qty
+
+    monkeypatch.setattr(engine, "record_confirmed_print", book)
     monkeypatch.setattr(
         "xw_office.ui.modules.rechnungen.print_dialog.prepare_piece_pdf_print",
         lambda *a, wait, **kw: lambda: events.append(("print", kw["copies"])) if wait else None,
@@ -3715,8 +3727,9 @@ def test_print_missing_sevdesk_article(qtbot, qapp, monkeypatch, scenario):
     if mode != "individual":
         events = _assert_batch_print_result(action, events, warnings)
     _assert_print_article_result(action, shown, warnings, events)
-    if action in {"create", "existing"}:
+    if action in {"create", "existing", "disabled"}:
         assert block.product.sevdesk_part_id == "42"
+        assert not block.product.is_digital
 
 
 def _assert_batch_print_result(action, events, warnings):
@@ -3754,17 +3767,24 @@ def _start_missing_article_batch(view, monkeypatch, mode, block):
 
 
 def _assert_print_article_result(action, shown, warnings, events):
-    if action in {"disabled", "offline"}:
-        assert not shown and not events
-        assert len(warnings) == 1 and "Kein Druck gestartet" in warnings[0]
+    if action == "disabled":
+        assert (shown, warnings, events) == ([], [], [("print", 3)])
+        return
+    if action == "offline":
+        assert (shown, events) == ([], [])
+        assert len(warnings) == 1
+        assert "Kein Druck gestartet" in warnings[0]
         return
     assert not warnings
-    assert len(shown) == 1 and shown[0][:2] == ("XW-7006", True)
-    assert shown[0][2].width() >= 980 and shown[0][2].height() >= 640
-    expected = [("create", "XW-7006", True)] if action == "create" else []
-    if action in {"create", "existing"}:
-        expected.extend([("print", 3), ("book", 3)])
-    assert events == expected
+    (dialog,) = shown
+    assert dialog[:2] == ("XW-7006", True)
+    assert dialog[2].width() >= 980
+    assert dialog[2].height() >= 640
+    expected = {
+        "create": [("create", "XW-7006", True), ("print", 3), ("book", 3)],
+        "existing": [("print", 3), ("book", 3)],
+    }
+    assert events == expected.get(action, [])
 
 
 def test_product_print_partial_failure_books_completed_copies(qtbot: object, monkeypatch: object) -> None:

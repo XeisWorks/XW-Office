@@ -65,7 +65,7 @@ class ProductPrintBatch:
 
     def skip_current(self) -> None:
         request = self.remaining.popleft()
-        self.warnings.append(f"{request.piece.sku}: Druck ?bersprungen.")
+        self.warnings.append(f"{request.piece.sku}: Druck übersprungen.")
 
     def record_failure(self, sku: str, exc: Exception) -> None:
         logger.warning("Batch product print failed for %s: %s", sku, exc)
@@ -89,11 +89,11 @@ class ProductPrintBatch:
         completed = result.get("quantity")
         if isinstance(completed, int) and completed > 0:
             self.confirmed += completed
-            self.printed.append(f"{sku} ({completed}x)")
-        for warning_key in ("stock_warning", "print_warning"):
-            warning = str(result.get(warning_key) or "").strip()
-            if warning:
-                self.warnings.append(f"{sku}: {warning}")
+            suffix = ", ohne Bestandsführung" if result.get("stock_disabled") else ""
+            self.printed.append(f"{sku} ({completed}x{suffix})")
+        self.warnings.extend(
+            f"{sku}: {result[key]}" for key in ("stock_warning", "print_warning") if result.get(key)
+        )
 
     def result(self) -> ProductPrintBatchResult:
         return ProductPrintBatchResult(
@@ -237,7 +237,7 @@ class InvoiceProductPrintController:
             }
 
         try:
-            self._engine.record_confirmed_print(
+            new_stock = self._engine.record_confirmed_print(
                 piece,
                 completed,
                 self._inventory,
@@ -260,5 +260,6 @@ class InvoiceProductPrintController:
             "quantity": completed,
             "stock_warning": "",
             "local_warning": "",
+            "stock_disabled": new_stock is None,
             "print_warning": print_warning,
         }

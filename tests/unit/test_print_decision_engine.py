@@ -4,6 +4,8 @@ import json
 from datetime import datetime, timezone
 from typing import cast
 
+import pytest
+
 from xw_office.services.products.catalog import Product, ProductCatalogService
 from xw_office.services.products.print_decision import (
     PieceBlock,
@@ -115,6 +117,23 @@ def _piece_with_part() -> PieceBlock:
         qty_needed=2,
         product=Product(id="product-1", sku="XW-6-003", name="Test piece", sevdesk_part_id="part-1"),
     )
+
+
+@pytest.mark.parametrize("master_enabled", [False, True])
+def test_untracked_physical_print_skips_all_inventory_writes(master_enabled: bool) -> None:
+    parts = _RecordingPartClientStub()
+    catalog = ProductCatalogService()
+    engine = PrintDecisionEngine(catalog, cast(PartClient, parts))
+    inventory = _InventoryRecorderStub(master_enabled=master_enabled)
+    piece = _piece_with_part()
+    part = SevdeskPart(id="part-1", sku=piece.sku, stock_enabled=False)
+    engine.link_print_article(piece, part)
+    assert piece.product is not None and not piece.product.is_digital
+    assert piece.stock_label == "Bestandsführung deaktiviert"
+    assert engine.record_confirmed_print(piece, 2, inventory, operation_id="run-1") is None
+    assert not parts.reads and not parts.writes and not inventory.calls
+    stored = catalog.resolve_sku(piece.sku)
+    assert stored is not None and not stored.is_digital
 
 
 def test_confirmed_print_uses_hub_ledger_as_master_and_skips_sevdesk_write() -> None:

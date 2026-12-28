@@ -252,15 +252,18 @@ class Product:
     brand_name: str = ""
     brand_id: str = ""
     is_digital: bool = False
-    # Physical POD and external-print products have finite on-hand stock.  The
-    # default preserves the legacy catalog behavior until a row is explicitly
-    # classified; digital remains the only kind without physical stock.
+    # A physical edition can be printed even when sevDesk does not track it.
     article_kind: str = "external_print"
     sevdesk_part_id: str = ""
     wix_product_id: str = ""
     print_file_path: str = ""
     print_rule: PrintRule = field(default_factory=PrintRule)
     status: str = "draft"  # draft / review / live
+    stock_enabled: bool = True
+
+    @property
+    def tracks_stock(self) -> bool:
+        return self.stock_enabled and not self.is_digital
 
     @property
     def print_path(self) -> Path | None:
@@ -382,7 +385,7 @@ class ProductCatalogService:
     # Upsert from external sources                                         #
     # ------------------------------------------------------------------ #
 
-    def upsert_from_sevdesk(self, part: SevdeskPart) -> Product:
+    def upsert_from_sevdesk(self, part: SevdeskPart, *, physical: bool = False) -> Product:
         """Register or update a product from a sevDesk Part object."""
         canonical_sku = part.sku.strip().upper()
         if not canonical_sku:
@@ -393,17 +396,18 @@ class ProductCatalogService:
             # Update mutable fields
             existing.sevdesk_part_id = part.id
             existing.name = part.name or existing.name
-            existing.is_digital = not part.stock_enabled
-            existing.article_kind = "digital" if not part.stock_enabled else existing.article_kind
+            existing.stock_enabled = part.stock_enabled
             return existing
 
+        digital = not part.stock_enabled and not physical
         product = Product(
             id=str(uuid.uuid4()),
             sku=canonical_sku,
             name=part.name,
             sevdesk_part_id=part.id,
-            is_digital=not part.stock_enabled,
-            article_kind="digital" if not part.stock_enabled else "external_print",
+            stock_enabled=part.stock_enabled,
+            is_digital=digital,
+            article_kind="digital" if digital else "external_print",
             print_rule=PrintRule(),
         )
         self._by_sku[canonical_sku] = product

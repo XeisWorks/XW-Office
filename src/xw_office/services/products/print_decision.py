@@ -111,23 +111,26 @@ class PieceBlock:
             return "Unbekanntes Produkt"
         if self.product.is_digital:
             return "Digital ∞"
+        if not self.product.stock_enabled:
+            return "Bestandsführung deaktiviert"
         if self.stock_status is None:
             return "Bestand unbekannt"
         on_hand = self.stock_status.on_hand
         target = self.product.print_rule.min_stock_target
-        if on_hand == 0:
-            if self.product.article_kind == "external_print":
-                return f"⚠ Nachbestellen — Druckerei-Note (Fehlmenge {self.qty_needed})"
-            batch = self.product.print_rule.reprint_batch_qty
-            return f"⚠ Leer — Drucken! ({batch} Stk)"
         if on_hand < self.qty_needed:
-            short = self.qty_needed - on_hand
-            if self.product.article_kind == "external_print":
-                return f"⚠ Nachbestellen — {on_hand} Stk, {short} fehlen"
-            return f"⚠ Zu wenig ({on_hand} Stk, {short} fehlen)"
+            return self._short_stock_label(self.product, on_hand)
         if on_hand <= target:
             return f"⚡ Niedrig ({on_hand}/{target})"
         return f"✓ Im Lager ({on_hand} Stk)"
+
+    def _short_stock_label(self, product: Product, on_hand: int) -> str:
+        if product.article_kind == "external_print":
+            if on_hand == 0:
+                return f"⚠ Nachbestellen — Druckerei-Note (Fehlmenge {self.qty_needed})"
+            return f"⚠ Nachbestellen — {on_hand} Stk, {self.qty_needed - on_hand} fehlen"
+        if on_hand == 0:
+            return f"⚠ Leer — Drucken! ({product.print_rule.reprint_batch_qty} Stk)"
+        return f"⚠ Zu wenig ({on_hand} Stk, {self.qty_needed - on_hand} fehlen)"
 
     @property
     def print_file_path(self) -> Path | None:
@@ -353,7 +356,7 @@ class PrintDecisionEngine:
         Returns:
             New stock level written to sevDesk.
         """
-        if piece.product is None or piece.product.is_digital:
+        if piece.product is None or not piece.product.tracks_stock:
             return 0
         if not piece.product.sevdesk_part_id:
             logger.warning(
@@ -396,8 +399,10 @@ class PrintDecisionEngine:
         *,
         operation_id: str,
         invoice_ref: str = "",
-    ) -> int:
+    ) -> int | None:
         """Commit a claimed print through the active inventory authority.
+
+        Return None for a confirmed print without stock tracking.
 
         During shadow operation sevDesk remains the operational writer and the
         resulting print movement is mirrored to Hub. After master cutover, write
@@ -406,20 +411,15 @@ class PrintDecisionEngine:
         operation = str(operation_id or "").strip()
         if not operation:
             raise ValueError("Druck-Claim ohne Operation-ID kann nicht gebucht werden")
+        if piece.product is not None and not piece.product.stock_enabled:
+            logger.info("Print confirmed without stock tracking: sku=%s copies=%d", piece.sku, qty_printed)
+            return None
         quantity = max(0, int(qty_printed or 0))
-        external_reference = f"product-print:{operation}"
-        if invoice_ref:
-            external_reference = f"{external_reference}:invoice:{str(invoice_ref).strip()}"
         idempotency_key = f"product-print:{operation}"
-        if inventory.master_enabled:
-            return inventory.record_print_run(
-                sku=piece.sku,
-                qty_printed=quantity,
-                external_reference=external_reference,
-                idempotency_key=idempotency_key,
-            )
-
-        new_stock = self.record_print_and_update_sevdesk(piece, quantity, invoice_ref=invoice_ref)
+        external_reference = self._print_reference(idempotency_key, invoice_ref)
+        new_stock = None
+        if not inventory.master_enabled:
+            new_stock = self.record_print_and_update_sevdesk(piece, quantity, invoice_ref=invoice_ref)
         return inventory.record_print_run(
             sku=piece.sku,
             qty_printed=quantity,
@@ -427,6 +427,12 @@ class PrintDecisionEngine:
             external_reference=external_reference,
             idempotency_key=idempotency_key,
         )
+
+    @staticmethod
+    def _print_reference(idempotency_key: str, invoice_ref: str) -> str:
+        if invoice_ref:
+            return f"{idempotency_key}:invoice:{invoice_ref.strip()}"
+        return idempotency_key
 
     def acquire_product_print_claim(self, piece: PieceBlock) -> OperationClaim:
         """Claim one physical Part print across the app and configured workstations."""
@@ -439,7 +445,9 @@ class PrintDecisionEngine:
                 return legacy
         product = piece.product
         part_id = str(product.sevdesk_part_id if product is not None else "").strip()
-        if not part_id and sku:
+        if product is not None and part_id:
+            piece.product = self._refresh_print_stock_flag(product, part_id)
+        else:
             part_id = self._resolve_print_article(piece, sku)
         if not part_id:
             raise ProductPrintLinkageError(
@@ -447,8 +455,19 @@ class PrintDecisionEngine:
             )
         return self._print_claims.acquire_new_run(part_id, _PRODUCT_PRINT_OPERATION)
 
+    def _refresh_print_stock_flag(self, product: Product, part_id: str) -> Product:
+        # A previous print may have linked this article before its stock setting changed.
+        part = self._part_client.get_part_by_id(part_id)
+        if part is None or part.id.strip() != part_id:
+            raise ProductPrintLinkageError(
+                f"{product.sku}: sevDesk-Artikel konnte nicht geprüft werden. Kein Druck gestartet."
+            )
+        return replace(product, stock_enabled=part.stock_enabled)
+
     def _resolve_print_article(self, piece: PieceBlock, sku: str) -> str:
         # A local PDF can be configured before the next catalog synchronization.
+        if not sku:
+            return ""
         try:
             part = self._part_client.find_unique_part_by_sku(sku)
         except Exception as exc:
@@ -468,10 +487,10 @@ class PrintDecisionEngine:
         part_id = part.id.strip()
         if not part_id or part.sku.strip().upper() != sku:
             raise ProductPrintLinkageError(f"{sku}: Artikelzuordnung unklar. Kein Druck gestartet.")
-        if not part.stock_enabled:
-            raise ProductPrintLinkageError(f"{sku}: Bestandsführung in sevDesk deaktiviert. Kein Druck gestartet.")
-        product = self._catalog.upsert_from_sevdesk(part)
-        piece.product = replace(piece.product or product, sevdesk_part_id=part_id)
+        product = self._catalog.upsert_from_sevdesk(part, physical=True)
+        piece.product = replace(
+            piece.product or product, sevdesk_part_id=part_id, stock_enabled=part.stock_enabled,
+        )
         logger.info("Resolved missing sevDesk print linkage: sku=%s part=%s", sku, part_id)
         return part_id
 
@@ -536,7 +555,6 @@ class PrintDecisionEngine:
         sku = str(sku or "").strip().upper()
         name = str(name or sku or "Unbekanntes Produkt").strip()
         product = self._catalog.resolve_sku(sku) if sku else None
-        stock_status: StockStatus | None = None
         direct_cfg = self._catalog.resolve_print_config(sku, title=name) if sku else {}
         resolved_name = (
             str(direct_cfg.get("resolved_title") or "").strip()
@@ -546,7 +564,9 @@ class PrintDecisionEngine:
         if product is None:
             fallback_part = self._cached_part_by_sku(sku) if sku else None
             if fallback_part is not None:
-                product = self._catalog.upsert_from_sevdesk(fallback_part)
+                product = self._catalog.upsert_from_sevdesk(
+                    fallback_part, physical=bool(direct_cfg.get("path")),
+                )
             elif str(direct_cfg.get("path") or "").strip():
                 product = Product(
                     id=f"settings::{sku}",
@@ -561,30 +581,6 @@ class PrintDecisionEngine:
             # default PDF; the next invoice may refer to a different piece.
             product = replace(product, name=resolved_name or product.name, print_file_path=direct_pdf)
 
-        if product is not None and not product.is_digital and product.sevdesk_part_id:
-            on_hand = self._cached_stock(product.sevdesk_part_id)
-            if on_hand is not None:
-                stock_status = StockStatus(
-                    sku=product.sku,
-                    product_name=product.name,
-                    is_digital=False,
-                    on_hand=on_hand,
-                    min_stock_target=product.print_rule.min_stock_target,
-                    reprint_batch_qty=product.print_rule.reprint_batch_qty,
-                )
-        elif product is not None and product.is_digital:
-            stock_status = StockStatus(
-                sku=product.sku,
-                product_name=product.name,
-                is_digital=True,
-                on_hand=0,
-                min_stock_target=0,
-                reprint_batch_qty=0,
-            )
-        else:
-            # Product not in catalog yet — try sevDesk direct SKU lookup
-            stock_status = self._fetch_stock_by_sku_safe(sku)
-
         return PieceBlock(
             sku=sku,
             name=resolved_name or name,
@@ -594,7 +590,35 @@ class PrintDecisionEngine:
             print_profile_id=str(direct_cfg.get("profile_id") or "").strip(),
             print_plan=_normalize_print_plan(direct_cfg.get("print_plan")),
             product=product,
-            stock_status=stock_status,
+            stock_status=self._stock_status_for_product(sku, product),
+        )
+
+    def _stock_status_for_product(self, sku: str, product: Product | None) -> StockStatus | None:
+        if product is None:
+            return self._fetch_stock_by_sku_safe(sku)
+        if product.is_digital:
+            return StockStatus(
+                sku=product.sku,
+                product_name=product.name,
+                is_digital=True,
+                on_hand=0,
+                min_stock_target=0,
+                reprint_batch_qty=0,
+            )
+        if not product.stock_enabled:
+            return None
+        if not product.sevdesk_part_id:
+            return self._fetch_stock_by_sku_safe(sku)
+        on_hand = self._cached_stock(product.sevdesk_part_id)
+        if on_hand is None:
+            return None
+        return StockStatus(
+            sku=product.sku,
+            product_name=product.name,
+            is_digital=False,
+            on_hand=on_hand,
+            min_stock_target=product.print_rule.min_stock_target,
+            reprint_batch_qty=product.print_rule.reprint_batch_qty,
         )
 
     def _fetch_stock_by_sku_safe(self, sku: str) -> StockStatus | None:

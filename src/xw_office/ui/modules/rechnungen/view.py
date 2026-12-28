@@ -5416,7 +5416,7 @@ class RechnungenView(QWidget):
                     continue
                 block = resolve_piece_print_config(catalog, block)
                 blocks[key] = block
-                if block.product is None or block.product.is_digital:
+                if block.product is None or not block.product.tracks_stock:
                     continue
                 if hub is None:
                     self._apply_open_product_cached_stock(block)
@@ -9327,24 +9327,17 @@ class RechnungenView(QWidget):
         sku = str(data.get("sku") or "").strip() or "Produkt"
         qty = str(data.get("quantity") or "").strip() or "?"
         claim_warning = str(data.get("claim_warning") or "").strip()
-        printed = str(data.get("printed") or "").strip()
         warning = str(data.get("stock_warning") or "").strip()
         local_warning = str(data.get("local_warning") or "").strip()
         print_warning = str(data.get("print_warning") or "").strip()
         signals: AppSignals = self._container.resolve(AppSignals)
         if claim_warning:
-            details = [claim_warning]
-            if warning:
-                details.append(warning)
-            if local_warning:
-                details.append(local_warning)
-            message = f"{sku}: Druck gesperrt: {'; '.join(details)}"
-            if printed:
-                message += f" Erfolgreich gedruckt: {printed}"
-            signals.status_message.emit(message, 12000)
-            blocked_claim = data.get("blocked_claim")
-            if isinstance(blocked_claim, OperationClaim) and not self._shutting_down:
-                self._show_product_print_blocked(sku, blocked_claim, message)
+            self._report_blocked_product_print(data, sku, claim_warning)
+            return
+        if data.get("stock_disabled"):
+            message = f"{sku}: Druckauftrag {qty}x bestätigt. Bestandsführung deaktiviert."
+            suffix = f" Rest abgebrochen: {print_warning}" if print_warning else ""
+            signals.status_message.emit(message + suffix, 12000)
         elif print_warning and warning:
             signals.status_message.emit(
                 f"{sku}: nur {qty}x gedruckt, Bestand nicht gebucht ({warning}). Rest abgebrochen: {print_warning}",
@@ -9364,6 +9357,21 @@ class RechnungenView(QWidget):
             )
         else:
             signals.status_message.emit(f"{sku}: Druckauftrag {qty}x bestaetigt; Bestand aktualisiert.", 5000)
+
+    def _report_blocked_product_print(self, data: dict[object, object], sku: str, claim_warning: str) -> None:
+        details = [claim_warning]
+        for key in ("stock_warning", "local_warning"):
+            detail = str(data.get(key) or "").strip()
+            if detail:
+                details.append(detail)
+        message = f"{sku}: Druck gesperrt: {'; '.join(details)}"
+        printed = str(data.get("printed") or "").strip()
+        if printed:
+            message += f" Erfolgreich gedruckt: {printed}"
+        self._container.resolve(AppSignals).status_message.emit(message, 12000)
+        blocked_claim = data.get("blocked_claim")
+        if isinstance(blocked_claim, OperationClaim) and not self._shutting_down:
+            self._show_product_print_blocked(sku, blocked_claim, message)
 
     def _show_product_print_blocked(self, sku: str, claim: OperationClaim, message: str) -> None:
         """Do not silently release a previously confirmed, unbooked production run."""
@@ -9439,9 +9447,9 @@ class RechnungenView(QWidget):
     def _show_product_print_batch_result(self, batch: ProductPrintBatch) -> None:
         if batch.confirmed and self._batch_products_key is not None:
             self._last_print_all_products_key = self._batch_products_key
-        message = f"{batch.confirmed} von {batch.requested} Exemplaren best?tigt."
+        message = f"{batch.confirmed} von {batch.requested} Exemplaren bestätigt."
         if batch.printed:
-            message += "\nBest?tigt: " + ", ".join(batch.printed)
+            message += "\nBestätigt: " + ", ".join(batch.printed)
         details = batch.warnings + batch.claim_warnings
         logger.info(
             "Product batch confirmed=%d requested=%d printed=%s", batch.confirmed, batch.requested, batch.printed
@@ -9507,8 +9515,8 @@ class RechnungenView(QWidget):
     def _piece_stock_text(block: PieceBlock) -> str:
         if block.product is None:
             return "Produkt im neuen Repo noch nicht gepflegt"
-        if block.product.is_digital:
-            return "Digital"
+        if not block.product.tracks_stock:
+            return block.stock_label.removesuffix(" ∞")
         if block.stock_status is None:
             qty = max(1, int(block.print_qty or block.qty_needed or 1))
             return f"Bestand unbekannt – {qty}x drucken"
@@ -9527,7 +9535,7 @@ class RechnungenView(QWidget):
     def _piece_stock_color(block: PieceBlock) -> str:
         if block.product is None:
             return "#9e9e9e"
-        if block.product.is_digital:
+        if not block.product.tracks_stock:
             return "#64748b"
         if block.needs_print:
             return "#ef4444"

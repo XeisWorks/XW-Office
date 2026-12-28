@@ -1564,7 +1564,7 @@ class ProductsView(QWidget):
                     operation_id=claim.operation_id,
                     invoice_ref="Produkte-Menue",
                 )
-                if new_stock <= 0:
+                if new_stock is not None and new_stock <= 0:
                     raise RuntimeError("Bestandsbuchung konnte nicht bestätigt werden")
                 engine.finish_product_print_claim(claim, "succeeded")
             except Exception as exc:  # noqa: BLE001 - stock systems have varied failures
@@ -1612,6 +1612,11 @@ class ProductsView(QWidget):
                 self,
                 "Produktion teilweise erfolgreich",
                 f"{sku} wurde {quantity}x gedruckt, der Bestand aber nicht gebucht:\n\n{warning}",
+            )
+            return
+        if data.get("new_stock") is None:
+            self._sync_status_lbl.setText(
+                f"Druck erfolgreich: {sku} ({quantity}x). Bestandsführung deaktiviert."
             )
             return
         new_stock = int(data.get("new_stock") or 0)

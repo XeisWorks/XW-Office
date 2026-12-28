@@ -1,5 +1,11 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Produktdruck ohne Bestandsführung (28.12.2026)
+
+Der Einzelprint von XW-1201 stoppte um 15:43 Uhr wegen deaktivierter Bestandsführung. Physische Ausgaben können jetzt auch mit dieser Einstellung gedruckt werden. Der Druck wird bestätigt und die Drucksperre nach Erfolg freigegeben. Bei deaktivierter Bestandsführung unterbleiben die Bestandsbuchungen in sevDesk und im Hub. Bei bereits verknüpften Artikeln liest der Druck die aktuelle Einstellung anhand der sevDesk-ID.
+
+242 pytest- und pytest-qt-Tests bei 125 % Skalierung, Ruff und mypy für die fünf Produktivmodule bestanden. Die Tests simulierten Einzelprint, Rechnungsdruck und Sammelauswahl mit deaktivierter Bestandsführung sowie beide Betriebsarten der Bestandsbuchung. Die native Aufnahme unter `.tmp/stock-disabled-print.png` zeigt den vollständigen Status und die aktive Druckschaltfläche. Die Tests verwendeten keine produktiven Drucker oder Bestandsbuchungen.
+
 ## Sammeldruck in Rechnungen (28.12.2026)
 
 Der Drucklauf um 15:26 Uhr stoppte XW-7006, XW-1201 und XW-4083 vor der Übergabe an Windows. Für XW-4085 bestätigte die Warteschlange beide Teile eines Exemplars. Die Bestandsbuchung erhöhte den Bestand von 1 auf 2.

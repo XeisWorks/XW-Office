@@ -1207,6 +1207,7 @@ def test_invoice_product_print_controller_books_partial_success() -> None:
         "quantity": 2,
         "stock_warning": "",
         "local_warning": "",
+        "stock_disabled": False,
         "print_warning": "Drucker offline",
     }
 
