@@ -178,6 +178,25 @@ def test_prepayment_send_only_finalizes_and_sends_once(monkeypatch):
     mail.send_mail.assert_called_once()
 
 
+def test_resume_excludes_blocked_prepayment_and_held_paid_case(monkeypatch):
+    from datetime import datetime, timezone
+    from xw_office.core.config import AppConfig
+    from xw_office.services.invoice_processing.service import FulfillmentFlags, InvoiceProcessingService
+
+    repo = Settings()
+    store = PrepaymentStore(repo)
+    make_case(store)
+    service = InvoiceProcessingService(AppConfig(), Mock(), repo, prepayment=PrepaymentService(store, Mock(), Mock()))
+    service.write_fulfillment_flags("1", FulfillmentFlags(last_run_iso=datetime.now(timezone.utc).isoformat()))
+    read = Mock()
+    monkeypatch.setattr(service, "_load_summary_by_id", read)
+    assert service.load_start_resume_review_scope() == []
+    store.transition("1", "AWAITING_PAYMENT", "PAID_READY", transaction_id=9)
+    service.defer_invoice_from_start("1", "customer_question")
+    assert service.load_start_resume_review_scope() == []
+    read.assert_not_called()
+
+
 def test_paid_pending_is_resumed_without_recent_fulfillment_flags(monkeypatch):
     from xw_office.core.config import AppConfig
     from xw_office.services.invoice_processing.service import InvoiceProcessingService

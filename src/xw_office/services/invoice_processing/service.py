@@ -1553,11 +1553,7 @@ class InvoiceProcessingService:
                         summary, flags, recipient_override=mail_recipient_override
                     ),
                 )
-                if task.deferred_warning:
-                    flags = self._next_flags(flags, last_warning=task.deferred_warning)
-                if task.deferred_output:
-                    flags = self._with_error(flags, RuntimeError(task.deferred_output))
-                return str(summary.id), flags, True
+                return str(summary.id), self._apply_deferred_output(task, flags), True
             except Exception as exc:
                 return str(summary.id), self._with_error(flags, exc), False
 
@@ -3150,7 +3146,9 @@ class InvoiceProcessingService:
                 flags = persist(summary, self._run_mail_step(
                     summary, flags, recipient_override=context.mail_recipient_override,
                 ))
-            flags = persist(summary, self._resume_result_flags(task, flags))
+            if flags.last_error and not task.deferred_warning:
+                flags = self._next_flags(flags)
+            flags = persist(summary, self._apply_deferred_output(task, flags))
             if summary.id in context.paid_ids:
                 return self._finish_paid_resume(summary.id, flags, task.digital_only)
             return True
@@ -3168,11 +3166,10 @@ class InvoiceProcessingService:
             "Postausgang pruefen und Claim manuell abgleichen."
         ))
 
-    def _resume_result_flags(self, task: _StartPostTask, flags: FulfillmentFlags) -> FulfillmentFlags:
+    def _apply_deferred_output(self, task: _StartPostTask, flags: FulfillmentFlags) -> FulfillmentFlags:
+        """Preserve stock warnings and outstanding print work after downstream steps."""
         if task.deferred_warning:
             flags = self._next_flags(flags, last_warning=task.deferred_warning)
-        elif flags.last_error:
-            flags = self._next_flags(flags)
         if task.deferred_output:
             return self._with_error(flags, RuntimeError(task.deferred_output))
         return flags

@@ -1942,6 +1942,54 @@ def test_resume_selects_wix_only_work_within_existing_time_limits(
     assert service.load_start_resume_review_scope() == ([summary] if eligible else [])
 
 
+def test_resume_candidate_cutoffs_and_invalid_timestamps() -> None:
+    service = InvoiceProcessingService(AppConfig(), _InvoiceClientStub([]), _RepoStub({}))
+    now = datetime(2026, 12, 28, 12, tzinfo=timezone.utc)
+    states = {
+        "day": FulfillmentFlags(last_run_iso=(now - timedelta(hours=24)).isoformat()),
+        "older": FulfillmentFlags(last_run_iso=(now - timedelta(hours=24, seconds=1)).isoformat()),
+        "week": FulfillmentFlags(last_run_iso=(now - timedelta(days=7)).isoformat(), last_error="retry"),
+        "expired": FulfillmentFlags(last_run_iso=(now - timedelta(days=7, seconds=1)).isoformat(), last_error="retry"),
+        "invalid": FulfillmentFlags(last_run_iso="invalid", last_error="retry"),
+        "naive": FulfillmentFlags(last_run_iso="2026-12-28T11:00:00"),
+    }
+    assert service._resume_candidate_ids(states, [], now, {}) == ["naive", "day", "week"]
+
+
+def test_resume_load_limit_counts_failed_reads_and_next_run_picks_up_remaining_work(monkeypatch) -> None:
+    service = InvoiceProcessingService(AppConfig(), _InvoiceClientStub([]), _RepoStub({}))
+    now = datetime.now(timezone.utc)
+    service.write_fulfillment_flags_batch({
+        str(index): FulfillmentFlags(last_run_iso=(now - timedelta(minutes=index)).isoformat())
+        for index in range(101)
+    })
+    calls = []
+
+    def read(key):
+        calls.append(key)
+        if key == "0":
+            raise TimeoutError("offline")
+        return InvoiceSummary(id=key, status=200, order_reference="20530")
+
+    monkeypatch.setattr(service, "_load_summary_by_id", read)
+    monkeypatch.setattr(service, "_start_delivery_kind", lambda _: "digital")
+    monkeypatch.setattr(service, "_start_processing_priority", lambda row, **_: int(row.id))
+    _, pending, _, failures = service._prepare_start_resume(record_load_errors=True)
+    assert len(calls) == 100
+    assert failures == 1
+    assert len(pending) == 99
+    assert "100" not in calls
+    service.write_fulfillment_flags_batch({
+        row.id: FulfillmentFlags(last_run_iso=now.isoformat(), mail_sent=True, wix_fulfilled=True)
+        for row, _ in pending
+    })
+    calls.clear()
+    _, pending, _, failures = service._prepare_start_resume(record_load_errors=True)
+    assert calls == ["0", "100"]
+    assert failures == 1
+    assert [row.id for row, _ in pending] == ["100"]
+
+
 def test_resume_rejects_mismatched_invoice_without_changing_review_journal(monkeypatch) -> None:
     service = InvoiceProcessingService(AppConfig(), _InvoiceClientStub([]), _RepoStub({}))
     flags = FulfillmentFlags(last_run_iso=datetime.now(timezone.utc).isoformat())
