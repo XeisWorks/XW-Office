@@ -59,6 +59,12 @@ def resolve_article_kind(variant: ProductVariant, product: Product) -> str:
     """Only explicit, consistent classifications may drive stock or production."""
     variant_kind = (variant.attributes or {}).get("article_kind")
     product_kind = (product.attributes or {}).get("article_kind")
+    if (product.category or "").strip().casefold() == "dienstleistung":
+        return _service_kind(variant_kind or product_kind)
+    return _consistent_kind(variant_kind, product_kind)
+
+
+def _consistent_kind(variant_kind: object, product_kind: object) -> str:
     if variant_kind and product_kind:
         if variant_kind != product_kind:
             return ""
@@ -66,6 +72,21 @@ def resolve_article_kind(variant: ProductVariant, product: Product) -> str:
     if kind not in ("external_print", "pod", "digital"):
         return ""
     return str(kind)
+
+
+def _service_kind(explicit: object) -> str:
+    # A conflicting explicit production rule needs review.
+    return "" if explicit else "service"
+
+
+def has_stock_kind(variant: ProductVariant, product: Product) -> bool:
+    return resolve_article_kind(variant, product) not in ("service", "digital")
+
+
+def excluded_from_stock(variant: ProductVariant, product: Product, kind: str) -> bool:
+    if not variant.stock_enabled or product.product_type == "digital":
+        return True
+    return kind in ("digital", "service")
 
 
 @dataclass(frozen=True)
@@ -117,8 +138,8 @@ def local_print_tracking(sku: str, resolved: ResolvedSku | None) -> bool:
     if not _physical_product(product) or not variant.active:
         raise ValueError(f"{sku}: Produkt prüfen")
     kind = resolve_article_kind(variant, product)
-    if kind == "digital":
-        raise ValueError(f"{sku}: Digitalartikel")
+    if kind in ("digital", "service"):
+        raise ValueError(f"{sku}: Keine physische Druckausgabe")
     if not variant.stock_enabled:
         return False
     if kind != "pod":

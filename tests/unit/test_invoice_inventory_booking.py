@@ -10,7 +10,7 @@ import pytest
 from xw_office.models.base import Base
 from xw_office.models.inventory_document_booking import InventoryDocumentBooking
 from xw_office.models.product_hub_inventory import InventoryMovement
-from xw_office.models.product_hub import ProductVariant
+from xw_office.models.product_hub import Product, ProductVariant
 from xw_office.repositories.product_hub import ProductHubRepository
 from xw_office.repositories.product_hub_inventory import InventoryRepository
 from xw_office.services.product_hub.inventory import InventoryV2Service
@@ -112,6 +112,31 @@ def test_fractional_digital_position_does_not_require_stock_booking() -> None:
         [{"part": {"partNumber": "XW-BOOKING"}, "quantity": "0.5"}]
     )
     assert service.apply_invoice_context(document_id="digital", positions=positions) == []
+
+
+def test_service_with_sku_and_stock_flag_is_not_a_warehouse_item() -> None:
+    from xw_office.services.product_hub.inventory import LegacyInventoryShadowBridge
+    from xw_office.services.product_hub.inventory_opening import opening
+    from xw_office.services.product_hub.print_rules import list_rules
+
+    factory, variant_id = _factory()
+    with factory.begin() as session:
+        variant = session.get_one(ProductVariant, variant_id)
+        product = session.get_one(Product, variant.product_id)
+        product.status = "live"
+        product.category = "Dienstleistung"
+        variant.stock_enabled = True
+    service = InvoiceInventoryBookingService(factory)
+    positions = normalize_invoice_positions(
+        [{"part": {"partNumber": "XW-BOOKING"}, "quantity": "1"}]
+    )
+    assert service.apply_invoice_context(document_id="service", positions=positions) == []
+    assert service.filter_stock_requirements({"id": {"XW-BOOKING": 1, "UNKNOWN": 2}}) == {"id": {"UNKNOWN": 2}}
+    bridge = LegacyInventoryShadowBridge(factory)
+    assert bridge.print_plans({"XW-BOOKING": 1}) == {}
+    assert bridge.load_stock_levels() == {}
+    assert opening(factory) == []
+    assert list_rules(factory) == []
 
 
 def test_same_finalized_position_is_applied_only_once() -> None:

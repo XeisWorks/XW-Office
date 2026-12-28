@@ -22,7 +22,7 @@ from xw_office.services.product_hub.inventory import InventoryV2Service
 from xw_office.services.product_hub.sevdesk_feed_checkpoint import resolve_invoice_feed_since, set_invoice_feed_start
 
 from xw_office.services.product_hub.inventory_policy import (
-    resolve_article_kind,
+    excluded_from_stock, resolve_article_kind,
     OPENING_KEY, RECOUNT_KEY, START_LOCK, effective_opening_rows, opening_blocks,
 )
 from xw_office.services.product_hub.opening_reconciliation import cached_balances, exact_alias_targets
@@ -307,7 +307,7 @@ def _preview(session: Session, location: InventoryLocation | None) -> list[Openi
     rows = []
     for variant, product in variants:
         kind = resolve_article_kind(variant, product)
-        if not variant.stock_enabled or "digital" in (product.product_type, kind):
+        if excluded_from_stock(variant, product, kind):
             continue
         rows.append(_opening_row(variant, kind, stocks[variant.id]))
     return rows

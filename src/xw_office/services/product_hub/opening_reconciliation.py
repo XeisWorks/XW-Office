@@ -80,7 +80,7 @@ def _status(variant: ProductVariant, product: Product) -> str:
     if not variant.stock_enabled:
         return "disabled"
     kind = resolve_article_kind(variant, product)
-    if kind == "digital":
+    if kind in ("digital", "service"):
         return "non_physical"
     return "exact" if kind in ("external_print", "pod") else "unclassified"
 

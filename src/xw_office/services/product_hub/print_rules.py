@@ -73,7 +73,7 @@ def _list_rules(session: Session) -> list[Rule]:
     rules = {rule.variant_id: rule for rule in session.scalars(select(PrintRule))}
     for variant, product in variants:
         row = _rule(variant, product, stocks.get(variant.id), rules.get(variant.id))
-        if row.kind == "digital":
+        if row.kind in ("digital", "service"):
             continue
         rows.append(replace(
             row, suggestion=snapshot.get("variants", {}).get(str(variant.id), {}),

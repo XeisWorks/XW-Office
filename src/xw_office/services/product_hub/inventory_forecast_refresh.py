@@ -306,7 +306,7 @@ def _suggestion(
     kind = resolve_article_kind(variant, product)
     if not variant.stock_enabled or product.product_type != "physical":
         return {"status": "not_applicable", "kind": product.product_type}
-    if kind in ("digital", "external_print"):
+    if kind in ("digital", "external_print", "service"):
         return {"status": "not_applicable", "kind": kind}
     if kind != "pod" or variant.sku.strip().upper() in {"XW-010", ""}:
         return {"status": "review"}

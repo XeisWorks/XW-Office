@@ -61,7 +61,7 @@ from xw_office.repositories.product_hub_sync import SyncRepository, append_outbo
 from xw_office.repositories.settings_kv import SettingKvRepository
 from xw_office.services.product_hub.inventory_forecast import FinalizedSale, ReorderPointResult, calculate_reorder_point
 from xw_office.services.product_hub.inventory_policy import (
-    resolve_article_kind,
+    has_stock_kind, resolve_article_kind,
     OPENING_KEY, PrintPlan, local_print_tracking, opening_blocks, require_clear_variant,
 )
 from xw_office.services.product_hub.inventory_audit import InventoryAuditReport, InventoryAuditRow, audit_inventory_sources
@@ -532,6 +532,8 @@ class InventoryV2Service:
             delivery = notes.get(str(variant.id))
             incoming = delivery.quantity if delivery else 0
             kind = resolve_article_kind(variant, product) if product else ""
+            if self._master_enabled and kind in ("service", "digital"):
+                continue
             details.append(
                 InventoryAlertDetail(
                     alert=alert,
@@ -1001,10 +1003,10 @@ class LegacyInventoryShadowBridge:
         )}
         blocked = opening_blocks(SettingKvRepository(self._session_factory))
         for sku, demand in requirements.items():
-            resolved = variants.get(sku)
             try:
-                if resolved is None or resolved.matched_via != "sku" or sku == "XW-010":
-                    raise ValueError(f"{sku}: Lagerausgabe prüfen")
+                resolved = self._planned_variant(sku, variants.get(sku))
+                if resolved is None:
+                    continue
                 require_clear_variant(resolved.variant.id, blocked)
                 plans[sku] = plan_variant(
                     sku, demand, resolved, stocks.get(resolved.variant.id), rules.get(resolved.variant.id)
@@ -1015,12 +1017,23 @@ class LegacyInventoryShadowBridge:
                 review[sku] = str(exc)
         return plans
 
+    @staticmethod
+    def _planned_variant(sku: str, resolved: ResolvedSku | None) -> ResolvedSku | None:
+        if resolved is None or sku == "XW-010":
+            raise ValueError(f"{sku}: Lagerausgabe prüfen")
+        if resolved.matched_via != "sku":
+            raise ValueError(f"{sku}: Lagerausgabe prüfen")
+        return resolved if has_stock_kind(resolved.variant, resolved.product) else None
+
     def load_stock_levels(self) -> dict[str, int]:
         """Return canonical Hub quantities keyed by exact active physical SKU."""
         products = self._products.list_products(ProductFilter(status="live", active=True))
-        physical_products = [product for product in products if product.product_type == "physical"]
-        variants = self._products.list_variants_for_products([product.id for product in physical_products])
-        active_variants = [variant for variant in variants if variant.active]
+        physical_products = {product.id: product for product in products if product.product_type == "physical"}
+        variants = self._products.list_variants_for_products(list(physical_products))
+        active_variants = [
+            variant for variant in variants
+            if variant.active and has_stock_kind(variant, physical_products[variant.product_id])
+        ]
         if not active_variants:
             return {}
         location = self._inventory.get_or_create_location(

@@ -75,7 +75,7 @@ def variant_state(session: Session, variant_id: uuid.UUID) -> dict[str, object] 
     product = session.get_one(Product, variant.product_id)
     kind = resolve_article_kind(variant, product)
     if not all((variant.active, variant.stock_enabled, product.active, product.status == "live",
-                product.product_type == "physical", kind != "digital")):
+                product.product_type == "physical", kind not in ("digital", "service"))):
         return None
     repository = InventoryRepository(session)
     location = repository.get_location_by_code("MAIN")

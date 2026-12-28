@@ -20,7 +20,9 @@ from xw_office.models.product_hub_inventory import InventoryAlert, InventoryMove
 from xw_office.repositories.product_hub import ProductHubRepository, ResolvedSku
 from xw_office.repositories.product_hub_inventory import InventoryRepository
 from xw_office.repositories.settings_kv import SettingKvRepository
-from xw_office.services.product_hub.inventory_policy import resolve_article_kind, OPENING_KEY, opening_blocks, require_clear_variant
+from xw_office.services.product_hub.inventory_policy import (
+    OPENING_KEY, excluded_from_stock, opening_blocks, require_clear_variant, resolve_article_kind,
+)
 from xw_office.services.product_hub.inventory import InventoryV2Service
 from xw_office.services.invoice_processing.context import InvoiceWorkPosition
 
@@ -67,7 +69,7 @@ def _feed_variants(resolved: dict[str, ResolvedSku], internal: bool) -> dict[str
         if sku == "XW-010" or match.matched_via != "sku":
             continue
         kind = resolve_article_kind(variant, product)
-        if not variant.stock_enabled or "digital" in (product.product_type, kind):
+        if excluded_from_stock(variant, product, kind):
             result[sku] = None
         elif _bookable(match, kind, internal):
             result[sku] = match
@@ -155,6 +157,18 @@ class InvoiceInventoryBookingService:
     def resolve_physical_sku(self, sku: str) -> ResolvedSku | None:
         """Expose exact SKU resolution to conservative external feed adapters."""
         return self.resolve_feed_skus([sku]).get(sku.strip().upper())
+
+    def filter_stock_requirements(self, requirements: dict[str, dict[str, int]]) -> dict[str, dict[str, int]]:
+        """Only remove known non-stock items. Unresolved SKUs must reach preflight."""
+        skus = {sku for items in requirements.values() for sku in items}
+        if not skus:
+            return requirements
+        resolved = self.resolve_feed_skus(sorted(skus))
+        excluded = {sku for sku, match in resolved.items() if match is None}
+        return {
+            invoice: {sku: qty for sku, qty in items.items() if sku.strip().upper() not in excluded}
+            for invoice, items in requirements.items()
+        }
 
     def resolve_feed_skus(self, skus: list[str]) -> dict[str, ResolvedSku | None]:
         """A known non-stock position is distinct from an unknown or ambiguous SKU."""

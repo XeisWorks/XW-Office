@@ -1755,7 +1755,6 @@ class InvoiceProcessingService:
                 # The retained part was already shipped. Its stock booking belongs to the
                 # invoice, but it must never trigger a new score print in the START preflight.
                 continue
-            per_invoice: dict[str, int] = {}
             reference = str(summary.order_reference or "").strip()
             wix_summary = self._get_wix_order_summary_cached(reference) if reference and wix_available else {}
             if reference and self._is_manual_licensed_delivery(summary):
@@ -1763,50 +1762,66 @@ class InvoiceProcessingService:
             if wix_summary and self._is_digital_only(summary):
                 continue
             if wix_summary and self._wix_orders is not None:
-                try:
-                    items = self._wix_orders.fetch_order_line_items(reference)
-                except Exception as exc:
-                    raise RuntimeError(
-                        f"Wix-Inventar-Preflight fehlgeschlagen fuer Bestellung {reference}: {exc}"
-                    ) from exc
-                for item in items:
-                    sku = str(getattr(item, "sku", "") or "").strip().upper()
-                    if not sku or bool(getattr(item, "is_digital", False)):
-                        continue
-                    try:
-                        qty = int(getattr(item, "qty", 0) or 0)
-                    except (TypeError, ValueError) as exc:
-                        raise RuntimeError(
-                            f"Ungueltige Wix-Menge fuer {reference}/{sku}"
-                        ) from exc
-                    if qty < 0:
-                        raise RuntimeError(f"Negative Wix-Menge fuer {reference}/{sku}")
-                    if qty:
-                        per_invoice[sku] = per_invoice.get(sku, 0) + qty
+                per_invoice = self._wix_stock_requirements(reference)
             else:
-                context = self.load_invoice_work_context(summary, load_positions=True, force=True)
-                if not context.positions_loaded:
-                    detail = context.positions_error or "Rechnungspositionen fehlen"
-                    raise RuntimeError(
-                        f"Inventarvorpruefung fuer {invoice_id} unvollstaendig: {detail}"
-                    )
-                for position in context.positions:
-                    if position.kind != "product":
-                        continue
-                    if not position.sku:
-                        raise RuntimeError(
-                            f"Inventarvorpruefung fuer {invoice_id}: Produktposition ohne SKU"
-                        )
-                    if not position.quantity_is_integer:
-                        raise RuntimeError(
-                            f"Inventarvorpruefung fuer {invoice_id}: Bruchmenge bei {position.sku}"
-                        )
-                    quantity = position.quantity_int
-                    if quantity > 0:
-                        per_invoice[position.sku] = per_invoice.get(position.sku, 0) + quantity
+                per_invoice = self._invoice_stock_requirements(summary, invoice_id)
             if per_invoice:
                 requirements[invoice_id] = per_invoice
-        return requirements
+        if self._invoice_inventory is None or self._inventory is None:
+            return requirements
+        if not self._inventory.master_enabled:
+            return requirements
+        return self._invoice_inventory.filter_stock_requirements(requirements)
+
+    def _wix_stock_requirements(self, reference: str) -> dict[str, int]:
+        if self._wix_orders is None:
+            raise RuntimeError("Wix-Zugang fehlt")
+        per_invoice: dict[str, int] = {}
+        try:
+            items = self._wix_orders.fetch_order_line_items(reference)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Wix-Inventar-Preflight fehlgeschlagen fuer Bestellung {reference}: {exc}"
+            ) from exc
+        for item in items:
+            sku = str(getattr(item, "sku", "") or "").strip().upper()
+            if not sku or bool(getattr(item, "is_digital", False)):
+                continue
+            try:
+                qty = int(getattr(item, "qty", 0) or 0)
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError(
+                    f"Ungueltige Wix-Menge fuer {reference}/{sku}"
+                ) from exc
+            if qty < 0:
+                raise RuntimeError(f"Negative Wix-Menge fuer {reference}/{sku}")
+            if qty:
+                per_invoice[sku] = per_invoice.get(sku, 0) + qty
+        return per_invoice
+
+    def _invoice_stock_requirements(self, summary: InvoiceSummary, invoice_id: str) -> dict[str, int]:
+        per_invoice: dict[str, int] = {}
+        context = self.load_invoice_work_context(summary, load_positions=True, force=True)
+        if not context.positions_loaded:
+            detail = context.positions_error or "Rechnungspositionen fehlen"
+            raise RuntimeError(
+                f"Inventarvorpruefung fuer {invoice_id} unvollstaendig: {detail}"
+            )
+        for position in context.positions:
+            if position.kind != "product":
+                continue
+            if not position.sku:
+                raise RuntimeError(
+                    f"Inventarvorpruefung fuer {invoice_id}: Produktposition ohne SKU"
+                )
+            if not position.quantity_is_integer:
+                raise RuntimeError(
+                    f"Inventarvorpruefung fuer {invoice_id}: Bruchmenge bei {position.sku}"
+                )
+            quantity = position.quantity_int
+            if quantity > 0:
+                per_invoice[position.sku] = per_invoice.get(position.sku, 0) + quantity
+        return per_invoice
 
     def build_inventory_requirements(
         self,
