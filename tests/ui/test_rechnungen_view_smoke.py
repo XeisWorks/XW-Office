@@ -5419,3 +5419,24 @@ def test_sorted_invoice_action_requires_left_click(qtbot: QtBot, monkeypatch: py
     assert not calls
     qtbot.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=point)
     assert calls == [("1", "post")]
+
+
+def test_start_stop_during_product_dialog_prevents_execution(qtbot: QtBot, monkeypatch: MonkeyPatch) -> None:
+    view = TagesgeschaeftView(_build_container())
+    qtbot.addWidget(view)
+    view._pending_start_preflight = StartPreflight(1, [], False)
+    view._set_start_running(True)
+
+    def stop_during_dialog(plan: ProductPreflightPlan) -> dict:
+        view._on_start_stop_clicked()
+        return {}
+
+    monkeypatch.setattr(view, "_run_product_preflight_dialogs", stop_during_dialog)
+    monkeypatch.setattr(
+        "xw_office.ui.modules.rechnungen.tagesgeschaeft_view.BackgroundWorker",
+        lambda job: pytest.fail("START worker launched after stop"),
+    )
+    view._continue_start_product_preflight(ProductPreflightPlan([], []), 0)
+    assert view._pending_start_preflight is None
+    assert view._btn_start.isEnabled()
+    assert not view._btn_stop.isEnabled()

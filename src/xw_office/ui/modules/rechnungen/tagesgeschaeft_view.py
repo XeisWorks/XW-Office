@@ -2155,16 +2155,21 @@ class TagesgeschaeftView(QWidget):
             return
         self._continue_start_product_preflight(plan, preflight_elapsed_ms)
 
+    def _stop_product_preflight_if_requested(self, signals: AppSignals) -> bool:
+        if not self._start_abort_requested:
+            return False
+        self._pending_start_preflight = None
+        self._set_start_running(False)
+        signals.status_message.emit("START gestoppt", 2500)
+        return True
+
     def _continue_start_product_preflight(
         self,
         plan: ProductPreflightPlan,
         preflight_elapsed_ms: int,
     ) -> None:
         signals: AppSignals = self._container.resolve(AppSignals)
-        if self._start_abort_requested:
-            self._pending_start_preflight = None
-            self._set_start_running(False)
-            signals.status_message.emit("START gestoppt", 2500)
+        if self._stop_product_preflight_if_requested(signals):
             return
         dialog_started = time.perf_counter()
         decisions = self._run_product_preflight_dialogs(plan)
@@ -2175,6 +2180,8 @@ class TagesgeschaeftView(QWidget):
             len(plan.issues),
             self._start_selected_only,
         )
+        if self._stop_product_preflight_if_requested(signals):
+            return
         preflight = self._pending_start_preflight
         mode = self._start_selected_mode
         if preflight is None:
@@ -2185,7 +2192,6 @@ class TagesgeschaeftView(QWidget):
             self._btn_start.setEnabled(False)
             return
 
-        self._start_abort_requested = False
         self._set_start_running(True, allow_stop=True)
         signals.status_message.emit("START wird ausgefuehrt…", 2500)
 
@@ -2282,43 +2288,9 @@ class TagesgeschaeftView(QWidget):
                 reviewed_resumes=preflight.order_mail_resume_scope,
                 unavailable_print_roles=self._start_unavailable_print_roles,
             )
-            inventory_report: StartExecutionReport | None = None
-            inventory_warning = ""
-            if mode == StartMode.INVOICES_AND_PRINT and not self._container.config.inventory.start_stock_booking_enabled:
-                inventory_warning = "Bestandsbuchung ist derzeit deaktiviert."
-            elif mode == StartMode.INVOICES_AND_PRINT:
-                if preflight.missing_position_data:
-                    inventory_warning = (
-                        "Inventar wurde nicht aktualisiert, weil kein Druckplan vorlag."
-                    )
-                else:
-                    finalized_ids = _string_items(
-                        batch_result.get("stock_consumed_invoice_ids", [])
-                    )
-                    try:
-                        inventory_report = inventory_service.execute_start_invoice_consumption(
-                            preflight.invoice_requirements,
-                            finalized_ids,
-                            mirror_sales_to_hub=not invoice_service.invoice_inventory_enabled,
-                        )
-                    except Exception as exc:
-                        inventory_warning = f"START-Lagerbuchung fehlgeschlagen: {exc}"
-                    if print_report is not None:
-                        if inventory_report is not None:
-                            inventory_report = StartExecutionReport(
-                                mode=inventory_report.mode,
-                                open_invoice_count=inventory_report.open_invoice_count,
-                                decisions_count=inventory_report.decisions_count,
-                                printed_skus=list(print_report.printed_skus),
-                                consumed_skus=list(inventory_report.consumed_skus),
-                                stock_updated=(
-                                    print_report.stock_updated or inventory_report.stock_updated
-                                ),
-                                warnings=[
-                                    *print_report.warnings,
-                                    *inventory_report.warnings,
-                                ],
-                            )
+            inventory_report, inventory_warning = self._book_start_inventory(
+                mode, preflight, inventory_service, invoice_service, batch_result, print_report,
+            )
             successful_ids = set(_string_items(batch_result.get("successful_invoice_ids", [])))
             if order_mail is not None:
                 reviewed_successes = successful_ids.union(_string_items(batch_result.get("successful_resume_ids", [])))
@@ -2384,6 +2356,42 @@ class TagesgeschaeftView(QWidget):
         self._start_exec_worker.signals.error.connect(self._on_start_preflight_error)
         self._start_exec_worker.signals.finished.connect(lambda: self._set_start_running(False))
         self._start_exec_worker.start()
+
+    def _book_start_inventory(
+        self,
+        mode: StartMode,
+        preflight: StartPreflight,
+        inventory_service: InventoryService,
+        invoice_service: InvoiceProcessingService,
+        batch_result: dict[str, object],
+        print_report: StartExecutionReport | None,
+    ) -> tuple[StartExecutionReport | None, str]:
+        if mode != StartMode.INVOICES_AND_PRINT:
+            return None, ""
+        if not self._container.config.inventory.start_stock_booking_enabled:
+            return None, "Bestandsbuchung ist derzeit deaktiviert."
+        if preflight.missing_position_data:
+            return None, "Inventar wurde nicht aktualisiert, weil kein Druckplan vorlag."
+        finalized_ids = _string_items(batch_result.get("stock_consumed_invoice_ids", []))
+        try:
+            report = inventory_service.execute_start_invoice_consumption(
+                preflight.invoice_requirements,
+                finalized_ids,
+                mirror_sales_to_hub=not invoice_service.invoice_inventory_enabled,
+            )
+        except Exception as exc:
+            return None, f"START-Lagerbuchung fehlgeschlagen: {exc}"
+        if print_report is None or report is None:
+            return report, ""
+        return StartExecutionReport(
+            mode=report.mode,
+            open_invoice_count=report.open_invoice_count,
+            decisions_count=report.decisions_count,
+            printed_skus=list(print_report.printed_skus),
+            consumed_skus=list(report.consumed_skus),
+            stock_updated=print_report.stock_updated or report.stock_updated,
+            warnings=[*print_report.warnings, *report.warnings],
+        ), ""
 
     def _run_product_preflight_dialogs(self, plan: ProductPreflightPlan) -> dict[str, ProductIssueDecision]:
         decisions: dict[str, ProductIssueDecision] = {}
