@@ -8087,6 +8087,8 @@ class RechnungenView(QWidget):
         requested_ref = str(data.get("__requested_ref") or "").strip()
         selected = self._selected_summary()
         current_ref = selected.order_reference.strip() if selected is not None else ""
+        if self._shutting_down:
+            return
         if requested_ref and requested_ref != current_ref:
             return
         if not data:
@@ -8098,7 +8100,10 @@ class RechnungenView(QWidget):
         self._wix_order_no.setText(data.get("wix_order_number") or data.get("wix_order_id") or "—")
         self._wix_customer.setText(data.get("wix_customer_name") or "—")
         self._wix_customer_email.setText(data.get("wix_customer_email") or "—")
-        selected = self._selected_summary()
+        self._apply_wix_buyer_notes(selected, data)
+        self._apply_wix_shipping(selected, data)
+
+    def _apply_wix_buyer_notes(self, selected: InvoiceSummary | None, data: dict[str, Any]) -> None:
         sevdesk_note = str(selected.buyer_note or "").strip() if selected is not None else ""
         wix_note = str(data.get("wix_buyer_note") or "").strip()
         note_blocks = []
@@ -8113,6 +8118,8 @@ class RechnungenView(QWidget):
         elif selected is not None and not sevdesk_note:
             self._dl_note.setText("")
             self._gb_note.hide()
+
+    def _apply_wix_shipping(self, selected: InvoiceSummary | None, data: dict[str, Any]) -> None:
         shipping_country = str(data.get("wix_shipping_country") or "").strip()
         if shipping_country:
             self._dl_country.setText(shipping_country)
@@ -8126,13 +8133,8 @@ class RechnungenView(QWidget):
             shipping_lines = self._normalize_shipping_lines(
                 [" ".join(part for part in (city, country) if part)]
             )
-        shipping_country = str(data.get("wix_shipping_country") or "").strip()
-        if not str(self._dl_country.text() or "").strip():
-            if shipping_country:
-                self._dl_country.setText(shipping_country)
-            elif shipping_lines:
-                self._dl_country.setText(str(shipping_lines[-1] or "").strip())
-        selected = self._selected_summary()
+        if shipping_lines and not self._dl_country.text().strip():
+            self._dl_country.setText(str(shipping_lines[-1] or "").strip())
         override_lines: list[str] = []
         if selected is not None:
             override_lines = list(self._shipping_address_overrides.get(selected.id, []))
@@ -8982,45 +8984,17 @@ class RechnungenView(QWidget):
         current_ref = selected.order_reference.strip() if selected is not None else ""
         if requested_ref and requested_ref != current_ref:
             return
-        if not catalog_warmed:
-            catalog_to_warm = self._container.get_if_resolved(ProductCatalogService)
-            if catalog_to_warm is None or not catalog_to_warm.unreleased_products_loaded:
-                self._piece_config_seq += 1
-                config_seq = self._piece_config_seq
-                if self._piece_config_worker is not None and self._piece_config_worker.isRunning():
-                    self._piece_config_worker.cancel()
-                self._stuecke_hint.setText("Katalogdaten werden geladen...")
-                self._stuecke_hint.show()
-                self._gb_stuecke.show()
-
-                def warm_catalog() -> object:
-                    try:
-                        catalog: ProductCatalogService = self._container.resolve(
-                            ProductCatalogService
-                        )
-                    except KeyError:
-                        return None
-                    return catalog.list_unreleased_products()
-
-                worker = BackgroundWorker(warm_catalog)
-                worker.signals.result.connect(
-                    lambda _products, source=items, token=config_seq: self._on_unreleased_catalog_warmed(
-                        source, token
-                    )
-                )
-                worker.signals.error.connect(
-                    lambda exc, token=config_seq: self._on_piece_config_error(token, exc)
-                )
-                worker.signals.finished.connect(
-                    lambda current=worker: self._on_piece_config_finished(current)
-                )
-                self._piece_config_worker = worker
-                worker.start()
-                return
+        if self._shutting_down:
+            return
         self._piece_config_seq += 1
         config_seq = self._piece_config_seq
         if self._piece_config_worker is not None and self._piece_config_worker.isRunning():
             self._piece_config_worker.cancel()
+        if not catalog_warmed:
+            catalog_to_warm = self._container.get_if_resolved(ProductCatalogService)
+            if catalog_to_warm is None or not catalog_to_warm.unreleased_products_loaded:
+                self._warm_piece_catalog(items, config_seq)
+                return
 
         self._gb_stuecke.show()
         self._piece_print_buttons = []
@@ -9033,8 +9007,6 @@ class RechnungenView(QWidget):
             self._stuecke_hint.setText("Keine Positionen gefunden.")
             self._stuecke_hint.show()
             return
-        deduped: list[PieceBlock] = []
-        seen: set[tuple[str, str, int, str]] = set()
         try:
             catalog: ProductCatalogService | None = self._container.resolve(ProductCatalogService)
         except KeyError:
@@ -9077,6 +9049,8 @@ class RechnungenView(QWidget):
                     source: object = items,
                     pieces: list[PieceBlock] = expanded_pieces,
                 ) -> None:
+                    if self._shutting_down or config_seq != self._piece_config_seq:
+                        return
                     for candidate in pieces:
                         resolution = catalog.resolve_unreleased_title(candidate.name)
                         if resolution.is_resolved:
@@ -9093,20 +9067,7 @@ class RechnungenView(QWidget):
                     on_complete=aliases_ready,
                 )
                 return
-        for piece in expanded_pieces:
-            if not isinstance(piece, PieceBlock):
-                continue
-            key = (
-                str(piece.sku or "").strip().upper(),
-                str(piece.name or "").strip(),
-                int(piece.qty_needed or 0),
-                str(piece.note or "").strip(),
-            )
-            if key in seen:
-                continue
-            seen.add(key)
-            deduped.append(piece)
-
+        deduped = self._unique_pieces(expanded_pieces)
         print_enabled = self._print_allowed
         self._stuecke_hint.setText("Produkt- und Druckdaten werden geladen...")
         self._stuecke_hint.show()
@@ -9149,6 +9110,55 @@ class RechnungenView(QWidget):
 
         worker = BackgroundWorker(job)
         worker.signals.result.connect(self._on_piece_configured)
+        worker.signals.error.connect(
+            lambda exc, token=config_seq: self._on_piece_config_error(token, exc)
+        )
+        worker.signals.finished.connect(
+            lambda current=worker: self._on_piece_config_finished(current)
+        )
+        self._piece_config_worker = worker
+        worker.start()
+
+    @staticmethod
+    def _unique_pieces(expanded_pieces: list[PieceBlock]) -> list[PieceBlock]:
+        deduped: list[PieceBlock] = []
+        seen: set[tuple[str, str, int, str]] = set()
+        for piece in expanded_pieces:
+            if not isinstance(piece, PieceBlock):
+                continue
+            key = (
+                str(piece.sku or "").strip().upper(),
+                str(piece.name or "").strip(),
+                int(piece.qty_needed or 0),
+                str(piece.note or "").strip(),
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append(piece)
+
+        return deduped
+
+    def _warm_piece_catalog(self, items: object, config_seq: int) -> None:
+        self._stuecke_hint.setText("Katalogdaten werden geladen...")
+        self._stuecke_hint.show()
+        self._gb_stuecke.show()
+
+        def warm_catalog() -> object:
+            try:
+                catalog: ProductCatalogService = self._container.resolve(
+                    ProductCatalogService
+                )
+            except KeyError:
+                return None
+            return catalog.list_unreleased_products()
+
+        worker = BackgroundWorker(warm_catalog)
+        worker.signals.result.connect(
+            lambda _products, source=items, token=config_seq: self._on_unreleased_catalog_warmed(
+                source, token
+            )
+        )
         worker.signals.error.connect(
             lambda exc, token=config_seq: self._on_piece_config_error(token, exc)
         )

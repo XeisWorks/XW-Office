@@ -4355,6 +4355,27 @@ def test_open_print_product_row_uses_cached_catalog_title_without_ui_resolution(
     assert container.get_if_resolved(ProductCatalogService) is None
 
 
+def test_late_alias_confirmation_is_ignored_after_product_reset(qtbot, monkeypatch) -> None:
+    container, _service = _build_rechnungen_test_container()
+    view = RechnungenView(container)
+    qtbot.addWidget(view)
+    catalog = container.resolve(ProductCatalogService)
+    callbacks = []
+    monkeypatch.setattr(catalog, "resolve_unreleased_title", lambda _: types.SimpleNamespace(is_resolved=False))
+    monkeypatch.setattr(view, "clarify_unreleased_start_issues", lambda issues, on_complete: callbacks.append(on_complete))
+    view._on_stuecke_loaded(
+        [PieceBlock(sku="XW-010", name="Muster", qty_needed=1, is_unreleased=True)],
+        catalog_warmed=True,
+    )
+    assert len(callbacks) == 1
+    view._reset_stuecke()
+    sequence = view._piece_config_seq
+    callbacks[0](True, "")
+    assert view._piece_config_seq == sequence
+    assert view._piece_model.rowCount() == 0
+    assert view._piece_config_worker is None
+
+
 def test_late_invoice_product_configuration_is_discarded_after_selection_change(
     qtbot: QtBot, monkeypatch: MonkeyPatch
 ) -> None:
