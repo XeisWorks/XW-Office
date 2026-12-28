@@ -184,7 +184,9 @@ from xw_office.ui.modules.rechnungen.print_run_history import (
     restore_print_runs,
 )
 from xw_office.ui.modules.rechnungen.product_preflight_dialog import ProductPreflightDialog
-from xw_office.ui.modules.rechnungen.product_print_controller import IndividualPrintRequest
+from xw_office.ui.modules.rechnungen.product_print_controller import (
+    IndividualPrintRequest, InvoiceProductPrintController, ProductPrintBatch,
+)
 from xw_office.ui.dialogs.unreleased_title_dialog import (
     UnreleasedProductEditDialog,
     UnreleasedTitleDialog,
@@ -1373,6 +1375,8 @@ class RechnungenView(QWidget):
         self._open_product_prepared_blocks: dict[tuple[str, str, str], PieceBlock] = {}
         self._open_product_ready_cache: dict[tuple[str, str, str], bool] = {}
         self._product_print_worker: BackgroundWorker | None = None
+        self._product_print_batch: ProductPrintBatch | None = None
+        self._batch_products_key: tuple[tuple[str, str, str, int], ...] | None = None
         self._product_print_handles: list[JobHandle] = []
         self._active_individual_print_keys: set[str] = set()
         self._did_initial_load = False
@@ -4876,7 +4880,7 @@ class RechnungenView(QWidget):
     def _update_print_all_products_button(self) -> None:
         if not hasattr(self, "_btn_print_all_products"):
             return
-        running = self._product_print_worker is not None and self._product_print_worker.isRunning()
+        running = self._product_print_worker is not None
         self._btn_print_all_products.setEnabled(
             bool(self._print_allowed and self._selected_displayed_print_products() and not running)
         )
@@ -5018,7 +5022,7 @@ class RechnungenView(QWidget):
         )
 
     def _on_print_all_open_products_clicked(self) -> None:
-        if not self._print_allowed or (self._product_print_worker is not None and self._product_print_worker.isRunning()):
+        if not self._print_allowed or self._product_print_worker is not None:
             return
         products = self._selected_displayed_print_products()
         if not products:
@@ -5050,9 +5054,6 @@ class RechnungenView(QWidget):
             if answer != QMessageBox.StandardButton.Yes:
                 return
 
-        from xw_office.ui.modules.rechnungen.product_print_controller import (
-            InvoiceProductPrintController,
-        )
         from xw_office.ui.modules.rechnungen.print_dialog import (
             _configure_missing_piece_print,
             prepare_piece_pdf_print,
@@ -5107,29 +5108,29 @@ class RechnungenView(QWidget):
             5000,
         )
 
-        def worker_job() -> dict[str, object]:
+        self._batch_products_key = products_key
+        self._start_product_print_batch(ProductPrintBatch.from_jobs(prepared_jobs))
+
+    def _start_product_print_batch(
+        self,
+        batch: ProductPrintBatch,
+        *,
+        creation: tuple[ProductPreflightPlan, ProductIssueDecision] | None = None,
+    ) -> None:
+        def worker_job() -> None:
             engine: PrintDecisionEngine = self._container.resolve(PrintDecisionEngine)
             inventory: InventoryService = self._container.resolve(InventoryService)
-            batch = InvoiceProductPrintController(engine, inventory).execute_many(prepared_jobs)
-            return {
-                "sku": f"{len(batch.printed)} Produkt(e)",
-                "quantity": total_copies,
-                "stock_warning": "\n".join(batch.warnings),
-                "claim_warning": "; ".join(batch.claim_warnings),
-                "printed": ", ".join(batch.printed),
-                "print_all_key": products_key,
-            }
+            InvoiceProductPrintController(engine, inventory).run_batch(
+                batch,
+                draft_service=lambda: self._container.resolve(DraftInvoiceService),
+                creation=creation,
+            )
 
+        self._product_print_batch = batch
         self._product_print_worker = BackgroundWorker(worker_job)
-        self._product_print_worker.signals.result.connect(self._on_product_print_result)
-        self._product_print_worker.signals.result.connect(self._on_print_all_open_products_result)
         self._product_print_worker.signals.error.connect(self._on_product_print_error)
         self._product_print_worker.signals.finished.connect(self._on_product_print_finished)
         self._product_print_worker.start()
-
-    def _on_print_all_open_products_result(self, payload: object) -> None:
-        if isinstance(payload, dict) and isinstance(payload.get("print_all_key"), tuple):
-            self._last_print_all_products_key = payload["print_all_key"]
 
     @staticmethod
     def _product_checkbox(tooltip: str) -> QCheckBox:
@@ -6207,11 +6208,8 @@ class RechnungenView(QWidget):
             return
         if self._require_selected_invoice() is None:
             return
-        if self._product_print_worker is not None and self._product_print_worker.isRunning():
+        if self._product_print_worker is not None:
             return
-        from xw_office.ui.modules.rechnungen.product_print_controller import (
-            InvoiceProductPrintController,
-        )
         from xw_office.ui.modules.rechnungen.print_dialog import (
             prepare_piece_pdf_print,
             warmed_product_catalog_for_print,
@@ -6235,6 +6233,7 @@ class RechnungenView(QWidget):
                     self._container,
                     piece=block,
                     copies=qty,
+                    wait=True,
                     catalog_settings_refreshed=catalog_settings_refreshed,
                 )
                 if job is None:
@@ -6262,27 +6261,8 @@ class RechnungenView(QWidget):
             5000,
         )
 
-        def worker_job() -> dict[str, object]:
-            engine: PrintDecisionEngine = self._container.resolve(PrintDecisionEngine)
-            inventory: InventoryService = self._container.resolve(InventoryService)
-            batch = InvoiceProductPrintController(engine, inventory).execute_many(
-                selected_jobs,
-                invoice_ref=invoice_ref,
-            )
-            return {
-                "sku": f"{len(batch.printed)} Produkt(e)",
-                "quantity": total_copies,
-                "stock_warning": "\n".join(batch.warnings),
-                "claim_warning": "; ".join(batch.claim_warnings),
-                "printed": ", ".join(batch.printed),
-                "skipped": ", ".join(skipped),
-            }
-
-        self._product_print_worker = BackgroundWorker(worker_job)
-        self._product_print_worker.signals.result.connect(self._on_product_print_result)
-        self._product_print_worker.signals.error.connect(self._on_product_print_error)
-        self._product_print_worker.signals.finished.connect(self._on_product_print_finished)
-        self._product_print_worker.start()
+        self._batch_products_key = None
+        self._start_product_print_batch(ProductPrintBatch.from_jobs(selected_jobs, invoice_ref, skipped=skipped))
 
     def _on_send_invoice_clicked(self) -> None:
         summary = self._require_selected_invoice()
@@ -9280,9 +9260,6 @@ class RechnungenView(QWidget):
         def worker_job() -> dict[str, object] | ProductPreflightPlan:
             engine: PrintDecisionEngine = self._container.resolve(PrintDecisionEngine)
             inventory: InventoryService = self._container.resolve(InventoryService)
-            from xw_office.ui.modules.rechnungen.product_print_controller import (
-                InvoiceProductPrintController,
-            )
 
             return InvoiceProductPrintController(engine, inventory).execute_individual(
                 request,
@@ -9431,12 +9408,47 @@ class RechnungenView(QWidget):
         )
 
     def _on_product_print_finished(self) -> None:
+        batch = self._product_print_batch
+        if batch is not None and batch.pending is not None:
+            plan = batch.pending
+            batch.pending = None
+            if self._resume_product_print_batch(batch, plan):
+                return
+
         self._product_print_worker = None
+        self._product_print_batch = None
         if self._shutting_down:
             return
         self._set_piece_print_controls_enabled(self._print_allowed)
         self._update_print_all_products_button()
         self._update_plc_controls()
+        if batch is not None and not batch.remaining:
+            self._show_product_print_batch_result(batch)
+
+    def _resume_product_print_batch(self, batch: ProductPrintBatch, plan: ProductPreflightPlan) -> bool:
+        decision = self._confirm_print_article(plan, batch.remaining[0].quantity)
+        if self._shutting_down:
+            return False
+        if decision is None:
+            batch.skip_current()
+            self._start_product_print_batch(batch)
+        else:
+            self._start_product_print_batch(batch, creation=(plan, decision))
+        return True
+
+    def _show_product_print_batch_result(self, batch: ProductPrintBatch) -> None:
+        if batch.confirmed and self._batch_products_key is not None:
+            self._last_print_all_products_key = self._batch_products_key
+        message = f"{batch.confirmed} von {batch.requested} Exemplaren best?tigt."
+        if batch.printed:
+            message += "\nBest?tigt: " + ", ".join(batch.printed)
+        details = batch.warnings + batch.claim_warnings
+        logger.info(
+            "Product batch confirmed=%d requested=%d printed=%s", batch.confirmed, batch.requested, batch.printed
+        )
+        self._container.resolve(AppSignals).status_message.emit(message.replace("\n", " "), 12000)
+        if details:
+            QMessageBox.warning(self, "Produktdruck", message + "\n\n" + "\n".join(details))
 
     def _on_individual_product_print_finished(self, handle: JobHandle, print_key: str) -> None:
         if handle in self._product_print_handles:

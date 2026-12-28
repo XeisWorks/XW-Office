@@ -689,6 +689,9 @@ class _FakePrintDecisionEngine:
             acquired=True,
         )
 
+    def record_confirmed_print(self, piece: PieceBlock, quantity: int, *args: object, **kwargs: object) -> int:
+        return quantity
+
     def finish_product_print_claim(
         self, _claim: object, _state: str, *, error: str = ""
     ) -> bool:
@@ -3224,6 +3227,15 @@ def test_unreleased_assignments_are_grouped_by_buyer(qtbot: object) -> None:
     assert view._unreleased_text.toPlainText().count("Anna Versand") == 2  # noqa: SLF001
 
 
+def _linked_print_piece(item: PrintProductAggregate) -> PieceBlock:
+    return PieceBlock(
+        sku=item.sku,
+        name=item.title,
+        qty_needed=item.quantity,
+        product=Product(id=item.sku, sku=item.sku, name=item.title, sevdesk_part_id=item.sku),
+    )
+
+
 def test_print_all_products_button_prints_displayed_quantities(qtbot: object, monkeypatch: object) -> None:
     container, _invoice_service = _build_rechnungen_test_container()
     view = RechnungenView(container)
@@ -3236,9 +3248,6 @@ def test_print_all_products_button_prints_displayed_quantities(qtbot: object, mo
     printed: list[tuple[str, int]] = []
 
     view._open_print_product_ready = lambda _item: True  # type: ignore[method-assign]  # noqa: SLF001
-
-    def fake_piece(item: PrintProductAggregate) -> PieceBlock:
-        return PieceBlock(sku=str(item.sku), name=str(item.title), qty_needed=int(item.quantity))
 
     def fake_prepare(
         _parent: object,
@@ -3256,7 +3265,7 @@ def test_print_all_products_button_prints_displayed_quantities(qtbot: object, mo
 
         return job
 
-    monkeypatch.setattr(view, "_piece_block_from_open_product", fake_piece)
+    monkeypatch.setattr(view, "_piece_block_from_open_product", _linked_print_piece)
     monkeypatch.setattr("xw_office.ui.modules.rechnungen.print_dialog.prepare_piece_pdf_print", fake_prepare)
 
     view._apply_open_invoice_overview(  # noqa: SLF001
@@ -3296,7 +3305,7 @@ def test_print_all_products_uses_adjusted_open_quantities(qtbot: object, monkeyp
     monkeypatch.setattr(
         view,
         "_piece_block_from_open_product",
-        lambda item: PieceBlock(sku=str(item.sku), name=str(item.title), qty_needed=int(item.quantity)),
+        _linked_print_piece,
     )
     monkeypatch.setattr(
         "xw_office.ui.modules.rechnungen.print_dialog.prepare_piece_pdf_print",
@@ -3438,7 +3447,7 @@ def test_print_selected_products_skips_unchecked_rows(qtbot: object, monkeypatch
     monkeypatch.setattr(
         view,
         "_piece_block_from_open_product",
-        lambda item: PieceBlock(sku=str(item.sku), name=str(item.title), qty_needed=int(item.quantity)),
+        _linked_print_piece,
     )
     monkeypatch.setattr(
         "xw_office.ui.modules.rechnungen.print_dialog.prepare_piece_pdf_print",
@@ -3641,11 +3650,19 @@ def _mock_print_articles(monkeypatch, parts, action, events):
     monkeypatch.setattr(parts, "create_part", create)
 
 
-@mark.parametrize("action", ["close", "skip", "create", "existing", "disabled", "offline"])
-def test_individual_print_missing_sevdesk_article(qtbot, qapp, monkeypatch, action):
+@mark.parametrize(
+    "scenario",
+    [
+        (mode, action)
+        for mode in ("individual", "invoice", "open")
+        for action in ("close", "skip", "create", "existing", "disabled", "offline")
+    ],
+)
+def test_print_missing_sevdesk_article(qtbot, qapp, monkeypatch, scenario):
     from xw_office.ui.modules.rechnungen.product_preflight_dialog import ProductPreflightDialog
     from xw_office.ui.theme import apply_app_theme
 
+    mode, action = scenario
     container, _ = _build_rechnungen_test_container()
     parts = container.resolve(PartClient)
     engine = PrintDecisionEngine(ProductCatalogService(), parts)
@@ -3660,7 +3677,7 @@ def test_individual_print_missing_sevdesk_article(qtbot, qapp, monkeypatch, acti
     monkeypatch.setattr(engine, "record_confirmed_print", lambda piece, qty, *a, **kw: events.append(("book", qty)))
     monkeypatch.setattr(
         "xw_office.ui.modules.rechnungen.print_dialog.prepare_piece_pdf_print",
-        lambda *a, **kw: lambda: events.append(("print", kw["copies"])),
+        lambda *a, wait, **kw: lambda: events.append(("print", kw["copies"])) if wait else None,
     )
     monkeypatch.setattr(QMessageBox, "warning", lambda parent, title, text: warnings.append(text))
     monkeypatch.setattr(QMessageBox, "critical", lambda parent, title, text: warnings.append(text))
@@ -3683,17 +3700,57 @@ def test_individual_print_missing_sevdesk_article(qtbot, qapp, monkeypatch, acti
     timer.timeout.connect(answer)
     timer.start(20)
     try:
-        view._on_product_print_clicked(block, 3)
-        qtbot.waitUntil(lambda: not view._product_print_handles, timeout=5000)
+        if mode == "individual":
+            view._on_product_print_clicked(block, 3)
+            qtbot.waitUntil(lambda: not view._product_print_handles, timeout=5000)
+        else:
+            _start_missing_article_batch(view, monkeypatch, mode, block)
+            qtbot.waitUntil(lambda: view._product_print_worker is None, timeout=5000)
     finally:
         timer.stop()
         qapp.setStyleSheet(style)
         qapp.setPalette(palette)
 
     assert not view._active_individual_print_keys
+    if mode != "individual":
+        events = _assert_batch_print_result(action, events, warnings)
     _assert_print_article_result(action, shown, warnings, events)
     if action in {"create", "existing"}:
         assert block.product.sevdesk_part_id == "42"
+
+
+def _assert_batch_print_result(action, events, warnings):
+    assert events[:2] == [("print", 1), ("book", 1)]
+    assert events[-2:] == [("print", 2), ("book", 2)]
+    if action in {"skip", "close"}:
+        assert len(warnings) == 1 and "3 von 6 Exemplaren" in warnings[0]
+        assert "XW-7006" in warnings.pop()
+    return events[2:-2]
+
+
+def _start_missing_article_batch(view, monkeypatch, mode, block):
+    def linked(sku, quantity):
+        return PieceBlock(
+            sku=sku, name=sku, qty_needed=quantity, print_profile_id="test",
+            product=Product(id=sku, sku=sku, name=sku, sevdesk_part_id=sku, print_file_path="test.pdf"),
+        )
+
+    block.print_profile_id = "test"
+    block.product = Product(id=block.sku, sku=block.sku, name=block.name, print_file_path="test.pdf")
+    pieces = [linked("XW-4085", 1), block, linked("XW-4086", 2)]
+    if mode == "invoice":
+        monkeypatch.setattr(view, "_require_selected_invoice", lambda: object())
+        monkeypatch.setattr(view._piece_model, "rows", lambda: [(p, p.qty_needed, True) for p in pieces])
+        view._on_print_music_clicked()
+    else:
+        products = [
+            PrintProductAggregate(sku=p.sku, title=p.name, description="", quantity=p.qty_needed)
+            for p in pieces
+        ]
+        monkeypatch.setattr(view, "_selected_displayed_print_products", lambda: products)
+        monkeypatch.setattr(view, "_open_print_product_ready", lambda item: True)
+        monkeypatch.setattr(view, "_piece_block_from_open_product", lambda item: pieces[products.index(item)])
+        view._on_print_all_open_products_clicked()
 
 
 def _assert_print_article_result(action, shown, warnings, events):
@@ -3925,7 +3982,7 @@ def test_print_all_products_warns_before_reprint(qtbot: object, monkeypatch: obj
     monkeypatch.setattr(
         view,
         "_piece_block_from_open_product",
-        lambda item: PieceBlock(sku=str(item.sku), name=str(item.title), qty_needed=int(item.quantity)),
+        _linked_print_piece,
     )
 
     def fake_prepare(
@@ -3987,7 +4044,7 @@ def test_print_all_products_configures_missing_products_in_order(qtbot: object, 
     monkeypatch.setattr(
         view,
         "_piece_block_from_open_product",
-        lambda item: PieceBlock(sku=str(item.sku), name=str(item.title), qty_needed=int(item.quantity)),
+        _linked_print_piece,
     )
     monkeypatch.setattr(
         "xw_office.ui.modules.rechnungen.print_dialog._configure_missing_piece_print",

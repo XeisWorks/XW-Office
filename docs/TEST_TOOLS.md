@@ -1,5 +1,13 @@
 # Entwicklungs- und Testwerkzeuge
 
+## Sammeldruck in Rechnungen (28.12.2026)
+
+Der Drucklauf um 15:26 Uhr stoppte XW-7006, XW-1201 und XW-4083 vor der Übergabe an Windows. Für XW-4085 bestätigte die Warteschlange beide Teile eines Exemplars. Die Bestandsbuchung erhöhte den Bestand von 1 auf 2.
+
+Die Sammelauswahl und der Rechnungsdruck öffnen bei fehlendem sevDesk-Artikel den Produktdialog. Nach der Entscheidung setzt der Druck bei diesem Artikel oder dem nächsten fort. Die Meldung nennt bestätigte Exemplare und die betroffenen SKUs. Der Rechnungsdruck wartet auf alle Druckziele eines Exemplars vor der Bestandsbuchung.
+
+195 pytest- und pytest-qt-Tests bei 125 % Skalierung, Ruff und mypy für die beiden Produktivmodule bestanden. CodeScene prüfte alle vier Python-Dateien. Die Tests simulierten Druck, Artikelanlage und Buchung. Geprüft wurden auch Teilerfolg, Abbruch, Überspringen und das erneute Auffinden eines zwischenzeitlich angelegten Artikels. Die native Dialogaufnahme unter `.tmp/product-print-sevdesk.png` zeigt die Stückzahl, die schreibgeschützte SKU und die vollständigen Schaltflächen. Die lange Beschreibung ließ sich scrollen.
+
 ## Einzelner Produktdruck in Rechnungen (28.12.2026)
 
 237 gezielte pytest- und pytest-qt-Tests bestanden. Ruff und mypy für die geänderten Module bestanden. CodeScene prüfte alle sieben Python-Dateien und gab die Änderungen frei.

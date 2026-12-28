@@ -1237,6 +1237,7 @@ def test_invoice_product_print_controller_batch_books_partial_sets_and_continues
         invoice_ref="RE-BATCH",
     )
 
+    assert result.confirmed == 3
     assert result.printed == ("XW-CONTROLLER (2x)", "XW-SECOND (1x)")
     assert result.warnings == ("XW-CONTROLLER: Drucker offline",)
     assert not result.claim_warnings
