@@ -1522,6 +1522,68 @@ def test_retry_fulfillment_step_books_existing_assigned_payment() -> None:
     assert client.booked_transactions[0]["transaction_id"] == 77
 
 
+@pytest.mark.parametrize("cached", [False, True])
+def test_payment_rejects_foreign_invoice_before_transaction_lookup(monkeypatch, cached) -> None:
+    summary = InvoiceSummary(id="23", invoiceNumber="RE-23", order_reference="20523")
+    client = _InvoiceClientStub([summary])
+    client.invoice_payloads["23"] = {"id": "24", "status": 200, "sumGross": "29.90"}
+    service = InvoiceProcessingService(AppConfig(), client, _RepoStub({}), _WixOrdersStub())
+    if cached:
+        service._put_invoice_detail_cache("23", client.invoice_payloads["23"])
+    lookups = []
+    monkeypatch.setattr(client, "get_invoice_check_account_transactions", lambda key: lookups.append(key) or [])
+    with pytest.raises(RuntimeError, match="Abweichende Rechnungs-ID"):
+        service._run_payment_step(summary, FulfillmentFlags())
+    assert not lookups and not client.created_transactions and not client.booked_transactions
+    assert "23" not in service._invoice_detail_cache
+
+
+@pytest.mark.parametrize("lookup", ["get_invoice_check_account_transactions", "find_check_account_transactions"])
+def test_payment_does_not_write_when_transaction_lookup_fails(monkeypatch, lookup) -> None:
+    summary = InvoiceSummary(id="23", invoiceNumber="RE-23", order_reference="20523")
+    client = _InvoiceClientStub([summary])
+    client.invoice_payloads["23"] = {"status": 200, "sumGross": "29.90"}
+    wix = _WixOrdersStub()
+    wix.orders["20523"] = {"id": "order", "buyerInfo": {"firstName": "Anna", "lastName": "Mair"}}
+    wix.payment_details["order"] = {
+        "paymentStatus": "PAID", "provider": "mollie", "providerTransactionId": "tr_23",
+    }
+    service = InvoiceProcessingService(AppConfig(), client, _RepoStub({}), wix)
+
+    def unavailable(*args, **kwargs):
+        raise TimeoutError("lookup offline")
+
+    monkeypatch.setattr(client, lookup, unavailable)
+    flags = service._run_payment_step(summary, FulfillmentFlags())
+    assert not flags.payment_booked and "lookup offline" in flags.last_warning
+    assert not client.created_transactions and not client.booked_transactions
+
+
+@pytest.mark.parametrize("status", ["PARTIALLY_PAID", "PAID"])
+def test_payment_missing_detail_id_uses_requested_id_and_reuses_transaction(status) -> None:
+    summary = InvoiceSummary(id="23", invoiceNumber="RE-23", order_reference="20523")
+    client = _InvoiceClientStub([summary])
+    client.invoice_payloads["23"] = {"status": 200, "sumGross": "29.90"}
+    client.book_result_status = ""
+    wix = _WixOrdersStub()
+    wix.orders["20523"] = {"id": "order", "buyerInfo": {"firstName": "Anna", "lastName": "Mair"}}
+    wix.payment_details["order"] = {
+        "paymentStatus": status, "provider": "mollie", "providerTransactionId": "tr_23",
+    }
+    service = InvoiceProcessingService(AppConfig(), client, _RepoStub({}), wix)
+    flags = service._run_payment_step(summary, FulfillmentFlags())
+    assert not flags.payment_booked
+    if status == "PARTIALLY_PAID":
+        assert not client.created_transactions and not client.booked_transactions
+        return
+    assert "kein Status" in flags.last_warning
+    client.book_result_status = "booked"
+    assert service._run_payment_step(summary, flags).payment_booked
+    assert len(client.created_transactions) == 1
+    assert [row["invoice_id"] for row in client.booked_transactions] == [23, 23]
+    assert [row["transaction_id"] for row in client.booked_transactions] == [900, 900]
+
+
 def test_payment_step_does_not_short_circuit_on_linked_but_unpaid_invoice() -> None:
     summary = InvoiceSummary(id="23", invoiceNumber="RE-TEST-23", order_reference="20523", sum_gross="29.90")
     client = _InvoiceClientStub([summary])

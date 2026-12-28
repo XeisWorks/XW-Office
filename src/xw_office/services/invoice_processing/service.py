@@ -8,6 +8,7 @@ import html
 import hashlib
 import json
 import logging
+import math
 import re
 import time
 from collections.abc import Sequence
@@ -309,6 +310,18 @@ class _ResumePostContext:
     progress_callback: Callable[[str], None] | None
     mail_recipient_override: str | None
     paid_ids: frozenset[str]
+
+
+@dataclass(frozen=True)
+class _PaymentBooking:
+    invoice_id: int
+    amount: float
+    account_id: int
+    payment_date: datetime
+    transaction_id: int | None
+    payment_amount: float
+    payee: str
+    purpose: str
 
 
 class InvoiceProcessingService:
@@ -3519,7 +3532,7 @@ class InvoiceProcessingService:
             linked = self._invoices.get_invoice_check_account_transactions(int(invoice_id))
         except Exception as exc:
             logger.warning("Invoice %s: linked-payment lookup failed (%s)", invoice_id, exc)
-            return []
+            raise
         tx_ids: list[int] = []
         for item in linked or []:
             if not isinstance(item, dict):
@@ -3549,7 +3562,7 @@ class InvoiceProcessingService:
             )
         except Exception as exc:
             logger.warning("Payment dedup lookup failed: %s", exc)
-            return None
+            raise
         exact = str(purpose).strip().casefold()
         for tx in candidates or []:
             if str(tx.get("paymtPurpose") or "").strip().casefold() != exact:
@@ -3603,7 +3616,7 @@ class InvoiceProcessingService:
             summary.id,
             expected_source_updated_at=summary.source_updated_at,
         )
-        raw_invoice_id = str(invoice.get("id") or summary.id or "").strip()
+        raw_invoice_id = str(summary.id or "").strip()
         try:
             invoice_id = int(raw_invoice_id or "0")
         except ValueError:
@@ -3612,214 +3625,131 @@ class InvoiceProcessingService:
             return self._next_flags(stamped, payment_applicable=True, payment_booked=False)
         if self._invoice_is_paid(invoice):
             return self._next_flags(stamped, payment_applicable=True, payment_booked=True)
-        linked_transaction_ids = self._invoice_linked_transaction_ids(invoice_id)
         try:
-            order = self._wix_orders.resolve_order(summary.order_reference)
-            if not order:
+            plan = self._prepare_payment_booking(summary, invoice, invoice_id)
+            if isinstance(plan, str):
                 return self._next_flags(
-                    stamped,
-                    payment_applicable=True,
-                    payment_booked=False,
-                    last_warning=f"Rechnung {invoice_id}: keine Wix-Bestellung fuer Zahlungsbuchung gefunden",
+                    stamped, payment_applicable=True, payment_booked=False, last_warning=plan,
                 )
-            order_id = str(
-                order.get("id") or order.get("orderId") or order.get("_id") or ""
-            ).strip()
-            if not order_id:
-                return self._next_flags(
-                    stamped,
-                    payment_applicable=True,
-                    payment_booked=False,
-                    last_warning=f"Rechnung {invoice_id}: keine Wix Order-ID fuer Zahlungsbuchung",
-                )
-
-            payment_details = self._wix_orders.fetch_order_payment_details(order_id)
-            if not payment_details:
-                return self._next_flags(
-                    stamped,
-                    payment_applicable=True,
-                    payment_booked=False,
-                    last_warning=f"Rechnung {invoice_id}: Wix Payment-Details konnten nicht geladen werden",
-                )
-
-            # The transaction endpoint can return an empty payments array even
-            # though the order endpoint still exposes a meaningful aggregate
-            # status.  Keep that status visible instead of degrading the case
-            # to the misleading "no provider transaction ID" warning.
-            payment_status = (
-                str(payment_details.get("paymentStatus") or order.get("paymentStatus") or "")
-                .strip()
-                .upper()
-            )
-            if payment_status and payment_status not in PAYMENT_BOOKABLE_STATUSES:
-                return self._next_flags(
-                    stamped,
-                    payment_applicable=True,
-                    payment_booked=False,
-                    last_warning=(
-                        f"Rechnung {invoice_id}: Payment-Status nicht buchbar ({payment_status})"
-                    ),
-                )
-
-            provider_ref = self._normalize_provider_id(payment_details.get("providerTransactionId"))
-            if not provider_ref:
-                provider_ids = payment_details.get("providerTransactionIds") or []
-                if isinstance(provider_ids, list):
-                    for candidate in provider_ids:
-                        provider_ref = self._normalize_provider_id(candidate)
-                        if provider_ref:
-                            break
-            if not provider_ref:
-                return self._next_flags(
-                    stamped,
-                    payment_applicable=True,
-                    payment_booked=False,
-                    last_warning=f"Rechnung {invoice_id}: keine Provider-Transaction-ID aus Wix Payments",
-                )
-
-            provider = self._infer_payment_provider(provider_ref, payment_details.get("provider"))
-            if provider not in PAYMENT_PROVIDER_ACCOUNT_NAMES:
-                return self._next_flags(
-                    stamped,
-                    payment_applicable=True,
-                    payment_booked=False,
-                    last_warning=(
-                        f"Rechnung {invoice_id}: unbekannter Payment-Provider fuer ID {provider_ref}"
-                    ),
-                )
-
-            check_account_id = self._resolve_payment_check_account_id(provider)
-            if not check_account_id:
-                return self._next_flags(
-                    stamped,
-                    payment_applicable=True,
-                    payment_booked=False,
-                    last_warning=(
-                        f"Rechnung {invoice_id}: sevDesk Konto '{PAYMENT_PROVIDER_ACCOUNT_NAMES.get(provider)}' nicht gefunden"
-                    ),
-                )
-
-            order_no = str(summary.order_reference or "").strip()
-            if not order_no:
-                order_no = str(self._invoices.invoice_reference(invoice) or "").strip()
-            invoice_number = str(
-                summary.invoice_number or invoice.get("invoiceNumber") or ""
-            ).strip()
-            if not invoice_number:
-                return self._next_flags(
-                    stamped,
-                    payment_applicable=True,
-                    payment_booked=False,
-                    last_warning=f"Rechnung {invoice_id}: Rechnungsnummer fuer Zahlungsbuchung fehlt",
-                )
-            purpose = self._build_payment_purpose(order_no, provider, provider_ref)
-            if not purpose:
-                return self._next_flags(
-                    stamped,
-                    payment_applicable=True,
-                    payment_booked=False,
-                    last_warning=f"Rechnung {invoice_id}: Payment Purpose konnte nicht erzeugt werden",
-                )
-
-            payment_date = (
-                self._parse_iso_timestamp(payment_details.get("paymentCreatedDate"))
-                or self._parse_iso_timestamp(payment_details.get("paymentUpdatedDate"))
-                or datetime.now(timezone.utc)
-            )
-            tx_id = self._find_existing_transaction_id(
-                check_account_id=int(check_account_id),
-                purpose=purpose,
-                payment_date=payment_date,
-            )
-
-            raw_amount = invoice.get("sumGross") or invoice.get("sum") or summary.sum_gross or 0.0
-            try:
-                amount = float(raw_amount)
-            except (TypeError, ValueError):
-                amount = 0.0
-            if amount <= 0:
-                return self._next_flags(stamped, payment_applicable=True, payment_booked=False)
-
-            if tx_id is None and linked_transaction_ids:
-                tx_id = linked_transaction_ids[0]
-
-            if tx_id is None:
-                raw_payment_amount = payment_details.get("amount")
-                try:
-                    payment_amount = float(str(raw_payment_amount or "0").replace(",", "."))
-                except (TypeError, ValueError):
-                    payment_amount = 0.0
-                if payment_amount <= 0:
-                    payment_amount = amount
-                payee = self._build_payment_payee(order, invoice_number)
-                if not payee:
-                    return self._next_flags(
-                        stamped,
-                        payment_applicable=True,
-                        payment_booked=False,
-                        last_warning=(
-                            f"Rechnung {invoice_id}: Vor- und Nachname fuer Zahlungsbuchung fehlen"
-                        ),
-                    )
-                tx_id = self._invoices.create_check_account_transaction(
-                    int(check_account_id),
-                    payment_amount,
-                    value_date=payment_date,
-                    payee=payee,
-                    purpose=purpose,
-                )
-
-            booking_ts = int(payment_date.astimezone(timezone.utc).timestamp())
-            book_result = self._invoices.book_invoice_with_transaction(
-                int(invoice_id),
-                float(amount),
-                check_account_id=int(check_account_id),
-                transaction_id=int(tx_id),
-                booking_date=booking_ts,
-            )
-            status = str((book_result or {}).get("status") or "").strip().lower()
-            if status in {"booked", "already_booked", "invoice_already_paid"}:
-                logger.info(
-                    "Invoice %s: auto payment booking successful (%s:%s, tx=%s, status=%s)",
-                    invoice_id,
-                    provider,
-                    provider_ref,
-                    tx_id,
-                    status,
-                )
-                return self._next_flags(stamped, payment_applicable=True, payment_booked=True)
-            if status:
-                invoice_status = str((book_result or {}).get("invoice_status") or "").strip()
-                tx_status = str((book_result or {}).get("tx_status") or "").strip()
-                warning = (
-                    f"Rechnung {invoice_id}: Zahlungsbuchung nicht bestaetigt "
-                    f"(status={status}, invoice_status={invoice_status or '-'}, tx_status={tx_status or '-'})"
-                )
-                return self._next_flags(
-                    stamped,
-                    payment_applicable=True,
-                    payment_booked=False,
-                    last_warning=warning,
-                )
-
-            refreshed_invoice = self._fetch_invoice_detail(summary.id, force=True)
-            if self._invoice_is_paid(refreshed_invoice):
-                return self._next_flags(stamped, payment_applicable=True, payment_booked=True)
-            return self._next_flags(
-                stamped,
-                payment_applicable=True,
-                payment_booked=False,
-                last_warning=(
-                    f"Rechnung {invoice_id}: Zahlungsbuchung nicht bestaetigt (kein Status aus sevDesk)"
-                ),
-            )
+            result = self._execute_payment_booking(plan)
+            return self._payment_result(summary, stamped, result or {})
         except Exception as exc:
-            message = str(exc or "").strip().lower()
-            if "already" in message or "bereits" in message:
-                return self._next_flags(stamped, payment_applicable=True, payment_booked=True)
             return self._next_flags(
                 stamped, payment_applicable=True, payment_booked=False, last_warning=str(exc)
             )
+
+    def _prepare_payment_booking(
+        self, summary: InvoiceSummary, invoice: dict[str, Any], invoice_id: int,
+    ) -> _PaymentBooking | str:
+        """Resolve the payment and any existing transaction before making a write."""
+        linked = self._invoice_linked_transaction_ids(invoice_id)
+        if self._wix_orders is None:
+            return ""
+        order = self._wix_orders.resolve_order(summary.order_reference)
+        if not order:
+            return f"Rechnung {invoice_id}: keine Wix-Bestellung fuer Zahlungsbuchung gefunden"
+        order_id = str(order.get("id") or order.get("orderId") or order.get("_id") or "").strip()
+        if not order_id:
+            return f"Rechnung {invoice_id}: keine Wix Order-ID fuer Zahlungsbuchung"
+        details = self._wix_orders.fetch_order_payment_details(order_id)
+        if not details:
+            return f"Rechnung {invoice_id}: Wix Payment-Details konnten nicht geladen werden"
+        status = str(details.get("paymentStatus") or order.get("paymentStatus") or "").strip().upper()
+        if status and status not in PAYMENT_BOOKABLE_STATUSES:
+            return f"Rechnung {invoice_id}: Payment-Status nicht buchbar ({status})"
+        provider_ref = self._payment_provider_reference(details)
+        if not provider_ref:
+            return f"Rechnung {invoice_id}: keine Provider-Transaction-ID aus Wix Payments"
+        provider = self._infer_payment_provider(provider_ref, details.get("provider"))
+        if provider not in PAYMENT_PROVIDER_ACCOUNT_NAMES:
+            return f"Rechnung {invoice_id}: unbekannter Payment-Provider fuer ID {provider_ref}"
+        account_id = self._resolve_payment_check_account_id(provider)
+        if not account_id:
+            account = PAYMENT_PROVIDER_ACCOUNT_NAMES[provider]
+            return f"Rechnung {invoice_id}: sevDesk Konto '{account}' nicht gefunden"
+        number = str(summary.invoice_number or invoice.get("invoiceNumber") or "").strip()
+        if not number:
+            return f"Rechnung {invoice_id}: Rechnungsnummer fuer Zahlungsbuchung fehlt"
+        purpose = self._build_payment_purpose(summary.order_reference, provider, provider_ref)
+        if not purpose:
+            return f"Rechnung {invoice_id}: Payment Purpose konnte nicht erzeugt werden"
+        payment_date = (
+            self._parse_iso_timestamp(details.get("paymentCreatedDate"))
+            or self._parse_iso_timestamp(details.get("paymentUpdatedDate"))
+            or datetime.now(timezone.utc)
+        )
+        transaction_id = self._find_existing_transaction_id(
+            check_account_id=account_id, purpose=purpose, payment_date=payment_date,
+        )
+        if transaction_id is None and linked:
+            transaction_id = linked[0]
+        raw_amount = invoice.get("sumGross") or invoice.get("sum") or summary.sum_gross
+        try:
+            amount = float(raw_amount or 0)
+        except (TypeError, ValueError):
+            return ""
+        if not math.isfinite(amount) or amount <= 0:
+            return ""
+        payment_amount = amount
+        payee = ""
+        if transaction_id is None:
+            payment_amount = self._payment_amount(details.get("amount"), fallback=amount)
+            payee = self._build_payment_payee(order, number)
+            if not payee:
+                return f"Rechnung {invoice_id}: Vor- und Nachname fuer Zahlungsbuchung fehlen"
+        return _PaymentBooking(
+            invoice_id, amount, account_id, payment_date, transaction_id, payment_amount, payee, purpose,
+        )
+
+    def _payment_provider_reference(self, details: dict[str, Any]) -> str:
+        primary = self._normalize_provider_id(details.get("providerTransactionId"))
+        if primary:
+            return primary
+        ids = details.get("providerTransactionIds")
+        if not isinstance(ids, list):
+            return ""
+        return next(filter(None, map(self._normalize_provider_id, ids)), "")
+
+    @staticmethod
+    def _payment_amount(value: object, *, fallback: float = 0.0) -> float:
+        try:
+            amount = float(str(value or "0").replace(",", "."))
+        except (TypeError, ValueError):
+            return fallback
+        return amount if math.isfinite(amount) and amount > 0 else fallback
+
+    def _execute_payment_booking(self, plan: _PaymentBooking) -> dict[str, Any]:
+        transaction_id = plan.transaction_id
+        if transaction_id is None:
+            transaction_id = self._invoices.create_check_account_transaction(
+                plan.account_id, plan.payment_amount, value_date=plan.payment_date,
+                payee=plan.payee, purpose=plan.purpose,
+            )
+        return self._invoices.book_invoice_with_transaction(
+            plan.invoice_id, plan.amount, check_account_id=plan.account_id,
+            transaction_id=transaction_id,
+            booking_date=int(plan.payment_date.astimezone(timezone.utc).timestamp()),
+        )
+
+    def _payment_result(
+        self, summary: InvoiceSummary, flags: FulfillmentFlags, result: dict[str, Any],
+    ) -> FulfillmentFlags:
+        status = str(result.get("status") or "").strip().lower()
+        if status in {"booked", "already_booked", "invoice_already_paid"}:
+            return self._next_flags(flags, payment_applicable=True, payment_booked=True)
+        if not status:
+            refreshed = self._fetch_invoice_detail(summary.id, force=True)
+            if self._invoice_is_paid(refreshed):
+                return self._next_flags(flags, payment_applicable=True, payment_booked=True)
+            reason = "kein Status aus sevDesk"
+        else:
+            invoice_status = str(result.get("invoice_status") or "").strip() or "-"
+            tx_status = str(result.get("tx_status") or "").strip() or "-"
+            reason = f"status={status}, invoice_status={invoice_status}, tx_status={tx_status}"
+        return self._next_flags(
+            flags, payment_applicable=True, payment_booked=False,
+            last_warning=f"Rechnung {summary.id}: Zahlungsbuchung nicht bestaetigt ({reason})",
+        )
 
     def _retained_case(self, summary: InvoiceSummary) -> CustomerAftercareCase:
         service = self._customer_aftercare
@@ -4981,11 +4911,16 @@ class InvoiceProcessingService:
                 cached_revision = self._invoice_source_updated_at(cached)
                 revision_matches = not expected_revision or cached_revision == expected_revision
                 if 0 <= age < _INVOICE_DETAIL_CACHE_TTL_SECONDS and revision_matches:
+                    if not self._matches_detail_id(invoice_key, cached):
+                        self._drop_invoice_detail_cache(invoice_key)
+                        raise RuntimeError(f"Abweichende Rechnungs-ID im Cache für {invoice_key}")
                     self._invoice_detail_cache.move_to_end(invoice_key)
                     return cached
                 self._drop_invoice_detail_cache(invoice_key)
         invoice = self._invoices.fetch_invoice_by_id(invoice_id)
         normalized = invoice if isinstance(invoice, dict) else {}
+        if not self._matches_detail_id(invoice_key, normalized):
+            raise RuntimeError(f"Abweichende Rechnungs-ID beim Abruf von {invoice_key}")
         fetched_revision = self._invoice_source_updated_at(normalized)
         if expected_revision and fetched_revision != expected_revision:
             raise RuntimeError(
@@ -4996,6 +4931,11 @@ class InvoiceProcessingService:
             if generation == self._invoice_snapshot_generation:
                 self._put_invoice_detail_cache(invoice_key, normalized)
         return normalized
+
+    @staticmethod
+    def _matches_detail_id(invoice_key: str, invoice: dict[str, Any]) -> bool:
+        returned_id = invoice.get("id")
+        return returned_id is None or str(returned_id).strip() in {"", invoice_key}
 
     @staticmethod
     def _invoice_source_updated_at(invoice: dict[str, Any]) -> str:
