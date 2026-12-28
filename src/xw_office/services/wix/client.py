@@ -1764,7 +1764,17 @@ class WixOrdersClient:
         # Negative markers are intentional cache hits.  They avoid repeatedly
         # asking Wix for historical sevDesk references that are known to have
         # no matching Wix order.
-        return dict(cached.order) if cached.found else {}
+        if not cached.found:
+            return {}
+        if not self._matches_order_reference(reference, cached.order):
+            return None
+        return dict(cached.order)
+
+    @classmethod
+    def _matches_order_reference(cls, reference: str, order: dict[str, Any]) -> bool:
+        if not cls._looks_like_uuid(reference):
+            return True
+        return str(order.get("id") or "").strip().casefold() == reference.casefold()
 
     def _cache_order(self, reference: str, order: dict[str, Any]) -> None:
         cache = getattr(self, "_order_cache", None)
@@ -2076,6 +2086,9 @@ class WixOrdersClient:
         if self._looks_like_uuid(ref):
             order_by_id = self._get_order_by_id(ref)
             if order_by_id:
+                if not self._matches_order_reference(ref, order_by_id):
+                    logger.warning("Wix returned a different order for reference %s", ref)
+                    return {}
                 # Persist the usable raw snapshot before optional category I/O.
                 self._cache_order(ref, order_by_id)
                 order_by_id = self._order_with_enriched_line_item_categories(ref, order_by_id)

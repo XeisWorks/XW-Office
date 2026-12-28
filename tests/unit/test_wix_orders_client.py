@@ -97,6 +97,27 @@ def test_concurrent_cold_resolves_share_one_upstream_lookup() -> None:
     assert [result["id"] for result in results] == ["order-1", "order-1", "order-1"]
 
 
+@pytest.mark.parametrize("stale_cache", [False, True])
+def test_uuid_lookup_rejects_foreign_order_and_retries(tmp_path, stale_cache: bool) -> None:
+    reference = "11111111-2222-3333-4444-555555555555"
+    foreign = {"id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "number": "20200"}
+    cache = WixOrderCache(tmp_path / "cache.sqlite")
+    if stale_cache:
+        cache.put_order(site_id="site", account_id="", reference=reference, order=foreign)
+    replies = iter([foreign, {"id": reference, "number": "20201"}])
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        assert request.url.path.endswith(reference)
+        return httpx.Response(200, json={"order": next(replies)})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as transport:
+        client = WixOrdersClient(secret_service=_Secrets(), http_client=transport, order_cache=cache)  # type: ignore[arg-type]
+        assert client.resolve_order(reference) == {}
+        assert client.resolve_order(reference)["id"] == reference
+        assert client.resolve_order(reference)["id"] == reference
+
+
 def test_raw_order_is_cached_before_optional_category_enrichment_finishes(tmp_path) -> None:
     cache = WixOrderCache(tmp_path / "cache.sqlite")
     enrichment_started = Event()
