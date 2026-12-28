@@ -2886,6 +2886,34 @@ class InvoiceProcessingService:
             return f"{_INVENTORY_BOOKING_WARNING_PREFIXES[0]} {exc}"
         return ""
 
+    def _resume_delivery_note(self, summary: InvoiceSummary, flags: FulfillmentFlags) -> FulfillmentFlags:
+        """Use the saved note and address before considering a new aftercare lookup."""
+        note = flags.pending_delivery_note
+        if note:
+            if note.get("printed"):
+                return flags
+            self._print_deferred_delivery_note(note)
+            return replace(flags, pending_delivery_note={**note, "printed": True})
+        if flags.invoice_printed:
+            return flags
+        return self._run_optional_aftercare_delivery_note_step(summary, flags)
+
+    def _resume_label_output(
+        self, summary: InvoiceSummary, flags: FulfillmentFlags, invoice_offline: bool,
+    ) -> FulfillmentFlags:
+        shipping_lines = normalized_lines((flags.pending_delivery_note or {}).get("address_lines"))
+        if not shipping_lines and not invoice_offline:
+            return self._run_label_print_step_compat(summary, flags)
+        return self._run_label_print_step_compat(
+            summary, flags, allow_without_invoice_print=invoice_offline, shipping_lines=shipping_lines,
+        )
+
+    @staticmethod
+    def _delivery_note_complete(flags: FulfillmentFlags) -> bool:
+        if not flags.pending_delivery_note or not flags.pending_delivery_note.get("printed"):
+            return False
+        return flags.invoice_printed and flags.label_printed
+
     def _resume_incomplete_fulfillment(
         self,
         *,
@@ -2971,28 +2999,16 @@ class InvoiceProcessingService:
                 inventory_warning = self._resume_inventory_booking(summary)
                 if not inventory_warning and self._inventory_booking_retry_pending(flags.last_warning):
                     flags = persist(summary, self._next_flags(flags, last_warning=""))
-                if not flags.invoice_printed and "invoice" not in unavailable_print_roles:
-                    flags = persist(
-                        summary,
-                        self._run_optional_aftercare_delivery_note_step(summary, flags),
-                    )
-                if ("invoice" not in unavailable_print_roles and flags.pending_delivery_note
-                        and not flags.pending_delivery_note.get("printed")):
-                    self._print_deferred_delivery_note(flags.pending_delivery_note)
-                    flags = persist(summary, replace(flags, pending_delivery_note={**flags.pending_delivery_note, "printed": True}))
-                if not flags.invoice_printed and "invoice" not in unavailable_print_roles:
-                    flags = persist(summary, self._run_invoice_print_step(summary, flags))
+                invoice_offline = "invoice" in unavailable_print_roles
+                if not invoice_offline:
+                    with_note = self._resume_delivery_note(summary, flags)
+                    if with_note is not flags:
+                        flags = persist(summary, with_note)
+                    if not flags.invoice_printed:
+                        flags = persist(summary, self._run_invoice_print_step(summary, flags))
                 if not flags.label_printed and "label" not in unavailable_print_roles:
-                    shipping_lines = normalized_lines((flags.pending_delivery_note or {}).get("address_lines"))
-                    if shipping_lines or "invoice" in unavailable_print_roles:
-                        flags = persist(summary, self._run_label_print_step_compat(
-                            summary, flags, allow_without_invoice_print="invoice" in unavailable_print_roles,
-                            shipping_lines=shipping_lines,
-                        ))
-                    else:
-                        flags = persist(summary, self._run_label_print_step_compat(summary, flags))
-                if (flags.pending_delivery_note and flags.pending_delivery_note.get("printed")
-                        and flags.invoice_printed and flags.label_printed):
+                    flags = persist(summary, self._resume_label_output(summary, flags, invoice_offline))
+                if self._delivery_note_complete(flags):
                     flags = persist(summary, replace(flags, pending_delivery_note=None))
                 deferred_output = self._deferred_print_error(flags, unavailable_print_roles)
                 if deferred_output:

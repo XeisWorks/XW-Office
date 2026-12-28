@@ -1684,6 +1684,49 @@ def test_start_preserves_payment_warning_after_later_successful_steps() -> None:
     assert "Payment-Status nicht buchbar (NOT_PAID)" in flags.payment_warning
 
 
+@pytest.mark.parametrize("failed_role", ["invoice", "label"])
+def test_resume_keeps_printed_note_and_address_after_partial_output(
+    monkeypatch: pytest.MonkeyPatch, failed_role: str,
+) -> None:
+    summary = InvoiceSummary(id="42", status=1000, order_reference="20528")
+    service = InvoiceProcessingService(AppConfig(), _InvoiceClientStub([summary]), _RepoStub({}))  # type: ignore[arg-type]
+    monkeypatch.setattr(service, "_load_summary_by_id", lambda _: summary)
+    monkeypatch.setattr(service, "_start_delivery_kind", lambda _: "physical")
+    events = []
+    address = ["Muster", "Hauptstrasse 1", "1010 Wien"]
+    service.write_fulfillment_flags(summary.id, FulfillmentFlags(
+        last_run_iso=datetime.now(timezone.utc).isoformat(), last_error="Druck nachholen:",
+        mail_sent=True, payment_booked=True, wix_fulfilled=True,
+        pending_delivery_note={"address_lines": address},
+    ))
+    monkeypatch.setattr(service, "_print_deferred_delivery_note", lambda _: events.append("note"))
+    monkeypatch.setattr(service, "_run_optional_aftercare_delivery_note_step", lambda *_: pytest.fail("unexpected lookup"))
+
+    def print_step(role, flags):
+        events.append(role)
+        if role == failed_role and events.count(role) == 1:
+            raise RuntimeError("offline")
+        return replace(flags, **{f"{role}_printed": True})
+
+    def print_label(_row, flags, **kwargs):
+        assert kwargs["shipping_lines_override"] == tuple(address)
+        return print_step("label", flags)
+
+    monkeypatch.setattr(service, "_run_invoice_print_step", lambda _, flags: print_step("invoice", flags))
+    monkeypatch.setattr(service, "_run_label_print_step", print_label)
+    options = dict(should_abort=None, progress_callback=None, mail_recipient_override=None)
+    first = service._resume_incomplete_fulfillment(**options)
+    assert first["failures"] == 1
+    saved = service.read_fulfillment_flags(summary.id)
+    assert saved.pending_delivery_note == {"address_lines": address, "printed": True}
+    assert saved.invoice_printed == (failed_role == "label")
+    assert service._resume_incomplete_fulfillment(**options)["successful"] == 1
+    assert events.count("note") == 1
+    assert events.count("invoice") == (2 if failed_role == "invoice" else 1)
+    assert events.count("label") == (2 if failed_role == "label" else 1)
+    assert service.read_fulfillment_flags(summary.id).pending_delivery_note is None
+
+
 def test_start_resume_retries_stock_warning_after_other_steps_completed() -> None:
     summary = InvoiceSummary(
         id="stock-resume-1",
