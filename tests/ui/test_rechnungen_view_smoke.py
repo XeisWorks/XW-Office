@@ -5404,9 +5404,10 @@ def test_sorted_invoice_action_requires_left_click(qtbot: QtBot, monkeypatch: py
     calls = []
     monkeypatch.setattr(view, "_run_row_action", lambda summary, action: calls.append((summary.id, action)))
     monkeypatch.setattr(view._actions_delegate, "visible_action_at_x", lambda *args: "post")
-    view.resize(1200, 800)
+    view.resize(1600, 800)
     view.show()
     table = view._table
+    table.setFixedWidth(1100)
     view._summaries = [InvoiceSummary(id=str(i), invoiceNumber=f"RE-{i}") for i in range(2)]
     table.set_data([item.as_table_row() for item in view._summaries])
     model = table.model()
@@ -5414,10 +5415,11 @@ def test_sorted_invoice_action_requires_left_click(qtbot: QtBot, monkeypatch: py
     index = model.index(0, _TABLE_COLUMNS.index("AKTIONEN"))
     assert model.mapToSource(index).row() == 1
     table.scrollTo(index)
+    qtbot.waitUntil(lambda: table.indexAt(table.visualRect(index).center()) == index)
     point = table.visualRect(index).center()
     qtbot.mouseClick(table.viewport(), Qt.MouseButton.RightButton, pos=point)
     assert not calls
-    qtbot.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    qtbot.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=table.visualRect(index).center())
     assert calls == [("1", "post")]
 
 
