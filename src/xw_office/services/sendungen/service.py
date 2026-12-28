@@ -147,6 +147,20 @@ class _SendungBusinessContext:
     confidence_notes: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class _ShippingAddress:
+    lines: list[str]
+    customer_name: str
+    verified: bool
+
+    def names(self) -> list[str]:
+        return [line for line in self.lines[:2] if not re.search(r"\d", line)]
+
+    def recipient(self) -> str:
+        names = self.names()
+        return self.customer_name or (names[0] if names else self.lines[0])
+
+
 class OffeneSendungenService:
     """Manage open shipping requests with persistence and optional AI support."""
 
@@ -1520,8 +1534,6 @@ class OffeneSendungenService:
             order_number = self._extract_order_number(reference_text)
         if not order_number and case.source_type != _SOURCE_GRAPH:
             order_number = case.order_number
-        customer_name = ""
-        address_lines: list[str] = []
         products: list[SendungProductLine] = []
         sources: list[str] = []
         notes: list[str] = []
@@ -1586,22 +1598,8 @@ class OffeneSendungenService:
                 )
                 notes.append("sevDesk-Rechnungsdetails konnten nicht vollstaendig geladen werden.")
 
-        customer_emails = {
-            match.casefold()
-            for match in re.findall(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", thread_text, re.I)
-            if not match.casefold().endswith("@xeisworks.at")
-        }
-        if (
-            case.sender
-            and "@" in case.sender
-            and not case.sender.casefold().endswith("@xeisworks.at")
-        ):
-            customer_emails.add(case.sender.casefold())
-        customer_email = next(iter(customer_emails)) if len(customer_emails) == 1 else ""
-
+        customer_email = "" if confirmed else self._shipping_customer_email(case, thread_text)
         wix = self._wix_orders
-        if confirmed:
-            customer_email = ""
         if wix is not None and (order_number or customer_email):
             try:
                 resolver = getattr(wix, "resolve_latest_shipping_address", None)
@@ -1641,59 +1639,22 @@ class OffeneSendungenService:
                     if str(order.get("number")) == order_number:
                         billing_address = WixOrdersClient.billing_address_lines_from_order(order)
                 if not products:
-                    item_loader = getattr(wix, "fetch_order_line_items", None)
-                    wix_items = item_loader(order_number) if callable(item_loader) else []
-                    for item in wix_items or []:
-                        if bool(getattr(item, "is_digital", False)):
-                            continue
-                        name = str(getattr(item, "name", "") or "").strip()
-                        if not name or self._is_non_product_position(name):
-                            continue
-                        products.append(
-                            SendungProductLine(
-                                quantity=str(getattr(item, "qty", 1) or 1),
-                                name=name,
-                                sku=str(getattr(item, "sku", "") or "").strip(),
-                                note=str(getattr(item, "note", "") or "").strip(),
-                            )
-                        )
+                    products = self._shipping_wix_products(wix, order_number)
                     if products:
                         sources.append("wix-products")
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Wix order lookup failed for sendung %s: %s", case.id, exc)
                 notes.append("Wix-Bestelldaten konnten nicht vollstaendig geladen werden.")
 
-        invoice_names = [line for line in invoice_address[:2] if not re.search(r"\d", line)]
-        wix_names = [line for line in wix_address[:2] if not re.search(r"\d", line)]
-        verified_order = bool(confirmed and confirmed[0])
-        invoice_matches = bool(invoice_address) and (
-            (verified_order and confirmed is not None and bool(invoice_number) and invoice_number == confirmed[1])
-            or
-            any(self._name_matches_case(name, case, thread_text) for name in invoice_names)
-            or any(
-                self._names_match(invoice_name, wix_name)
-                for invoice_name in invoice_names
-                for wix_name in wix_names
-            )
-        )
-        wix_matches = bool(wix_address) and (
-            verified_order
-            or
-            any(self._name_matches_case(name, case, thread_text) for name in wix_names)
-            or any(
-                self._names_match(wix_name, invoice_name)
-                for wix_name in wix_names
-                for invoice_name in invoice_names
-            )
-        )
-        if wix_matches:
-            address_lines = wix_address
-            customer_name = wix_customer_name or (wix_names[0] if wix_names else wix_address[0])
-        elif invoice_matches:
-            address_lines = invoice_address
-            customer_name = invoice_customer_name or (invoice_names[0] if invoice_names else invoice_address[0])
-        elif wix_address or invoice_address:
-            notes.append("Bestell-/Rechnungsadresse nicht übernommen: Name nicht bestätigt.")
+        verified_order, verified_invoice = self._verified_shipping_references(confirmed, invoice_number)
+        invoice_candidate = _ShippingAddress(invoice_address, invoice_customer_name, verified_invoice)
+        wix_candidate = _ShippingAddress(wix_address, wix_customer_name, verified_order)
+        selected = self._select_shipping_address(case, thread_text, invoice_candidate, wix_candidate)
+        address_lines = selected.lines if selected else []
+        customer_name = selected.recipient() if selected else ""
+        if selected is None:
+            if wix_address or invoice_address:
+                notes.append("Bestell-/Rechnungsadresse nicht übernommen: Name nicht bestätigt.")
 
         if address_lines and confirmed is None and self._outgoing_salutation_conflicts(case, thread_text, address_lines[0]):
             address_lines = []
@@ -1712,6 +1673,69 @@ class OffeneSendungenService:
             source="+".join(dict.fromkeys(source for source in sources if source)),
             confidence_notes=tuple(notes),
         )
+
+    def _shipping_wix_products(self, wix: WixOrdersClient, order_number: str) -> list[SendungProductLine]:
+        products: list[SendungProductLine] = []
+        item_loader = getattr(wix, "fetch_order_line_items", None)
+        wix_items = item_loader(order_number) if callable(item_loader) else []
+        for item in wix_items or []:
+            if bool(getattr(item, "is_digital", False)):
+                continue
+            name = str(getattr(item, "name", "") or "").strip()
+            if not name or self._is_non_product_position(name):
+                continue
+            products.append(
+                SendungProductLine(
+                    quantity=str(getattr(item, "qty", 1) or 1),
+                    name=name,
+                    sku=str(getattr(item, "sku", "") or "").strip(),
+                    note=str(getattr(item, "note", "") or "").strip(),
+                )
+            )
+        return products
+
+    @staticmethod
+    def _shipping_customer_email(case: SendungCase, thread_text: str) -> str:
+        customer_emails = {
+            match.casefold()
+            for match in re.findall(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", thread_text, re.I)
+            if not match.casefold().endswith("@xeisworks.at")
+        }
+        if (
+            case.sender
+            and "@" in case.sender
+            and not case.sender.casefold().endswith("@xeisworks.at")
+        ):
+            customer_emails.add(case.sender.casefold())
+        return next(iter(customer_emails)) if len(customer_emails) == 1 else ""
+
+    @staticmethod
+    def _verified_shipping_references(confirmed: tuple[str, str] | None, invoice_number: str) -> tuple[bool, bool]:
+        if not confirmed or not confirmed[0]:
+            return False, False
+        return True, bool(invoice_number and invoice_number == confirmed[1])
+
+    @classmethod
+    def _select_shipping_address(
+        cls,
+        case: SendungCase,
+        thread_text: str,
+        invoice: _ShippingAddress,
+        wix: _ShippingAddress,
+    ) -> _ShippingAddress | None:
+        wix_names = wix.names()
+        invoice_names = invoice.names()
+        if wix.verified and wix.lines:
+            return wix
+        if any(cls._name_matches_case(name, case, thread_text) for name in wix_names):
+            return wix
+        if any(cls._names_match(left, right) for left in wix_names for right in invoice_names):
+            return wix
+        if invoice.verified and invoice.lines:
+            return invoice
+        if any(cls._name_matches_case(name, case, thread_text) for name in invoice_names):
+            return invoice
+        return None
 
     @staticmethod
     def _name_parts(value: str) -> list[tuple[str, ...]]:
