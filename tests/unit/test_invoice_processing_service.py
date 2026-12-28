@@ -1852,7 +1852,7 @@ def test_resume_stops_after_payment_when_reviewed_identity_changes(monkeypatch, 
     assert result["successful"] == 0
     flags = service.read_fulfillment_flags(summary.id)
     assert flags.payment_booked and not flags.wix_fulfilled and not flags.mail_sent
-    assert flags.last_error
+    assert flags.last_error == "Rechnungsdaten geändert. START erneut prüfen."
 
 
 def test_start_resume_reports_uncertain_mail_without_retry_or_refreshing_age() -> None:

@@ -3109,11 +3109,16 @@ class InvoiceProcessingService:
                 flags = persist(summary, self._run_payment_step(summary, flags))
                 refreshed = self._refresh_finalized_start_summary(summary)
                 if not self._matches_reviewed_invoice(refreshed, summary):
-                    persist(summary, self._with_error(flags, RuntimeError("Rechnungsdaten ge?ndert. START erneut pr?fen.")))
+                    error = RuntimeError("Rechnungsdaten geändert. START erneut prüfen.")
+                    persist(summary, self._with_error(flags, error))
                     return "changed"
                 summary = refreshed
+                if self.get_start_hold(summary.id) is not None:
+                    return None
             if not flags.wix_fulfilled:
                 flags = persist(summary, self._run_product_step_compat(summary, flags))
+                if self.get_start_hold(summary.id) is not None:
+                    return None
             if not flags.mail_sent:
                 blocked = self._blocked_resume_mail(summary.id, flags)
                 if blocked is not None:

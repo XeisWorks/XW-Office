@@ -185,6 +185,56 @@ def test_customer_mail_is_reviewed_before_resuming_finalized_order(monkeypatch) 
     assert result["successful_invoice_ids"] == []
 
 
+@pytest.mark.parametrize("hold_after", ["payment", "wix"])
+def test_resume_respects_new_hold_between_completed_steps(monkeypatch, hold_after):
+    service = InvoiceProcessingService(AppConfig(), _InvoiceClientStub(), _RepoStub(), None)
+    summary = InvoiceSummary(id="1", invoiceNumber="RE-1", order_reference="21427", status=200)
+    service.write_fulfillment_flags(summary.id, FulfillmentFlags(
+        payment_applicable=True, wix_applicable=True, last_run_iso=datetime.now(timezone.utc).isoformat(),
+    ))
+    monkeypatch.setattr(service, "_load_summary_by_id", lambda _: summary)
+    monkeypatch.setattr(service, "_start_delivery_kind", lambda _: "digital")
+    monkeypatch.setattr(service, "_refresh_finalized_start_summary", lambda row: row)
+    held = set()
+    monkeypatch.setattr(service, "get_start_hold", lambda key: True if key in held else None)
+
+    def finish_step(role, flags):
+        if role == hold_after:
+            held.add(summary.id)
+        return replace(flags, **{"payment_booked" if role == "payment" else "wix_fulfilled": True})
+
+    monkeypatch.setattr(service, "_run_payment_step", lambda _, flags: finish_step("payment", flags))
+    monkeypatch.setattr(service, "_run_product_step_compat", lambda _, flags: finish_step("wix", flags))
+    monkeypatch.setattr(service, "_run_mail_step", lambda *_a, **_kw: pytest.fail("mail despite hold"))
+    result = service._resume_incomplete_fulfillment(
+        should_abort=None, progress_callback=None, mail_recipient_override=None,
+    )
+    saved = service.read_fulfillment_flags(summary.id)
+    assert saved.payment_booked and not saved.mail_sent
+    assert saved.wix_fulfilled == (hold_after == "wix")
+    assert result["successful"] == result["failures"] == 0
+
+
+def test_resume_abort_stops_before_next_invoice_and_preserves_completed_work(monkeypatch):
+    service = InvoiceProcessingService(AppConfig(), _InvoiceClientStub(), _RepoStub(), None)
+    rows = [InvoiceSummary(id=key, status=200, order_reference="21427") for key in ("1", "2")]
+    flags = FulfillmentFlags(payment_applicable=True, mail_sent=True, wix_fulfilled=True,
+                             last_run_iso=datetime.now(timezone.utc).isoformat())
+    monkeypatch.setattr(service, "_prepare_start_resume", lambda **_: (
+        {row.id: flags for row in rows}, [(row, "digital") for row in rows], [], 0,
+    ))
+    monkeypatch.setattr(service, "_refresh_finalized_start_summary", lambda row: row)
+    monkeypatch.setattr(service, "_run_payment_step", lambda _, state: replace(state, payment_booked=True))
+    checks = iter([False, True])
+    result = service._resume_incomplete_fulfillment(
+        should_abort=lambda: next(checks), progress_callback=None, mail_recipient_override=None,
+    )
+    assert result["aborted"] is True
+    assert result["successful_invoice_ids"] == ["1"]
+    assert service.read_fulfillment_flags("1").payment_booked
+    assert not service.read_fulfillment_flags("2").payment_booked
+
+
 def test_start_refresh_preserves_embedded_contact_name(monkeypatch) -> None:
     service = InvoiceProcessingService(AppConfig(), _InvoiceClientStub(), _RepoStub(), None)
     service._invoices.fetch_invoice_by_id = lambda _invoice_id: {"id": "42", "status": 200}
