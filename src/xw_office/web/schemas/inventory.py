@@ -62,6 +62,26 @@ class StockOut(BaseModel):
     updated_at: datetime.datetime
 
 
+class VariantPolicyOut(BaseModel):
+    variant_id: uuid.UUID
+    sku: str
+    article_kind: str
+    producible: bool
+    status: str
+    on_hand: int | None
+    reserved: int | None
+    available: int | None
+    minimum: int | None
+    print_mode: str | None
+    locked: bool
+    recommendation: dict[str, object]
+    stale: bool
+    alarm_mode: str
+    reorder_point: int | None
+    target_stock: int
+    incoming: int
+
+
 class ThresholdUpdateRequest(BaseModel):
     location_code: str = "MAIN"
     reorder_point: int | None = None

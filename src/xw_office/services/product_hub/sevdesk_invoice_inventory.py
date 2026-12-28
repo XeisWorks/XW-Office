@@ -1,4 +1,4 @@
-"""Generic read/poll adapter for final sevDesk invoices outside XW-Office."""
+﻿"""Generic read/poll adapter for final sevDesk invoices outside XW-Office."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -7,6 +7,7 @@ from typing import Callable, Protocol
 
 from xw_office.services.product_hub.invoice_inventory import InvoiceInventoryBookingService, InvoiceInventoryLine
 from xw_office.repositories.product_hub_inventory import NegativeStockError
+from xw_office.repositories.product_hub import ResolvedSku
 from xw_office.services.product_hub.sevdesk_feed_validation import document_state, feed_quantity
 
 
@@ -43,6 +44,8 @@ class SevdeskInvoiceInventoryPoller:
         invoices = self._provider.list_final_invoices(since=since)
         bulk_positions = _bulk_positions(self._provider, invoices, "list_invoice_positions_bulk", "invoice")
         for invoice in invoices:
+            if str(invoice.get("invoiceType") or "").strip().upper() == "MA":
+                continue
             state = document_state(invoice)
             if state == "draft":
                 continue
@@ -59,84 +62,80 @@ class SevdeskInvoiceInventoryPoller:
                 if bulk_positions is not None
                 else self._provider.list_invoice_positions(invoice_id)
             )
-            for position in positions:
-                if str(position.get("kind") or "product").strip().casefold() not in {"product", ""}:
-                    continue
-                quantity = feed_quantity(position)
-                if quantity is None or quantity != quantity.to_integral_value():
-                    result.needs_review.append(f"{invoice_id}: ungültige/bruchteilige Positionsmenge")
-                    continue
-                if quantity == 0:
-                    continue
-                quantity_int = int(quantity)
-                sku = _sku(position)
-                position_key = _position_key(position)
-                if not sku or not position_key:
-                    result.needs_review.append(
-                        f"{invoice_id}: Position ohne stabile Positions-ID oder SKU"
-                    )
-                    continue
-                resolved = self._booking.resolve_physical_sku(sku)
-                if resolved is None:
-                    result.needs_review.append(f"{invoice_id}: SKU {sku} nicht eindeutig physisch auflösbar")
-                    continue
-                try:
-                    applied = self._booking.apply_line(
-                        InvoiceInventoryLine(
-                            document_id=invoice_id,
-                            position_key=position_key,
-                            variant_id=resolved.variant.id,
-                            quantity=quantity_int,
-                            source_revision=revision,
-                        ),
-                        source="sevdesk.final_invoice_poll",
-                    )
-                except NegativeStockError as exc:
-                    if self._on_shortage is not None:
-                        try:
-                            self._on_shortage(
-                                InvoiceInventoryLine(
-                                    document_id=invoice_id,
-                                    position_key=position_key,
-                                    variant_id=resolved.variant.id,
-                                    quantity=quantity_int,
-                                    source_revision=revision,
-                                ),
-                                exc,
-                            )
-                        except Exception as callback_exc:  # noqa: BLE001
-                            result.errors.append(
-                                f"{invoice_id}/{position_key}: Unterdeckungs-Callback fehlgeschlagen: {callback_exc}"
-                            )
-                    result.needs_review.append(
-                        f"{invoice_id}/{position_key}: Bestand reicht für externe Freigabe nicht aus: {exc}"
-                    )
-                    continue
-                except ValueError as exc:
-                    result.errors.append(f"{invoice_id}: {exc}")
-                    continue
-                if applied.status == "already_applied":
-                    result.already_applied += 1
-                else:
-                    result.processed += 1
-                if self._on_applied is not None:
-                    mirror = self._on_applied(
-                        InvoiceInventoryLine(
-                            document_id=invoice_id,
-                            position_key=position_key,
-                            variant_id=resolved.variant.id,
-                            quantity=quantity_int,
-                            source_revision=revision,
-                        ),
-                        applied,
-                    )
-                    mirror_status = str(getattr(mirror, "status", ""))
-                    if mirror_status not in {"mirrored", "already_applied"}:
-                        result.needs_review.append(
-                            f"{invoice_id}/{position_key}: Legacy-Mirror {mirror_status or 'unbekannt'} "
-                            f"{getattr(mirror, 'detail', '')}".strip()
-                        )
+            if not positions:
+                result.needs_review.append(f"{invoice_id}: Belegpositionen fehlen")
+                continue
+            self._book_positions(invoice_id, revision, positions, result)
         return result
+
+    def _book_positions(
+        self, invoice_id: str, revision: str, positions: list[dict[str, object]], result: InvoicePollResult
+    ) -> None:
+        variants = self._booking.resolve_feed_skus([_sku(position) for position in positions])
+        lines: dict[str, InvoiceInventoryLine] = {}
+        for position in positions:
+            try:
+                line = _invoice_line(invoice_id, revision, position, variants)
+            except ValueError as exc:
+                result.needs_review.append(f"{invoice_id}: {exc}")
+                continue
+            if line is not None:
+                lines[line.position_key] = line
+        for line in lines.values():
+            self._book(line, result)
+
+    def _book(self, line: InvoiceInventoryLine, result: InvoicePollResult) -> None:
+        try:
+            applied = self._booking.apply_line(line, source="sevdesk.final_invoice_poll")
+        except NegativeStockError as exc:
+            self._shortage(line, exc, result)
+            return
+        except ValueError as exc:
+            result.errors.append(f"{line.document_id}: {exc}")
+            return
+        if applied.status == "already_applied":
+            result.already_applied += 1
+        else:
+            result.processed += 1
+        if self._on_applied is not None:
+            mirror = self._on_applied(line, applied)
+            status = str(getattr(mirror, "status", ""))
+            if status not in {"mirrored", "already_applied"}:
+                result.needs_review.append(
+                    f"{line.document_id}/{line.position_key}: Legacy-Mirror {status or 'unbekannt'} "
+                    f"{getattr(mirror, 'detail', '')}".strip()
+                )
+
+    def _shortage(self, line: InvoiceInventoryLine, error: Exception, result: InvoicePollResult) -> None:
+        reference = f"{line.document_id}/{line.position_key}"
+        if self._on_shortage is not None:
+            try:
+                self._on_shortage(line, error)
+            except Exception as exc:  # noqa: BLE001
+                result.errors.append(f"{reference}: Unterdeckungs-Callback fehlgeschlagen: {exc}")
+        result.needs_review.append(f"{reference}: Bestand reicht für externe Freigabe nicht aus: {error}")
+
+
+def _invoice_line(
+    invoice_id: str, revision: str, position: dict[str, object], variants: dict[str, ResolvedSku | None]
+) -> InvoiceInventoryLine | None:
+    if str(position.get("kind") or "product").strip().casefold() not in {"product", ""}:
+        return None
+    sku = _sku(position)
+    if sku in variants and variants[sku] is None:
+        return None
+    quantity = feed_quantity(position)
+    if quantity is None or quantity != quantity.to_integral_value():
+        raise ValueError("ungültige/bruchteilige Positionsmenge")
+    if not quantity:
+        return None
+    position_key = _position_key(position)
+    if not sku or not position_key:
+        raise ValueError("Position ohne stabile Positions-ID oder SKU")
+    resolved = variants.get(sku)
+    if resolved is None:
+        raise ValueError(f"SKU {sku} nicht eindeutig physisch auflösbar")
+    return InvoiceInventoryLine(invoice_id, position_key, resolved.variant.id, int(quantity), source_revision=revision)
 
 
 def _sku(position: dict[str, object]) -> str:

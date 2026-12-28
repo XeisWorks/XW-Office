@@ -383,6 +383,7 @@ class InvoiceProcessingService:
         self._drafts = draft_invoice_service
         self._inventory = inventory_service
         self._start_stock_booking_enabled = config.inventory.start_stock_booking_enabled
+        self._check_inventory_mode = bool(config.database_url or config.product_hub.inventory_master_enabled)
         self._delivery_notes = delivery_note_service or DeliveryNoteService()
         self._customer_aftercare = customer_aftercare
         self._offene_sendungen = offene_sendungen
@@ -2083,6 +2084,8 @@ class InvoiceProcessingService:
         """Finalize one invoice behind the same durable claim used by START/manual paths."""
         if send_type not in {"VPR", "VPDF"}:
             raise ValueError("Rechnungsfreigabe erlaubt nur VPR oder VPDF, keinen sevDesk-Mailversand.")
+        if self._check_inventory_mode and self._inventory is not None:
+            self._inventory.require_booking_mode(position_booking=self.invoice_inventory_enabled)
         claim = self._operation_claims.acquire(invoice_id, "invoice_finalize")
         if not claim.acquired:
             if claim.state == "succeeded":

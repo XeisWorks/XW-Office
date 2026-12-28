@@ -11,6 +11,8 @@ from scripts.product_hub.export_inventory_snapshot import _resolve_database_url,
 from xw_office.models.base import Base
 from xw_office.models.product_hub_inventory import InventoryLocation, InventoryStock
 from xw_office.models.settings_kv import SettingKV
+from xw_office.services.product_hub.inventory_policy import OPENING_KEY, RECOUNT_KEY
+from xw_office.services.product_hub.replenishment import INCOMING_KEY
 
 
 def test_export_inventory_snapshot_contains_inventory_state(tmp_path: Path) -> None:
@@ -35,6 +37,8 @@ def test_export_inventory_snapshot_contains_inventory_state(tmp_path: Path) -> N
                 value_json='{"first_eligible_date":"2026-11-12"}',
             )
         )
+        for key in (INCOMING_KEY, OPENING_KEY, RECOUNT_KEY, "inventory.stock_levels", "inventory.products"):
+            session.add(SettingKV(key=key, value_json="{}"))
         session.commit()
 
     output = tmp_path / "inventory-cutover.json"
@@ -44,6 +48,8 @@ def test_export_inventory_snapshot_contains_inventory_state(tmp_path: Path) -> N
     stored = json.loads(output.read_text(encoding="utf-8"))
     assert stored["tables"] == payload["tables"]
     assert stored["tables"]["inventory_stock"][0]["on_hand"] == 7
+    for key in (INCOMING_KEY, OPENING_KEY, RECOUNT_KEY, "inventory.stock_levels", "inventory.products"):
+        assert stored["operational_settings"][key] == "{}"
     assert payload["operational_settings"]["product_hub.sevdesk_invoice_feed_start.v1"] == (
         '{"first_eligible_date":"2026-11-12"}'
     )

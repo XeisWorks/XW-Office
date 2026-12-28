@@ -46,7 +46,7 @@ current planning markdown and PROGRESS.md.
 from __future__ import annotations
 
 import datetime
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import uuid
@@ -54,13 +54,18 @@ import uuid
 from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
-from xw_office.models.product_hub_inventory import InventoryAlert, InventoryMovement
+from xw_office.models.product_hub_inventory import InventoryAlert, InventoryLocation, InventoryMovement, InventoryStock
 from xw_office.repositories.product_hub import ProductFilter, ProductHubRepository, ResolvedSku
 from xw_office.repositories.product_hub_inventory import InventoryRepository, NegativeStockError
 from xw_office.repositories.product_hub_sync import SyncRepository, append_outbox_event
 from xw_office.repositories.settings_kv import SettingKvRepository
 from xw_office.services.product_hub.inventory_forecast import FinalizedSale, ReorderPointResult, calculate_reorder_point
+from xw_office.services.product_hub.inventory_policy import (
+    resolve_article_kind,
+    OPENING_KEY, PrintPlan, local_print_tracking, opening_blocks, require_clear_variant,
+)
 from xw_office.services.product_hub.inventory_audit import InventoryAuditReport, InventoryAuditRow, audit_inventory_sources
+from xw_office.services.product_hub.replenishment import deliveries
 
 DEFAULT_LOCATION_CODE = "MAIN"
 DEFAULT_LOCATION_NAME = "Hauptlager"
@@ -106,6 +111,17 @@ class InventoryAlertDetail:
     forecast_refreshed_at: datetime.datetime | None = None
     target_stock: int = 0
     suggested_order_quantity: int = 0
+    available: int = 0
+    shelf: str = ""
+    kind: str = ""
+    incoming: int = 0
+    expected: str = ""
+
+
+def _replenishment(stock: InventoryStock | None, incoming: int) -> int:
+    if stock is None or stock.target_stock <= stock.reorder_point:
+        return 0
+    return max(0, stock.target_stock - stock.available - incoming)
 
 
 class MovementResult:
@@ -261,9 +277,6 @@ class InventoryV2Service:
         location = inventory.get_or_create_location(
             code=location_code, name=DEFAULT_LOCATION_NAME
         )
-        before_stock = inventory.get_stock(variant_id, location.id)
-        before_on_hand = before_stock.on_hand if before_stock is not None else 0
-
         movement = inventory.record_movement(
             variant_id=variant_id,
             location_id=location.id,
@@ -277,10 +290,7 @@ class InventoryV2Service:
             occurred_at=occurred_at,
         )
 
-        alert_opened = self._apply_alert_crossing(
-            variant_id, location.id, before_on_hand, movement.on_hand_after,
-            inventory=inventory,
-        )
+        alert_opened = inventory.reconcile_alert(variant_id, location.id)
         # A caller-supplied session means the enclosing operation owns commit.
         # Defer outbox creation until that commit has succeeded.
         if alert_opened is not None and session is None:
@@ -336,7 +346,7 @@ class InventoryV2Service:
             forecast_data_quality=forecast_data_quality,
             forecast_refreshed_at=forecast_refreshed_at,
         )
-        alert_opened = self._refresh_alert_state(variant_id, location.id, stock.on_hand)
+        alert_opened = self._inventory.reconcile_alert(variant_id, location.id)
         if alert_opened is not None:
             self._emit_flow_task_intent(alert_opened, variant_id)
         return stock
@@ -362,95 +372,52 @@ class InventoryV2Service:
             sellable_since=sellable_since,
             fixed_reorder_point=fixed_reorder_point,
         )
-        self.update_thresholds(
-            variant_id=variant_id,
-            location_code=location_code,
-            reorder_point=result.active_reorder_point,
-            # Keep the automatic proposal visible even when a fixed override is active.
-            automatic_reorder_point=result.automatic_reorder_point,
-            reorder_mode="fixed" if fixed_reorder_point is not None else "auto",
-            forecast_net_sold_units=result.net_sold_units,
-            forecast_full_sellable_months=result.full_sellable_months,
-            forecast_window_start=result.window_start,
-            forecast_window_end=result.window_end,
-            forecast_data_quality=result.data_quality,
-            forecast_refreshed_at=datetime.datetime.now(datetime.timezone.utc),
-        )
+        product = self._products.get_product(variant.product_id)
+        if product is not None and (resolve_article_kind(variant, product)) == "pod":
+            result = replace(result, automatic_reorder_point=0, active_reorder_point=fixed_reorder_point or 0,
+                             data_quality="pod", used_initial_value=False)
+        return self._persist_forecast(variant_id, location_code, result)
+
+    def _persist_forecast(
+        self, variant_id: uuid.UUID, location_code: str, result: ReorderPointResult
+    ) -> ReorderPointResult:
+        with session_scope(self._session_factory) as session:
+            repository = InventoryRepository(session)
+            location = repository.get_or_create_location(code=location_code, name=DEFAULT_LOCATION_NAME)
+            session.get_one(InventoryLocation, location.id, with_for_update=True)
+            stock = session.get(InventoryStock, (variant_id, location.id), with_for_update=True)
+            if stock is not None and stock.reorder_mode == "off":
+                return replace(result, active_reorder_point=stock.reorder_point)
+            if stock is not None and stock.reorder_mode == "fixed":
+                result = replace(result, active_reorder_point=stock.reorder_point, fixed_reorder_point=stock.reorder_point)
+            repository.set_stock_thresholds(
+                variant_id, location.id, reorder_point=result.active_reorder_point,
+                automatic_reorder_point=result.automatic_reorder_point,
+                reorder_mode="fixed" if result.fixed_reorder_point is not None else "auto",
+                forecast_net_sold_units=result.net_sold_units,
+                forecast_full_sellable_months=result.full_sellable_months,
+                forecast_window_start=result.window_start, forecast_window_end=result.window_end,
+                forecast_data_quality=result.data_quality, forecast_refreshed_at=datetime.datetime.now(datetime.timezone.utc),
+            )
+            opened = self._forecast_alert(session, variant_id, location.id)
+            if opened is not None:
+                session.expunge(opened)
+        if opened is not None:
+            self._emit_flow_task_intent(opened, variant_id)
         return result
 
-    def _refresh_alert_state(
-        self, variant_id: uuid.UUID, location_id: uuid.UUID, observed_stock: int
-    ) -> InventoryAlert | None:
-        """Reconcile warnings against the current value after a policy change."""
-        stock = self._inventory.get_stock(variant_id, location_id)
-        threshold = stock.reorder_point if stock is not None else 0
-        if observed_stock <= threshold:
-            alert_type = "out_of_stock" if observed_stock <= 0 else "low_stock"
-            # A zero balance supersedes an earlier low-stock warning (and vice
-            # versa when a manual threshold refresh reclassifies the same
-            # balance). Keep exactly one active state per SKU/location.
-            for other_type in ("low_stock", "out_of_stock"):
-                if other_type == alert_type:
-                    continue
-                other = self._inventory.get_open_alert(variant_id, location_id, other_type)
-                if other is not None:
-                    self._inventory.resolve_alert(other.id)
-            existing = self._inventory.get_open_alert(variant_id, location_id, alert_type)
-            alert = self._inventory.open_or_update_alert(
-                variant_id=variant_id,
-                location_id=location_id,
-                alert_type=alert_type,
-                threshold=threshold,
-                observed_stock=observed_stock,
-            )
-            return None if existing is not None else alert
-        for alert_type in ("low_stock", "out_of_stock"):
-            existing = self._inventory.get_open_alert(variant_id, location_id, alert_type)
-            if existing is not None:
-                self._inventory.resolve_alert(existing.id)
-        return None
-
-    def _apply_alert_crossing(
-        self,
-        variant_id: uuid.UUID,
-        location_id: uuid.UUID,
-        before: int,
-        after: int,
-        *,
-        inventory: InventoryRepository | None = None,
-    ) -> InventoryAlert | None:
-        """Keep the single active warning in sync with the observed stock.
-
-        A new warning is emitted on the threshold crossing, or when an existing
-        low-stock warning changes class because the balance reaches zero.
-        """
-        repo = inventory or self._inventory
-        stock = repo.get_stock(variant_id, location_id)
-        threshold = stock.reorder_point if stock is not None else 0
-
-        if after <= threshold:
-            alert_type = "out_of_stock" if after <= 0 else "low_stock"
-            for other_type in ("low_stock", "out_of_stock"):
-                if other_type == alert_type:
-                    continue
-                other = repo.get_open_alert(variant_id, location_id, other_type)
-                if other is not None:
-                    repo.resolve_alert(other.id)
-            already_open = repo.get_open_alert(variant_id, location_id, alert_type)
-            alert = repo.open_or_update_alert(
-                variant_id=variant_id,
-                location_id=location_id,
-                alert_type=alert_type,
-                threshold=threshold,
-                observed_stock=after,
-            )
-            return None if already_open is not None else alert
-
-        if after > threshold:
-            for alert_type in ("low_stock", "out_of_stock"):
-                open_alert = repo.get_open_alert(variant_id, location_id, alert_type)
-                if open_alert is not None:
-                    repo.resolve_alert(open_alert.id)
+    @staticmethod
+    def _forecast_alert(session: Session, variant_id: uuid.UUID, location_id: uuid.UUID) -> InventoryAlert | None:
+        repository = InventoryRepository(session)
+        settings = SettingKvRepository(session)
+        raw = settings.get_value_json(OPENING_KEY)
+        if raw:
+            if variant_id in opening_blocks(settings):
+                return None
+            if any(row["variant_id"] == str(variant_id) for row in json.loads(raw)["rows"]):
+                return repository.reconcile_alert(variant_id, location_id)
+        if variant_id in repository.list_ledger_balances_by_variants([variant_id], location_id):
+            return repository.reconcile_alert(variant_id, location_id)
         return None
 
     def _emit_flow_task_intent(self, alert: InventoryAlert, variant_id: uuid.UUID) -> None:
@@ -497,6 +464,28 @@ class InventoryV2Service:
         stock = self._inventory.get_stock(variant_id, location.id)
         return stock.on_hand if stock is not None else 0
 
+    def internal_inventory_active(self) -> bool:
+        """A frozen cohort also protects against a stale service configuration."""
+        return self._master_enabled or bool(self._settings.get_value_json(OPENING_KEY))
+
+    def variant_policy(self, variant_id: uuid.UUID) -> dict[str, object] | None:
+        from xw_office.services.product_hub.inventory_state import variant_state
+
+        with session_scope(self._session_factory) as session:
+            return variant_state(session, variant_id)
+
+    def available_rules(self, variant_ids: list[uuid.UUID]) -> dict[uuid.UUID, tuple[int, int, str]]:
+        """Return free shelf copies and the active minimum in one stock query."""
+        blocked = opening_blocks(self._settings)
+        location = self._inventory.get_location_by_code(DEFAULT_LOCATION_CODE)
+        rules = {key: (0, 1, "minimum") for key in variant_ids if key not in blocked}
+        if location is not None:
+            for stock in self._inventory.list_stock_by_variants(list(rules), location.id):
+                rules[stock.variant_id] = (stock.available, max(1, stock.default_reprint_qty), "minimum")
+        for rule in self._products.list_print_rules_for_variants(list(rules)):
+            rules[rule.variant_id] = (rules[rule.variant_id][0], max(1, rule.reprint_batch_qty), "multiple")
+        return rules
+
     def variant_on_hand_many(
         self,
         variant_ids: list[uuid.UUID],
@@ -518,6 +507,9 @@ class InventoryV2Service:
         """Resolve an exact Hub SKU for desktop consumers without exposing the repository."""
         return self._products.resolve_sku(sku)
 
+    def require_clear_variant(self, variant_id: uuid.UUID) -> None:
+        require_clear_variant(variant_id, opening_blocks(self._settings))
+
     def resolve_variants_by_skus(self, skus: list[str]) -> dict[str, ResolvedSku]:
         """Resolve exact Hub SKUs and aliases with batched repository reads."""
         return self._products.resolve_skus(skus)
@@ -529,6 +521,7 @@ class InventoryV2Service:
     def list_open_alert_details(self) -> list[InventoryAlertDetail]:
         """Return open alerts enriched for the RECHNUNGEN popup."""
         details: list[InventoryAlertDetail] = []
+        notes = deliveries(self._settings)
         for alert in self._inventory.list_open_alerts():
             variant = self._products.get_variant(alert.variant_id)
             if variant is None:
@@ -536,6 +529,9 @@ class InventoryV2Service:
             product = self._products.get_product(variant.product_id)
             location = self._inventory.get_location_by_id(alert.location_id)
             stock = self._inventory.get_stock(alert.variant_id, alert.location_id)
+            delivery = notes.get(str(variant.id))
+            incoming = delivery.quantity if delivery else 0
+            kind = resolve_article_kind(variant, product) if product else ""
             details.append(
                 InventoryAlertDetail(
                     alert=alert,
@@ -564,22 +560,14 @@ class InventoryV2Service:
                     ),
                     forecast_data_quality=str(stock.forecast_data_quality if stock is not None else "unknown"),
                     forecast_refreshed_at=stock.forecast_refreshed_at if stock is not None else None,
-                    target_stock=(
-                        int(stock.target_stock)
-                        if stock is not None and int(stock.target_stock or 0) > 0
-                        else int(stock.reorder_point if stock is not None else alert.threshold or 0)
-                    ),
-                    suggested_order_quantity=max(
-                        0,
-                        (
-                            int(stock.target_stock)
-                            if stock is not None and int(stock.target_stock or 0) > 0
-                            else int(stock.reorder_point if stock is not None else alert.threshold or 0)
-                        ) - int(stock.on_hand if stock is not None else alert.observed_stock or 0),
-                    ),
+                    target_stock=stock.target_stock if stock is not None else 0,
+                    suggested_order_quantity=_replenishment(stock, incoming),
+                    kind=str(kind or ""), incoming=incoming, expected=delivery.expected if delivery else "",
+                    available=stock.available if stock is not None else int(alert.observed_stock or 0),
+                    shelf=str(variant.attributes.get("shelf") or ""),
                 )
             )
-        return details
+        return sorted(details, key=lambda item: (item.available > 0, item.shelf, item.sku))
 
     def reconcile_variant_stock(
         self, variant_id: uuid.UUID, *, sevdesk_on_hand: int, location_code: str = DEFAULT_LOCATION_CODE
@@ -978,6 +966,54 @@ class LegacyInventoryShadowBridge:
         self._products = ProductHubRepository(session_factory)
         self._inventory = InventoryRepository(session_factory)
         self._sync = SyncRepository(session_factory)
+
+    def book_production(self, sku: str, quantity: int, reference: str, key: str) -> int:
+        resolved = self._products.resolve_sku(sku)
+        if resolved is None:
+            raise ValueError(f"{sku}: Lagerausgabe prüfen")
+        inventory = InventoryV2Service(self._session_factory)
+        inventory.require_clear_variant(resolved.variant.id)
+        if not local_print_tracking(sku, resolved):
+            raise ValueError(f"{sku}: Lagerführung deaktiviert")
+        movement = inventory.record_movement(
+            variant_id=resolved.variant.id, delta=quantity, reason="print_run",
+            source="inventory.master.print_run", external_reference=reference, idempotency_key=key,
+        ).movement
+        if movement.variant_id != resolved.variant.id or movement.delta != quantity:
+            raise ValueError("Druckbuchung widerspricht dem gespeicherten Vorgang")
+        return inventory.variant_on_hand(resolved.variant.id)
+
+    def print_plans(
+        self, requirements: dict[str, int], *, review: dict[str, str] | None = None,
+    ) -> dict[str, PrintPlan]:
+        from xw_office.services.product_hub.inventory_policy import plan_variant
+
+        variants = self._products.resolve_skus(list(requirements))
+        location = self._inventory.get_location_by_code(DEFAULT_LOCATION_CODE)
+        stocks = {
+            stock.variant_id: stock for stock in self._inventory.list_stock_by_variants(
+                [item.variant.id for item in variants.values()], location.id
+            )
+        } if location else {}
+        plans = {}
+        rules = {rule.variant_id: rule for rule in self._products.list_print_rules_for_variants(
+            [item.variant.id for item in variants.values()]
+        )}
+        blocked = opening_blocks(SettingKvRepository(self._session_factory))
+        for sku, demand in requirements.items():
+            resolved = variants.get(sku)
+            try:
+                if resolved is None or resolved.matched_via != "sku" or sku == "XW-010":
+                    raise ValueError(f"{sku}: Lagerausgabe prüfen")
+                require_clear_variant(resolved.variant.id, blocked)
+                plans[sku] = plan_variant(
+                    sku, demand, resolved, stocks.get(resolved.variant.id), rules.get(resolved.variant.id)
+                )
+            except ValueError as exc:
+                if review is None:
+                    raise
+                review[sku] = str(exc)
+        return plans
 
     def load_stock_levels(self) -> dict[str, int]:
         """Return canonical Hub quantities keyed by exact active physical SKU."""

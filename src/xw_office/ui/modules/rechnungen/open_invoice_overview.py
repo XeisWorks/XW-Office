@@ -8,7 +8,12 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
-from xw_office.services.products.catalog import split_unreleased_titles
+from xw_office.services.products.catalog import StockStatus, split_unreleased_titles
+from xw_office.services.products.print_decision import PieceBlock
+from xw_office.repositories.product_hub import ResolvedSku
+from xw_office.services.product_hub.inventory_policy import (
+    PrintPlan, StockAvailability, build_print_plan, resolve_article_kind,
+)
 from xw_office.services.sevdesk.invoice_client import InvoiceSummary
 from xw_office.services.wix.client import WixOrdersClient
 
@@ -33,12 +38,116 @@ class PrintProductAggregate:
     article_kind: str = "external_print"
 
 
+def _ordered(item: PrintProductAggregate) -> int:
+    value = item.ordered_quantity if item.ordered_quantity is not None else item.quantity
+    return max(0, int(value or 0))
+
+
+def _sku(item: PrintProductAggregate) -> str:
+    return str(item.sku or "").strip().upper()
+
+
+def apply_guided_profile(block: PieceBlock, resolved: ResolvedSku, rule: tuple[int, int, str]) -> None:
+    product = block.product
+    variant, hub_product = resolved.variant, resolved.product
+    if product is None or resolved.matched_via != "sku":
+        return
+    kind = resolve_article_kind(variant, hub_product)
+    if kind not in ("pod", "external_print"):
+        return
+    if not all((variant.active, variant.stock_enabled, hub_product.active,
+                hub_product.status == "live", hub_product.product_type == "physical")):
+        return
+    block.product = replace(product, article_kind=kind, stock_enabled=True)
+    block.stock_status = StockStatus(
+        sku=block.sku, product_name=product.name, is_digital=False, on_hand=rule[0],
+        min_stock_target=product.print_rule.min_stock_target, reprint_batch_qty=rule[1],
+        print_mode=str(variant.attributes.get("print_mode") or rule[2]),
+    )
+
+
+def guided_profiles(blocks: list[PieceBlock]) -> dict[str, tuple[str, StockStatus]]:
+    """Do not combine distinct print configurations under a shared SKU."""
+    profiles: dict[str, tuple[str, StockStatus]] = {}
+    configs: dict[str, tuple[object, ...]] = {}
+    blocked: set[str] = set()
+    for block in blocks:
+        sku = block.sku.strip().upper()
+        if not sku or block.product is None or block.stock_status is None:
+            blocked.add(sku)
+            continue
+        profile = (block.product.article_kind, block.stock_status)
+        config = (block.product.print_file_path, block.print_profile_id, block.print_plan)
+        if (profiles.get(sku, profile), configs.get(sku, config)) != (profile, config):
+            blocked.add(sku)
+        profiles[sku] = profile
+        configs[sku] = config
+    return {sku: profile for sku, profile in profiles.items() if sku not in blocked}
+
+
+def plan_guided_products(
+    products: list[PrintProductAggregate], profiles: dict[str, tuple[str, StockStatus]],
+) -> list[PrintProductAggregate]:
+    """Allocate shelf copies first. A shared SKU has at most one production row."""
+    demand: dict[str, int] = defaultdict(int)
+    for item in products:
+        demand[_sku(item)] += _ordered(item)
+    plans = {sku: _guided_plan(demand[sku], kind, stock) for sku, (kind, stock) in profiles.items()}
+    used: dict[str, int] = defaultdict(int)
+    assigned: set[str] = set()
+    rows = []
+    for item in products:
+        sku = _sku(item)
+        plan = plans.get(sku)
+        if plan is None or sku == "XW-010":
+            rows.append(replace(item, quantity=0, ordered_quantity=_ordered(item), print_quantity=None,
+                                from_stock=0, on_hand=None, disposition="Prüfen"))
+            continue
+        row = _guided_row(item, plan, used[sku], sku in assigned)
+        used[sku] += row.from_stock
+        if row.print_quantity:
+            assigned.add(sku)
+        rows.append(row)
+    return rows
+
+
+def _guided_plan(demand: int, kind: str, stock: StockStatus) -> PrintPlan:
+    minimum = 1 if stock.print_mode == "exact" else stock.reprint_batch_qty
+    return build_print_plan(
+        article_kind=kind, demand=demand, availability=StockAvailability(stock.on_hand, 0),
+        pod_batch_qty=minimum, minimum_qty=None if stock.print_mode == "multiple" else minimum,
+    )
+
+
+def _guided_row(item: PrintProductAggregate, plan: PrintPlan, used: int, assigned: bool) -> PrintProductAggregate:
+    ordered = _ordered(item)
+    from_stock = min(ordered, plan.consume_from_stock - used)
+    production = plan.print_qty if ordered > from_stock and not assigned else 0
+    disposition = _disposition(plan) if ordered > from_stock else "aus_lager"
+    if assigned and ordered > from_stock:
+        disposition = "im Sammeldruck enthalten"
+    return replace(
+        item, quantity=production, ordered_quantity=ordered, on_hand=plan.available_before,
+        planned_for_other=used, from_stock=from_stock, print_quantity=production,
+        disposition=disposition, article_kind=plan.article_kind.value,
+    )
+
+
+def _disposition(plan: PrintPlan) -> str:
+    return {
+        "digital": "digital", "lager": "aus_lager", "replenishment": "nachbestellen",
+        "minimum": "lager_und_pod_druck", "pod_batch": "lager_und_pod_druck",
+    }[plan.reason]
+
+
 def plan_open_print_products(
     products: list[PrintProductAggregate],
     *,
     stock_by_sku: dict[str, int],
     article_kind_by_sku: dict[str, str] | None = None,
     batch_size: int = 3,
+    minimum_by_sku: dict[str, int] | None = None,
+    multiples: set[str] | None = None,
 ) -> list[PrintProductAggregate]:
     """Allocate open demand once across finite stock and POD print batches."""
     if batch_size < 1:
@@ -48,8 +157,8 @@ def plan_open_print_products(
     kinds = {str(key).strip().upper(): str(value or "external_print").strip().lower() for key, value in (article_kind_by_sku or {}).items()}
     planned: list[PrintProductAggregate] = []
     for item in products:
-        sku = str(item.sku or "").strip().upper()
-        ordered = max(0, int(item.ordered_quantity if item.ordered_quantity is not None else item.quantity or 0))
+        sku = _sku(item)
+        ordered = _ordered(item)
         kind = kinds.get(sku, item.article_kind or "external_print")
         available = remaining_stock.get(sku, item.on_hand)
         if available is None:
@@ -59,18 +168,15 @@ def plan_open_print_products(
         if sku not in starting_stock:
             starting_stock[sku] = available
         planned_for_other = max(0, int(starting_stock[sku]) - available)
-        from_stock = min(ordered, available) if kind != "digital" else 0
-        shortage = max(0, ordered - from_stock)
-        if kind == "pod":
-            print_qty = batch_size * ((shortage + batch_size - 1) // batch_size)
-            disposition = "lager_und_pod_druck" if print_qty else "aus_lager"
-        elif kind == "external_print":
-            print_qty = 0
-            disposition = "nachbestellen" if shortage else "aus_lager"
-        else:
-            print_qty = 0
-            disposition = "digital"
-        remaining_stock[sku] = available - from_stock + print_qty - shortage
+        minimum = (minimum_by_sku or {}).get(sku)
+        plan = build_print_plan(
+            article_kind=kind, demand=ordered, availability=StockAvailability(available, 0),
+            pod_batch_qty=minimum or batch_size, minimum_qty=None if sku in (multiples or set()) else minimum,
+        )
+        print_qty = plan.print_qty
+        disposition = _disposition(plan)
+        from_stock = plan.consume_from_stock
+        remaining_stock[sku] = max(0, available - from_stock + print_qty - plan.shortage)
         planned.append(
             replace(
                 item,

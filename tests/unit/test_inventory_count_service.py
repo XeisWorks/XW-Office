@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+import pytest
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -53,6 +54,30 @@ def test_count_confirm_applies_one_recount_and_is_idempotent() -> None:
         assert session.query(InventoryMovement).filter_by(reason="recount").count() == 1
         setting = session.get(SettingKV, "product_hub.sevdesk_invoice_feed_start.v1")
         assert setting is not None
+
+
+@pytest.mark.parametrize("change", ["sku", "disabled", "movement"])
+def test_count_rejects_changed_identity_or_movement_after_count(change: str) -> None:
+    factory, variant_id = _factory()
+    service = InventoryCountService(factory)
+    count = service.start()
+    service.record_count(count_id=count.id, line_id=count.lines[0].id, counted_quantity=5)
+    if change == "movement":
+        InventoryV2Service(factory).record_movement(
+            variant_id=variant_id, delta=1, reason="print_run", source="test", idempotency_key="after-count",
+        )
+    else:
+        with factory.begin() as session:
+            variant = session.get_one(ProductVariant, variant_id)
+            if change == "sku":
+                variant.sku = "OTHER"
+            else:
+                variant.stock_enabled = False
+    with pytest.raises(ValueError, match="neu zählen"):
+        service.confirm(count_id=count.id)
+    assert service.get(count.id).status == "draft"
+    with factory() as session:
+        assert session.query(InventoryMovement).filter_by(reason="recount").count() == 0
 
 
 def test_count_requires_all_lines_and_excludes_digital_variants() -> None:

@@ -2479,6 +2479,31 @@ def test_open_product_stock_plan_keeps_order_quantity_printable(
     assert planned.print_quantity == 0
 
 
+def test_guided_preview_uses_free_stock_and_manual_minimum(qtbot: QtBot, monkeypatch: MonkeyPatch) -> None:
+    container, _ = _build_rechnungen_test_container()
+    from dataclasses import replace
+
+    hub_config = replace(container.config.product_hub, inventory_master_enabled=True)
+    monkeypatch.setattr(container, "_config", replace(container.config, product_hub=hub_config))
+    view = RechnungenView(container)
+    qtbot.addWidget(view)
+    item = PrintProductAggregate("POD", "Titel", "", 2)
+    block = PieceBlock("POD", "Titel", 2, product=Product(id="pod", sku="POD", name="Titel", article_kind="pod"),
+                       stock_status=StockStatus("POD", "Titel", False, 1, 0, 5))
+    monkeypatch.setattr(view, "_piece_block_from_open_product", lambda _: block)
+    overview = OpenInvoiceOverview(
+        key="guided", total=1, with_ref=1, physical=1, digital=0, unknown=0,
+        with_note=0, plc=0, complete=True, print_products=[item],
+    )
+    planned = view._plan_open_print_overview(overview)
+    view._open_overview_products = planned.print_products
+    assert view._selected_displayed_print_products()[0].quantity == 5
+    assert planned.print_products[0].ordered_quantity == 2
+    assert block.print_qty == 5
+    block.stock_status = None
+    assert view._plan_open_print_overview(overview).print_products[0].quantity == 0
+
+
 def test_open_product_enrichment_resolves_hub_variants_as_one_batch(
     qtbot: QtBot, monkeypatch: MonkeyPatch
 ) -> None:
@@ -2535,6 +2560,26 @@ def test_open_product_enrichment_resolves_hub_variants_as_one_batch(
     assert resolution_calls == [[item.sku for item in items]]
     assert stock_calls == [variant_ids]
     assert [result[view._open_product_check_key(item)].stock_status.on_hand for item in items] == [8, 9]  # noqa: SLF001
+
+
+def test_last_run_pack_details_expand(qtbot: object) -> None:
+    container, _ = _build_rechnungen_test_container()
+    view = RechnungenView(container)
+    qtbot.addWidget(view)
+    view.mark_print_products_last_run(pack_rows=[{
+        "sku": "XW-TEST", "ordered": 1, "from_stock": 1, "from_printer": 0, "store": 0,
+        "open_qty": 2, "open_invoices": {"A": 2}, "invoices": {"B": 1},
+    }])
+    panel = view._gb_open_products
+    qtbot.waitUntil(lambda: len([b for b in panel.findChildren(QToolButton) if b.text() == "Belege"]) == 1)
+    toggle = next(button for button in panel.findChildren(QToolButton) if button.text() == "Belege")
+    details = next(label for label in panel.findChildren(QLabel) if "Offen · A" in label.text())
+    assert details.isHidden()
+    toggle.click()
+    assert not details.isHidden()
+    assert "Gebucht · B · 1 Stück" in details.text()
+    toggle.click()
+    assert details.isHidden()
 
 
 def test_print_products_remain_frozen_after_completed_run(qtbot: object) -> None:
@@ -2865,6 +2910,54 @@ def test_history_customer_recovery_isolates_failures_and_ambiguous_ids(monkeypat
     ]
     assert rows[0] == {"invoice_id": "1"}
     assert fixed["_legacy_repaired"]
+
+
+def test_last_run_repair_updates_revision_without_dispatch(qtbot: QtBot, monkeypatch: MonkeyPatch) -> None:
+    from unittest.mock import Mock
+    from PySide6.QtWidgets import QPushButton
+    from xw_office.services.inventory import InventoryService
+
+    container, service = _build_rechnungen_test_container()
+    engine, inventory = Mock(), Mock()
+    engine.repair_run_booking.return_value = 3
+    container.register(PrintDecisionEngine, lambda _: engine)
+    container.register(InventoryService, lambda _: inventory)
+    view = RechnungenView(container)
+    qtbot.addWidget(view)
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    view.mark_print_products_last_run(run_id="run-1", pack_rows=[
+        {"sku": "POD", "ordered": 0, "issue": "Druck bestätigt 3 · Buchung offen", "open_qty": 1},
+    ])
+    qtbot.waitUntil(lambda: view._print_history_worker is None)
+    button = next(b for b in view._gb_open_products.findChildren(QPushButton) if b.text() == "Buchung nachholen")
+    button.click()
+    qtbot.waitUntil(lambda: view._print_history_worker is None)
+    engine.repair_run_booking.assert_called_once_with("POD", "run-1", inventory)
+    assert service.last_start_overview["runs"][0]["pack_revision"] == 2
+    assert "Nachgebucht" in view._open_products_text.toPlainText()
+    assert "1 offen" in view._open_products_text.toPlainText()
+
+
+def test_open_packing_exception_survives_sixth_run_and_restart(qtbot: QtBot) -> None:
+    container, service = _build_rechnungen_test_container()
+    view = RechnungenView(container)
+    qtbot.addWidget(view)
+    view.mark_print_products_last_run(run_id="open", pack_rows=[
+        {"sku": "POD", "ordered": 0, "issue": "Buchung offen", "open_qty": 1},
+    ])
+    for number in range(5):
+        view.mark_print_products_last_run(run_id=f"run-{number}", run_summaries=[])
+    qtbot.waitUntil(lambda: view._print_history_worker is None)
+    assert len(service.last_start_overview["runs"]) == 6
+    restarted = RechnungenView(container)
+    qtbot.addWidget(restarted)
+    restarted._restore_last_start_overview()
+    qtbot.waitUntil(lambda: len(restarted._print_run_history) == 6)
+    tabs = restarted._print_products_tabs
+    assert tabs is not None and tabs.tabText(6) == "Offen · RUN −6"
+    tabs.setCurrentIndex(6)
+    assert "Buchung offen" in restarted._open_products_text.toPlainText()
+    qtbot.waitUntil(lambda: restarted._print_history_worker is None)
 
 
 def test_start_history_keeps_five_exact_runs_with_customers(qtbot: object) -> None:

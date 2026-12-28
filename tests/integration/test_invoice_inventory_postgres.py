@@ -10,9 +10,14 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from multiprocessing import get_context
 import os
+from datetime import date
+from xw_office.services.product_hub.inventory_opening import opening, opening_report
+from xw_office.services.product_hub.inventory_policy import START_LOCK
+from xw_office.services.product_hub import inventory_sync_cli
 import threading
 import uuid
 from typing import cast
+from unittest.mock import Mock
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
@@ -34,7 +39,10 @@ from xw_office.services.invoice_processing.operation_claims import (
 )
 from xw_office.services.products.catalog import Product, ProductCatalogService
 from xw_office.services.products.print_decision import PieceBlock, PrintDecisionEngine
-from xw_office.services.product_hub.inventory import InventoryV2Service
+from xw_office.services.product_hub.inventory import InventoryV2Service, LegacyInventoryShadowBridge
+from xw_office.services.inventory import InventoryService
+from xw_office.core.config import AppConfig, SevdeskSection
+from xw_office.ui.modules.rechnungen.product_print_controller import InvoiceProductPrintController
 from xw_office.services.product_hub.invoice_inventory import (
     InvoiceInventoryBookingService,
     InvoiceInventoryBookingResult,
@@ -77,6 +85,121 @@ def _seed_stock(factory: sessionmaker[Session]) -> uuid.UUID:
         idempotency_key=f"baseline:{uuid.uuid4()}",
     )
     return variant.id
+
+
+def _opening_variant(postgres_factory: sessionmaker[Session]) -> uuid.UUID:
+    product, variant = ProductHubRepository(postgres_factory).create_product(
+        sku="XW-OPENING", name="Opening"
+    )
+    with postgres_factory.begin() as session:
+        product = session.merge(product)
+        product.status = "live"
+        product.attributes = {"article_kind": "external_print"}
+    return variant.id
+
+
+def test_opening_rolls_back_after_checkpoint_and_movements(
+    postgres_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    variant_id = _opening_variant(postgres_factory)
+    start = date(2026, 1, 1)
+
+    def fail_opening(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("xw_office.services.product_hub.inventory_opening._initialize_zero_alerts", fail_opening)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            opening(postgres_factory, apply=True, first_eligible_date=start)
+    assert opening_report(postgres_factory) is None
+    settings = SettingKvRepository(postgres_factory)
+    assert settings.get_value_json("product_hub.sevdesk_invoice_feed_start.v1") is None
+    with postgres_factory() as session:
+        assert session.query(InventoryMovement).count() == 0
+    opening(postgres_factory, apply=True, first_eligible_date=start)
+    assert InventoryV2Service(postgres_factory).variant_on_hand(variant_id) == 150
+    report = opening_report(postgres_factory)
+    assert report is not None and report["errors"] == []
+
+
+def test_parallel_print_repair_books_only_once(postgres_factory: sessionmaker[Session]) -> None:
+    product, variant = ProductHubRepository(postgres_factory).create_product(sku="POD", name="POD")
+    with postgres_factory.begin() as session:
+        product = session.merge(product)
+        product.status = "live"
+        product.attributes = {"article_kind": "pod"}
+    opening(postgres_factory, apply=True, first_eligible_date=date(2026, 1, 1))
+    hub = InventoryV2Service(postgres_factory, master_enabled=True)
+    inventory = InventoryService(
+        AppConfig(), SettingKvRepository(postgres_factory), master_enabled=True,
+        master_store=LegacyInventoryShadowBridge(postgres_factory),
+    )
+    parts = Mock()
+    dispatch = Mock()
+
+    def engine() -> PrintDecisionEngine:
+        return PrintDecisionEngine(ProductCatalogService(), parts, SettingKvRepository(postgres_factory), hub=hub)
+
+    piece = PieceBlock("POD", "POD", 1, product=Product(id="pod", sku="POD", name="POD", stock_enabled=False))
+    controller = InvoiceProductPrintController(engine(), inventory)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(inventory, "record_print_run", Mock(side_effect=RuntimeError("DB")))
+        assert controller.execute(piece, 3, invoice_ref="run", print_job=dispatch)["stock_warning"]
+    start = threading.Barrier(2)
+
+    def repair() -> int:
+        start.wait(timeout=10)
+        try:
+            return engine().repair_run_booking("POD", "run", inventory)
+        except ValueError:
+            return 0
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert max(pool.map(lambda _: repair(), range(2))) == 3
+    assert hub.variant_on_hand(variant.id) == 3
+    with postgres_factory() as session:
+        assert session.query(InventoryMovement).count() == 1
+    dispatch.assert_called_once()
+    assert parts.mock_calls == []
+
+
+def test_worker_waits_for_start_before_polling(
+    postgres_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = AppConfig(database_url="test", sevdesk=SevdeskSection(api_token="test"))
+    monkeypatch.setattr(inventory_sync_cli, "load_config", lambda: config)
+    monkeypatch.setattr(inventory_sync_cli, "create_session_factory", lambda _: postgres_factory)
+    entered, polling = threading.Event(), threading.Event()
+
+    def poll(*args: object) -> int:
+        polling.set()
+        return 0
+
+    def worker() -> int:
+        entered.set()
+        return inventory_sync_cli.main([])
+
+    monkeypatch.setattr(inventory_sync_cli, "_poll", poll)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with SettingKvRepository(postgres_factory).advisory_lock(START_LOCK):
+            task = pool.submit(worker)
+            assert entered.wait(5)
+            assert not polling.wait(0.25)
+        assert task.result(timeout=5) == 0
+    assert polling.is_set()
+
+
+def test_parallel_opening_is_once(postgres_factory: sessionmaker[Session]) -> None:
+    variant_id = _opening_variant(postgres_factory)
+
+    def apply() -> int:
+        return sum(row.delta for row in opening(
+            postgres_factory, apply=True, first_eligible_date=date(2026, 1, 1)
+        ))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(lambda _: apply(), range(2))) == [0, 150]
+    assert InventoryV2Service(postgres_factory).variant_on_hand(variant_id) == 150
 
 
 def test_copilot_audit_retains_parallel_appends(

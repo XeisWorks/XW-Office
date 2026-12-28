@@ -24,10 +24,12 @@ from xw_office.print_center.icons import printer_icon
 from xw_office.print_center.repository import OwnArticleRepository
 from xw_office.print_center.remote_agent import start_configured_agent
 from xw_office.print_center.service import PrintCenterService
+from xw_office.print_center.production import PrintCenterProduction
 from xw_office.print_center.window import PrintCenterWindow
 from xw_office.services.printing.print_queue import PrintQueueService
 from xw_office.repositories.settings_kv import SettingKvRepository
 from xw_office.services.inventory.service import InventoryService
+from xw_office.services.product_hub.inventory import LegacyInventoryShadowBridge
 from xw_office.ui.theme import apply_app_theme
 
 logger = logging.getLogger(__name__)
@@ -45,9 +47,10 @@ def create_print_center_application() -> QApplication:
     apply_app_theme(app, config.app.theme)
     sys.excepthook = _handle_exception
     database_url = os.getenv("XW_PRINT_CENTER_DATABASE_URL", "").strip()
-    sessions = create_session_factory(
-        replace(config, database_url=database_url) if database_url else config
-    )
+    if database_url:
+        config = replace(config, database_url=database_url)
+    sessions = create_session_factory(config)
+    master = config.product_hub.inventory_master_enabled
     database_identity = hashlib.sha256(
         (database_url or config.database_url or "").encode()
     ).hexdigest()[:24]
@@ -68,7 +71,11 @@ def create_print_center_application() -> QApplication:
     container.register(PrintQueueService, lambda _: PrintQueueService())
     container.register(
         InventoryService,
-        lambda c: InventoryService(config, c.resolve(SettingKvRepository), c.resolve(PrintQueueService)),
+        lambda c: InventoryService(
+            config, c.resolve(SettingKvRepository), c.resolve(PrintQueueService),
+            master_store=LegacyInventoryShadowBridge(sessions) if master else None,
+            master_enabled=master,
+        ),
     )
     container.register(
         PrintCenterService,
@@ -76,6 +83,9 @@ def create_print_center_application() -> QApplication:
             c.resolve(OfficialCatalogue), c.resolve(OwnArticleRepository),
             lambda: load_config().printing, c.resolve(PrintQueueService),
             c.resolve(InventoryService),
+            production=PrintCenterProduction(
+                config, sessions, SettingKvRepository(sessions), c.resolve(InventoryService),
+            ) if master and not database_url else None,
         ),
     )
     service = container.resolve(PrintCenterService)

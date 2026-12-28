@@ -133,7 +133,8 @@ class InventoryRepository:
         forecast_refreshed_at: datetime.datetime | None = None,
     ) -> InventoryStock:
         with self._scope() as session:
-            stock = session.get(InventoryStock, (variant_id, location_id))
+            session.get_one(InventoryLocation, location_id, with_for_update=True)
+            stock = session.get(InventoryStock, (variant_id, location_id), with_for_update=True)
             if stock is None:
                 stock = InventoryStock(variant_id=variant_id, location_id=location_id)
                 session.add(stock)
@@ -146,8 +147,8 @@ class InventoryRepository:
             if automatic_reorder_point is not None:
                 stock.automatic_reorder_point = automatic_reorder_point
             if reorder_mode is not None:
-                if reorder_mode not in {"auto", "fixed"}:
-                    raise ValueError("reorder_mode muss auto oder fixed sein")
+                if reorder_mode not in {"auto", "fixed", "off"}:
+                    raise ValueError("reorder_mode muss auto, fixed oder off sein")
                 stock.reorder_mode = reorder_mode
             if forecast_net_sold_units is not None:
                 stock.forecast_net_sold_units = max(0, int(forecast_net_sold_units))
@@ -234,7 +235,7 @@ class InventoryRepository:
                         session.flush()
 
                     on_hand_after = stock.on_hand + delta
-                    if on_hand_after < 0:
+                    if on_hand_after < stock.reserved:
                         raise NegativeStockError(
                             f"Movement would drive on_hand to {on_hand_after} "
                             f"(variant={variant_id}, location={location_id}, delta={delta})"
@@ -322,6 +323,33 @@ class InventoryRepository:
                     InventoryAlert.status == "open",
                 )
             )
+
+    def reconcile_alert(self, variant_id: uuid.UUID, location_id: uuid.UUID) -> InventoryAlert | None:
+        """Return only a newly opened case. Severity changes retain the task identity."""
+        with self._scope() as session:
+            session.get_one(InventoryLocation, location_id, with_for_update=True)
+            stock = session.get(InventoryStock, (variant_id, location_id), populate_existing=True)
+            if stock is None:
+                return None
+            current = session.scalars(select(InventoryAlert).filter_by(
+                variant_id=variant_id, location_id=location_id, status="open",
+            ).order_by(InventoryAlert.first_triggered_at, InventoryAlert.id)).all()
+            repo = InventoryRepository(session)
+            if stock.reorder_mode == "off" or stock.available > stock.reorder_point:
+                for alert in current:
+                    repo.resolve_alert(alert.id)
+                return None
+            severity = "out_of_stock" if stock.available <= 0 else "low_stock"
+            for duplicate in current[1:]:
+                repo.resolve_alert(duplicate.id)
+            if current:
+                current[0].type = severity
+                session.flush()
+            alert = repo.open_or_update_alert(
+                variant_id=variant_id, location_id=location_id, alert_type=severity,
+                threshold=stock.reorder_point, observed_stock=stock.available,
+            )
+            return None if current else alert
 
     def open_or_update_alert(
         self,

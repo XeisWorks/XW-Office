@@ -96,7 +96,7 @@ from xw_office.services.draft_invoice.service import (
 )
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
 from xw_office.services.invoice_processing.run_history import (
-    START_HISTORY_LIMIT, merge_start_history, recover_run_membership_from_logs, start_run_identity,
+    START_HISTORY_LIMIT, has_open_pack, merge_start_history, recover_run_membership_from_logs, start_run_identity,
 )
 from xw_office.core.app_paths import find_repo_root
 from xw_office.services.invoice_processing.shipping_plan import (
@@ -168,7 +168,7 @@ from xw_office.ui.modules.rechnungen.open_invoice_overview import (
     open_invoice_overview_key,
     overview_from_visible_summaries,
     overview_payload_from_object,
-    plan_open_print_products,
+    apply_guided_profile, guided_profiles, plan_guided_products, plan_open_print_products,
     resolve_open_invoice_overview,
 )
 from xw_office.ui.modules.rechnungen.plc_label_dialog import (
@@ -3716,21 +3716,13 @@ class RechnungenView(QWidget):
             )
 
     def _plan_open_print_overview(self, overview: OpenInvoiceOverview) -> OpenInvoiceOverview:
-        stock_by_sku: dict[str, int] = {}
-        article_kind_by_sku: dict[str, str] = {}
-        for item in overview.print_products:
-            block = self._piece_block_from_open_product(item)
-            sku = str(item.sku or "").strip().upper()
-            if not sku or block.product is None:
-                continue
-            article_kind_by_sku[sku] = str(block.product.article_kind or "external_print").strip().lower()
-            if block.stock_status is not None:
-                stock_by_sku[sku] = int(block.stock_status.on_hand)
-        planned = plan_open_print_products(
-            list(overview.print_products),
-            stock_by_sku=stock_by_sku,
-            article_kind_by_sku=article_kind_by_sku,
-        )
+        blocks = [self._piece_block_from_open_product(item) for item in overview.print_products]
+        if self._container.config.product_hub.inventory_master_enabled:
+            planned = plan_guided_products(overview.print_products, guided_profiles(blocks))
+            return replace(overview, print_products=planned)
+        stocks = {block.sku: block.stock_status.on_hand for block in blocks if block.stock_status is not None}
+        kinds = {block.sku: block.product.article_kind for block in blocks if block.product is not None}
+        planned = plan_open_print_products(overview.print_products, stock_by_sku=stocks, article_kind_by_sku=kinds)
         # Product-Hub stock is currently informational.  Keep the calculated
         # allocation on each row, but never let it reduce the editable and
         # printable open order quantity.
@@ -3837,6 +3829,10 @@ class RechnungenView(QWidget):
             self._open_product_prepared_target = target
             overview = self._open_product_current_overview
             if overview is not None and self._open_product_preparation_key(overview) == target:
+                if self._container.config.product_hub.inventory_master_enabled:
+                    overview = self._plan_open_print_overview(overview)
+                    self._open_overview_products = list(overview.print_products)
+                    self._open_overview_products_text = self._format_open_print_products(overview)
                 self._render_open_print_products(self._print_product_display_overview(overview))
 
     def _on_open_product_preparation_error(
@@ -3875,6 +3871,8 @@ class RechnungenView(QWidget):
         invoice_print_ids: list[str] | None = None,
         label_print_ids: list[str] | None = None,
         run_overview: object = None,
+        run_id: str = "",
+        pack_rows: list[dict[str, Any]] | None = None,
         run_summaries: object = None,
         customer_names: dict[str, str] | None = None,
         shipping_dates: dict[str, str] | None = None,
@@ -3918,7 +3916,9 @@ class RechnungenView(QWidget):
             saved_at=datetime.now().astimezone().isoformat(timespec="microseconds"),
             invoice_print_ids=list(dict.fromkeys(invoice_print_ids or [])),
             label_print_ids=list(dict.fromkeys(label_print_ids or [])),
-            run_id=uuid4().hex,
+            run_id=run_id or uuid4().hex,
+            pack_revision=1 if pack_rows else 0,
+            pack_rows=pack_rows or [],
             mode_label=mode_label,
             processed=max(0, int(processed or 0)),
             failures=max(0, int(failures or 0)),
@@ -3928,7 +3928,10 @@ class RechnungenView(QWidget):
             selected_only=bool(selected_only),
         )
         self._print_run_history.insert(0, snapshot)
-        self._print_run_history = self._print_run_history[:START_HISTORY_LIMIT]
+        self._print_run_history = [
+            run for index, run in enumerate(self._print_run_history)
+            if index < START_HISTORY_LIMIT or has_open_pack(run.to_payload())
+        ]
         self._last_run_print_products = list(snapshot.print_products)
         self._last_run_buyer_notes = list(snapshot.buyer_notes)
         self._last_run_unreleased = list(snapshot.unreleased_assignments)
@@ -3943,6 +3946,8 @@ class RechnungenView(QWidget):
             return "AKTUELL"
         if index == 1:
             return "LAST RUN"
+        if index > START_HISTORY_LIMIT:
+            return f"Offen · RUN −{index}"
         return f"RUN −{index}"
 
     def _print_tab_tooltip(self, index: int) -> str:
@@ -3967,7 +3972,7 @@ class RechnungenView(QWidget):
         tabs = self._print_products_tabs
         if tabs is None:
             return
-        while tabs.count() <= START_HISTORY_LIMIT:
+        while tabs.count() <= max(START_HISTORY_LIMIT, len(self._print_run_history)):
             page = QWidget()
             page.setObjectName("invoiceOverviewPage")
             layout = QVBoxLayout(page)
@@ -3977,6 +3982,7 @@ class RechnungenView(QWidget):
             self._print_product_tab_pages.append(page)
             tabs.addTab(page, "")
         for index in range(tabs.count()):
+            tabs.setTabVisible(index, index <= max(START_HISTORY_LIMIT, len(self._print_run_history)))
             tabs.setTabText(index, self._print_tab_label(index))
             tabs.setTabToolTip(index, self._print_tab_tooltip(index))
             tabs.setTabEnabled(index, index <= len(self._print_run_history))
@@ -4729,6 +4735,9 @@ class RechnungenView(QWidget):
     def _render_open_print_products(self, overview: OpenInvoiceOverview) -> None:
         if self._active_print_history_index is not None and self._active_print_history_index < len(self._print_run_history):
             snapshot = self._print_run_history[self._active_print_history_index]
+            if snapshot.pack_rows:
+                self._render_pack_rows(snapshot)
+                return
             overview = replace(
                 overview,
                 unknown=0,
@@ -4786,6 +4795,65 @@ class RechnungenView(QWidget):
         self._check_all_open_products.show()
         self._update_print_all_products_button()
 
+    def _render_pack_rows(self, snapshot: PrintRunSnapshot) -> None:
+        from xw_office.ui.modules.rechnungen.start_production import pack_text
+
+        self._clear_open_print_product_rows()
+        self._open_products_spinner.hide()
+        self._open_products_status.hide()
+        lines = []
+        for row in snapshot.pack_rows:
+            label, details = pack_text(row)
+            lines.append(label)
+            widget = QLabel(label)
+            widget.setStyleSheet(f"background: {SURFACE}; color: {TEXT}; padding: 3px;")
+            widget.setTextFormat(Qt.TextFormat.PlainText)
+            widget.setWordWrap(True)
+            widget.setToolTip(details)
+            self._open_products_rows_layout.addWidget(widget)
+            if snapshot.run_id and str(row.get("issue", "")).endswith("· Buchung offen"):
+                repair = QPushButton("Buchung nachholen")
+                repair.clicked.connect(lambda _checked=False, item=row: self._repair_run_output(snapshot, item))
+                self._open_products_rows_layout.addWidget(repair)
+            if details:
+                toggle = QToolButton()
+                toggle.setText("Belege")
+                toggle.setCheckable(True)
+                detail = QLabel(details)
+                detail.setStyleSheet(f"background: {CANVAS}; color: {TEXT}; padding: 4px;")
+                detail.setTextFormat(Qt.TextFormat.PlainText)
+                detail.setWordWrap(True)
+                detail.hide()
+                toggle.toggled.connect(detail.setVisible)
+                self._open_products_rows_layout.addWidget(toggle)
+                self._open_products_rows_layout.addWidget(detail)
+        self._open_products_rows_layout.addStretch(1)
+        self._open_products_text.setPlainText("\n".join(lines))
+        self._btn_print_all_products.setEnabled(False)
+
+    def _repair_run_output(self, snapshot: PrintRunSnapshot, row: dict[str, Any]) -> None:
+        from xw_office.ui.modules.rechnungen.print_dialog import _run_worker_with_ui_pump
+
+        sku = str(row["sku"])
+        if QMessageBox.question(
+            self, "Buchung nachholen", f"{sku} · {row['issue']}\nAblage geprüft? Jetzt ohne neuen Druck nachbuchen?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        engine = self._container.resolve(PrintDecisionEngine)
+        inventory = self._container.resolve(InventoryService)
+        balance, error = _run_worker_with_ui_pump(self, engine.repair_run_booking, sku, snapshot.run_id, inventory)
+        if error is not None:
+            QMessageBox.warning(self, "Druckbuchung offen", str(error))
+            return
+        updated = {**row, "repaired": row["issue"]}
+        del updated["issue"]
+        snapshot.pack_rows = [updated if item is row else item for item in snapshot.pack_rows]
+        snapshot.pack_revision += 1
+        self._persist_print_run_history()
+        self._render_active_print_tab()
+        self._container.resolve(AppSignals).status_message.emit(f"{sku}: Gebucht · Regal {balance}", 8000)
+
     def _displayed_print_products(self) -> list[PrintProductAggregate]:
         if self._active_print_history_index is not None and self._active_print_history_index < len(self._print_run_history):
             products = self._print_run_history[self._active_print_history_index].print_products
@@ -4829,6 +4897,8 @@ class RechnungenView(QWidget):
         self._update_print_all_products_button()
 
     def _open_product_quantity(self, item: PrintProductAggregate) -> int:
+        if self._container.config.product_hub.inventory_master_enabled and item.disposition == "Prüfen":
+            return 0
         discovered = max(0, int(item.quantity or 0))
         adjustment = int(
             self._open_product_quantity_adjustments.get(self._open_product_check_key(item), 0)
@@ -4839,19 +4909,7 @@ class RechnungenView(QWidget):
         quantity = self._open_product_quantity(item)
         if quantity == int(item.quantity or 0):
             return item
-        return PrintProductAggregate(
-            sku=item.sku,
-            title=item.title,
-            description=item.description,
-            quantity=quantity,
-            category_label=item.category_label,
-            ordered_quantity=item.ordered_quantity,
-            on_hand=item.on_hand,
-            from_stock=item.from_stock,
-            print_quantity=item.print_quantity,
-            disposition=item.disposition,
-            article_kind=item.article_kind,
-        )
+        return replace(item, quantity=quantity)
 
     def _on_open_product_quantity_changed(self, item: PrintProductAggregate, quantity: int) -> None:
         key = self._open_product_check_key(item)
@@ -4881,6 +4939,9 @@ class RechnungenView(QWidget):
         if not hasattr(self, "_btn_print_all_products"):
             return
         running = self._product_print_worker is not None
+        if self._active_print_history_index is not None and self._print_run_history[self._active_print_history_index].pack_rows:
+            self._btn_print_all_products.setEnabled(False)
+            return
         self._btn_print_all_products.setEnabled(
             bool(self._print_allowed and self._selected_displayed_print_products() and not running)
         )
@@ -5164,7 +5225,7 @@ class RechnungenView(QWidget):
         qty_input.setRange(0, 999)
         qty_input.setValue(self._open_product_quantity(item))
         qty_input.setFixedWidth(54)
-        qty_input.setEnabled(self._print_allowed)
+        qty_input.setEnabled(self._print_allowed and item.disposition != "Prüfen")
         qty_input.setToolTip(
             "Offene Druckmenge. Manuelle Korrekturen bleiben relativ; später erkannte Stücke werden addiert."
         )
@@ -5201,8 +5262,12 @@ class RechnungenView(QWidget):
         policy_block = self._piece_block_from_open_product(item)
         if item.ordered_quantity is not None and item.disposition:
             suggested = max(0, int(item.print_quantity or 0))
+            guided = self._container.config.product_hub.inventory_master_enabled
+            heading = "Bestand" if guided else "Bestand (nur Hinweis)"
+            if guided and item.article_kind == "pod" and item.disposition != "Prüfen":
+                heading = "∞ herstellbar · Bestand"
             plan_hint = QLabel(
-                f"Bestand (nur Hinweis): bestellt {item.ordered_quantity} · "
+                f"{heading}: bestellt {item.ordered_quantity} · "
                 f"aus Lager {item.from_stock} · Druckvorschlag {suggested} · "
                 f"{item.disposition}"
             )
@@ -5210,7 +5275,7 @@ class RechnungenView(QWidget):
             plan_hint.setStyleSheet("color: #a7f3d0; font-size: 11px;")
             text_col.addWidget(plan_hint)
             allocation_hint = QLabel(
-                f"Im Lager: {item.on_hand if item.on_hand is not None else '?'} · "
+                f"{'Frei' if guided else 'Im Lager'}: {item.on_hand if item.on_hand is not None else '?'} · "
                 f"bereits für andere offene Vorgänge eingeplant: {item.planned_for_other}"
             )
             allocation_hint.setWordWrap(True)
@@ -5416,7 +5481,9 @@ class RechnungenView(QWidget):
                     continue
                 block = resolve_piece_print_config(catalog, block)
                 blocks[key] = block
-                if block.product is None or not block.product.tracks_stock:
+                if block.product is None:
+                    continue
+                if not block.product.tracks_stock and not self._container.config.product_hub.inventory_master_enabled:
                     continue
                 if hub is None:
                     self._apply_open_product_cached_stock(block)
@@ -5430,6 +5497,7 @@ class RechnungenView(QWidget):
             catalog.clear_warmed_hub_products()
 
         if hub is not None and sku_keys:
+            guided = self._container.config.product_hub.inventory_master_enabled
             try:
                 resolved_by_sku = hub.resolve_variants_by_skus(list(sku_keys.values()))
                 variant_ids = {
@@ -5437,17 +5505,26 @@ class RechnungenView(QWidget):
                     for key, sku in sku_keys.items()
                     if sku.strip().upper() in resolved_by_sku
                 }
-                stock_by_variant = hub.variant_on_hand_many(list(variant_ids.values()))
+                rules = hub.available_rules(list(variant_ids.values())) if guided else {}
+                stock_by_variant = (
+                    {key: rule[0] for key, rule in rules.items()} if guided
+                    else hub.variant_on_hand_many(list(variant_ids.values()))
+                )
             except Exception as exc:  # noqa: BLE001 - preserve cached-stock fallback.
                 logger.debug("Open print product batch variant/stock lookup failed: %s", exc)
-                for key in sku_keys:
-                    self._apply_open_product_cached_stock(blocks[key])
+                if not guided:
+                    for key in sku_keys:
+                        self._apply_open_product_cached_stock(blocks[key])
             else:
                 for key, variant_id in variant_ids.items():
                     block = blocks[key]
                     product = block.product
                     on_hand = stock_by_variant.get(variant_id)
                     if product is None or on_hand is None:
+                        continue
+                    if guided:
+                        resolved = resolved_by_sku[block.sku.strip().upper()]
+                        apply_guided_profile(block, resolved, rules[variant_id])
                         continue
                     block.stock_status = StockStatus(
                         sku=block.sku,
@@ -5456,10 +5533,13 @@ class RechnungenView(QWidget):
                         on_hand=on_hand,
                         min_stock_target=product.print_rule.min_stock_target,
                         reprint_batch_qty=product.print_rule.reprint_batch_qty,
+                        print_mode="minimum",
                     )
         return blocks
 
     def _apply_open_product_cached_stock(self, block: PieceBlock) -> None:
+        if self._container.config.product_hub.inventory_master_enabled:
+            return
         product = block.product
         if product is None or product.is_digital:
             return
@@ -9375,6 +9455,9 @@ class RechnungenView(QWidget):
 
     def _show_product_print_blocked(self, sku: str, claim: OperationClaim, message: str) -> None:
         """Do not silently release a previously confirmed, unbooked production run."""
+        if claim.state == "unknown" and claim.invoice_id.startswith("hub:"):
+            self._repair_print_booking(sku, claim)
+            return
         if claim.state != "unknown" or claim.error != MISSING_PART_AFTER_PRINT:
             QMessageBox.warning(self, "Produktdruck gesperrt", message)
             return
@@ -9402,6 +9485,26 @@ class RechnungenView(QWidget):
         self._container.resolve(AppSignals).status_message.emit(
             f"{sku}: Vorheriger Druck abgeglichen. Neuer Druck kann gestartet werden.", 12000
         )
+
+    def _repair_print_booking(self, sku: str, claim: OperationClaim) -> None:
+        from xw_office.ui.modules.rechnungen.print_dialog import _run_worker_with_ui_pump
+
+        answer = QMessageBox.question(
+            self, "Druckbuchung prüfen",
+            f"{sku}: Bestätigte Exemplare aus dem Drucknachweis nachbuchen? "
+            "Bitte zuvor die Ablage prüfen. Es wird kein neuer Druck gestartet.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        engine = self._container.resolve(PrintDecisionEngine)
+        inventory = self._container.resolve(InventoryService)
+        balance, error = _run_worker_with_ui_pump(self, engine.repair_print_booking, claim, inventory)
+        if error is not None:
+            QMessageBox.warning(self, "Druckbuchung offen", str(error))
+            return
+        self._container.resolve(AppSignals).status_message.emit(f"{sku}: Gebucht · Regal {balance}", 8000)
 
     def _on_product_print_error(self, exc: Exception) -> None:
         if self._shutting_down:

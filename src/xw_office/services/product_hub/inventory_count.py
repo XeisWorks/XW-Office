@@ -7,12 +7,14 @@ import hashlib
 import json
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
 from xw_office.models.product_hub import Product, ProductVariant
-from xw_office.models.product_hub_inventory import InventoryStock
+from xw_office.models.product_hub_inventory import InventoryStock, InventoryLocation, InventoryMovement
+from xw_office.services.product_hub.inventory_opening import clear_recounted_conflicts
+from xw_office.services.product_hub.inventory_policy import resolve_article_kind, OPENING_KEY, START_LOCK
 from xw_office.models.inventory_count import InventoryCountLine, InventoryCountSession
 from xw_office.repositories.product_hub_inventory import InventoryRepository
 from xw_office.repositories.settings_kv import SettingKvRepository
@@ -46,6 +48,29 @@ class InventoryCountView:
     lines: list[InventoryCountLineView]
 
 
+def _countable_variants(session: Session) -> list[tuple[ProductVariant, Product]]:
+    candidates = session.execute(select(ProductVariant, Product).join(Product).where(
+        ProductVariant.active.is_(True), ProductVariant.stock_enabled.is_(True), Product.active.is_(True),
+        Product.product_type == "physical",
+    ).order_by(ProductVariant.sku)).tuples()
+    return [(variant, product) for variant, product in candidates if _countable(variant, product)]
+
+
+def _countable(variant: ProductVariant, product: Product) -> bool:
+    kind = resolve_article_kind(variant, product)
+    return kind in ("pod", "external_print") and variant.sku.strip().upper() not in {"", "XW-010"}
+
+
+def _check_identity(session: Session, location: InventoryLocation, line: InventoryCountLine) -> None:
+    variant = session.get_one(ProductVariant, line.variant_id, with_for_update=True)
+    product = session.get_one(Product, variant.product_id)
+    if not all((variant.active, variant.stock_enabled, product.active, product.product_type == "physical",
+                _countable(variant, product), variant.sku == line.sku, line.location_code == location.code)):
+        raise ValueError(f"{line.sku}: Ausgabe geändert, bitte neu zählen")
+    if line.counted_at is None:
+        raise ValueError(f"{line.sku}: Zählung fehlt")
+
+
 class InventoryCountService:
     """Create a frozen SKU count list and commit each confirmed difference once."""
 
@@ -58,25 +83,10 @@ class InventoryCountService:
     def start(self, *, location_code: str = DEFAULT_LOCATION_CODE) -> InventoryCountView:
         location = self._repository.get_or_create_location(code=location_code, name="Hauptlager")
         with session_scope(self._session_factory) as session:
-            variants = list(
-                session.scalars(
-                    select(ProductVariant, Product)
-                    .join(Product, Product.id == ProductVariant.product_id)
-                    .where(ProductVariant.active.is_(True), ProductVariant.stock_enabled.is_(True), Product.active.is_(True))
-                    .order_by(ProductVariant.sku)
-                ).all()
-            )
-            # SQLAlchemy's scalar() returns ProductVariant for the two-entity select;
-            # load parent rows explicitly for the title/article-kind filter below.
-            rows: list[tuple[ProductVariant, Product]] = []
-            for variant in variants:
-                product = session.get(Product, variant.product_id)
-                if product is None:
-                    continue
-                article_kind = str((variant.attributes or {}).get("article_kind") or (product.attributes or {}).get("article_kind") or "external_print").lower()
-                if article_kind == "digital" or product.product_type == "digital":
-                    continue
-                rows.append((variant, product))
+            rows = _countable_variants(session)
+            stocks = {s.variant_id: s for s in self._repository.list_stock_by_variants(
+                [variant.id for variant, _ in rows], location.id
+            )}
             count = InventoryCountSession(
                 id=uuid.uuid4(), status="draft", location_code=location_code,
                 started_at=datetime.datetime.now(datetime.timezone.utc),
@@ -85,7 +95,7 @@ class InventoryCountService:
             session.flush()
             snapshot: list[dict[str, object]] = []
             for variant, product in rows:
-                stock = session.get(InventoryStock, (variant.id, location.id))
+                stock = stocks.get(variant.id)
                 system_quantity = int(stock.on_hand if stock is not None else 0)
                 title = str(variant.name or product.name or variant.sku)
                 line = InventoryCountLine(
@@ -123,8 +133,8 @@ class InventoryCountService:
         if counted_quantity < 0:
             raise ValueError("Gezählte Menge darf nicht negativ sein")
         with session_scope(self._session_factory) as session:
-            count = session.get(InventoryCountSession, count_id)
-            line = session.get(InventoryCountLine, line_id)
+            count = session.get(InventoryCountSession, count_id, with_for_update=True)
+            line = session.get(InventoryCountLine, line_id, with_for_update=True)
             if count is None or line is None or line.session_id != count_id:
                 raise KeyError("Inventurzeile nicht gefunden")
             if count.status != "draft":
@@ -133,65 +143,71 @@ class InventoryCountService:
             line.difference = counted_quantity - line.system_quantity
             line.status = "counted"
             line.note = note.strip()
-            line.counted_at = datetime.datetime.now(datetime.timezone.utc)
+            line.counted_at = _count_time(session)
             session.flush()
             return self._line_view(line)
 
     def confirm(self, *, count_id: uuid.UUID, actor: str = "") -> InventoryCountView:
-        view = self.get(count_id)
-        if view.status != "draft":
-            if view.confirmed_at is not None:
-                set_invoice_feed_start(
-                    self._settings,
-                    first_eligible_date=view.confirmed_at.date() + datetime.timedelta(days=1),
-                )
-            return view
-        if any(line.counted_quantity is None for line in view.lines):
-            raise ValueError("Alle Inventurzeilen müssen gezählt und geprüft sein")
-        for line in view.lines:
-            location = self._repository.get_location_by_code(view.location_code)
-            current_stock = self._repository.get_stock(line.variant_id, location.id) if location is not None else None
-            # Use the latest ledger value at confirmation time so sales or print
-            # movements made while counting are not silently overwritten.
-            current_quantity = int(current_stock.on_hand if current_stock is not None else 0)
-            delta = int(line.counted_quantity or 0) - current_quantity
-            if delta:
-                result = self._inventory.record_movement(
-                    variant_id=line.variant_id,
-                    delta=delta,
-                    reason="recount",
-                    source="guided_inventory",
-                    idempotency_key=f"inventory-count:{count_id}:{line.id}",
-                    location_code=view.location_code,
-                    external_reference=str(count_id),
-                    note=line.note or "Inventurabschluss",
-                    actor=actor,
-                )
-                with session_scope(self._session_factory) as session:
-                    db_line = session.get(InventoryCountLine, line.id)
-                    if db_line is not None:
-                        db_line.difference = delta
-                        db_line.movement_id = result.movement.id
-                        db_line.status = "applied"
-            else:
-                with session_scope(self._session_factory) as session:
-                    db_line = session.get(InventoryCountLine, line.id)
-                    if db_line is not None:
-                        db_line.difference = 0
-                        db_line.status = "applied"
-        confirmed_at = datetime.datetime.now(datetime.timezone.utc)
-        set_invoice_feed_start(
-            self._settings,
-            first_eligible_date=confirmed_at.date() + datetime.timedelta(days=1),
-        )
         with session_scope(self._session_factory) as session:
-            count = session.get(InventoryCountSession, count_id)
-            if count is not None:
-                count.status = "confirmed"
-                count.confirmed_at = confirmed_at
-                count.counted_at = count.confirmed_at
-                count.confirmed_by = actor
+            with SettingKvRepository(session).advisory_lock(START_LOCK):
+                self._confirm(session, count_id, actor)
         return self.get(count_id)
+
+    def _confirm(self, session: Session, count_id: uuid.UUID, actor: str) -> None:
+        count = session.get_one(InventoryCountSession, count_id, with_for_update=True)
+        if count.status != "draft":
+            return
+        lines = self._confirmed_lines(session, count_id)
+        location = session.scalar(select(InventoryLocation).filter_by(code=count.location_code).with_for_update())
+        if location is None:
+            raise ValueError("Lager fehlt")
+        for line in lines:
+            self._apply_count_line(session, location, line, actor)
+        confirmed_at = datetime.datetime.now(datetime.timezone.utc)
+        settings = SettingKvRepository(session)
+        if not settings.get_value_json(OPENING_KEY) and count.location_code == DEFAULT_LOCATION_CODE:
+            set_invoice_feed_start(settings, first_eligible_date=confirmed_at.date() + datetime.timedelta(days=1))
+        count.status = "confirmed"
+        count.confirmed_at = confirmed_at
+        count.counted_at = confirmed_at
+        count.confirmed_by = actor
+        session.flush()
+        clear_recounted_conflicts(session, count_id)
+
+    @staticmethod
+    def _confirmed_lines(session: Session, count_id: uuid.UUID) -> list[InventoryCountLine]:
+        lines = list(session.scalars(select(InventoryCountLine).filter_by(
+            session_id=count_id
+        ).order_by(InventoryCountLine.sku).with_for_update()))
+        if not lines or any(line.counted_quantity is None for line in lines):
+            raise ValueError("Alle Inventurzeilen müssen gezählt und geprüft sein")
+        return lines
+
+    def _apply_count_line(
+        self, session: Session, location: InventoryLocation, db_line: InventoryCountLine, actor: str
+    ) -> None:
+        line = self._line_view(db_line)
+        _check_identity(session, location, db_line)
+        movement = session.scalar(select(InventoryMovement.id).where(
+            InventoryMovement.variant_id == line.variant_id,
+            InventoryMovement.location_id == location.id,
+            or_(InventoryMovement.created_at >= db_line.counted_at,
+                InventoryMovement.occurred_at >= db_line.counted_at),
+        ).limit(1))
+        if movement is not None:
+            raise ValueError(f"{line.sku}: Bewegung seit Zählung, bitte neu zählen")
+        stock = session.get(InventoryStock, (line.variant_id, location.id))
+        delta = int(line.counted_quantity or 0) - (stock.on_hand if stock else 0)
+        if delta:
+            result = self._inventory.record_movement(
+                session=session, variant_id=line.variant_id, delta=delta, reason="recount",
+                source="guided_inventory", idempotency_key=f"inventory-count:{db_line.session_id}:{line.id}",
+                location_code=location.code, external_reference=str(db_line.session_id),
+                note=line.note or "Inventurabschluss", actor=actor,
+            )
+            db_line.movement_id = result.movement.id
+        db_line.difference = delta
+        db_line.status = "applied"
 
     @staticmethod
     def _line_view(line: InventoryCountLine) -> InventoryCountLineView:
@@ -201,6 +217,15 @@ class InventoryCountService:
             counted_quantity=line.counted_quantity, difference=line.difference,
             status=line.status, note=line.note, movement_id=line.movement_id,
         )
+
+
+def _count_time(session: Session) -> datetime.datetime:
+    if session.get_bind().dialect.name == "postgresql":
+        stamp = session.scalar(select(func.clock_timestamp()))
+        if isinstance(stamp, datetime.datetime):
+            return stamp
+        raise ValueError("Datenbankzeit fehlt")
+    return datetime.datetime.now(datetime.timezone.utc)
 
 
 __all__ = ["InventoryCountLineView", "InventoryCountService", "InventoryCountView"]

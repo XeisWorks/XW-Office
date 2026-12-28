@@ -46,22 +46,57 @@ def _runs(payload: dict[str, object]) -> list[dict[str, Any]]:
     ]
 
 
+def _pack_revision(run: dict[str, Any]) -> int:
+    try:
+        return max(0, int(run.get("pack_revision") or 0))
+    except (ValueError, TypeError, OverflowError):
+        return 0
+
+
+def _quality(run: dict[str, Any]) -> tuple[int, bool, bool, bool]:
+    return (
+        _pack_revision(run),
+        bool(run.get("pack_rows")),
+        bool(run.get("membership_verified")),
+        bool(run.get("products_complete")),
+    )
+
+
+def has_open_pack(run: dict[str, Any]) -> bool:
+    rows = run.get("pack_rows")
+    if not isinstance(rows, list):
+        return False
+    return any(
+        isinstance(row, dict) and any((row.get("issue"), row.get("open_qty"), row.get("open_invoices")))
+        for row in rows
+    )
+
+
+def retained_runs(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep five normal tabs plus older unresolved packing exceptions."""
+    return [*runs[:START_HISTORY_LIMIT], *(run for run in runs[START_HISTORY_LIMIT:] if has_open_pack(run))]
+
+
+def _merge_run(previous: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
+    selected = incoming if _quality(incoming) >= _quality(previous) else previous
+    if previous.get("pack_rows") and _pack_revision(incoming) <= _pack_revision(previous):
+        return {**selected, "pack_rows": previous["pack_rows"], "pack_revision": _pack_revision(previous)}
+    return selected
+
+
 def merge_start_history(
     stored: dict[str, object], incoming: dict[str, object],
 ) -> dict[str, object]:
-    """Keep the most recent five distinct runs, including legacy single snapshots."""
+    """Keep recent runs and unresolved packing exceptions, including legacy snapshots."""
     previous_runs = _runs(stored)
     if not previous_runs and "runs" not in incoming:
         return incoming
     by_id: dict[tuple[object, ...], dict[str, Any]] = {}
-    for run in [*_runs(incoming), *previous_runs]:
+    for run in [*previous_runs, *_runs(incoming)]:
         key = start_run_identity(run)
         prior = by_id.get(key)
-        quality = (bool(run.get("membership_verified")), bool(run.get("products_complete")))
-        prior_quality = (bool(prior and prior.get("membership_verified")), bool(prior and prior.get("products_complete")))
-        if prior is None or quality > prior_quality:
-            by_id[key] = run
-    runs = sorted(by_id.values(), key=_saved_at, reverse=True)[:START_HISTORY_LIMIT]
+        by_id[key] = run if prior is None else _merge_run(prior, run)
+    runs = retained_runs(sorted(by_id.values(), key=_saved_at, reverse=True))
     return {
         "schema_version": max(_schema_version(stored), _schema_version(incoming)),
         "saved_at": runs[0].get("saved_at", "") if runs else "",

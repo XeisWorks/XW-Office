@@ -315,6 +315,7 @@ class StockStatus:
     on_hand: int
     min_stock_target: int
     reprint_batch_qty: int
+    print_mode: str = "minimum"
 
     @property
     def is_unlimited(self) -> bool:

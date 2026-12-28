@@ -10,7 +10,7 @@ nicht aktiviert wird. Secretwerte niemals ausgeben oder in Dateien/Logs überneh
 git switch main
 git pull --ff-only origin main
 railway status
-railway variable list --service XW-Product-Hub --json
+(railway variable list --service XW-Product-Hub --json | ConvertFrom-Json).PSObject.Properties.Name
 Invoke-WebRequest -UseBasicParsing https://products.xeisworks.at/health
 ```
 
@@ -58,6 +58,47 @@ railway run --service XW-Product-Hub --environment production -- `
 Der Readiness-Check darf `eligible=false` liefern. Das ist vor der Inventur erwartbar und
 blockiert den Master-Schalter. Ein Snapshot ist ein Anwendungsnachweis und ersetzt kein
 provider-natives PostgreSQL-Backup.
+
+### Interne Lagerführung
+
+Für den internen Betrieb `--internal` verwenden. Die Datenbankprüfung zeigt die
+Vorschau, offene Altbestände und nach der Eröffnung den Journalabgleich samt
+Verkaufsstichtag. Vor der Eröffnung ist `internal_feed` blockiert. Die Prüfung
+der Worker-Konfiguration benötigt den sevDesk-Verkaufszugang, die Aktivmarkierung
+und ausgeschaltete Kanalprojektionen. Ein abgeschlossener Worker-Lauf muss separat
+nachgewiesen werden.
+
+```powershell
+railway run --service Postgres --environment production -- `
+  python scripts/product_hub/check_inventory_cutover.py --internal --skip-runtime-configuration --json
+railway run --service xw-inventory-worker --environment production -- `
+  python scripts/product_hub/check_inventory_cutover.py --internal --runtime-only --json
+```
+
+Für die Live-Prüfung mit authentifiziertem Lesezugang `GET /api/v1/inventory/summary`
+und `GET /api/v1/inventory/variants/{variant_id}/policy` abfragen. Die zweite Abfrage
+zeigt getrennt `producible`, `on_hand`, `reserved`, `available`, Druckregel,
+Vorschlag, Alarm und vorgemerkte Zugänge. Bei `review` oder `uninitialized`
+ist die Regalmenge unbekannt (`null`). Ein bestätigter leerer Eigendruck hat
+`producible=true` und `on_hand=0`. Nach Festschreiben der Startliste sperrt die
+API direkte Bewegungen, Legacy-Eröffnungen und den externen Lagerabgleich.
+
+### Rückweg für die interne Erstbelegung
+
+Vor Migration und Erstbelegung ein vollständiges PostgreSQL-Backup anlegen und den
+Wiederherstellungsweg prüfen. Wenn Railway kein manuelles Backup erlaubt, einen
+vollständigen `pg_dump -Fc` außerhalb des Repositories geschützt ablegen. Die Verbindung
+über die autorisierte Umgebung herstellen. Zugangsdaten aus Befehlsargumenten und
+Protokollen fernhalten. Archiv und Prüfsumme sichern. Mit `pg_restore --exit-on-error`
+in eine leere, isolierte Datenbank zurückspielen. Dort Revision, Eröffnungsmarkierung,
+Journal und Bestandszeilen kontrollieren. Bei einer Rückkehr nach Betriebsstart zuerst
+Schreiber stoppen und spätere Bewegungen sichern. Keine produktive Datenbank überschreiben.
+
+Die Wiederherstellungsprobe unter PostgreSQL 16 mit Testdaten ergab 150 Stück für
+reguläre Ware, 0 für Eigendruck und 23 für vorhandenen Vorrat. Nach dem Wiederherstellen
+blieben die zwei Journalbewegungen erhalten. Der zweite Initialisierungslauf erzeugte
+keine Bewegung. Der Integrationstest `test_opening_rolls_back_after_checkpoint_and_movements`
+prüft den Abbruch nach Stichtag und Buchungen sowie die erfolgreiche Wiederholung.
 
 ## 3. Worker aktivieren
 
@@ -297,3 +338,36 @@ mit Runtime-Readiness Exit 0 und DB-Readiness Exit 2. Der Quellen-Audit bleibt b
 594 Mapping-Blockern, 565 fehlenden Quellmengen und 29 Legacy-/Hub-Drifts.
 Der Exact-SKU-Preflight fand 231 1:1-Kandidaten, schreibt aber bewusst nichts;
 Artikelarten und Zuordnung müssen vor einer Anwendung bestätigt werden.
+# Interner Betrieb mit MAIN
+
+Der interne Betrieb benötigt die gemeinsame Hub-Datenbank, den Master-Schalter und die START-Bestandsbuchung. Die Kanalprojektionen bleiben aus. Die aktive Bestandsquelle ist das Journal in MAIN. Vor der Umschaltung alte Schreiber und den Worker anhalten. Den Stand der Dienste, die Datenbankrevision und die Schalter festhalten. Ein aktuelles Backup in einer isolierten Datenbank wiederherstellen und die Salden mit dem Journal vergleichen.
+
+Der lesende Aufruf `python scripts/product_hub/check_inventory_cutover.py --json` liefert unter `opening_preview` die geplanten Zugänge und Prüffälle. Die Liste enthält nur aktive Lagerausgaben. Unklare Artikelarten, Sammel-SKUs und Reservierungen einzeln prüfen. Eine bestätigte Null zählt als Bestand. Bei einer untertägigen Umstellung die Verkäufe bis zum ersten vollständigen Feed-Tag einzeln abgleichen.
+
+Den geprüften Verkaufsstichtag als ISO-Datum in `$firstEligibleDate` setzen. Die
+Vorschau enthält die Anzahl der Zugänge, die Stückzahl und die offenen Fälle.
+Den Wert aus `preview` als `$preview` übernehmen. Vor dem schreibenden Aufruf
+Backup und Wiederherstellung prüfen, alte Schreiber und überlappende Worker stoppen.
+
+```powershell
+railway run --service Postgres --environment production -- `
+  python scripts/product_hub/initialize_inventory.py --first-eligible-date $firstEligibleDate
+railway run --service Postgres --environment production -- `
+  python scripts/product_hub/initialize_inventory.py --first-eligible-date $firstEligibleDate --apply --expected-preview $preview
+```
+
+Bei abweichender Vorschau oder fehlenden freigegebenen Lagerausgaben stoppt die
+Erstbelegung. Die Startliste, Bewegungen und der Stichtag werden gemeinsam gespeichert.
+Der zweite Aufruf meldet `already_applied` und null neue Bewegungen. Reguläre Artikel
+ohne Vorrat erhalten 150 ungeprüfte Stück. Eigendrucke ohne Vorrat starten mit Regal 0.
+Die geführte Inventur korrigiert nur die Differenz.
+
+Ungeklärte Ausgaben der Startliste bleiben gesperrt. Unter **Produkte → Lager & Druck**
+die Artikelart erst nach Prüfung der konkreten Ausgabe zuweisen. Die Zuordnung wird
+zusammen mit einem gegebenenfalls nötigen Zugang gespeichert. Der Erstbestandsschlüssel
+bleibt derselbe. Geänderte Altbestände oder widersprüchliche Aliasse blockieren die
+Sammelzuordnung. Später neu angelegte Varianten beginnen ohne fiktiven Zugang.
+Den Verkaufsstichtag bei einer späteren Zuordnung beibehalten und zwischenzeitlich
+aufgelaufene Belege vor der Freigabe prüfen.
+
+Bei Rücknahme zuerst neue Buchungen anhalten. Alle Bewegungen seit der Umstellung sichern und mit den Belegen abgleichen. Eine ältere Anwendung nur mit kompatiblen Schreibwegen starten. Den aktuellen Journalstand erhalten.

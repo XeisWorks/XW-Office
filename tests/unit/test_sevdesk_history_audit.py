@@ -57,6 +57,8 @@ def test_history_provider_adapter_groups_months_and_deduplicates_ids() -> None:
     assert adapter.list_invoices_for_year(2026) == [{"id": "inv-1", "month": 1, "status": 200, "invoiceDate": "2026-01-01"}]
     assert adapter.list_credit_notes_for_year(2026) == [{"id": "credit-1", "month": 3}]
     assert adapter.list_invoice_positions("inv-1")[0]["resource"] == "Invoice"
+    assert adapter.list_invoice_positions_bulk(["inv-1"])[0]["invoice"] == {"id": "inv-1"}
+    assert adapter.list_credit_note_positions_bulk(["credit-1"])[0]["creditNote"] == {"id": "credit-1"}
     assert len(adapter.list_final_invoices(since=datetime.date(2026, 1, 1))) == 1
 
 

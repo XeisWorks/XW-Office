@@ -47,6 +47,8 @@ from xw_office.models.product_hub_sync import (  # noqa: E402
 )
 from xw_office.models.settings_kv import SettingKV  # noqa: E402
 from xw_office.services.product_hub.inventory import InventoryV2Service  # noqa: E402
+from xw_office.services.product_hub.inventory_policy import OPENING_KEY, RECOUNT_KEY  # noqa: E402
+from xw_office.services.product_hub.replenishment import INCOMING_KEY  # noqa: E402
 
 
 _TABLES = (
@@ -65,6 +67,11 @@ _TABLES = (
     ExternalPayloadArchive,
 )
 _OPERATIONAL_SETTING_KEYS = (
+    INCOMING_KEY,
+    OPENING_KEY,
+    RECOUNT_KEY,
+    "inventory.stock_levels",
+    "inventory.products",
     "product_hub.sevdesk_invoice_feed_checkpoint.v1",
     "product_hub.sevdesk_invoice_feed_start.v1",
 )
@@ -105,6 +112,8 @@ def _row_to_dict(row: Any) -> dict[str, Any]:
 def export_snapshot(database_url: str, out_path: Path) -> dict[str, Any]:
     """Read all application-level cutover tables and write one JSON snapshot."""
     engine = create_engine(database_url, pool_pre_ping=True, future=True)
+    if engine.dialect.name == "postgresql":
+        engine = engine.execution_options(isolation_level="REPEATABLE READ")
     session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, future=True)
     snapshot: dict[str, Any] = {
         "snapshot_kind": "product_hub_inventory_cutover",

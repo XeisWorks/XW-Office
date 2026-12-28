@@ -12,16 +12,21 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from threading import Lock
-from typing import TYPE_CHECKING, Iterable, Literal, Protocol, cast
+from typing import TYPE_CHECKING, Iterable, Literal, cast
 
 from xw_office.services.products.catalog import Product, StockStatus
+from xw_office.services.products.print_evidence import (
+    PRODUCT_PRINT_OPERATION, HubPrintEvidence, PrintInventoryRecorder, print_reference,
+)
 from xw_office.services.invoice_processing.operation_claims import (
     InvoiceOperationClaimStore,
     OperationClaim,
 )
 from xw_office.services.sevdesk.part_client import SevdeskPart
+from xw_office.services.product_hub.inventory_policy import local_print_tracking
 
 if TYPE_CHECKING:
+    from xw_office.services.product_hub.inventory import InventoryV2Service
     from xw_office.services.products.catalog import ProductCatalogService
     from xw_office.services.sevdesk.part_client import PartClient
     from xw_office.services.wix.client import WixOrderItem
@@ -29,7 +34,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 MISSING_PART_AFTER_PRINT = "Druck bestaetigt, aber kein sevDesk-Part zugeordnet"
-_PRODUCT_PRINT_OPERATION = "physical_product_print"
 
 
 class ProductPrintLinkageError(RuntimeError):
@@ -38,21 +42,6 @@ class ProductPrintLinkageError(RuntimeError):
 
 class MissingPrintArticle(ProductPrintLinkageError):
     """A fresh, unambiguous lookup confirmed that the physical SKU is absent."""
-
-
-class PrintInventoryRecorder(Protocol):
-    @property
-    def master_enabled(self) -> bool: ...
-
-    def record_print_run(
-        self,
-        *,
-        sku: str,
-        qty_printed: int,
-        new_stock: int | None = None,
-        external_reference: str,
-        idempotency_key: str = "",
-    ) -> int: ...
 
 
 @dataclass
@@ -70,6 +59,7 @@ class PieceBlock:
     # Filled in from pipeline (may be None if product not in catalog)
     product: Product | None = None
     stock_status: StockStatus | None = None
+    hub_tracking: bool | None = None
 
     @property
     def needs_print(self) -> bool:
@@ -101,7 +91,11 @@ class PieceBlock:
         short = max(0, self.qty_needed - self.stock_status.on_hand)
         if short == 0:
             return 0
-        batch = self.product.print_rule.reprint_batch_qty
+        batch = self.stock_status.reprint_batch_qty
+        if self.stock_status.print_mode == "multiple":
+            return ((short + batch - 1) // batch) * batch
+        if self.stock_status.print_mode == "exact":
+            return short
         return max(short, batch)
 
     @property
@@ -240,7 +234,9 @@ class PrintDecisionEngine:
         catalog: ProductCatalogService,
         part_client: PartClient,
         settings_repo: object | None = None,
+        hub: InventoryV2Service | None = None,
     ) -> None:
+        self._hub = hub
         self._catalog = catalog
         self._part_client = part_client
         self._settings_repo = settings_repo
@@ -269,6 +265,15 @@ class PrintDecisionEngine:
             sum(1 for b in blocks if b.needs_print),
         )
         return blocks
+
+    def prepare_hub_piece(self, sku: str, quantity: int) -> PieceBlock:
+        piece = self._build_block_from_values(sku=sku, name=sku, qty=quantity)
+        path = piece.print_file_path
+        if not piece.has_direct_print_config:
+            raise ValueError(f"{sku}: Druckdatei oder Druckplan fehlt")
+        if path is None or not path.is_file():
+            raise ValueError(f"{sku}: Druckdatei oder Druckplan fehlt")
+        return piece
 
     def get_piece_blocks_from_invoice_positions(
         self,
@@ -411,13 +416,15 @@ class PrintDecisionEngine:
         operation = str(operation_id or "").strip()
         if not operation:
             raise ValueError("Druck-Claim ohne Operation-ID kann nicht gebucht werden")
-        if piece.product is not None and not piece.product.stock_enabled:
+        if self._untracked(piece):
             logger.info("Print confirmed without stock tracking: sku=%s copies=%d", piece.sku, qty_printed)
             return None
         quantity = max(0, int(qty_printed or 0))
         idempotency_key = f"product-print:{operation}"
-        external_reference = self._print_reference(idempotency_key, invoice_ref)
+        external_reference = print_reference(idempotency_key, invoice_ref)
         new_stock = None
+        if self._hub is not None:
+            self._evidence().save(piece.sku, operation, quantity, external_reference)
         if not inventory.master_enabled:
             new_stock = self.record_print_and_update_sevdesk(piece, quantity, invoice_ref=invoice_ref)
         return inventory.record_print_run(
@@ -428,11 +435,26 @@ class PrintDecisionEngine:
             idempotency_key=idempotency_key,
         )
 
-    @staticmethod
-    def _print_reference(idempotency_key: str, invoice_ref: str) -> str:
-        if invoice_ref:
-            return f"{idempotency_key}:invoice:{invoice_ref.strip()}"
-        return idempotency_key
+    def _untracked(self, piece: PieceBlock) -> bool:
+        if self._hub is None:
+            return piece.product is not None and not piece.product.stock_enabled
+        if piece.hub_tracking is not None:
+            return not piece.hub_tracking
+        resolved = self._hub.resolve_variant_by_sku(piece.sku)
+        return not local_print_tracking(piece.sku, resolved)
+
+    def _evidence(self) -> HubPrintEvidence:
+        if self._hub is None:
+            raise ValueError("Keine interne Druckbuchung")
+        return HubPrintEvidence(self._hub, self._settings_repo, self._print_claims)
+
+    def repair_run_booking(self, sku: str, run_id: str, inventory: PrintInventoryRecorder) -> int:
+        return self._evidence().repair_run_booking(sku, run_id, inventory)
+
+    def repair_print_booking(
+        self, claim: OperationClaim, inventory: PrintInventoryRecorder, *, run_id: str = ""
+    ) -> int:
+        return self._evidence().repair_print_booking(claim, inventory, run_id=run_id)
 
     def acquire_product_print_claim(self, piece: PieceBlock) -> OperationClaim:
         """Claim one physical Part print across the app and configured workstations."""
@@ -440,9 +462,14 @@ class PrintDecisionEngine:
         # A legacy print without a Part used its SKU as the claim identity.
         # Resolving the Part must not silently bypass an unresolved print.
         if sku:
-            legacy = self._print_claims.get(sku, _PRODUCT_PRINT_OPERATION)
+            legacy = self._print_claims.get(sku, PRODUCT_PRINT_OPERATION)
             if legacy is not None and legacy.state in {"running", "unknown"}:
                 return legacy
+        if self._hub is not None:
+            return self._acquire_hub_claim(piece, sku)
+        return self._acquire_part_claim(piece, sku)
+
+    def _acquire_part_claim(self, piece: PieceBlock, sku: str) -> OperationClaim:
         product = piece.product
         part_id = str(product.sevdesk_part_id if product is not None else "").strip()
         if product is not None and part_id:
@@ -453,7 +480,27 @@ class PrintDecisionEngine:
             raise ProductPrintLinkageError(
                 f"{sku}: kein sevDesk-Artikel fuer die Bestandsbuchung gefunden. Kein Druck gestartet."
             )
-        return self._print_claims.acquire_new_run(part_id, _PRODUCT_PRINT_OPERATION)
+        return self._print_claims.acquire_new_run(part_id, PRODUCT_PRINT_OPERATION)
+
+    def _acquire_hub_claim(self, piece: PieceBlock, sku: str) -> OperationClaim:
+        if piece.product is None or piece.product.is_digital:
+            raise ProductPrintLinkageError(f"{sku}: physische Ausgabe fehlt")
+        return self._claim_variant(piece, sku)
+
+    def _claim_variant(self, piece: PieceBlock, sku: str) -> OperationClaim:
+        if self._hub is None:
+            raise ProductPrintLinkageError("Hub fehlt")
+        resolved = self._hub.resolve_variant_by_sku(sku)
+        if resolved is None:
+            raise ProductPrintLinkageError(f"{sku}: eindeutige Lagerausgabe fehlt")
+        try:
+            tracked = local_print_tracking(sku, resolved)
+            if tracked:
+                self._hub.require_clear_variant(resolved.variant.id)
+        except ValueError as exc:
+            raise ProductPrintLinkageError(str(exc)) from exc
+        piece.hub_tracking = tracked
+        return self._print_claims.acquire_new_run(f"hub:{resolved.variant.id}", PRODUCT_PRINT_OPERATION)
 
     def _refresh_print_stock_flag(self, product: Product, part_id: str) -> Product:
         # A previous print may have linked this article before its stock setting changed.
@@ -496,9 +543,9 @@ class PrintDecisionEngine:
 
     def reconcile_missing_part_print(self, claim: OperationClaim) -> OperationClaim:
         """Release only an old confirmed print after operator stock readback."""
-        current = self._print_claims.get(claim.invoice_id, _PRODUCT_PRINT_OPERATION)
+        current = self._print_claims.get(claim.invoice_id, PRODUCT_PRINT_OPERATION)
         if (
-            claim.operation != _PRODUCT_PRINT_OPERATION
+            claim.operation != PRODUCT_PRINT_OPERATION
             or current is None
             or current.operation_id != claim.operation_id
             or current.state != "unknown"
@@ -506,7 +553,7 @@ class PrintDecisionEngine:
         ):
             raise ValueError("Drucksperre hat sich geaendert oder erfordert einen manuellen Abgleich.")
         return self._print_claims.reconcile_unknown(
-            claim.invoice_id, _PRODUCT_PRINT_OPERATION, claim.operation_id, "succeeded",
+            claim.invoice_id, PRODUCT_PRINT_OPERATION, claim.operation_id, "succeeded",
             reconciled_by="Office-Bediener",
             evidence="Bediener hat vorherigen physischen Druck und die Bestandsbuchung abgeglichen.",
         )
@@ -562,7 +609,7 @@ class PrintDecisionEngine:
         )
 
         if product is None:
-            fallback_part = self._cached_part_by_sku(sku) if sku else None
+            fallback_part = self._cached_part_by_sku(sku) if sku and self._hub is None else None
             if fallback_part is not None:
                 product = self._catalog.upsert_from_sevdesk(
                     fallback_part, physical=bool(direct_cfg.get("path")),
@@ -594,6 +641,8 @@ class PrintDecisionEngine:
         )
 
     def _stock_status_for_product(self, sku: str, product: Product | None) -> StockStatus | None:
+        if self._hub is not None:
+            return self._hub_stock_status(sku, product)
         if product is None:
             return self._fetch_stock_by_sku_safe(sku)
         if product.is_digital:
@@ -619,6 +668,23 @@ class PrintDecisionEngine:
             on_hand=on_hand,
             min_stock_target=product.print_rule.min_stock_target,
             reprint_batch_qty=product.print_rule.reprint_batch_qty,
+        )
+
+    def _hub_stock_status(self, sku: str, product: Product | None) -> StockStatus | None:
+        if self._hub is None or product is None:
+            return None
+        resolved = self._hub.resolve_variant_by_sku(sku)
+        if resolved is None or not resolved.variant.stock_enabled:
+            return None
+        rule = self._hub.available_rules([resolved.variant.id]).get(resolved.variant.id)
+        if rule is None:
+            return None
+        return StockStatus(
+            sku=sku, product_name=product.name, is_digital=product.is_digital,
+            on_hand=rule[0],
+            min_stock_target=product.print_rule.min_stock_target,
+            reprint_batch_qty=rule[1],
+            print_mode=str(resolved.variant.attributes.get("print_mode") or rule[2]),
         )
 
     def _fetch_stock_by_sku_safe(self, sku: str) -> StockStatus | None:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from datetime import date
 import uuid
 
 import pytest
@@ -10,6 +11,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from xw_office.models.base import Base
+from xw_office.models.product_hub import ProductVariant
+from xw_office.services.product_hub.inventory_opening import opening
 from xw_office.repositories.product_hub import ProductHubRepository
 from xw_office.web import ContentWebSettings, create_app
 
@@ -41,13 +44,37 @@ def _auth_headers(token: str = "secret-token") -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _seed_variant(db_path: str) -> str:
+def _seed_variant(db_path: str, kind: str = "external_print") -> str:
     engine = create_engine(db_path, future=True)
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, future=True)
     repo = ProductHubRepository(factory)
-    _product, variant = repo.create_product(sku="XW-7000", name="API Produkt")
+    _product, variant = repo.create_product(sku="XW-7000", name="API Produkt", status="live")
+    with factory.begin() as session:
+        session.get_one(ProductVariant, variant.id).attributes = {"article_kind": kind}
     engine.dispose()
     return str(variant.id)
+
+
+@pytest.mark.parametrize(("kind", "quantity"), [("pod", 0), ("external_print", 150)])
+def test_variant_policy_distinguishes_uninitialized_and_confirmed_stock(db_path: str, kind: str, quantity: int) -> None:
+    variant_id = _seed_variant(db_path, kind)
+    client = _client(db_path)
+    endpoint = f"/api/v1/inventory/variants/{variant_id}/policy"
+    assert client.get(endpoint).status_code == 401
+    before = client.get(endpoint, headers=_auth_headers()).json()
+    assert before["status"] == "uninitialized" and before["on_hand"] is None
+    assert not before["producible"]
+    factory = sessionmaker(create_engine(db_path), expire_on_commit=False)
+    opening(factory, apply=True, first_eligible_date=date(2026, 1, 1))
+    after = client.get(endpoint, headers=_auth_headers()).json()
+    assert after["on_hand"] == after["available"] == quantity
+    assert after["producible"] is (kind == "pod")
+    assert after["minimum"] == (1 if kind == "pod" else None)
+    response = client.post("/api/v1/inventory/movements", headers=_auth_headers(), json={
+        "variant_id": variant_id, "delta": 1, "reason": "print_run", "source": "test", "idempotency_key": "raw",
+    })
+    assert response.status_code == 409
+    assert client.get(endpoint, headers=_auth_headers()).json() == after
 
 
 def test_inventory_routes_require_bootstrap_token(db_path: str) -> None:

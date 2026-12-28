@@ -177,6 +177,8 @@ class InvoiceProductPrintController:
 
     def _execute_request(self, request: IndividualPrintRequest) -> dict[str, object]:
         piece = request.piece
+        if isinstance(self._inventory, InventoryService):
+            self._inventory.require_print_mode()
         claim = self._engine.acquire_product_print_claim(piece)
         if not claim.acquired:
             logger.warning(
@@ -225,7 +227,7 @@ class InvoiceProductPrintController:
     ) -> dict[str, object]:
         piece = request.piece
         part_id = piece.product.sevdesk_part_id if piece.product else ""
-        if not str(part_id or "").strip():
+        if not str(part_id or "").strip() and not getattr(self._inventory, "master_enabled", False):
             self._engine.finish_product_print_claim(
                 claim, "unknown", error=MISSING_PART_AFTER_PRINT
             )

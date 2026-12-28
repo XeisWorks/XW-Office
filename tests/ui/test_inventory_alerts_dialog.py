@@ -25,6 +25,42 @@ class _AlertsContainer:
         raise KeyError(service_type)
 
 
+def test_alert_reprint_requires_confirmation_and_only_uses_marked_rows(qtbot, monkeypatch) -> None:
+    from PySide6.QtWidgets import QMessageBox
+    from xw_office.ui.modules.rechnungen.start_production import Production
+
+    details = [
+        SimpleNamespace(
+            alert=SimpleNamespace(id=sku), sku=sku, title=sku, on_hand=0, available=0,
+            reorder_point=1, reorder_mode="fixed", automatic_reorder_point=0, average_monthly_sales=0,
+            three_month_demand=0, forecast_window="", target_stock=4, suggested_order_quantity=4, kind="pod",
+        )
+        for sku in ("A", "B", "C")
+    ]
+    container = _AlertsContainer(SimpleNamespace(list_open_alert_details=lambda: details))
+    container.config = SimpleNamespace(product_hub=SimpleNamespace(inventory_master_enabled=True))
+    calls = []
+
+    def simulate(container, rows, run_id):
+        calls.append([row.sku for row in rows])
+        return Production(printed={"A": 4, "C": 4})
+
+    monkeypatch.setattr("xw_office.ui.modules.rechnungen.inventory_alerts_dialog.replenish_alerts", simulate)
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: None)
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
+    dialog = InventoryAlertsDialog(container)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitUntil(lambda: dialog._worker is None)
+    dialog._list.item(2).setSelected(True)
+    dialog._reprint.click()
+    assert not calls
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    dialog._reprint.click()
+    qtbot.waitUntil(lambda: dialog._worker is None and bool(calls))
+    assert calls == [["A", "C"]]
+
+
 def test_inventory_alert_load_and_save_leave_event_loop_responsive(qtbot) -> None:
     load_started = Event()
     save_started = Event()

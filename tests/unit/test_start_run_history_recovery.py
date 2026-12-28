@@ -3,6 +3,22 @@ from datetime import datetime
 from xw_office.services.invoice_processing.run_history import merge_start_history, recover_run_membership_from_logs
 
 
+def test_open_pack_survives_rotation_and_stale_writes():
+    pending = {
+        "run_id": "pending", "saved_at": "2026-01-01", "pack_revision": 1, "products_complete": False,
+        "pack_rows": [{"sku": "POD", "issue": "Buchung offen", "confirmed": 2}],
+    }
+    newer = [{"run_id": str(i), "saved_at": f"2026-01-{i:02}"} for i in range(2, 9)]
+    stored = merge_start_history({"runs": [pending]}, {"runs": newer})
+    assert [row["run_id"] for row in stored["runs"]] == ["8", "7", "6", "5", "4", "pending"]
+    stale = {**pending, "pack_rows": [{"sku": "POD", "confirmed": 0}]}
+    assert merge_start_history(stored, {"runs": [stale]})["runs"][-1] == pending
+    legacy = {**pending, "pack_rows": [], "pack_revision": "invalid"}
+    assert merge_start_history(stored, {"runs": [legacy]})["runs"][-1] == pending
+    resolved = {**stale, "pack_revision": 2}
+    assert len(merge_start_history(stored, {"runs": [resolved]})["runs"]) == 5
+
+
 def test_repair_only_exact_matching_finalized_run(tmp_path):
     log = tmp_path / "xw_office.log"
     prefix = "2026-12-08 09:39:00 [INFO] xw_office.services.invoice_processing.service: "

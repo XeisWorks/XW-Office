@@ -35,7 +35,7 @@ def run_once(*, forecast_years: int = 5, credit_years: int = 1) -> tuple[int, in
     sync_exit = sync_main(["--years", str(credit_years)])
     logger.info("Inventory sevDesk sync finished exit=%s", sync_exit)
     projection_exit = 0
-    if _env_flag("XW_PRODUCT_HUB_INVENTORY_MASTER_ENABLED") and sync_exit == 0:
+    if _projection_enabled() and sync_exit == 0:
         logger.info("Inventory channel projection started")
         projection_exit = projection_main(["--write"])
         logger.info("Inventory channel projection finished exit=%s", projection_exit)
@@ -48,6 +48,12 @@ def run_once(*, forecast_years: int = 5, credit_years: int = 1) -> tuple[int, in
     return forecast_exit, max(sync_exit, projection_exit)
 
 
+def _projection_enabled() -> bool:
+    if not _env_flag("XW_PRODUCT_HUB_INVENTORY_MASTER_ENABLED"):
+        return False
+    return _env_flag("XW_INVENTORY_PROJECT_SEVDESK") or _env_flag("XW_INVENTORY_PROJECT_WIX")
+
+
 def _env_flag(name: str) -> bool:
     return str(os.getenv(name) or "").strip().lower() in {"1", "true", "yes", "on"}
 
@@ -58,9 +64,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--forecast-years", type=int, default=5, choices=range(1, 6))
     parser.add_argument("--credit-years", type=int, default=1, choices=range(1, 6))
     parser.add_argument("--once", action="store_true", help="Run one cycle and exit")
+    parser.add_argument("--dry-run", action="store_true", help="Read sales and calculate forecasts once without writes")
     args = parser.parse_args(argv)
     interval = max(60, int(args.interval_seconds))
     _configure_logging()
+    if args.dry_run:
+        return forecast_main(["--dry-run", "--summary-only", "--years", str(args.forecast_years)])
     logger.info(
         "Inventory worker started interval_seconds=%s forecast_years=%s credit_years=%s once=%s",
         interval,
@@ -75,16 +84,14 @@ def main(argv: list[str] | None = None) -> int:
                 forecast_years=int(args.forecast_years), credit_years=int(args.credit_years)
             )
             logger.info("Inventory cycle finished forecast=%s sync=%s", forecast_exit, sync_exit)
-            if forecast_exit or sync_exit:
+            failed = bool(forecast_exit or sync_exit)
+            if failed:
                 logger.error("Inventory cycle reported issues: forecast=%s sync=%s", forecast_exit, sync_exit)
-                if args.once:
-                    return 1
         except Exception:  # noqa: BLE001 - worker must survive transient sevDesk/network errors
             logger.exception("Inventory cycle failed; retrying on next interval")
-            if args.once:
-                return 1
+            failed = True
         if args.once:
-            return 0
+            return int(failed)
         time.sleep(interval)
 
 

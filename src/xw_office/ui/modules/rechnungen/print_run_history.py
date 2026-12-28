@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dataclass_field
 from typing import Any
 
-from xw_office.services.invoice_processing.run_history import START_HISTORY_LIMIT, start_run_identity
+from xw_office.services.invoice_processing.run_history import retained_runs, start_run_identity
 from xw_office.services.invoice_processing.service import InvoiceProcessingService
 from xw_office.services.invoice_processing.shipping_plan import missing_customer_name
 from xw_office.services.wix.client import WixOrdersClient
@@ -38,6 +38,8 @@ class PrintRunSnapshot:
     deferred_outputs: int = 0
     membership_verified: bool = False
     selected_only: bool = False
+    pack_revision: int = 0
+    pack_rows: list[dict[str, Any]] = dataclass_field(default_factory=list)
 
     def to_payload(self) -> dict[str, object]:
         return {
@@ -50,6 +52,8 @@ class PrintRunSnapshot:
             "deferred_outputs": self.deferred_outputs,
             "membership_verified": self.membership_verified,
             "selected_only": self.selected_only,
+            "pack_revision": self.pack_revision,
+            "pack_rows": self.pack_rows,
             "invoice_print_ids": list(self.invoice_print_ids),
             "label_print_ids": list(self.label_print_ids),
             "customers": list(self.customers),
@@ -191,13 +195,15 @@ def _restore_run(
         deferred_outputs=_count(raw.get("deferred_outputs")),
         membership_verified=bool(raw.get("membership_verified")),
         selected_only=bool(raw.get("selected_only")),
+        pack_revision=_count(raw.get("pack_revision")),
+        pack_rows=_rows(raw.get("pack_rows")),
     )
 
 
 def _stored_runs(payload: dict[str, object]) -> list[dict[str, Any]]:
     raw_runs = payload.get("runs")
     if isinstance(raw_runs, list):
-        return [run for run in _rows(raw_runs[:START_HISTORY_LIMIT]) if run]
+        return retained_runs([run for run in _rows(raw_runs) if run])
     return [payload] if _text(payload.get("saved_at")) else []
 
 

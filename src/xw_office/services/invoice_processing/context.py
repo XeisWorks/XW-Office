@@ -51,6 +51,7 @@ class InvoiceWorkPosition:
     sum_tax_accounting: Decimal | None = None
     sum_gross_accounting: Decimal | None = None
     warnings: tuple[str, ...] = ()
+    synthetic_source_id: bool = False
 
     @property
     def quantity_is_integer(self) -> bool:
@@ -162,6 +163,7 @@ def normalize_invoice_positions(
             or part.get("partnumber")
             or part.get("sku")
             or raw.get("sku")
+            or part.get("number")
         ).upper()
         sku_source = "part" if sku and part else ("position" if sku else "")
         if not sku:
@@ -208,9 +210,11 @@ def normalize_invoice_positions(
         unit_price_gross = _optional_decimal(raw.get("priceGross"))
         unit_price_net = _optional_decimal(raw.get("priceNet"))
         unit_value = _optional_decimal(raw.get("priceGross") or raw.get("price"))
+        source_id = _text(raw.get("id"))
         result.append(
             InvoiceWorkPosition(
-                source_id=_text(raw.get("id")) or f"position-{index}",
+                source_id=source_id or f"position-{index}",
+                synthetic_source_id=not source_id,
                 position_number=position_number,
                 part_id=part_id,
                 sku=sku,

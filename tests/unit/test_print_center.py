@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import date, timedelta
+from dataclasses import replace
 from pathlib import Path
 import time
 from unittest.mock import MagicMock
@@ -27,6 +28,10 @@ from xw_office.print_center.cache import CatalogueCache
 from xw_office.print_center.central_settings import PrintCenterSettingsRepository
 from xw_office.print_center.repository import OwnArticleRepository, provision_storage
 from xw_office.print_center.service import PrintCenterService
+from xw_office.print_center.production import PrintCenterProduction
+from xw_office.print_center.models import PrintReceipt
+from xw_office.services.product_hub.inventory import InventoryV2Service, LegacyInventoryShadowBridge
+from xw_office.services.product_hub.inventory_opening import opening
 from xw_office.services.printing.print_jobs import PdfPrintJob, PrintJobResult
 from xw_office.services.printing.planned_pdf_printer import PrintPlanPartialFailure
 from xw_office.services.printing.print_queue import PrintQueueService
@@ -176,6 +181,49 @@ def seed_official(sessions: sessionmaker[Session], pdf: str) -> None:
                          storage_kind="NETWORK_PATH", uri=pdf),
             PrintRule(variant_id=variant.id, print_profile_id="score"),
         ])
+
+
+def test_official_production_books_only_confirmed_pod(
+    sessions: sessionmaker[Session], pdf: str, printing: PrintingSection, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seed_official(sessions, pdf)
+    with sessions.begin() as session:
+        product = session.scalar(select(Product))
+        assert product is not None
+        product.status = "live"
+        product.attributes = {"article_kind": "pod"}
+    opening(sessions, apply=True, first_eligible_date=date(2026, 1, 1))
+    config = AppConfig()
+    config = replace(config, inventory=replace(config.inventory, start_stock_booking_enabled=True))
+    settings = SettingKvRepository(sessions)
+    inventory = InventoryService(
+        config, settings, master_enabled=True, master_store=LegacyInventoryShadowBridge(sessions),
+    )
+    official = OfficialCatalogue(sessions, prefer_hub=True)
+    center = PrintCenterService(
+        official, OwnArticleRepository(sessions), lambda: printing, queue_mock(), inventory,
+        PrintCenterProduction(config, sessions, settings, inventory),
+    )
+    article = official.list_articles()[0]
+    dispatch = MagicMock(return_value=PrintReceipt(name=article.name, copies=3, job_ids=("job",)))
+    monkeypatch.setattr(center, "_dispatch", dispatch)
+    monkeypatch.setattr(center, "_prepare_article", lambda *args: (article, pdf, printing, [], 1))
+    hub = InventoryV2Service(sessions)
+    resolved = hub.resolve_variant_by_sku("SCORE")
+    assert resolved is not None
+    center.print_article(article, 3)
+    assert hub.variant_on_hand(resolved.variant.id) == 0
+    center.print_and_book(article, 3)
+    assert hub.variant_on_hand(resolved.variant.id) == 3
+    with pytest.raises(ValueError):
+        center.print_and_book(article.model_copy(update={"source": "own"}), 3)
+    dispatch.side_effect = RuntimeError("Spooler")
+    with pytest.raises(RuntimeError, match="Spooler"):
+        center.print_and_book(article, 3)
+    with pytest.raises(RuntimeError, match="Claim"):
+        center.print_and_book(article, 3)
+    assert dispatch.call_count == 3
+    assert hub.variant_on_hand(resolved.variant.id) == 3
 
 
 def test_official_legacy_titles_and_hub_precedence(

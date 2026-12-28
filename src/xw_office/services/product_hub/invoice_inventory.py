@@ -1,7 +1,8 @@
-"""Idempotent inventory booking for finalized invoice document positions."""
+﻿"""Idempotent inventory booking for finalized invoice document positions."""
 from __future__ import annotations
 
 from contextlib import nullcontext
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 import uuid
@@ -14,9 +15,12 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
 from xw_office.models.inventory_document_booking import InventoryDocumentBooking
-from xw_office.models.product_hub_inventory import InventoryAlert
+from xw_office.models.product_hub import Product, ProductVariant
+from xw_office.models.product_hub_inventory import InventoryAlert, InventoryMovement
 from xw_office.repositories.product_hub import ProductHubRepository, ResolvedSku
 from xw_office.repositories.product_hub_inventory import InventoryRepository
+from xw_office.repositories.settings_kv import SettingKvRepository
+from xw_office.services.product_hub.inventory_policy import resolve_article_kind, OPENING_KEY, opening_blocks, require_clear_variant
 from xw_office.services.product_hub.inventory import InventoryV2Service
 from xw_office.services.invoice_processing.context import InvoiceWorkPosition
 
@@ -44,6 +48,40 @@ class InvoiceInventoryBookingResult:
     status: str
 
 
+def _returned_units(session: Session, sale: InventoryDocumentBooking) -> int:
+    total = session.scalar(select(func.sum(InventoryDocumentBooking.quantity_applied)).filter_by(
+        original_document_id=sale.document_id, original_position_key=sale.position_key, movement_kind="return",
+    ))
+    return int(total or 0)
+
+
+def _validate_reduction(session: Session, booking: InventoryDocumentBooking, quantity: int) -> None:
+    if booking.movement_kind == "sale" and _returned_units(session, booking) > quantity:
+        raise ValueError("Verkaufsmenge unterschreitet bereits gebuchte Retouren")
+
+
+def _feed_variants(resolved: dict[str, ResolvedSku], internal: bool) -> dict[str, ResolvedSku | None]:
+    result: dict[str, ResolvedSku | None] = {}
+    for sku, match in resolved.items():
+        variant, product = match.variant, match.product
+        if sku == "XW-010" or match.matched_via != "sku":
+            continue
+        kind = resolve_article_kind(variant, product)
+        if not variant.stock_enabled or "digital" in (product.product_type, kind):
+            result[sku] = None
+        elif _bookable(match, kind, internal):
+            result[sku] = match
+    return result
+
+
+def _bookable(match: ResolvedSku, kind: object, internal: bool) -> bool:
+    if not match.variant.active or match.product.product_type != "physical":
+        return False
+    if not internal:
+        return True
+    return all((match.product.active, match.product.status == "live", kind in ("pod", "external_print")))
+
+
 class InvoiceInventoryBookingService:
     """Translate final document quantities into exactly-once ledger movements."""
 
@@ -67,20 +105,16 @@ class InvoiceInventoryBookingService:
         invoice cannot silently disappear from inventory accounting.
         """
         results: list[InvoiceInventoryBookingResult] = []
-        for position in self._resolve_invoice_lines(positions):
-            resolved, quantity, position_key = position
-            results.append(
-                self.apply_line(
-                    InvoiceInventoryLine(
-                        document_id=document_id,
-                        position_key=position_key,
-                        variant_id=resolved.variant.id,
-                        quantity=quantity,
-                        movement_kind="sale",
-                    ),
-                    source=source,
-                )
-            )
+        lines = self._resolve_invoice_lines(positions, require_identity=True)
+        if len({key for _, _, key in lines}) != len(lines):
+            raise ValueError("Doppelte Rechnungsposition")
+        alerts: list[InventoryAlert] = []
+        with session_scope(self._session_factory) as session:
+            for resolved, quantity, position_key in sorted(lines, key=lambda line: line[2]):
+                line = InvoiceInventoryLine(document_id, position_key, resolved.variant.id, quantity)
+                results.append(self.apply_line(line, source=source, _session=session, _deferred_alerts=alerts))
+        for alert in alerts:
+            self._inventory._emit_flow_task_intent(alert, alert.variant_id)
         return results
 
     def validate_invoice_context(self, positions: Iterable[InvoiceWorkPosition]) -> None:
@@ -92,19 +126,25 @@ class InvoiceInventoryBookingService:
         sending the final invoice so the operator can print/replenish first.
         """
         resolved_lines = self._resolve_invoice_lines(positions)
+        blocked = opening_blocks(SettingKvRepository(self._session_factory))
         location = self._repository.get_location_by_code("MAIN")
         shortages: list[str] = []
+        totals: Counter[uuid.UUID] = Counter()
+        variants = {}
         for resolved, quantity, _position_key in resolved_lines:
+            totals[resolved.variant.id] += quantity
+            variants[resolved.variant.id] = resolved.variant
+        for variant_id, required in totals.items():
+            require_clear_variant(variant_id, blocked)
             stock = (
-                self._repository.get_stock(resolved.variant.id, location.id)
+                self._repository.get_stock(variant_id, location.id)
                 if location is not None
                 else None
             )
-            available = int(stock.on_hand) if stock is not None else 0
-            required = int(quantity)
+            available = stock.on_hand - stock.reserved if stock is not None else 0
             if required > available:
                 shortages.append(
-                    f"{resolved.variant.sku}: erforderlich {required}, verfügbar {available}"
+                    f"{variants[variant_id].sku}: erforderlich {required}, verfügbar {available}"
                 )
         if shortages:
             raise ValueError(
@@ -114,10 +154,40 @@ class InvoiceInventoryBookingService:
 
     def resolve_physical_sku(self, sku: str) -> ResolvedSku | None:
         """Expose exact SKU resolution to conservative external feed adapters."""
-        resolved = self._products.resolve_sku(sku)
-        if resolved is None or not resolved.variant.active or not resolved.variant.stock_enabled:
-            return None
-        return resolved
+        return self.resolve_feed_skus([sku]).get(sku.strip().upper())
+
+    def resolve_feed_skus(self, skus: list[str]) -> dict[str, ResolvedSku | None]:
+        """A known non-stock position is distinct from an unknown or ambiguous SKU."""
+        resolved = self._products.resolve_skus(skus)
+        internal = bool(SettingKvRepository(self._session_factory).get_value_json(OPENING_KEY))
+        return _feed_variants(resolved, internal)
+
+    def booked_pack_rows(self, invoice_ids: list[str]) -> list[dict[str, object]]:
+        """Freeze only posted sales. A print intention cannot prove production."""
+        with self._session_factory() as session:
+            records = session.execute(
+                select(InventoryDocumentBooking, ProductVariant, Product)
+                .join(ProductVariant, ProductVariant.id == InventoryDocumentBooking.variant_id)
+                .join(Product, Product.id == ProductVariant.product_id)
+                .where(
+                    InventoryDocumentBooking.document_id.in_(invoice_ids),
+                    InventoryDocumentBooking.movement_kind == "sale",
+                    InventoryDocumentBooking.quantity_applied < 0,
+                )
+                .order_by(ProductVariant.sku, InventoryDocumentBooking.document_id)
+            )
+            rows: dict[uuid.UUID, dict[str, object]] = {}
+            for booking, variant, product in records:
+                row = rows.setdefault(variant.id, {
+                    "sku": variant.sku, "title": variant.name or product.name,
+                    "shelf": str(variant.attributes.get("shelf") or ""),
+                    "ordered": 0, "invoices": {},
+                })
+                quantity = -booking.quantity_applied
+                row["ordered"] = cast(int, row["ordered"]) + quantity
+                invoices = cast(dict[str, int], row["invoices"])
+                invoices[booking.document_id] = invoices.get(booking.document_id, 0) + quantity
+            return sorted(rows.values(), key=lambda row: (str(row["shelf"]), str(row["sku"])))
 
     def sku_for_variant(self, variant_id: uuid.UUID) -> str:
         """Return the canonical SKU for an already-resolved booking variant."""
@@ -125,37 +195,25 @@ class InvoiceInventoryBookingService:
         return str(variant.sku if variant is not None else "").strip().upper()
 
     def _resolve_invoice_lines(
-        self, positions: Iterable[InvoiceWorkPosition]
+        self, positions: Iterable[InvoiceWorkPosition], *, require_identity: bool = False
     ) -> list[tuple[ResolvedSku, int, str]]:
         unresolved: list[str] = []
         resolved_lines: list[tuple[ResolvedSku, int, str]] = []
-        for position in positions:
-            if getattr(position, "kind", "") != "product":
-                continue
-            quantity_is_integer = getattr(position, "quantity_is_integer", True)
-            sku = str(getattr(position, "sku", "") or "").strip().upper()
-            quantity = getattr(position, "quantity_int", 0)
-            if quantity <= 0 and quantity_is_integer:
-                continue
-            if not sku:
-                unresolved.append("<ohne SKU>")
-                continue
-            resolved = self._products.resolve_sku(sku)
-            if resolved is None or not resolved.variant.active:
+        products = [p for p in positions if p.kind == "product" and (p.quantity_int or not p.quantity_is_integer)]
+        skus = [p.sku.strip().upper() for p in products]
+        variants = self.resolve_feed_skus(skus)
+        for position, sku in zip(products, skus, strict=True):
+            if sku not in variants:
                 unresolved.append(sku or "<ohne SKU>")
                 continue
-            if not resolved.variant.stock_enabled:
+            resolved = variants[sku]
+            if resolved is None:
                 continue
-            if not quantity_is_integer:
+            if not position.quantity_is_integer:
                 raise ValueError("Physische Rechnungsposition enthält eine Bruchmenge")
-            resolved_lines.append(
-                (
-                    resolved,
-                    int(quantity),
-                    str(getattr(position, "source_id", "") or "").strip()
-                    or f"position-{getattr(position, 'position_number', 0)}",
-                )
-            )
+            if require_identity and position.synthetic_source_id:
+                raise ValueError("Finale Rechnung ohne stabile Positions-ID")
+            resolved_lines.append((resolved, position.quantity_int, position.source_id.strip()))
         if unresolved:
             raise ValueError(
                 "Physische Rechnungspositionen ohne eindeutige Product-Hub-Variante: "
@@ -180,40 +238,7 @@ class InvoiceInventoryBookingService:
             raise ValueError("quantity must not be negative")
         deferred_alerts: list[InventoryAlert] = []
         with session_scope(self._session_factory) as session:
-            sale = session.execute(
-                select(InventoryDocumentBooking)
-                .filter_by(
-                    document_id=original_document_id,
-                    position_key=original_position_key,
-                    movement_kind="sale",
-                )
-                .with_for_update()
-            ).scalar_one_or_none()
-            if sale is None or sale.quantity_applied >= 0:
-                raise ValueError("No booked sale position exists for this credit")
-            existing_return = session.execute(
-                select(InventoryDocumentBooking)
-                .filter_by(
-                    document_id=line.document_id,
-                    position_key=line.position_key,
-                    movement_kind="return",
-                )
-                .with_for_update()
-            ).scalar_one_or_none()
-            total_returned = session.query(func.coalesce(
-                func.sum(InventoryDocumentBooking.quantity_applied), 0
-            )).filter_by(
-                original_document_id=original_document_id,
-                original_position_key=original_position_key,
-                movement_kind="return",
-            ).scalar()
-            already_returned = existing_return.quantity_applied if existing_return is not None else 0
-            other_returned = max(0, int(total_returned or 0) - already_returned)
-            max_return = max(0, -sale.quantity_applied - other_returned)
-            if line.quantity > max_return:
-                raise ValueError(
-                    f"Credit quantity {line.quantity} exceeds remaining returnable quantity {max_return}"
-                )
+            self._validate_credit(session, line, original_document_id, original_position_key)
             result = self.apply_line(
                 line,
                 source=source,
@@ -223,6 +248,28 @@ class InvoiceInventoryBookingService:
         for alert in deferred_alerts:
             self._inventory._emit_flow_task_intent(alert, line.variant_id)
         return result
+
+    @staticmethod
+    def _validate_credit(session: Session, line: InvoiceInventoryLine, document_id: str, position_key: str) -> None:
+        sale = session.scalar(select(InventoryDocumentBooking).filter_by(
+            document_id=document_id, position_key=position_key, movement_kind="sale",
+        ).with_for_update())
+        if sale is None or sale.quantity_applied >= 0:
+            raise ValueError("No booked sale position exists for this credit")
+        if sale.variant_id != line.variant_id:
+            raise ValueError("Retoure gehört zu einer anderen Ausgabe")
+        existing = session.scalar(select(InventoryDocumentBooking).filter_by(
+            document_id=line.document_id, position_key=line.position_key, movement_kind="return",
+        ).with_for_update())
+        already_returned = 0
+        if existing is not None:
+            if (existing.original_document_id, existing.original_position_key) != (document_id, position_key):
+                raise ValueError("Gutschrift gehört zu einer anderen Ursprungsposition")
+            already_returned = existing.quantity_applied
+        other_returned = max(0, _returned_units(session, sale) - already_returned)
+        max_return = max(0, -sale.quantity_applied - other_returned)
+        if line.quantity > max_return:
+            raise ValueError(f"Credit quantity {line.quantity} exceeds remaining returnable quantity {max_return}")
 
     def apply_line(
         self,
@@ -256,9 +303,13 @@ class InvoiceInventoryBookingService:
                 .with_for_update()
             ).scalar_one()
             previous = booking.quantity_applied
+            self._check_booking_identity(session, booking, line.variant_id)
             delta = signed_target - previous
+            if delta > 0:
+                _validate_reduction(session, booking, line.quantity)
             movement_id = None
             if delta:
+                require_clear_variant(line.variant_id, opening_blocks(SettingKvRepository(session)))
                 revision = self._next_transition_revision(booking.last_idempotency_key)
                 key = (
                     f"invoice-line:{document_id}:{position_key}:"
@@ -298,6 +349,22 @@ class InvoiceInventoryBookingService:
             movement_id=movement_id,
             status=status,
         )
+
+    @staticmethod
+    def _check_booking_identity(
+        session: Session, booking: InventoryDocumentBooking, variant_id: uuid.UUID
+    ) -> None:
+        if booking.variant_id != variant_id:
+            raise ValueError("Variante der gebuchten Position hat sich geändert")
+        if booking.movement_kind != "sale" or booking.last_idempotency_key:
+            return
+        legacy = session.scalar(select(InventoryMovement.id).where(
+            InventoryMovement.variant_id == variant_id,
+            InventoryMovement.external_reference == f"invoice:{booking.document_id}",
+            InventoryMovement.source == "inventory.master.start_invoice",
+        ).limit(1))
+        if legacy is not None:
+            raise ValueError("Historische START-Buchung vorhanden, Positionen abgleichen")
 
     @staticmethod
     def _next_transition_revision(last_key: str) -> int:

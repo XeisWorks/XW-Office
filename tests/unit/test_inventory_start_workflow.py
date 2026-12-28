@@ -479,6 +479,56 @@ def test_master_invoice_consumption_books_hub_and_does_not_create_legacy_journal
     assert master.calls[0]["idempotency_key"] == "start-invoice:invoice-1:XW-6-003"
 
 
+def test_shared_opening_rejects_mixed_modes() -> None:
+    from xw_office.services.product_hub.inventory_policy import OPENING_KEY
+
+    repo = _RepoStub({OPENING_KEY: '{"rows":[]}'})
+    settings = cast(SettingKvRepository, repo)
+    master = _MasterStoreStub({"XW-6-003": 5})
+    legacy = InventoryService(AppConfig(), settings)
+    with pytest.raises(RuntimeError, match="widersprechen"):
+        legacy.require_booking_mode(position_booking=False)
+    service = InventoryService(AppConfig(), settings, master_store=master, master_enabled=True)
+    with pytest.raises(RuntimeError, match="Positionsbuchung"):
+        service.require_booking_mode(position_booking=False)
+    service.require_booking_mode(position_booking=True)
+    legacy_pc = InventoryService(AppConfig(database_url="sqlite:///:memory:"), settings)
+    with pytest.raises(RuntimeError, match="widersprechen"):
+        legacy_pc.require_print_mode()
+    with pytest.raises(RuntimeError, match="SKU-Abgang"):
+        service.execute_start_invoice_consumption({"a": {"XW-6-003": 1}}, ["a"])
+    assert not master.calls
+
+
+def test_master_defers_to_position_booking() -> None:
+    master = _MasterStoreStub({"XW-6-003": 5})
+    service = InventoryService(AppConfig(), None, master_store=master, master_enabled=True)
+    report = service.execute_start_invoice_consumption(
+        {"invoice-1": {"XW-6-003": 2}}, ["invoice-1"], mirror_sales_to_hub=False
+    )
+    assert not report.stock_updated
+    assert master.calls == []
+
+
+def test_stale_desktop_cannot_consume_or_reprint_after_opening() -> None:
+    from xw_office.services.product_hub.inventory_policy import OPENING_KEY
+
+    repo = _RepoStub({OPENING_KEY: '{"rows":[]}', "inventory.stock_levels": '{"TEST":5}'})
+    shadow = _ShadowMirrorStub()
+    service = InventoryService(AppConfig(), cast(SettingKvRepository, repo), shadow_mirror=shadow)
+    with pytest.raises(RuntimeError, match="Positionsbuchungen"):
+        service.execute_start_invoice_consumption({"a": {"TEST": 1}}, ["a"])
+    with pytest.raises(RuntimeError, match="Positionsbuchungen"):
+        service.execute_reprint_workflow(service.build_reprint_preflight({"TEST": 1}))
+    with pytest.raises(RuntimeError, match="Korrektur"):
+        service.set_product_stock("TEST", 10)
+    with pytest.raises(RuntimeError, match="Korrektur"):
+        service.apply_stock_correction(sku="TEST", reason="return", quantity=1, reference="credit")
+    service.record_wix_fulfillment_sale(sku="TEST", quantity=1, invoice_id="a", order_reference="x")
+    assert shadow.calls == []
+    assert repo.values["inventory.stock_levels"] == '{"TEST":5}'
+
+
 def test_master_stock_correction_uses_reasoned_hub_movement(tmp_path: Path) -> None:
     repo = _RepoStub(
         {

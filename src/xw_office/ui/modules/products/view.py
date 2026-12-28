@@ -802,6 +802,7 @@ class ProductsView(QWidget):
         )
         self._guided_inventory_btn.clicked.connect(self._open_guided_inventory)
         operation_row.addWidget(self._guided_inventory_btn)
+        self._add_print_rules(operation_row)
         self._sync_apply_btn = ActionButton("Wix → Lokal", "check")
         self._sync_apply_btn.clicked.connect(self._apply_wix_to_local)
         self._sync_apply_btn.setEnabled(False)
@@ -902,6 +903,20 @@ class ProductsView(QWidget):
         plans_group.setVisible(False)
         lay.addWidget(plans_group)
         return page
+
+    def _add_print_rules(self, row: QHBoxLayout) -> None:
+        if self._container.config.database_url:
+            button = ActionButton("Lager & Druck", "settings")
+            button.clicked.connect(self._open_print_rules)
+            row.addWidget(button)
+        if self._container.config.product_hub.inventory_master_enabled:
+            self._sync_reconcile_inventory_btn.hide()
+            self._sync_correction_btn.hide()
+
+    def _open_print_rules(self) -> None:
+        from xw_office.ui.modules.products.print_rules_dialog import PrintRulesDialog
+
+        PrintRulesDialog(self._container, self).exec()
 
     def _open_guided_inventory(self) -> None:
         dialog = InventoryCountDialog(self._container, self)

@@ -32,6 +32,7 @@ from xw_office.web.schemas.inventory import (
     ReconcileRequest,
     ReconcileResponse,
     StockOut,
+    VariantPolicyOut,
     ThresholdUpdateRequest,
     InventoryForecastRefreshOut,
     InventoryForecastRefreshRequest,
@@ -149,6 +150,11 @@ def build_inventory_router(
     def list_alerts(repo: InventoryRepository = Depends(get_repo)) -> list[InventoryAlertOut]:
         return [InventoryAlertOut.model_validate(a) for a in repo.list_open_alerts()]
 
+    router.add_api_route(
+        "/variants/{variant_id}/policy", _variant_policy_endpoint(get_service), methods=["GET"],
+        response_model=VariantPolicyOut,
+    )
+
     @router.get("/variants/{variant_id}/stock", response_model=list[StockOut])
     def get_variant_stock(
         variant_id: uuid.UUID, repo: InventoryRepository = Depends(get_repo)
@@ -177,6 +183,7 @@ def build_inventory_router(
     def record_movement(
         body: MovementCreateRequest, service: InventoryV2Service = Depends(get_service)
     ) -> MovementResultOut:
+        _require_legacy_write(service)
         try:
             result = service.record_movement(
                 variant_id=body.variant_id,
@@ -200,6 +207,7 @@ def build_inventory_router(
         body: LegacyInventoryBaselineApplyRequest,
         service: InventoryV2Service = Depends(get_service),
     ) -> LegacyInventoryBaselineApplyOut:
+        _require_legacy_write(service)
         try:
             result = service.apply_legacy_baseline(
                 expected_source_hash=body.expected_source_hash
@@ -235,6 +243,7 @@ def build_inventory_router(
     def reconcile(
         body: ReconcileRequest, service: InventoryV2Service = Depends(get_service)
     ) -> ReconcileResponse:
+        _require_legacy_write(service)
         drift = service.reconcile_variant_stock(
             body.variant_id,
             sevdesk_on_hand=body.sevdesk_on_hand,
@@ -254,3 +263,20 @@ def build_inventory_router(
 
     router.include_router(write_router, dependencies=[Depends(require_edit_enabled)])
     return router
+
+
+def _variant_policy_endpoint(get_service: InventoryServiceDependency) -> Callable[..., VariantPolicyOut]:
+    def get_variant_policy(
+        variant_id: uuid.UUID, service: InventoryV2Service = Depends(get_service)
+    ) -> VariantPolicyOut:
+        policy = service.variant_policy(variant_id)
+        if policy is None:
+            raise HTTPException(status_code=404, detail="Lagerausgabe nicht gefunden")
+        return VariantPolicyOut.model_validate(policy)
+
+    return get_variant_policy
+
+
+def _require_legacy_write(service: InventoryV2Service) -> None:
+    if service.internal_inventory_active():
+        raise HTTPException(status_code=409, detail="Interne Lagerführung erfordert eine geprüfte Buchung.")

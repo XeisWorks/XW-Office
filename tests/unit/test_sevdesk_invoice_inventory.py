@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from xw_office.models.inventory_document_booking import InventoryDocumentBooking
+from xw_office.models.product_hub import ProductVariant
 from tests.unit.test_invoice_inventory_booking import _factory
 from xw_office.services.product_hub.invoice_inventory import InvoiceInventoryBookingService
 from xw_office.services.product_hub.inventory import InventoryV2Service
@@ -77,6 +78,26 @@ def test_external_invoice_poll_uses_bulk_positions_when_provider_supports_it() -
 
     result = SevdeskInvoiceInventoryPoller(BulkProvider(), InvoiceInventoryBookingService(factory)).poll()
     assert result.processed == 1
+
+
+def test_empty_bulk_response_blocks_checkpoint_and_digital_is_ignored() -> None:
+    class BulkProvider(_Provider):
+        rows = []
+
+        def list_invoice_positions_bulk(self, invoice_ids):
+            return self.rows
+
+    factory, variant_id = _factory()
+    with factory.begin() as session:
+        session.get_one(ProductVariant, variant_id).attributes = {"article_kind": "digital"}
+    provider = BulkProvider()
+    poller = SevdeskInvoiceInventoryPoller(provider, InvoiceInventoryBookingService(factory))
+    assert "Belegpositionen fehlen" in poller.poll().needs_review[0]
+    provider.rows = [{"invoice": {"id": "external-invoice"}, "id": "p", "sku": "XW-BOOKING", "quantity": 1}]
+    result = poller.poll()
+    assert result.needs_review == [] and result.processed == 0
+    with factory() as session:
+        assert session.query(InventoryDocumentBooking).count() == 0
 
 
 def test_invoice_feed_reads_nested_sevdesk_part_number() -> None:

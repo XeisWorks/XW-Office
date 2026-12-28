@@ -295,6 +295,26 @@ def test_threshold_update_reconciles_existing_stock_without_movement(
     assert service.count_open_alerts() == 0
 
 
+def test_replenishment_uses_free_stock_and_requires_explicit_target(
+    service: InventoryV2Service, inventory_repo: InventoryRepository, variant_id: uuid.UUID,
+    session_factory: sessionmaker[Session],
+) -> None:
+    from xw_office.models.product_hub_inventory import InventoryStock
+
+    service.record_movement(variant_id=variant_id, delta=3, reason="import_baseline",
+                            source="test", idempotency_key="reserved-initial")
+    location = inventory_repo.get_location_by_code("MAIN")
+    assert location is not None
+    with session_factory.begin() as session:
+        session.get_one(InventoryStock, (variant_id, location.id)).reserved = 2
+    service.update_thresholds(variant_id=variant_id, reorder_point=2, target_stock=0)
+    detail = service.list_open_alert_details()[0]
+    assert detail.available == 1 and detail.suggested_order_quantity == 0
+    service.update_thresholds(variant_id=variant_id, target_stock=6)
+    detail = service.list_open_alert_details()[0]
+    assert detail.on_hand == 3 and detail.suggested_order_quantity == 5
+
+
 def test_record_movement_crossing_to_zero_opens_out_of_stock_alert(
     service: InventoryV2Service, inventory_repo: InventoryRepository, variant_id: uuid.UUID
 ) -> None:
@@ -314,7 +334,8 @@ def test_record_movement_crossing_to_zero_opens_out_of_stock_alert(
 
 
 def test_zero_stock_supersedes_existing_low_stock_alert(
-    service: InventoryV2Service, inventory_repo: InventoryRepository, variant_id: uuid.UUID
+    service: InventoryV2Service, inventory_repo: InventoryRepository, variant_id: uuid.UUID,
+    session_factory: sessionmaker[Session],
 ) -> None:
     location = inventory_repo.get_or_create_location(code="MAIN", name="Hauptlager")
     inventory_repo.set_stock_thresholds(variant_id, location.id, reorder_point=5)
@@ -331,10 +352,22 @@ def test_zero_stock_supersedes_existing_low_stock_alert(
     )
 
     assert low.alert_opened is not None and low.alert_opened.type == "low_stock"
-    assert empty.alert_opened is not None and empty.alert_opened.type == "out_of_stock"
+    assert empty.alert_opened is None
     alerts = inventory_repo.list_open_alerts()
     assert len(alerts) == 1
     assert alerts[0].type == "out_of_stock"
+    assert alerts[0].id == low.alert_opened.id
+    service.record_movement(
+        variant_id=variant_id, delta=3, reason="print_run", source="test", idempotency_key="rm-state-d",
+    )
+    assert inventory_repo.list_open_alerts()[0].id == low.alert_opened.id
+    service.update_thresholds(variant_id=variant_id, reorder_mode="off")
+    assert inventory_repo.list_open_alerts() == []
+    service.record_movement(
+        variant_id=variant_id, delta=-3, reason="sale", source="test", idempotency_key="rm-state-e",
+    )
+    assert inventory_repo.list_open_alerts() == []
+    assert len([e for e in _outbox_events(session_factory) if e.event_type == "inventory_alert.opened"]) == 1
 
 
 def test_record_movement_does_not_reopen_already_open_alert(

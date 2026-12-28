@@ -88,7 +88,10 @@ class SevdeskHistoryProviderAdapter:
         loader = getattr(self._monthly, "load_positions_bulk", None)
         if not ids or not callable(loader):
             single = self.list_invoice_positions if resource == "Invoice" else self.list_credit_note_positions
-            return [position for document_id in ids for position in single(document_id)]
+            return [
+                {parent_key: {"id": document_id}, **position}
+                for document_id in ids for position in single(document_id)
+            ]
         rows = loader(resource)
         selected: list[dict[str, Any]] = []
         for row in rows:

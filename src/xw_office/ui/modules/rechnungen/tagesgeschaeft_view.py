@@ -2,6 +2,13 @@
 from __future__ import annotations
 
 import logging
+from uuid import uuid4
+from xw_office.repositories.settings_kv import SettingKvRepository
+from xw_office.services.product_hub.invoice_inventory import InvoiceInventoryBookingService
+from xw_office.services.product_hub.inventory_policy import START_LOCK
+from xw_office.ui.modules.rechnungen.start_production import (
+    Production, after_production, allocate_pack, approve, defer_unavailable, produce_shortages,
+)
 from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -1648,10 +1655,12 @@ class TagesgeschaeftView(QWidget):
             inventory_preflight = inventory_service.build_start_preflight(
                 open_count,
                 requirements=requirements,
+                allow_review=inventory_service.master_enabled,
             )
             return StartPreflight(
                 open_invoice_count=inventory_preflight.open_invoice_count,
                 decisions=inventory_preflight.decisions,
+                review_skus=inventory_preflight.review_skus,
                 missing_position_data=inventory_preflight.missing_position_data,
                 b2b_holds=b2b_holds,
                 buyer_note_cases=buyer_note_cases,
@@ -1792,7 +1801,7 @@ class TagesgeschaeftView(QWidget):
             dialog.accept()
 
     def _stop_for_missing_stock(self, preflight: StartPreflight) -> bool:
-        if self._start_include_product_print or not self._container.config.inventory.start_stock_booking_enabled:
+        if not self._legacy_stock_check_required(preflight):
             return False
         missing_skus = sorted(decision.sku for decision in preflight.decisions if decision.will_print)
         if not missing_skus:
@@ -1815,6 +1824,11 @@ class TagesgeschaeftView(QWidget):
         return True
 
     @Slot(object)
+    def _legacy_stock_check_required(self, preflight: StartPreflight) -> bool:
+        if self._start_include_product_print or not self._container.config.inventory.start_stock_booking_enabled:
+            return False
+        return not any(decision.article_kind for decision in preflight.decisions)
+
     def _on_start_preflight_ready(self, result: object) -> None:
         if self._shutdown_requested:
             return
@@ -1870,10 +1884,17 @@ class TagesgeschaeftView(QWidget):
             invoice_id for invoice_id, (_, selection) in self._start_buyer_note_actions.items()
             if selection.action == BUYER_NOTE_SKIP
         }
-        if result.order_mail_scope is not None and self._container.config.inventory.start_stock_booking_enabled:
+        if self._needs_stock_replan(result):
             self._plan_stock_after_review(result, skipped_ids)
             return
         self._continue_after_note_review(result)
+
+    def _needs_stock_replan(self, preflight: StartPreflight) -> bool:
+        if not self._container.config.inventory.start_stock_booking_enabled:
+            return False
+        if preflight.order_mail_scope is not None or preflight.review_skus:
+            return True
+        return any(d.article_kind for d in preflight.decisions)
 
     def _plan_stock_after_review(self, preflight: StartPreflight, skipped_ids: set[str]) -> None:
         def job() -> StartPreflight:
@@ -1882,19 +1903,28 @@ class TagesgeschaeftView(QWidget):
                 if summary.id not in skipped_ids
             ]
             invoices = self._container.resolve(InvoiceProcessingService)
-            per_invoice = invoices.build_invoice_inventory_requirements(summaries=summaries)
+            if preflight.order_mail_scope is None:
+                per_invoice = {
+                    key: items for key, items in preflight.invoice_requirements.items() if key not in skipped_ids
+                }
+            else:
+                per_invoice = invoices.build_invoice_inventory_requirements(summaries=summaries)
             requirements: dict[str, int] = {}
             for positions in per_invoice.values():
                 for sku, qty in positions.items():
                     requirements[sku] = requirements.get(sku, 0) + qty
             inventory = self._container.resolve(InventoryService)
             plan = inventory.build_start_preflight(
-                len(summaries), requirements=requirements,
+                len(summaries) if preflight.order_mail_scope is not None else preflight.open_invoice_count,
+                requirements=requirements,
+                allow_review=inventory.master_enabled,
             )
-            return replace(
+            reviewed = replace(
                 preflight, open_invoice_count=plan.open_invoice_count, decisions=plan.decisions,
+                review_skus=plan.review_skus,
                 missing_position_data=plan.missing_position_data, invoice_requirements=per_invoice,
             )
+            return defer_unavailable(reviewed, inventory) if inventory.master_enabled else reviewed
 
         self._start_worker = BackgroundWorker(job)
         self._start_worker.signals.result.connect(self._continue_after_note_review)
@@ -1908,6 +1938,13 @@ class TagesgeschaeftView(QWidget):
             return
         self._pending_start_preflight = result
         if result.order_mail_scope is not None and self._stop_for_missing_stock(result):
+            return
+        if result.deferred_stock_ids or any(decision.article_kind for decision in result.decisions):
+            if not approve(self, result):
+                self._set_start_running(False)
+                return
+            self._start_include_product_print = any(d.will_print for d in result.decisions)
+            self._start_missing_product_check()
             return
         signals: AppSignals = self._container.resolve(AppSignals)
         if not self._start_include_product_print:
@@ -2228,7 +2265,17 @@ class TagesgeschaeftView(QWidget):
         self._set_start_running(True, allow_stop=True)
         signals.status_message.emit("START wird ausgefuehrt…", 2500)
 
+        run_id = uuid4().hex
+
         def job() -> dict[str, object]:
+            if not self._container.config.product_hub.inventory_master_enabled:
+                return execute()
+            settings = self._container.resolve(SettingKvRepository)
+            # Serialize the second preflight through invoice release, including a retry on another PC.
+            with settings.advisory_lock(START_LOCK):
+                return execute()
+
+        def execute() -> dict[str, object]:
             order_mail = None
             if preflight.order_mail_scope is not None:
                 order_mail = self._container.resolve(OrderMailService)
@@ -2256,6 +2303,18 @@ class TagesgeschaeftView(QWidget):
             )
             inventory_service: InventoryService = self._container.resolve(InventoryService)
             print_report: StartExecutionReport | None = None
+            hub_plan, output = self._hub_output(inventory_service, preflight, run_id)
+            printed = output.printed
+            pack_plan = replace(preflight, review_skus={**preflight.review_skus, **output.issues})
+            release_plan = after_production(pack_plan, printed) if hub_plan else preflight
+            if release_plan.deferred_stock_ids and not release_plan.invoice_requirements:
+                return {
+                    "run_id": run_id, "run_summaries": [],
+                    "pack_rows": allocate_pack([], pack_plan, printed),
+                    "batch": {"processed": 0, "failures": len(release_plan.deferred_stock_ids)},
+                    "inventory_warning": "Druck oder Bestand prüfen. Belege bleiben offen.",
+                    "product_apply": apply_result,
+                }
             required_print_skus = {
                 decision.sku for decision in preflight.decisions if decision.will_print
             }
@@ -2285,6 +2344,7 @@ class TagesgeschaeftView(QWidget):
                 self._container.config.inventory.start_stock_booking_enabled
                 and mode == StartMode.INVOICES_AND_PRINT
                 and self._start_include_product_print
+                and not hub_plan
             ):
                 print_report = inventory_service.execute_start_workflow(
                     preflight,
@@ -2310,14 +2370,18 @@ class TagesgeschaeftView(QWidget):
                         "product_apply": apply_result,
                     }
             invoice_service: InvoiceProcessingService = self._container.resolve(InvoiceProcessingService)
+            selected_ids = self._selected_start_ids(release_plan)
             batch_result = invoice_service.run_start_fullflow(
                 full_mode=(mode == StartMode.INVOICES_AND_PRINT),
                 print_products=self._start_include_product_print,
                 should_abort=lambda: self._start_abort_requested,
                 progress_callback=lambda message: signals.status_message.emit(message, 5000),
-                invoice_ids=list(self._start_selected_invoice_ids) if self._start_selected_only else None,
+                invoice_ids=selected_ids,
                 buyer_note_actions=dict(self._start_buyer_note_actions),
-                reviewed_drafts=preflight.order_mail_scope,
+                reviewed_drafts=(
+                    tuple(row for row in preflight.order_mail_scope if row.id not in release_plan.deferred_stock_ids)
+                    if preflight.order_mail_scope is not None else None
+                ),
                 reviewed_resumes=preflight.order_mail_resume_scope,
                 unavailable_print_roles=self._start_unavailable_print_roles,
             )
@@ -2375,7 +2439,12 @@ class TagesgeschaeftView(QWidget):
                     )
                 except Exception:
                     logger.exception("START run overview could not be resolved")
+            pack_rows, inventory_warning = self._pack_rows(
+                invoice_service, run_summaries, pack_plan, printed, inventory_warning
+            )
             return {
+                "run_id": run_id,
+                "pack_rows": pack_rows,
                 "batch": batch_result,
                 "run_overview": run_overview,
                 "run_summaries": run_summaries,
@@ -2389,6 +2458,43 @@ class TagesgeschaeftView(QWidget):
         self._start_exec_worker.signals.error.connect(self._on_start_preflight_error)
         self._start_exec_worker.signals.finished.connect(lambda: self._set_start_running(False))
         self._start_exec_worker.start()
+
+    def _pack_rows(
+        self, invoice_service: InvoiceProcessingService, run_summaries: list[InvoiceSummary],
+        preflight: StartPreflight, printed: dict[str, int], inventory_warning: str,
+    ) -> tuple[list[dict[str, object]], str]:
+        if not getattr(invoice_service, "invoice_inventory_enabled", False):
+            return [], inventory_warning
+        try:
+            booking = self._container.resolve(InvoiceInventoryBookingService)
+            booked = booking.booked_pack_rows([str(row.id) for row in run_summaries])
+            return allocate_pack(booked, preflight, printed), inventory_warning
+        except Exception:
+            logger.exception("START: Packliste konnte nicht geladen werden")
+            return [], "Packliste unvollständig. Buchungen prüfen."
+
+    def _selected_start_ids(self, preflight: StartPreflight) -> list[str] | None:
+        selected_ids = list(self._start_selected_invoice_ids) if self._start_selected_only else None
+        if preflight.deferred_stock_ids and preflight.order_mail_scope is None:
+            if selected_ids is None:
+                selected_ids = list(preflight.invoice_requirements)
+            else:
+                selected_ids = [key for key in selected_ids if key not in preflight.deferred_stock_ids]
+            if not selected_ids:
+                raise ValueError("Keine versorgten Belege vorhanden")
+        return selected_ids
+
+    def _hub_output(
+        self, inventory_service: InventoryService, preflight: StartPreflight, run_id: str
+    ) -> tuple[bool, Production]:
+        hub_plan = any(decision.article_kind for decision in preflight.decisions)
+        output = Production()
+        if hub_plan:
+            output = produce_shortages(
+                self._container, inventory_service, preflight, run_id,
+                self._start_include_product_print, lambda: self._start_abort_requested,
+            )
+        return hub_plan, output
 
     def _book_start_inventory(
         self,
@@ -2537,10 +2643,12 @@ class TagesgeschaeftView(QWidget):
 
         if self._rechnungen_view is not None:
             run_summaries = result.get("run_summaries")
-            if isinstance(run_summaries, list) and run_summaries:
+            if isinstance(run_summaries, list) and (run_summaries or result.get("pack_rows")):
                 mode_label = "START SELECTED" if self._start_selected_only else "START"
                 run_ids = {str(row.id) for row in run_summaries}
                 self._rechnungen_view.mark_print_products_last_run(
+                    run_id=str(result.get("run_id") or ""),
+                    pack_rows=cast(list[dict[str, Any]], result.get("pack_rows") or []),
                     processed=len(run_summaries),
                     failures=len(run_ids.difference(_string_items(batch.get("successful_invoice_ids", [])))),
                     blocked_mail_claims=len(run_ids.intersection(blocked_mail_claim_ids)),

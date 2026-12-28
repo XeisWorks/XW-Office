@@ -16,6 +16,10 @@ from xw_office.services.printing.planned_pdf_printer import print_pdf_by_plan
 from xw_office.services.printing.print_queue import PrintQueueService
 from xw_office.services.invoice_processing.buyer_notes import BuyerNoteCase
 from xw_office.services.sevdesk.invoice_client import InvoiceSummary
+from xw_office.services.product_hub.inventory_policy import OPENING_KEY, PrintPlan
+from xw_office.services.inventory.legacy_consumption import (
+    LegacyConsumption, PRODUCTS_KEY as _PRODUCTS_KEY, STOCK_KEY as _STOCK_KEY,
+)
 
 try:
     import fitz  # type: ignore[import-untyped]
@@ -24,10 +28,7 @@ except Exception:  # pragma: no cover - optional at import time
 
 logger = logging.getLogger(__name__)
 
-_STOCK_KEY = "inventory.stock_levels"
-_INVOICE_CONSUMPTION_KEY = "inventory.invoice_consumption.v1"
 _REQUIREMENTS_KEY = "daily_business.pending_requirements"
-_PRODUCTS_KEY = "inventory.products"
 _PRINT_PLANS_KEY = "inventory.print_plans"
 _LEGACY_PRINT_PROFILE_MAP = {
     "noten_a4_simplex": "noten_simplex",
@@ -60,6 +61,9 @@ class InventoryMasterStore(InventoryShadowMirror, Protocol):
     """Canonical Product-Hub adapter used after the guarded master cutover."""
 
     def load_stock_levels(self) -> dict[str, int]: ...
+    def print_plans(
+        self, requirements: dict[str, int], *, review: dict[str, str] | None = None,
+    ) -> dict[str, PrintPlan]: ...
 
 
 @dataclass(frozen=True)
@@ -72,6 +76,7 @@ class StartDecision:
     missing_qty: int
     final_print_qty: int
     will_print: bool
+    article_kind: str = ""
 
 
 @dataclass(frozen=True)
@@ -90,6 +95,9 @@ class StartPreflight:
     prepayment_cases: list[dict[str, Any]] = field(default_factory=list)
     prepayment_candidates: list[dict[str, Any]] = field(default_factory=list)
     prepayment_error: str = ""
+    deferred_stock_ids: tuple[str, ...] = ()
+    deferred_requirements: dict[str, dict[str, int]] = field(default_factory=dict)
+    review_skus: dict[str, str] = field(default_factory=dict)
 
 
 class StartMode(str, Enum):
@@ -208,6 +216,26 @@ class InventoryService:
         """Whether stock movements must be written to the Product Hub ledger."""
         return self._master_enabled
 
+    def require_booking_mode(self, *, position_booking: bool) -> None:
+        """Check shared cutover evidence before releasing a document or dispatching a print."""
+        if self._master_enabled and not position_booking:
+            raise RuntimeError("Interner Bestand benötigt die Positionsbuchung")
+        if self._master_enabled and self._settings_repo is None:
+            raise RuntimeError("Bestandsmodus kann nicht geprüft werden")
+        if self._opened() != self._master_enabled:
+            raise RuntimeError("Bestandsmodus und Erstbelegung widersprechen sich. Konfiguration prüfen.")
+
+    def _opened(self) -> bool:
+        return self._settings_repo is not None and bool(self._settings_repo.get_value_json(OPENING_KEY))
+
+    def _require_legacy_mode(self) -> None:
+        if self._master_enabled or self._opened():
+            raise RuntimeError("Interner Bestand benötigt bestätigte Drucke und Positionsbuchungen")
+
+    def require_print_mode(self) -> None:
+        if self._config.database_url or self._config.product_hub.inventory_master_enabled:
+            self.require_booking_mode(position_booking=self._config.inventory.start_stock_booking_enabled)
+
     def load_stock_levels(self) -> dict[str, int]:
         """Return stock levels by SKU (from DB setting if available)."""
         if self._master_enabled and self._master_store is not None:
@@ -265,6 +293,7 @@ class InventoryService:
         open_invoice_count: int,
         *,
         requirements: dict[str, int] | None = None,
+        allow_review: bool = False,
     ) -> StartPreflight:
         """Create decision list: print only when stock is below required quantity."""
         if requirements is None:
@@ -276,6 +305,8 @@ class InventoryService:
                 missing_position_data=True,
             )
 
+        if self._master_enabled:
+            return self._hub_preflight(open_invoice_count, requirements, allow_review)
         stock_levels = self.load_stock_levels()
         buffer_qty = max(0, int(self._config.printing.buffer_quantity))
         decisions: list[StartDecision] = []
@@ -301,6 +332,24 @@ class InventoryService:
             open_invoice_count=max(0, int(open_invoice_count)),
             decisions=decisions,
             missing_position_data=False,
+        )
+
+    def _hub_preflight(
+        self, open_invoice_count: int, requirements: dict[str, int], allow_review: bool,
+    ) -> StartPreflight:
+        if self._master_store is None:
+            raise RuntimeError("Product-Hub-Bestand nicht verfügbar")
+        review: dict[str, str] = {}
+        plans = self._master_store.print_plans(requirements, review=review if allow_review else None)
+        return StartPreflight(
+            open_invoice_count=open_invoice_count, review_skus=review, missing_position_data=False,
+            decisions=[
+                StartDecision(
+                    sku, plan.demand, plan.available_before, plan.shortage,
+                    plan.print_qty, bool(plan.print_qty), plan.article_kind.value,
+                )
+                for sku, plan in sorted(plans.items())
+            ],
         )
 
     def build_reprint_preflight(
@@ -352,6 +401,7 @@ class InventoryService:
 
         Returns a report with printed SKUs and updated stock levels.
         """
+        self._require_legacy_mode()
         if preflight.missing_position_data or not preflight.decisions:
             return ReprintExecutionReport(
                 decisions_count=len(preflight.decisions),
@@ -409,6 +459,8 @@ class InventoryService:
         configured buffer). In ``PRINT_ONLY`` mode it only applies print production
         to stock levels (no invoice consumption).
         """
+        if mode != StartMode.INVOICES_ONLY:
+            self._require_legacy_mode()
         if mode == StartMode.INVOICES_ONLY:
             return StartExecutionReport(
                 mode=mode,
@@ -502,149 +554,35 @@ class InventoryService:
         together. Replays also retry the deterministic Hub mirror key so a process
         interruption after the legacy commit can repair a missed shadow movement.
         """
-        if self._master_enabled and self._master_store is not None:
-            return self._execute_master_invoice_consumption(
-                requirements_by_invoice,
-                finalized_invoice_ids,
-            )
+        if self._master_enabled:
+            return self._master_sales(requirements_by_invoice, finalized_invoice_ids, mirror_sales_to_hub)
         if self._settings_repo is None:
             raise RuntimeError("START-Bestand kann ohne gemeinsamen Settings-Speicher nicht gebucht werden")
-        mutate_many = getattr(self._settings_repo, "mutate_values_json", None)
-        if not callable(mutate_many):
-            raise RuntimeError("Transaktionaler Settings-Speicher fuer START-Buchungen fehlt")
-
-        invoice_ids = sorted({str(value or "").strip() for value in finalized_invoice_ids if str(value or "").strip()})
-        requested = {
-            invoice_id: {
-                str(sku or "").strip().upper(): max(0, int(quantity))
-                for sku, quantity in requirements_by_invoice.get(invoice_id, {}).items()
-                if str(sku or "").strip() and int(quantity) > 0
-            }
-            for invoice_id in invoice_ids
-        }
-        requested = {invoice_id: values for invoice_id, values in requested.items() if values}
-        journal_key = _INVOICE_CONSUMPTION_KEY
-        new_movements: list[tuple[str, str, int]] = []
-        already_booked: set[str] = set()
-
-        def parse_object(raw: str | None, key: str) -> dict[str, object]:
-            try:
-                value = json.loads(raw) if raw else {}
-            except json.JSONDecodeError as exc:
-                raise RuntimeError(f"Ungueltiges JSON in {key}; START-Buchung gesperrt") from exc
-            if not isinstance(value, dict):
-                raise RuntimeError(f"Ungueltiges Format in {key}; START-Buchung gesperrt")
-            return value
-
-        def mutate_journal(raw: str | None) -> str:
-            journal = parse_object(raw, journal_key)
-            for invoice_id, quantities in requested.items():
-                for sku, quantity in quantities.items():
-                    identity = f"{invoice_id}:{sku}"
-                    previous = journal.get(identity)
-                    if isinstance(previous, dict):
-                        raw_quantity = previous.get("quantity") or 0
-                        if not isinstance(raw_quantity, (int, float, str)):
-                            raise RuntimeError(f"Ungueltige START-Buchungsmenge fuer {identity}")
-                        try:
-                            previous_quantity = int(raw_quantity)
-                        except (TypeError, ValueError, OverflowError) as exc:
-                            raise RuntimeError(
-                                f"Ungueltige START-Buchungsmenge fuer {identity}"
-                            ) from exc
-                        if previous_quantity != quantity:
-                            raise RuntimeError(
-                                f"START-Buchungsmenge fuer {identity} hat sich nach Freigabe geaendert"
-                            )
-                        already_booked.add(identity)
-                        continue
-                    journal[identity] = {
-                        "invoice_id": invoice_id,
-                        "sku": sku,
-                        "quantity": quantity,
-                    }
-                    new_movements.append((invoice_id, sku, quantity))
-            return json.dumps(journal, ensure_ascii=False)
-
-        def mutate_stock(raw: str | None) -> str:
-            stock = parse_object(raw, _STOCK_KEY)
-            for invoice_id, sku, quantity in new_movements:
-                raw_current = stock.get(sku) or 0
-                if not isinstance(raw_current, (int, float, str)):
-                    raise RuntimeError(f"Ungueltiger Lagerbestand fuer {sku}")
-                try:
-                    current = max(0, int(raw_current))
-                except (TypeError, ValueError, OverflowError) as exc:
-                    raise RuntimeError(f"Ungueltiger Lagerbestand fuer {sku}") from exc
-                if current < quantity:
-                    raise RuntimeError(
-                        f"START-Bestand fuer {sku} reicht nicht: {current} vorhanden, {quantity} benoetigt"
-                    )
-                stock[sku] = current - quantity
-            return json.dumps(stock, ensure_ascii=False)
-
-        def mutate_products(raw: str | None) -> str:
-            try:
-                rows = json.loads(raw) if raw else []
-            except json.JSONDecodeError as exc:
-                raise RuntimeError(f"Ungueltiges JSON in {_PRODUCTS_KEY}") from exc
-            if not isinstance(rows, list):
-                raise RuntimeError(f"Ungueltiges Format in {_PRODUCTS_KEY}")
-            deltas: dict[str, int] = {}
-            for _invoice_id, sku, quantity in new_movements:
-                deltas[sku] = deltas.get(sku, 0) + quantity
-            for row in rows:
-                if not isinstance(row, dict):
-                    continue
-                sku = str(row.get("sku") or "").strip().upper()
-                if sku not in deltas:
-                    continue
-                raw_on_hand = row.get("on_hand") or 0
-                if not isinstance(raw_on_hand, (int, float, str)):
-                    raise RuntimeError(f"Ungueltiger Produktbestand fuer {sku}")
-                try:
-                    current_on_hand = int(raw_on_hand)
-                except (TypeError, ValueError, OverflowError) as exc:
-                    raise RuntimeError(f"Ungueltiger Produktbestand fuer {sku}") from exc
-                row["on_hand"] = max(0, current_on_hand - deltas[sku])
-            return json.dumps(rows, ensure_ascii=False)
-
-        mutate_many(
-            {
-                journal_key: mutate_journal,
-                _STOCK_KEY: mutate_stock,
-                _PRODUCTS_KEY: mutate_products,
-            }
-        )
+        self._require_legacy_mode()
+        ledger = LegacyConsumption.from_requirements(requirements_by_invoice, finalized_invoice_ids)
+        ledger.commit(self._settings_repo)
         if mirror_sales_to_hub:
-            for invoice_id, sku, quantity in [
-                *new_movements,
-                *[
-                    (invoice_id, sku, quantity)
-                    for invoice_id, quantities in requested.items()
-                    for sku, quantity in quantities.items()
-                    if f"{invoice_id}:{sku}" in already_booked
-                ],
-            ]:
+            for invoice_id, sku, quantity in ledger.lines:
                 self._mirror_legacy_stock_movement(
-                    sku=sku,
-                    delta=-quantity,
-                    reason="sale",
-                    source="legacy_inventory.start_invoice",
-                    external_reference=f"invoice:{invoice_id}",
-                    idempotency_key=f"start-invoice:{invoice_id}:{sku}",
+                    sku=sku, delta=-quantity, reason="sale", source="legacy_inventory.start_invoice",
+                    external_reference=f"invoice:{invoice_id}", idempotency_key=f"start-invoice:{invoice_id}:{sku}",
                 )
-        consumed_skus = sorted(
-            {sku for quantities in requested.values() for sku in quantities}
-        )
         return StartExecutionReport(
-            mode=StartMode.INVOICES_AND_PRINT,
-            open_invoice_count=len(invoice_ids),
-            decisions_count=sum(len(items) for items in requested.values()),
-            printed_skus=[],
-            consumed_skus=consumed_skus,
-            stock_updated=bool(new_movements),
+            mode=StartMode.INVOICES_AND_PRINT, open_invoice_count=len(ledger.invoices),
+            decisions_count=len(ledger.lines), printed_skus=[],
+            consumed_skus=sorted({sku for _, sku, _ in ledger.lines}), stock_updated=bool(ledger.new),
         )
+
+    def _master_sales(
+        self, requirements: dict[str, dict[str, int]], ids: list[str], mirror: bool
+    ) -> StartExecutionReport:
+        if not mirror:
+            return StartExecutionReport(StartMode.INVOICES_AND_PRINT, len(ids), 0, [], [], False)
+        if self._opened():
+            raise RuntimeError("SKU-Abgang gesperrt. Rechnungspositionen buchen.")
+        if self._master_store is None:
+            raise RuntimeError("Product-Hub-Bestand nicht verfügbar")
+        return self._execute_master_invoice_consumption(requirements, ids)
 
     def _execute_master_invoice_consumption(
         self,
@@ -923,6 +861,8 @@ class InventoryService:
 
     def set_product_stock(self, sku: str, new_stock: int) -> None:
         """Mirror an authoritative external stock value into local snapshots."""
+        if self._opened():
+            raise RuntimeError("Bestand über Inventur oder Korrektur im Hub pflegen")
         wanted = str(sku or "").strip().upper()
         if not wanted:
             raise RuntimeError("SKU fehlt bei der Bestandsaktualisierung")
@@ -979,6 +919,8 @@ class InventoryService:
         if self._master_enabled:
             if self._master_store is None:
                 raise RuntimeError("Product-Hub-Masteradapter ist nicht konfiguriert")
+            if hasattr(self._master_store, "book_production"):
+                return self._book_production(wanted, produced, external_reference, idempotency_key)
             self._record_master_stock_movement(
                 sku=wanted,
                 delta=produced,
@@ -988,6 +930,7 @@ class InventoryService:
                 idempotency_key=idempotency_key,
             )
             return int(self.load_stock_levels().get(wanted, 0))
+        self._require_legacy_mode()
         if new_stock is None:
             raise ValueError("Der sevDesk-Zielbestand fehlt im Shadow-Modus")
         target = max(0, int(new_stock))
@@ -1018,6 +961,11 @@ class InventoryService:
             idempotency_key=idempotency_key,
         )
         return target
+
+    def _book_production(self, sku: str, quantity: int, reference: str, key: str) -> int:
+        if not key:
+            raise ValueError("Druckvorgang ohne Buchungsschlüssel")
+        return int(getattr(self._master_store, "book_production")(sku, quantity, reference, key))
 
     def _mirror_legacy_stock_update(self, sku: str, quantity: int) -> None:
         """Mirror after a successful legacy write, without ever blocking that write.
@@ -1058,6 +1006,9 @@ class InventoryService:
         this entry point is exclusively for the direct, outside-START fulfillment
         action. The deterministic key makes a repeated fulfillment response safe.
         """
+        if self._master_enabled or self._opened():
+            # Fulfillment is shipping evidence. The final invoice owns the sale.
+            return
         clean_sku = str(sku or "").strip().upper()
         qty = max(0, int(quantity or 0))
         if not clean_sku or qty == 0:
@@ -1094,6 +1045,8 @@ class InventoryService:
         with its business reason only after the legacy write succeeds.
         """
         wanted = str(sku or "").strip().upper()
+        if self._opened():
+            raise RuntimeError("Bestand über Inventur oder Korrektur im Hub pflegen")
         clean_reason = str(reason or "").strip().lower()
         clean_reference = str(reference or "").strip()
         if not wanted:

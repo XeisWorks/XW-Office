@@ -73,6 +73,8 @@ def test_row_actions_target_their_article_without_selection(
         pdf_path=r"C:\Druckdaten\Zweiter Titel.pdf", profile_id="noten_simplex",
     )
     service.list_articles.return_value = [first, second]
+    service.production_enabled = True
+    service.print_and_book.return_value = PrintReceipt(name="B", copies=7, job_ids=("confirmed",))
     service.print_article.return_value = PrintReceipt(name="B", copies=7, job_ids=("confirmed",))
     service.shutdown.return_value = True
     window = PrintCenterWindow(service)
@@ -100,6 +102,13 @@ def test_row_actions_target_their_article_without_selection(
     actions.findChild(QToolButton, "article_print").click()
     qtbot.waitUntil(lambda: window._worker is None)
     service.print_article.assert_called_once_with(second, 7)
+    service.print_and_book.assert_not_called()
+    menu = window._preferred_widget.findChild(QToolButton, "article_print").menu()
+    assert menu.actions()[0].text() == "Drucken + Bestand"
+    menu.actions()[0].trigger()
+    qtbot.waitUntil(lambda: window._worker is None)
+    service.print_and_book.assert_called_once_with(second, 7)
+    assert "Bestand gebucht" in window.status.text()
     assert window._preferred.id == second.id
     window._preferred_widget.findChild(QToolButton, "article_favorite").click()
     assert window._preferred_widget.findChild(QToolButton, "article_favorite").text() == "★"

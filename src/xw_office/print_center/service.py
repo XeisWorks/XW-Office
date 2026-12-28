@@ -11,6 +11,7 @@ from xw_office.core.shared_paths import resolve_shared_path
 from xw_office.print_center.models import ArticleInput, PrintArticle, PrintReceipt, article_version
 from xw_office.core.printer_detect import printer_is_ready
 from xw_office.print_center.official import OfficialCatalogue
+from xw_office.print_center.production import PrintCenterProduction
 from xw_office.print_center.repository import OwnArticleRepository
 from xw_office.services.printing.planned_pdf_printer import (
     PlanTarget,
@@ -27,12 +28,15 @@ class PrintCenterService:
         self, official: OfficialCatalogue, own: OwnArticleRepository,
         printing: Callable[[], PrintingSection], queue: PrintQueueService,
         inventory: InventoryService | None = None,
+        production: PrintCenterProduction | None = None,
     ) -> None:
         self._official = official
         self._own = own
         self._printing = printing
         self._queue = queue
         self._inventory = inventory
+        self.production_enabled = production is not None
+        self._production = production
 
     def cached_articles(self) -> list[PrintArticle]:
         return self._official.cached_articles()
@@ -144,8 +148,20 @@ class PrintCenterService:
         """Repeat selection and printer checks before the remote job becomes irreversible."""
         self._prepare_article(selection, copies, expected_version)
 
+    def print_and_book(self, selection: PrintArticle, copies: int) -> PrintReceipt:
+        if self._production is None or selection.source != "official":
+            raise ValueError("Produktion nur für offizielle Artikel mit internem Bestand")
+        prepared = self._prepare_article(selection, copies, article_version(selection))
+        return self._production.execute(selection, copies, lambda: self._dispatch(prepared, copies))
+
     def print_article(self, selection: PrintArticle, copies: int, *, expected_version: str | None = None) -> PrintReceipt:
-        article, path, printing, plan, page_count = self._prepare_article(selection, copies, expected_version)
+        prepared = self._prepare_article(selection, copies, expected_version)
+        return self._dispatch(prepared, copies)
+
+    def _dispatch(
+        self, prepared: tuple[PrintArticle, str, PrintingSection, list[dict[str, str]], int], copies: int,
+    ) -> PrintReceipt:
+        article, path, printing, plan, page_count = prepared
         job_ids = print_pdf_by_plan(
             path, printing, print_plan=plan, profile_id=article.profile_id,
             copies=copies, page_count=page_count, print_queue=self._queue,

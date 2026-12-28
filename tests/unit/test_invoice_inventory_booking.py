@@ -46,6 +46,21 @@ def test_fractional_product_quantity_stops_before_any_booking(quantity: str) -> 
         assert session.query(InventoryDocumentBooking).count() == 0
 
 
+def test_final_invoice_requires_provider_id_but_accepts_literal_position_prefix() -> None:
+    factory, variant_id = _factory()
+    InventoryV2Service(factory).record_movement(
+        variant_id=variant_id, delta=5, reason="import_baseline", source="test", idempotency_key="baseline",
+    )
+    service = InvoiceInventoryBookingService(factory)
+    position = {"part": {"number": "XW-BOOKING"}, "quantity": 1}
+    service.validate_invoice_context(normalize_invoice_positions([position]))
+    with pytest.raises(ValueError, match="stabile Positions-ID"):
+        service.apply_invoice_context(document_id="final", positions=normalize_invoice_positions([position]))
+    positions = normalize_invoice_positions([{**position, "id": "position-1"}])
+    assert service.apply_invoice_context(document_id="final", positions=positions)[0].delta == -1
+    assert service.apply_invoice_context(document_id="final", positions=positions)[0].delta == 0
+
+
 def test_unresolved_part_without_sku_is_not_silently_ignored() -> None:
     factory, _variant_id = _factory()
     service = InvoiceInventoryBookingService(factory)
@@ -238,6 +253,9 @@ def test_credit_is_limited_to_original_sale_and_is_idempotent() -> None:
 
     assert first.delta == 2
     assert second.status == "already_applied"
+    with pytest.raises(ValueError, match="Retouren"):
+        booking.apply_line(InvoiceInventoryLine("invoice-3", "pos-1", variant_id, 1))
+    assert inventory.variant_on_hand(variant_id) == 9
     with pytest.raises(ValueError, match="Credit quantity"):
         booking.apply_credit_line(
             InvoiceInventoryLine(

@@ -14,6 +14,10 @@ from xw_office.services.sevdesk.part_client import PartClient
 from xw_office.services.wix.product_details_client import WixProductDetailsClient
 
 
+def _enabled(channel: str) -> bool:
+    return os.getenv(f"XW_INVENTORY_PROJECT_{channel}", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 class _EnvironmentSecrets:
     """Minimal secret source for the non-web Railway worker process."""
 
@@ -39,13 +43,15 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("DATABASE_URL is required")
     if args.write and not config.product_hub.inventory_master_enabled:
         parser.error("inventory_master_enabled must be enabled before provider writes")
-    if args.write and not (config.sevdesk.api_token or "").strip():
+    if not (_enabled("SEVDESK") or _enabled("WIX")):
+        parser.error("Keine Kanalprojektion freigegeben")
+    if _enabled("SEVDESK") and not (config.sevdesk.api_token or "").strip():
         parser.error("SEVDESK_API_TOKEN is required for provider writes")
 
-    wix = WixProductDetailsClient(secret_service=_EnvironmentSecrets())  # type: ignore[arg-type]
+    wix = WixProductDetailsClient(secret_service=_EnvironmentSecrets()) if _enabled("WIX") else None  # type: ignore[arg-type]
     result = InventoryProjectionService(
         create_session_factory(config),
-        sevdesk=PartClient(build_sevdesk_connection(config)),
+        sevdesk=PartClient(build_sevdesk_connection(config)) if _enabled("SEVDESK") else None,
         wix=wix,
         write_enabled=lambda: bool(config.product_hub.inventory_master_enabled),
     ).run(dry_run=not args.write)

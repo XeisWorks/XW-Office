@@ -13,7 +13,7 @@ from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
     QGroupBox, QMessageBox, QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem,
-    QToolButton, QVBoxLayout, QWidget,
+    QMenu, QToolButton, QVBoxLayout, QWidget,
 )
 
 from xw_office.ui.widgets.actions import ActionButton, apply_managed_button_theme
@@ -389,8 +389,23 @@ class PrintCenterWindow(QMainWindow):
         print_button.setAccessibleName(print_button.toolTip())
         print_button.setEnabled(bool(article.pdf_path and (article.profile_id or article.print_plan)))
         print_button.clicked.connect(lambda: self._print(article, copies.value()))
+        if self._allows_production(article):
+            self._add_production_menu(print_button, article, copies)
         layout.addWidget(print_button)
         return widget
+
+    def _allows_production(self, article: PrintArticle) -> bool:
+        if article.source != "official" or not article.sku:
+            return False
+        return getattr(self._service, "production_enabled", False) is True
+
+    def _add_production_menu(self, button: QToolButton, article: PrintArticle, copies: QSpinBox) -> None:
+        menu = QMenu(button)
+        production = menu.addAction("Drucken + Bestand")
+        production.triggered.connect(lambda: self._print(article, copies.value(), book=True))
+        button.setMenu(menu)
+        button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        button.setToolTip("Druck ohne Buchung. Im Menü Drucken + Bestand wählen.")
 
     def _show_print_details(self, article: PrintArticle) -> None:
         self._touch(article)
@@ -494,28 +509,35 @@ class PrintCenterWindow(QMainWindow):
         self._store_favorites()
         self._render()
 
-    def _print(self, article: PrintArticle, copies: int) -> None:
+    def _print(self, article: PrintArticle, copies: int, *, book: bool = False) -> None:
         if self._worker is not None:
             QMessageBox.information(
                 self, "Aktualisierung laeuft", "Bitte die laufende Aktualitaetspruefung abwarten."
             )
             return
+        message = (
+            f"{copies} bestätigte Exemplare für {article.sku} zum Regalbestand hinzufügen."
+            if book else "Es erfolgt keine Bestandsbuchung."
+        )
         if QMessageBox.question(
             self, "Produktdruck", f"{copies} Exemplar(e) von '{article.name}' drucken?\n"
-            "Es erfolgt keine Bestandsbuchung."
+            + message, QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
         ) != QMessageBox.StandardButton.Yes:
             return
         self._touch(article)
+        action = self._service.print_and_book if book else self._service.print_article
         self._run(
-            lambda: self._service.print_article(article, copies),
-            self._printed, "Druck laeuft - warte auf Windows-Spooler-Bestaetigung ...",
+            lambda: action(article, copies),
+            lambda result: self._printed(result, booked=book), "Druck laeuft - warte auf Windows-Spooler-Bestaetigung ...",
         )
 
-    def _printed(self, result: object) -> None:
+    def _printed(self, result: object, *, booked: bool = False) -> None:
         if not isinstance(result, PrintReceipt):
             raise TypeError("Ungueltige Druckbestaetigung.")
         self.status.setText(
             f"Windows-Spooler hat {result.copies} Exemplar(e) von '{result.name}' bestaetigt."
+            + (" Bestand gebucht." if booked else "")
         )
 
     def closeEvent(self, event: QCloseEvent) -> None:
