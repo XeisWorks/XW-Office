@@ -3463,11 +3463,23 @@ def test_print_selected_products_skips_unchecked_rows(qtbot: object, monkeypatch
     )
     view._on_printer_status(True)  # noqa: SLF001
 
-    checkboxes = view._gb_open_products.findChildren(QCheckBox)  # noqa: SLF001
+    select_all = view._check_all_open_products  # noqa: SLF001
+    checkboxes = view._open_products_rows.findChildren(QCheckBox)  # noqa: SLF001
     assert view._btn_print_all_products.text() == "Produkte"  # noqa: SLF001
     assert len(checkboxes) == 2
     assert all(checkbox.isChecked() for checkbox in checkboxes)
+    assert select_all.isChecked() and not select_all.text()
+    assert select_all.toolTip() == "Alle Produkte deaktivieren"
+    select_all.click()
+    assert not any(checkbox.isChecked() for checkbox in checkboxes)
+    assert not view._btn_print_all_products.isEnabled()  # noqa: SLF001
+    assert select_all.toolTip() == "Alle Produkte markieren"
+    checkboxes[0].click()
+    assert not select_all.isChecked()
+    select_all.click()
+    assert all(checkbox.isChecked() for checkbox in checkboxes)
     checkboxes[1].setChecked(False)
+    assert not select_all.isChecked()
 
     view._on_print_all_open_products_clicked()  # noqa: SLF001
     qtbot.waitUntil(lambda: view._product_print_worker is None, timeout=2000)  # noqa: SLF001

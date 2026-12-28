@@ -1720,6 +1720,11 @@ class RechnungenView(QWidget):
         open_products_layout.setContentsMargins(10, 8, 10, 10)
         open_products_header = QHBoxLayout()
         open_products_header.setContentsMargins(0, 0, 0, 0)
+        self._check_all_open_products = self._product_checkbox("Alle Produkte markieren")
+        self._check_all_open_products.hide()
+        self._check_all_open_products.clicked.connect(self._set_all_open_products_checked)
+        open_products_header.addSpacing(6)
+        open_products_header.addWidget(self._check_all_open_products)
         open_products_header.addStretch(1)
         self._btn_print_all_products = QPushButton("Produkte")
         self._btn_print_all_products.setToolTip(
@@ -4697,6 +4702,7 @@ class RechnungenView(QWidget):
         self._buyer_notes_text.setPlainText("\n".join(plain_lines))
 
     def _clear_open_print_product_rows(self) -> None:
+        self._check_all_open_products.hide()
         while self._open_products_rows_layout.count():
             item = self._open_products_rows_layout.takeAt(0)
             widget = item.widget() if item is not None else None
@@ -4766,6 +4772,8 @@ class RechnungenView(QWidget):
             plain_lines.append(message)
         self._open_products_rows_layout.addStretch(1)
         self._open_products_text.setPlainText("\n".join(plain_lines))
+        self._sync_all_open_products_checkbox()
+        self._check_all_open_products.show()
         self._update_print_all_products_button()
 
     def _displayed_print_products(self) -> list[PrintProductAggregate]:
@@ -4793,8 +4801,21 @@ class RechnungenView(QWidget):
             )
         ]
 
+    def _set_all_open_products_checked(self, checked: bool) -> None:
+        for checkbox in self._open_products_rows.findChildren(QCheckBox):
+            checkbox.setChecked(checked)
+
+    def _sync_all_open_products_checkbox(self) -> None:
+        rows = self._open_products_rows.findChildren(QCheckBox)
+        checked = all(checkbox.isChecked() for checkbox in rows)
+        self._check_all_open_products.setChecked(checked)
+        self._check_all_open_products.setToolTip(
+            "Alle Produkte deaktivieren" if checked else "Alle Produkte markieren"
+        )
+
     def _on_open_product_check_changed(self, item: PrintProductAggregate, checked: bool) -> None:
         self._open_product_checks[self._open_product_check_key(item)] = bool(checked)
+        self._sync_all_open_products_checkbox()
         self._update_print_all_products_button()
 
     def _open_product_quantity(self, item: PrintProductAggregate) -> int:
@@ -5104,6 +5125,14 @@ class RechnungenView(QWidget):
         if isinstance(payload, dict) and isinstance(payload.get("print_all_key"), tuple):
             self._last_print_all_products_key = payload["print_all_key"]
 
+    @staticmethod
+    def _product_checkbox(tooltip: str) -> QCheckBox:
+        checkbox = QCheckBox()
+        checkbox.setFixedWidth(28)
+        checkbox.setToolTip(tooltip)
+        checkbox.setStyleSheet("QCheckBox { background: transparent; border: none; }")
+        return checkbox
+
     def _build_open_print_product_row(self, item: PrintProductAggregate) -> QWidget:
         row = QWidget()
         row.setStyleSheet(
@@ -5114,11 +5143,8 @@ class RechnungenView(QWidget):
         layout.setContentsMargins(6, 4, 6, 4)
         layout.setSpacing(6)
 
-        checkbox = QCheckBox()
-        checkbox.setFixedWidth(28)
+        checkbox = self._product_checkbox("Produkt in PRINT SELECTED PRODUCTS einbeziehen")
         checkbox.setChecked(self._open_product_checks.get(self._open_product_check_key(item), True))
-        checkbox.setToolTip("Produkt in PRINT SELECTED PRODUCTS einbeziehen")
-        checkbox.setStyleSheet("QCheckBox { background: transparent; border: none; }")
         checkbox.stateChanged.connect(
             lambda state, aggregate=item: self._on_open_product_check_changed(
                 aggregate,
