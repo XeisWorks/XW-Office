@@ -4,7 +4,9 @@
 
 **Empfehlung** — Der vorhandene Product Hub soll den Bestand je Ausgabe führen. XW-Office zeigt dann nach START eine Packliste im bestehenden Tab **LAST RUN**. Für jeden Eigendruck schlägt die App anhand der tatsächlichen sevdesk-Verkaufszahlen je SKU automatisch die passende Mindestdruckmenge vor. Drei Exemplare sind ein möglicher Vergleichswert. Für Druckereiware meldet sie rechtzeitig, was nachzubestellen ist.
 
-Dieser Plan beschreibt den Sollzustand. Die Prüfung umfasst Quellcode, Tests als Spezifikation und isolierte Mengenberechnungen. Produktivschalter, reale Lagerzahlen, Absatz und Druckkosten wurden nicht erhoben. Die nachfolgenden Zahlen sind Beispiele. Für die Umsetzung gelten die Fachregeln in Abschnitt 5, die Arbeitspakete in Abschnitt 6 und die Abnahme in Abschnitt 7. Das kopierbare Goal steht am Ende.
+**Erstbestand** — 150 Stück je regulärer Lager-SKU. Eigendrucke sind ∞ herstellbar. Der physische Vorrat wird getrennt geführt. Nach bestandenen Tests ist das selbständige Railway-Deployment mit Live-Prüfung freigegeben.
+
+Dieser Plan beschreibt den Sollzustand. Die Prüfung umfasst Quellcode, Tests als Spezifikation und isolierte Mengenberechnungen. Produktivschalter, reale Lagerzahlen, Absatz und Druckkosten wurden nicht erhoben. Die Startwerte 150 und ∞ sowie die Freigabe für Railway in P5 sind Vorgaben für die Umsetzung. Die übrigen Rechenbeispiele dienen der Veranschaulichung. Für die Umsetzung gelten die Fachregeln in Abschnitt 5, die Arbeitspakete in Abschnitt 6 und die Abnahme in Abschnitt 7. Das kopierbare Goal steht am Ende.
 
 ## 1. So soll ein RUN am Packtisch aussehen
 
@@ -126,17 +128,37 @@ Herstellerdokumentation, abgerufen am 28.12.2026. Die rechte Spalte ist die Empf
 
 ## 5. Verbindliche Regeln für die Umsetzung
 
+### Erstbestand im Produktivbetrieb
+
+Beim ersten Start der neuen Bestandsführung im Lager `MAIN` die folgenden Werte einmal je eindeutig zugeordneter aktiver Variante anwenden. Das ist der freigegebene Startwert für die laufende Arbeit. Eine vollständige körperliche Inventur vor dem Start ist dafür nicht erforderlich.
+
+| Artikelart | Erstbestand in XW-Office | Behandlung im RUN |
+|---|---|---|
+| Regulärer Lagerartikel, auch extern produzierte Druckereiware | **150 Stück je SKU** | Zuerst aus dem Regal entnehmen. Nach dem ersten Verkauf von 1 bleiben 149. |
+| Eigendruck / Print-on-Demand (`pod`) | **∞ herstellbar · 0 im Regal** bei fehlendem Vorrat | Den realen Vorrat nutzen und nur die Fehlmenge gemäß Druckregel herstellen. |
+| Digital, Lizenz, Porto, Dienstleistung oder reine Auftragsanfertigung ohne Lagerartikel | Keine Lagerbuchung | Bestehende Sonderregeln beibehalten. |
+| Unklare Variante oder Artikelart | **Prüfen** | Keine automatische Zuordnung aufgrund eines PDF-Pfads oder des sevdesk-Lagermerkmals. |
+
+**∞** kennzeichnet die Nachproduzierbarkeit. Als eigene Eigenschaft speichern und in Produkte, AKTUELL und LAST RUN neben dem echten Vorrat anzeigen. Für Bestandsjournal, Reservierungen, Lageralarme und Packliste ausschließlich mit endlichen Stückzahlen rechnen. Kein Zahlenersatz für ∞. Bei fehlender Druckdatei, ungeklärtem Druckausgang oder nicht verfügbarem Drucker die betroffene Position offen lassen. Beispiel für Mindestmenge 3, eine Bestellung über 1 Stück und ein leeres Regal. Die App plant 3 Exemplare, davon 1 für den Versand und 2 zum Einlagern. Danach steht dort **∞ herstellbar · 2 im Regal**.
+
+**Einmalige Anlage und Abgleich**
+
+- Startliste zum Umstellungszeitpunkt festhalten. Die 150 gelten für jede einzelne Lager-SKU dieser Liste, auch für mehrere Stimmen desselben Werks. Spätere Neuanlagen erhalten keinen fiktiven Zugang. Die 150 sind weder Meldepunkt noch Auffüllziel. Im UI als „Startwert · ungeprüft“ kennzeichnen, bis gezählt wurde. Durch tatsächliches Zählen lässt sich jederzeit nur die Differenz korrigieren.
+- Eine bestätigte Zählung einschließlich 0, vorhandene Buchungen und belegte Vorräte haben Vorrang. Offene Reservierungen und widersprüchliche Altdaten abgleichen. Eine ausschließlich durch Schwellenpflege erzeugte leere Bestandszeile gilt noch nicht als Erstbestand. Bereits bestehende Werte niemals pauschal überschreiben oder um 150 erhöhen.
+- Zuerst Vorschau mit Anzahl pro Kategorie und Konflikten erstellen. Die berechtigten Erstbestände danach transaktional und wiederholsicher über das vorhandene Hub-Journal mit `import_baseline` anlegen. Stabiler eindeutiger Schlüssel je Einführung, Lagerort und Variante, unabhängig von Deploy-ID, Datum eines Wiederholungsversuchs oder PC. Bei POD mit 0 die Initialisierung dauerhaft kennzeichnen. Jeder weitere Durchlauf belässt bereits verarbeitete Positionen unverändert, auch nach Verkauf bis auf 0.
+- Den Startzeitpunkt und bereits berücksichtigte Belege eindeutig festhalten. Alte sevdesk-Verkäufe bleiben für die Empfehlung verfügbar. Kein rückwirkender Abgang vom Startwert durch den überlappenden Import. Spätere Verkäufe genau einmal buchen. Startwerte und ∞ bleiben intern, ohne Bestandsänderung bei Wix oder sevdesk.
+
 ### Bestand und Pflege
 
 - **Eine Bestandsquelle.** Nach geprüfter Umstellung führt der Hub das Lager. Wix bleibt für bestätigte Shopfelder zuständig, sevdesk für Artikel- und Rechnungsabläufe. Der lokale Lagerweg benötigt keine sevdesk-Bestandsabfrage und keine externe Bestandsänderung. Belegabfragen und erforderliche Artikelzuordnungen für die Rechnungsstellung bleiben erhalten.
-- **Eine Identität.** Primär `variant_id + location_id`, exakte SKU für die Suche. Artikelart aus freigegebenen Variantendaten lesen, inklusive `attributes.article_kind` wie bei der Inventur. Ein gemeinsamer Resolver für Katalog, Druck, Zählung, Belegimport und Prognose. Lokales `ProductVariant.stock_enabled` von `Part.stock_enabled` entkoppeln. Fehlendes Mapping, widersprüchliche Angaben oder fehlende Zählung ergeben **Prüfen**. Ein bestätigter Nullbestand ist ein eigener gültiger Zustand. Titel aus `XW-010` einzeln auflösen, bis dahin keine Lagerverrechnung über die Sammel-SKU.
+- **Eine Identität.** Primär `variant_id + location_id`, exakte SKU für die Suche. Artikelart aus freigegebenen Variantendaten lesen, inklusive `attributes.article_kind` wie bei der Inventur. Ein gemeinsamer Resolver für Katalog, Druck, Zählung, Belegimport und Prognose. Lokales `ProductVariant.stock_enabled` von `Part.stock_enabled` entkoppeln. Fehlendes Mapping, widersprüchliche Angaben oder eine ausstehende Initialisierung ergeben **Prüfen**. Der freigegebene Startwert ist bis zur ersten Zählung verwendbar. Ein bestätigter Nullbestand ist ein eigener gültiger Zustand. Titel aus `XW-010` einzeln auflösen, bis dahin keine Lagerverrechnung über die Sammel-SKU.
 - **Eine Pflegeansicht.** Unter Produkte die bestehende Auswahl um **Lager & Druck** erweitern. Suchbar nach SKU, Werk und Stimme, Filter „Ungezählt“, „Knapp“, „Druckerei“, „Prüfen“. Sichtbar sind frei/gesamt, Fach, Schwelle und Profil. Je Variante oder per Mehrfachauswahl Profil, Mindestmenge, Alarm, Ziel und optional Fach ändern. Vor dem Speichern die betroffenen Varianten und eine Beispielrechnung zeigen. Individuelle Ausnahmen bei Sammeländerungen schützen.
 - **Vorhandene Felder nutzen.** `InventoryStock.reorder_point`, `reorder_mode`, `automatic_reorder_point` und `target_stock` für Alarme. `PrintRule.reprint_batch_qty` für die Produktionsmenge mit expliziter Bedeutung „Mindestmenge“ oder „Vielfaches“. Modus „exakt“ entspricht Mindestmenge 1. `InventoryStock.default_reprint_qty` und `PrintRule.min_stock_target` auf abweichende Altdaten prüfen, Unterschiede zur Klärung anzeigen und danach nur noch aus der verbindlichen Regel ableiten. Nur einen editierbaren Grenzwert anbieten. `0`, „Aus“ und „nicht gesetzt“ getrennt speichern. Alte `or 5`-Vorgaben dürfen Fixwert 0 nicht überschreiben.
 - **Schnellkorrektur.** „Zählen“, „Wareneingang +“, „Retoure +“, „Fehldruck/Schaden −“ und „Muster/Entnahme −“. Nur Menge und bei Bedarf kurze Referenz abfragen. Vorherigen und neuen Bestand, Änderung und letzte Bewegungen anzeigen. Jede Korrektur mit Grund, Zeitpunkt, Auslöser und eindeutiger Operation buchen. Für Wareneingang und Muster zunächst `manual_adjustment` mit typisierter Quelle verwenden. Rückgängig erzeugt eine Gegenbewegung. Eine schon per Gutschrift gebuchte Rückkehr darf nicht erneut eingehen.
 
 ### Mengen, Reservierung und Produktion
 
-Pro Variante und identischem Druckinhalt ein Plan. `B` ist der bestätigte Bestand, `R` die für andere Vorgänge reservierte Menge, `D` der noch unversorgte Bedarf dieses RUNs. Alle Werte ganzzahlig und nicht negativ. Bei `R > B`, unklarer Zuordnung oder unbekanntem Bestand anhalten und klären.
+Pro Variante und identischem Druckinhalt ein Plan. `B` ist der numerische Bestand laut Journal einschließlich freigegebenem Erstbestand, `R` die für andere Vorgänge reservierte Menge, `D` der noch unversorgte Bedarf dieses RUNs. Alle Werte ganzzahlig und nicht negativ. Bei `R > B`, unklarer Zuordnung oder unbekanntem Bestand anhalten und klären.
 
 ~~~text
 frei             = B − R
@@ -163,7 +185,7 @@ Die Aufteilung gilt für einen vollständig verarbeiteten Bedarf. Bei Abbruch, T
 
 ### Individuelle Alarme ohne Meldungsflut
 
-**Aus / Fix / Automatik** je Variante. Bei bestätigtem freien Bestand `≤ Meldepunkt` einen Fall je Variante und Lagerort anzeigen, bei 0 auf „leer“ wechseln. Oberhalb der Schwelle automatisch schließen. Kurzfristige Reservierungen im RUN sofort für die Vorschau berücksichtigen, Benachrichtigungen erst nach stabilem Abschluss auslösen. Auch nach Regeländerung, Korrektur und Wareneingang neu bewerten. Statuswechsel aktualisieren denselben Fall ohne doppelte Aufgabe. Keine Alarmierung aus einem ungeprüften Nullwert oder einem historischen RUN.
+**Aus / Fix / Automatik** je Variante. Bei initialisiertem freien Bestand `≤ Meldepunkt` einen Fall je Variante und Lagerort anzeigen, bei 0 auf „leer“ wechseln. Oberhalb der Schwelle automatisch schließen. Kurzfristige Reservierungen im RUN sofort für die Vorschau berücksichtigen, Benachrichtigungen erst nach stabilem Abschluss auslösen. Auch nach Regeländerung, Korrektur und Wareneingang neu bewerten. Statuswechsel aktualisieren denselben Fall ohne doppelte Aufgabe. Keine Alarmierung aus einem fehlenden Bestandswert oder einem historischen RUN. Bei einem initialisierten Eigendruck zählt auch für den Alarm der tatsächliche Vorrat von 0, sofern der Alarm aktiv ist.
 
 - **Eigenproduktion** bekommt keine automatische 50er-Schwelle. Einen fixen Wert oder „Aus“ vorschlagen. Auch bei deaktiviertem Alarm bleibt ein konkreter Auftragsmangel immer sichtbar.
 - **Druckerei** kann die [Drei-Monats-Prognose](https://github.com/XeisWorks/XW-Office/blob/5d9a2a14406624a63b3a17c93f85d30dd4523608/src/xw_office/services/product_hub/inventory_forecast.py#L29-L95) aus bis zu 60 vollständigen Monaten behalten. Den bestehenden Startwert 50 nur für diese Artikel und als vorläufigen Wert bei weniger als sechs vollen Verkaufsmonaten oder fehlendem Startdatum kenntlich machen. Fixwert inklusive 0 und „Aus“ bei jedem Worker-Lauf erhalten. Bei bekanntem Lieferzeitraum später Bedarf während Lieferzeit plus Sicherheitsbestand anbieten.
@@ -200,19 +222,32 @@ Ziel ist die funktionierende native PySide6-App mit kleinem Pflegeaufwand. Die a
 - [ ] In `rechnungen/view.py`, `print_run_history.py` und `services/invoice_processing/run_history.py` die Packliste aus Abschnitt 1 umsetzen. Das aktuelle Schema 4 kompatibel erweitern. Ein älterer PC oder verzögertes Neuladen darf neuere Ergebnisse nicht überschreiben. Für parallele Schreibvorgänge Versionen und Lebenszyklus testen.
 - [ ] Keine blockierenden Netz- oder Datenbankaufrufe im Qt-Hauptthread. Varianten und Bestände gesammelt laden, nach Buchung gezielt aktualisieren. Dialoge nur für Entscheidungen oder Fehler.
 
-### P4 · Umstellung vorbereiten und überprüfen
+### P4 · Umstellung testen und absichern
 
-- [ ] [Betriebscheckliste](../docs/product_hub/INVENTORY_OPERATIONS_CHECKLIST.md), [Worker](../docs/product_hub/INVENTORY_WORKER.md) und [Readiness-CLI](https://github.com/XeisWorks/XW-Office/blob/5d9a2a14406624a63b3a17c93f85d30dd4523608/scripts/product_hub/check_inventory_cutover.py) für den internen Betrieb ergänzen. Die Worker-Doku nennt am 17.12. offene Abgleichfälle. Vor einer Umstellung neu erheben. Bei ausgeschalteten Projektionen deren Nichtausführung testen. Alte sevdesk-Lagerzahlen sind keine Voraussetzung für eine physische Eröffnungszählung. Echte Belegkonflikte, unklare Varianten und fehlende Zählnachweise blockieren die Freigabe des betroffenen Bestands.
-- [ ] [Manuelle Prüfpunkte](https://github.com/XeisWorks/XW-Office/blob/5d9a2a14406624a63b3a17c93f85d30dd4523608/src/xw_office/services/product_hub/inventory.py#L779-L809) können heute `eligible` dauerhaft auf falsch halten. Technisch bereit und betrieblich freigegeben getrennt zeigen. Manuelle Nachweise für Backup, Wiederherstellung, Vergleichslauf und Rückweg ausdrücklich dokumentieren. Keinen Prüfpunkt pauschal auf grün setzen.
+- [ ] [Betriebscheckliste](../docs/product_hub/INVENTORY_OPERATIONS_CHECKLIST.md), [Worker](../docs/product_hub/INVENTORY_WORKER.md) und [Readiness-CLI](https://github.com/XeisWorks/XW-Office/blob/5d9a2a14406624a63b3a17c93f85d30dd4523608/scripts/product_hub/check_inventory_cutover.py) für den internen Betrieb ergänzen. Die Worker-Doku nennt am 17.12. offene Abgleichfälle. Vor einer Umstellung neu erheben. Bei ausgeschalteten Projektionen deren Nichtausführung testen. Die freigegebene Erstbelegung gemäß Abschnitt 5 ersetzt die bisher vorgesehene vollständige Eröffnungszählung. Echte Belegkonflikte und unklare Varianten bleiben für die betroffenen Positionen gesperrt. Weder alte sevdesk-Lagerzahlen noch eine Zählung sämtlicher Titel sind Voraussetzung für den Start.
+- [ ] [Manuelle Prüfpunkte](https://github.com/XeisWorks/XW-Office/blob/5d9a2a14406624a63b3a17c93f85d30dd4523608/src/xw_office/services/product_hub/inventory.py#L779-L809) können heute `eligible` dauerhaft auf falsch halten. Die Freigabe für P5 liegt vor. Backup, Wiederherstellbarkeit, Vergleichslauf und Rückweg mit überprüfbaren Nachweisen dokumentieren. Keinen Prüfpunkt pauschal auf grün setzen.
 - [ ] Geführte Inventur mit bestätigter Null, unveränderlicher Zuordnung und Abgleich konkurrierender Bewegungen testen. Bei Bewegung seit Zählung neu zählen oder nachvollziehbar fortschreiben. Der [heutige Feedbeginn am Folgetag](https://github.com/XeisWorks/XW-Office/blob/5d9a2a14406624a63b3a17c93f85d30dd4523608/src/xw_office/services/product_hub/inventory_count.py#L182-L193) benötigt einen abgestimmten Tagesabschluss. Bei untertägigem Start die Lücke bis Mitternacht explizit schließen. Einen Teil-Recount nie zum neuen globalen Stichtag machen.
-- [ ] Lokaler Probelauf mit Testdaten für einen vollständigen Bestandstag samt Neustart, Wiederholung, Abbruch, Worker und Wiederherstellung. Danach kurze Betriebsanleitung mit Bestandsquelle, aktivierten Schaltern, Erstzählung und Rückweg ergänzen. Bei Rücknahme zuerst neue Buchungen anhalten, seit dem Stichtag erfolgte Änderungen sichern und abgleichen. Keine alte Kopie über neue Bewegungen schreiben.
+- [ ] Lokaler Probelauf mit Testdaten für einen vollständigen Bestandstag samt Neustart, Wiederholung, Abbruch, Worker und Wiederherstellung. Danach kurze Betriebsanleitung mit Bestandsquelle, aktivierten Schaltern, Erstbelegung, späterer Zählung und Rückweg ergänzen. Bei Rücknahme zuerst neue Buchungen anhalten, seit dem Stichtag erfolgte Änderungen sichern und abgleichen. Keine alte Kopie über neue Bewegungen schreiben.
 
-**Einmalig im Betrieb nach Freigabe** — Backup mit Wiederherstellungsprobe, Zuordnungen prüfen, offene Drucke und Belege abgleichen, tatsächlich zählen, Vergleichslauf auswerten. Desktop-PCs und Worker koordiniert umschalten. Den ersten Lagertag mit einer Stichprobe am Regal abschließen. Die Umsetzung selbst aktiviert keinen Live-Betrieb.
+### P5 · Railway produktiv ausrollen und live prüfen
+
+**Freigabe erteilt.** Nach erfolgreichen Tests darf und soll GPT-6.2 den geprüften Stand selbständig auf Railway in `production` bereitstellen, die benötigten kompatiblen Migrationen und die Erstbestände aus Abschnitt 5 anwenden, den internen Lagerbetrieb aktivieren und das Ergebnis live überprüfen. Dafür ist keine weitere Freigaberunde vorgesehen.
+
+1. **Ziel und Rückweg sichern.** Im bestehenden Railway-Projekt `XW-Office` die Zuordnung von `XW-Product-Hub` und `xw-inventory-worker` zu `XeisWorks/XW-Office` auf `main` sowie ihre gemeinsame Datenbank verifizieren. Nur betroffene Dienste ausrollen. Vor Änderungen bisherigen funktionierenden Stand, DB-Revision und Schalter festhalten. Vor Produktivmigration oder Erstanlage ein aktuelles Backup und einen geprüften Wiederherstellungsweg sicherstellen. Keine fremden ausstehenden Änderungen übernehmen.
+2. **Getesteten Commit ausrollen.** Vor dem Push prüfen, ob `main` automatisch deployt. In diesem Fall den identischen Commit vorab testen und die schreibende Umstellung bis zum erfolgreichen Abschluss der relevanten CI-Prüfungen getrennt halten. Auf `main` ohne Force pushen, Commit und CI prüfen. Den automatischen Deploy des geprüften Commits überwachen oder ihn bei Bedarf gezielt auslösen. Keine doppelten Deployments. Die native PySide6-App separat mit demselben Stand prüfen. Ein Web-Deploy aktualisiert keine Windows-Installation.
+3. **Bestand umstellen.** Migration und Erstinitialisierung genau einmal koordiniert ausführen. Beim Übergang alte Schreiber und überlappende Worker-Läufe ausschließen. Nach den Prüfungen aus P4 die gemeinsame interne Bestandsführung für kompatible Clients aktivieren. Wenn ein PC noch nicht aktualisiert ist, den alten Schreibweg gegen parallele Buchungen absichern. Kanalprojektionen ausgeschaltet lassen. Den Worker mit seinem bestehenden Zeitplan und Startkommando erhalten.
+4. **Live-Nachweis führen.** Deployment-Status und Commit beider betroffener Dienste kontrollieren. Auf der bestätigten Hub-Domain [Healthcheck](https://products.xeisworks.at/health) mit HTTP 200, `status=ok` und passender `build_sha` prüfen. Authentifiziert die [Inventar-API](../src/xw_office/web/routers/inventory.py) über `GET /api/v1/inventory/summary` und repräsentative Varianten abfragen. Initialisierungsbericht mit Journal und aktuellem Saldo abgleichen. Bei einem zweiten Probelauf müssen für bereits initialisierte Varianten null neue Buchungen anstehen. ∞, Regalmenge, Empfehlungen und Alarme überprüfen. Den produktiven Worker mit einem rein lesenden Prüflauf derselben Version oder einem regulären abgeschlossenen Lauf nachweisen. Ein erfolgreicher Build allein belegt keinen erfolgreichen Worker-Lauf. Fehlende Nachweise offen benennen.
+5. **Fehler beheben und nachprüfen.** Logs auf neue Fehler kontrollieren. Bei einer Regression betroffene Schreibwege anhalten, Ursache beheben, erneut testen, ausrollen und nachprüfen. Falls nötig zur letzten kompatiblen Version zurückkehren. Bereits gebuchte Bewegungen erhalten. Keine echte Testrechnung, Bestellung, Druckausgabe, Kundenmail oder externe Bestandsänderung erzeugen. Im Abschlussbericht Commit, CI, Deployments, Live-Prüfungen, Anzahl je Startwert, erhaltene Bestände, offene Fälle und ggf. noch erforderliche Desktop-Updates nennen. Keine Zugangsdaten oder Kundendaten ausgeben.
 
 ## 7. Abnahme
 
 | Prüffall | Erwartung im internen Modus |
 |---|---|
+| Neue reguläre Lager-SKU im Startbestand, zwei gleichzeitige Initialisierungen | Genau eine Eröffnung über 150. Nach Verkauf von 1 und erneutem Deploy bleiben 149. Ein späterer Abverkauf auf 0 löst keine neue Eröffnung aus. |
+| Neue POD-SKU ohne Vordrucke und mit Mindestmenge 3 | Anzeige ∞ und Regal 0. Bei Bedarf 1 werden 3 gedruckt. Danach ∞ und Regal 2. Kein unbegrenzter Wert im Journal. |
+| Bereits gezählte 0, 17 belegte Stück, leere Zeile nur durch Schwellenpflege, Digitalartikel | 0 und 17 bleiben erhalten. Leere reguläre Bestandszeile erhält einmalig 150. Digital bleibt ohne Lagerbewegung. |
+| Historie vor dem Start und neue Verkäufe nach dem Stichtag | Historie fließt in die Vorschläge ein. Der Worker zieht nur neue, noch nicht gebuchte Verkäufe ab. |
+| Deployment und Live-Kontrolle | Geprüfte Version läuft, API erreichbar, Worker-Funktion belegt, Eröffnungen mit Journal abgeglichen. In isolierter Umgebung auch Abbruch, Wiederanlauf und Rückweg testen. |
 | 0 im Regal, 1 bestellt, Mindestmenge 3 | +3 Produktion, −1 Verkauf, 1 vom Drucker, 2 einlagern. Die nächsten zwei Einzelverkäufe drucken nichts. |
 | 1 im Regal, 3 bestellt | 1 holen, 3 drucken, davon 2 versenden, 1 einlagern. Endbestand 1. |
 | 0 im Regal, 4 bestellt | Im Mindestmodus 4 drucken, im Vielfachmodus 6. Manuelle Eingabe bleibt sichtbar. |
@@ -237,13 +272,31 @@ Ziel ist die funktionierende native PySide6-App mit kleinem Pflegeaufwand. Die a
 ## 8. Goal für die Codex-Extension
 
 ~~~text
-Setze in XeisWorks/XW-Office den Plan markdowns/XW-Office_Bestand_und_Nachdruck_2026-12-28.md vollständig um (P0–P4, Abnahme in Abschnitt 7). Beachte AGENTS.md.
+Setze in XeisWorks/XW-Office den Plan
+markdowns/XW-Office_Bestand_und_Nachdruck_2026-12-28.md
+vollständig um (P0–P5 und Abnahme). Beachte AGENTS.md.
 
-Nutze das vorhandene Hub-Journal ohne sevdesk Inventar. Sichere genau eine Buchung je Verkauf und Produktion. Verbinde START, Lagerentnahme, bestätigten Fehlmengendruck, individuelle Alarme und die kompakte Packliste in LAST RUN. Erhalte den manuellen Druck.
+Nutze das Hub-Journal ohne sevdesk Inventar. Sichere genau eine
+Buchung je Vorgang, individuelle Alarme, manuellen Druck und
+die Packliste in LAST RUN. Ermittle je SKU automatisch die
+optimale Mindestdruckmenge aus echten sevdesk-Verkäufen.
+Erkläre die Vorschläge und schütze manuelle Regeln.
 
-Ermittle automatisch je SKU aus den tatsächlichen sevdesk-Verkäufen die sinnvollste Mindestdruckmenge. Vergleiche Druckstarts und Überbestand, erkläre den Vorschlag und ermögliche Einzel- und Sammelübernahme. Schütze manuelle Regeln.
+Initialisiere einmalig 150 Stück je regulärer Lager-SKU.
+Eigendrucke sind ∞ herstellbar, der Regalbestand zählt separat
+und startet ohne vorhandenen Vorrat bei 0. Bewahre bestehende
+Bestände einschließlich gezählter Null.
 
-Du darfst eigene Verbesserungen an Berechnung, Architektur, Bedienung und Tests selbständig umsetzen und begründet vom Plan abweichen. Bewahre die fachlichen Ziele und Sicherheitsgrenzen. Dokumentiere wesentliche Entscheidungen kurz.
+Eigene sinnvolle Verbesserungen darfst du selbständig umsetzen.
+Teste mit isolierten Daten, PostgreSQL und nativer Qt-Oberfläche.
+Nach erfolgreichen Tests auf main committen, ohne Force pushen
+und die CI prüfen.
 
-Teste mit isolierten Daten, PostgreSQL und nativer Qt-Oberfläche. Behebe Fehler. Nach erfolgreichen Prüfungen auf main committen, ohne Force pushen und Commit sowie CI prüfen. Keine Produktivmigration oder Live-Umschaltung. Druck, Mail und externe Schreibvorgänge im Test simulieren. Berichte kurz über Ergebnisse, Grenzen und die Schritte zur Erstinventur.
+Du hast die ausdrückliche Freigabe, nach erfolgreichen Prüfungen
+selbständig auf Railway production zu deployen, nach Backup
+die nötigen kompatiblen Migrationen und Erstbestände anzuwenden
+und die interne Bestandsführung zu aktivieren. Prüfe live
+Commit, Healthcheck, API, Worker und Bestände. Behebe Fehler,
+teste erneut und berichte kurz. Keine echten Testdrucke, Mails,
+Bestellungen oder externen Bestandsänderungen auslösen.
 ~~~
