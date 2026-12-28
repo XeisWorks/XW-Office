@@ -193,7 +193,6 @@ class InvoiceCollectorDialog(QDialog):
         self._review_worker: BackgroundWorker | None = None
         self._fetch_generation = 0
         self._retry_targets: set[tuple[str, str]] = set()
-        self._pending_retry_targets: set[tuple[str, str]] | None = None
         self._folder = QLineEdit()
         self._folder.setReadOnly(True)
         self._folder.setAccessibleName("OneDrive-Zielordner")
@@ -867,10 +866,11 @@ class InvoiceCollectorDialog(QDialog):
         return None
 
     def _fetch_active(self) -> None:
-        if self._fetch_worker is not None and self._fetch_worker.isRunning():
+        self._start_fetch(None)
+
+    def _start_fetch(self, route_targets: set[tuple[str, str]] | None) -> None:
+        if self._fetch_worker is not None:
             return
-        route_targets = self._pending_retry_targets
-        self._pending_retry_targets = None
         if self._review_worker is not None and self._review_worker.isRunning():
             return
         if self._manual_worker is not None and self._manual_worker.isRunning():
@@ -964,9 +964,7 @@ class InvoiceCollectorDialog(QDialog):
     def _retry_failed_routes(self) -> None:
         if not self._retry_targets:
             return
-        self._pending_retry_targets = set(self._retry_targets)
-        self._retry_button.setEnabled(False)
-        self._fetch_active()
+        self._start_fetch(set(self._retry_targets))
 
     def _show_run_history(self) -> None:
         history = InvoiceRunHistoryDialog(self._journal_for_review(), self)

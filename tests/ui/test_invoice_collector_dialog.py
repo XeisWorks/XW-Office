@@ -878,8 +878,8 @@ def test_retry_action_targets_only_routes_that_failed_last_run(
     requested: list[set[tuple[str, str]] | None] = []
     monkeypatch.setattr(
         dialog,
-        "_fetch_active",
-        lambda: requested.append(dialog._pending_retry_targets),
+        "_start_fetch",
+        requested.append,
     )
 
     assert dialog._retry_button.isEnabled()
@@ -890,7 +890,43 @@ def test_retry_action_targets_only_routes_that_failed_last_run(
         ("connection-six", "mail_pdf"),
     }
     assert requested == [expected]
-    assert dialog._pending_retry_targets == expected
+    dialog._fetch_active()
+    assert requested == [expected, None]
+
+
+def test_retry_during_active_fetch_does_not_limit_next_full_fetch(qtbot, tmp_path) -> None:
+    target = tmp_path / "sync"
+    target.mkdir()
+    repository = ConnectionRepository(tmp_path / "connections.sqlite3")
+    started, release = Event(), Event()
+    requests = []
+
+    class Service:
+        def collect_active(self, **kwargs):
+            requests.append(kwargs.get("route_targets"))
+            started.set()
+            release.wait(5)
+            return CollectionRun(summary=CollectionSummary())
+
+    dialog = InvoiceCollectorDialog(
+        tenant_id="xw", connection_repository=repository, collection_service=Service(),
+    )
+    qtbot.addWidget(dialog)
+    dialog._set_folder(target)
+    dialog._provider.setCurrentIndex(dialog._provider.findData("amazon_business"))
+    dialog._save_connection()
+    connection = repository.list_enabled()[0]
+    dialog._fetch_active()
+    try:
+        qtbot.waitUntil(started.is_set, timeout=3000)
+        dialog._retry_targets = {(str(connection.connection_id), connection.route_settings[0].route_key)}
+        dialog._retry_failed_routes()
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: dialog._fetch_worker is None, timeout=5000)
+    dialog._fetch_active()
+    qtbot.waitUntil(lambda: dialog._fetch_worker is None, timeout=5000)
+    assert requests == [None, None]
 
 
 def test_run_history_shows_route_status_and_reuses_selected_period(
