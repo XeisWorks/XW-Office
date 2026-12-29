@@ -1510,3 +1510,46 @@ Safeguard erfassten alle neun Dateien plc_shipment, shipping_ledger,
 shipping_print, release_guard, plc_evidence_dialog, plc_label_dialog,
 shipping_workspace, test_shipping_review und test_shipping_postgres.
 Bestehende Komplexitätsbefunde bleiben sichtbar.
+
+
+### T06 · Reihenfolge von Druckabgleich und Nachbereitung
+
+test_t06_reopen_reconcile_and_resume zeigte zunächst eine aktivierte
+Nachbereitung trotz ausstehendem Druckabgleich. Nach der Korrektur
+blieb die Aktion gesperrt. Der Abgleich aktivierte die Nachbereitung,
+die genau den fehlenden Listenauftrag einreihte. Ein PLC-Aufruf, ein
+Labelauftrag und ein Listenauftrag. Keine zweite Anrechnung.
+
+test_t06_invoice_reprint_waits_for_recovery reproduzierte einen
+Nachdruck aus dem Rechnungsmenü während einer offenen Nachbereitung.
+Nach der Korrektur blockierte die Nachbereitung den Nachdruck des
+zugehörigen Labels. Nach Abschluss war ein expliziter Nachdruck wieder
+möglich. test_t06_ambiguous_print_prevents_recovery_side_effects
+bestätigte die Sperre vor der Archivprüfung. Vier Basisstücke blieben
+angerechnet. Keine zusätzliche Datei und kein Druckjob.
+
+249 Fachtests einschließlich lokalem PostgreSQL 16, 315 Qt-Tests und
+27 ergänzende DPI-Prüfungen bestanden. Der lokale Testcontainer wurde
+entfernt. Je neun Prüfungen bei gemessenen 100, 125 und 150 Prozent.
+Native Sichtprüfung .tmp/shipping/print-review-light_gold-1.0.png
+und .tmp/shipping/print-review-dark_gold-1.5.png bei 960 × 600.
+Druck abgleichen erreichbar, Nachbereitung fortsetzen und Rest packen
+deaktiviert. Ausschließlich synthetische Daten und Attrappen.
+
+```powershell
+$env:XW_SHIPPING_TEST_PORT="$testPort"
+.venv/Scripts/python -m pytest -q (rg --files tests/unit | rg 'test_(plc|packing_list|repositories|inventory_start_workflow|start_run_history|shipping_evidence|post_tracking)') --tb=short tests/unit/test_shipping_releases.py tests/unit/test_shipping_postgres.py tests/unit/test_shipping_print.py tests/unit/test_shipping_adjustments.py tests/unit/test_shipping_plan.py tests/unit/test_shipping_countries.py
+.venv/Scripts/python -m pytest -q tests/ui/test_rechnungen_view_smoke.py tests/ui/test_plc_label_dialog_feedback.py tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_workspace.py tests/ui/test_tagesgeschaeft_lieferkorrektur_badges.py tests/ui/test_shipping_dispatch.py --tb=short tests/ui/test_shipping_timeline.py tests/ui/test_shipping_keyboard.py tests/ui/test_packing_actions.py tests/ui/test_shipping_review.py -x
+$env:QT_SCALE_FACTOR="0.8"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_review.py tests/ui/test_shipping_dispatch.py -k 't06_reopen or undecided_first or reconcile_print_from_history or t14_history_keyboard' --tb=short -x
+$env:QT_SCALE_FACTOR="1"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_review.py tests/ui/test_shipping_dispatch.py -k 't06_reopen or undecided_first or reconcile_print_from_history or t14_history_keyboard' --tb=short -x
+$env:QT_SCALE_FACTOR="1.2"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_review.py tests/ui/test_shipping_dispatch.py -k 't06_reopen or undecided_first or reconcile_print_from_history or t14_history_keyboard' --tb=short -x
+```
+
+Ruff, gezieltes mypy und CodeScene-Safeguard bestanden. Review und
+Safeguard erfassten alle sieben Dateien shipping_ledger, shipping_print,
+recovery, plc_evidence_dialog, test_rechnungen_view_smoke,
+test_shipping_dispatch und test_shipping_print. Neue Testkomplexität
+durch Auslagerung der Screenshot-Prüfung behoben.

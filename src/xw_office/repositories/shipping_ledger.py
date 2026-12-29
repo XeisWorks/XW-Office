@@ -140,6 +140,8 @@ class ShippingLedger:
             if original is None:
                 raise ValueError("Dokument fehlt im gemeinsamen Speicher")
             shipping_print.check_print_state(session, original.scope)
+            if reprint:
+                shipping_print.check_reprint(session, original)
             claim = fingerprint(document.id, str(uuid4()) if previous else "initial")
             session.add(ShippingPrint(claim=claim, document_id=document.id))
         return shipping_print.submit_claim(self, document, claim, submit)

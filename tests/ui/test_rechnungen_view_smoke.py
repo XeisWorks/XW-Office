@@ -6009,3 +6009,29 @@ def test_t05_original_menu_reprint(qtbot, monkeypatch, tmp_path):
         qtbot.waitUntil(lambda: view._archived_packing_list_worker is None)
     assert len(errors) == 2
     assert [args[1] for args in calls] == [str(original.path)]
+
+
+def test_t06_invoice_reprint_waits_for_recovery(qtbot, monkeypatch, tmp_path):
+    from xw_office.repositories.plc_shipment import PlcShipmentRepository
+    from xw_office.ui.modules.rechnungen import view as invoices
+
+    view, container, label = verified_archive(qtbot, monkeypatch, tmp_path)
+    summary = view._selected_summary()
+    repo = container.resolve(PlcShipmentRepository)
+    repo.reserve(request_key="demo", invoice_id=summary.id, invoice_number=summary.invoice_number,
+                 reference=summary.order_reference, mode="LIVE", transport="webservice",
+                 product_code="10", country_iso2="AT", parcel_snapshots=({"contents": []},))
+    repo.mark_created("demo", tracking_codes=("A",), label_sha256="hash", recovery_json="{}")
+    calls, errors = [], []
+    monkeypatch.setattr(invoices, "queue_archived_plc_label", lambda *args: calls.append(args) or "job")
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: errors.append(args))
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: None)
+    view._reprint_archived_plc_documents(str(label), "", summary.order_reference)
+    qtbot.waitUntil(lambda: view._archived_plc_reprint_worker is None)
+    assert not calls and len(errors) == 1
+    assert not repo.ledger.jobs(repo.scope(summary.id))
+    assert repo.pending(summary.id)
+    repo.finish_recovery("demo")
+    view._reprint_archived_plc_documents(str(label), "", summary.order_reference)
+    qtbot.waitUntil(lambda: view._archived_plc_reprint_worker is None)
+    assert len(calls) == 1 and len(errors) == 1

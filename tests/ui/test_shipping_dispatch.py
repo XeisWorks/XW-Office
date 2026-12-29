@@ -498,18 +498,16 @@ def test_t06_reopen_reconcile_and_resume(qtbot, monkeypatch, tmp_path, theme):
     assert history._resume.isVisible()
     history._documents.setCurrentIndex(next(i for i, (path, _) in enumerate(history._files) if path == jobs[0][1]))
     assert history._print_review.isVisible()
-    reopened.resize(960, 600)
-    qtbot.waitUntil(lambda: reopened.width() == 960 and reopened.height() == 600)
-    for button in (history._print_review, history._resume):
-        assert button.width() >= button.sizeHint().width()
-    screenshots = Path(".tmp/shipping")
-    screenshots.mkdir(parents=True, exist_ok=True)
-    reopened.grab().save(str(screenshots / f"print-review-{theme}-{reopened.devicePixelRatioF()}.png"))
+    assert not history._resume.isEnabled()
+    history._resume.click()
+    assert history._worker is None and len(jobs) == 1
+    capture_print_review(qtbot, reopened, theme)
     answers = iter(("job-1", "Spooler-Beleg"))
     monkeypatch.setattr(QInputDialog, "getText", lambda *args: (next(answers), True))
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
     history._print_review.click()
     qtbot.waitUntil(lambda: history._worker is None)
+    assert history._resume.isEnabled()
     history._resume.click()
     qtbot.waitUntil(lambda: history._worker is None)
     assert len(calls) == 1
@@ -517,6 +515,17 @@ def test_t06_reopen_reconcile_and_resume(qtbot, monkeypatch, tmp_path, theme):
     assert not repo.pending("demo")
     assert repo.progress("demo")[0]["line-0"] == 10
     assert not history._resume.isVisible()
+
+
+def capture_print_review(qtbot, reopened, theme):
+    history = reopened._history
+    reopened.resize(960, 600)
+    qtbot.waitUntil(lambda: reopened.width() == 960 and reopened.height() == 600)
+    for button in (history._print_review, history._resume):
+        assert button.width() >= button.sizeHint().width()
+    screenshots = Path(".tmp/shipping")
+    screenshots.mkdir(parents=True, exist_ok=True)
+    reopened.grab().save(str(screenshots / f"print-review-{theme}-{reopened.devicePixelRatioF()}.png"))
 
 
 def test_direct_invoice_label_checks_gross_weight(qtbot, monkeypatch, tmp_path):

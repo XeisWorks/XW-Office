@@ -49,6 +49,17 @@ def check_print_state(session: Session, scope_key: str) -> None:
         raise ValueError("Druckausgang unklar · Warteschlange prüfen")
 
 
+def check_reprint(session: Session, original: ShippingDocument) -> None:
+    if not original.shipment_key:
+        return
+    pending = select(PlcShipment.id).where(
+        PlcShipment.request_key == original.shipment_key, PlcShipment.invoice_id == original.invoice_id,
+        PlcShipment.mode == original.mode, PlcShipment.recovery_json != "",
+    )
+    if session.scalar(pending) is not None:
+        raise ValueError("Nachbereitung offen · im Verlauf fortsetzen")
+
+
 def _enqueue(document: Stored, claim: str, submit: Callable[[Path], str]) -> str:
     token = _active_claim.set(claim)
     try:

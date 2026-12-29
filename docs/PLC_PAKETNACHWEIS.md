@@ -296,3 +296,10 @@ Im Verlauf das betreffende Dokument wählen und den Druckauftrag anhand
 des Warteschlangenbelegs abgleichen. Nach dem Abgleich und gegebenenfalls
 **Nachbereitung fortsetzen** prüft XW-Office die noch verfügbaren Mengen
 erneut. Die Prüfung erzeugt keinen weiteren Auftrag.
+
+
+Bei **Druckausgang unklar** zuerst **Druck abgleichen**. Die Schaltfläche
+**Nachbereitung fortsetzen** bleibt bis zum Abgleich deaktiviert. Für
+Dokumente einer Sendung mit offener Nachbereitung ist auch der Nachdruck
+aus dem Rechnungsmenü gesperrt. Nach Abschluss lässt sich ein Original
+wieder bewusst nachdrucken.

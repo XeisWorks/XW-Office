@@ -8,6 +8,7 @@ from pathlib import Path
 
 from xw_office.repositories.plc_shipment import PlcShipmentRepository
 from xw_office.repositories.shipping_ledger import fingerprint, Stored
+from xw_office.repositories.shipping_print import check_print_state
 from xw_office.services.plc import shipment_documents
 from xw_office.services.plc.documents import verify
 from xw_office.services.plc.customs_document import PlcCustomsPrintDetails, build_customs_a5_print_pdf, customs_a5_print_path
@@ -94,9 +95,11 @@ def resume(repo: PlcShipmentRepository, archive: PlcLabelArchive, plan: Recovery
         raise ValueError("Nachbereitung bereits abgeschlossen oder fremde Sendung")
     if plan.customs_required and not plan.customs:
         raise ValueError("PLC-Zolloriginal fehlt · Abgleich erforderlich")
-    label = plan.verify_files(archive)
     scope = repo.scope(plan.invoice_id, plan.mode)
     ledger = repo.ledger
+    with ledger.transaction(scope.key) as session:
+        check_print_state(session, scope.key)
+    label = plan.verify_files(archive)
     customs = _customs(repo, plan, label)
     packing = _packing(repo, plan, label)
     document = shipment_documents.archive(ledger, scope, "label", plan.key, label)

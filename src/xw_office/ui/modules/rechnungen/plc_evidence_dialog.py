@@ -525,7 +525,8 @@ class PlcEvidenceDialog(QDialog):
     def _set_busy(self, busy: bool) -> None:
         self._mode_picker.setEnabled(not busy)
         self._import_button.setEnabled(not busy)
-        self._resume.setEnabled(not busy)
+        self._resume.setEnabled(not busy and not self._pending_prints)
+        self._resume.setToolTip("Zuerst den Druckauftrag abgleichen" if self._pending_prints else "")
         self._print_review.setEnabled(not busy)
         self._reissue.setEnabled(not busy)
         self._documents.setEnabled(not busy)

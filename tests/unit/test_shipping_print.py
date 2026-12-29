@@ -142,3 +142,24 @@ def test_t06_reuse_legacy_archive_job(tmp_path):
         session.add(ShippingPrint(document_id=original.id, claim="old-archive-claim", job_id="old-archive-job"))
     assert repo.ledger.queue(original, lambda _: pytest.fail("Doppelauftrag")) == "old-archive-job"
     assert len(repo.ledger.jobs(scope)[original.id]) == 1
+
+
+def test_t06_ambiguous_print_prevents_recovery_side_effects(tmp_path, monkeypatch):
+    from xw_office.services.plc.recovery import Recovery, resume
+
+    repo = repository(tmp_path)
+    scope = repo.scope("demo")
+    archive = PlcLabelArchive(tmp_path)
+    contexts = (context(item()),)
+    document = shipment_documents.packing(repo.ledger, scope, archive.packing_lists_dir, contexts)
+    reserve(repo, "one", item())
+    plan = Recovery("one", "demo", "LIVE", "DEMO", "label.pdf", "hash", shipment_documents.snapshot(contexts))
+    repo.mark_created("one", tracking_codes=("A",), label_sha256="hash", recovery_json=plan.encode())
+    with pytest.raises(TimeoutError):
+        repo.ledger.queue(document, lambda _: (_ for _ in ()).throw(TimeoutError()))
+    monkeypatch.setattr(Recovery, "verify_files", lambda *_: pytest.fail("Archiv verändert"))
+    with pytest.raises(ValueError, match="Druckausgang"):
+        resume(repo, archive, plan, lambda *_: pytest.fail("Doppelauftrag"))
+    assert repo.pending("demo") == [plan.encode()]
+    assert repo.progress("demo")[0]["line"] == 4
+    assert len(repo.ledger.originals(scope)) == 1
