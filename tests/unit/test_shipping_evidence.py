@@ -206,6 +206,21 @@ def test_t07_assignment(tmp_path):
     assert confirm(2, "A")
 
 
+def test_t09_same_code_on_different_invoices(tmp_path):
+    repo = repository(tmp_path)
+    for key in ("first", "second"):
+        repo.reserve(request_key=key, invoice_id=key, invoice_number=key, reference=key,
+                     mode="LIVE", transport="webservice", country_iso2="AT", product_code="10",
+                     parcel_snapshots=({"contents": []},))
+        repo.mark_created(key, tracking_codes=("A",), label_sha256="hash")
+    raw = b"""<TrackingData><TrackingEvents><Header><TrackingVersion>2</TrackingVersion></Header>
+    <Event><ParcelEventId>1</ParcelEventId><IdentCode>A</IdentCode>
+    <EventTimestamp>2026-11-09T12:00:00</EventTimestamp><ParcelEventTypeCode>ANA</ParcelEventTypeCode></Event>
+    </TrackingEvents></TrackingData>"""
+    assert repo.import_tracking_counts(raw, invoice_id="first", mode="LIVE") == (0, 0, 1)
+    assert not repo.list_parcel_evidence(invoice_id="second", mode="LIVE")[0].events
+
+
 def test_t09_times(tmp_path):
     repo = repository(tmp_path)
     reserve(repo, "one", item())

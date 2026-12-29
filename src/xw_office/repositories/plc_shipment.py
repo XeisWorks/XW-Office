@@ -7,12 +7,12 @@ import datetime
 from decimal import Decimal
 import json
 import uuid
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from typing import Any
 from collections import Counter
 from sqlalchemy import Select
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
@@ -20,6 +20,11 @@ from xw_office.repositories.shipping_ledger import ShippingLedger, Scope, lock
 from xw_office.models.shipping_ledger import ShippingChange
 from xw_office.models.plc_shipment import PlcParcelManifest, PlcShipment, PlcTrackingEvent
 from xw_office.services.post_tracking import PostTrackingEvent, parse_post_tracking_xml
+
+
+def _response_codes(responses: Iterable[str]) -> Generator[str, None, None]:
+    for response in responses:
+        yield from json.loads(response or "[]")
 
 
 @dataclass(frozen=True)
@@ -132,6 +137,7 @@ class PlcShipmentRepository:
                 weight_kg=weight_kg,
                 price_eur=price_eur,
                 status="sending",
+                created_at=datetime.datetime.now(datetime.timezone.utc),
             )
             session.add(row)
             session.flush()
@@ -258,6 +264,20 @@ class PlcShipmentRepository:
         modes = select(PlcShipment.mode).where(PlcShipment.tenant == self.tenant, PlcShipment.invoice_id == invoice_id).distinct()
         return query.where(select(func.count()).select_from(modes.subquery()).scalar_subquery() == 1)
 
+    def _unique_codes(self, session: Session, shipments: list[PlcShipment]) -> set[str]:
+        if not shipments:
+            return set()
+        codes = set(_response_codes(row.tracking_codes_json for row in shipments))
+        if not codes:
+            return set()
+        matches = [PlcShipment.tracking_codes_json.contains(json.dumps(code), autoescape=True) for code in codes]
+        responses = session.scalars(select(PlcShipment.tracking_codes_json).where(
+            PlcShipment.tenant == self.tenant, PlcShipment.mode == shipments[0].mode,
+            PlcShipment.status.in_(("created", "print_queued", "printed")), or_(*matches)
+        ))
+        counts = Counter(_response_codes(responses))
+        return {code for code in codes if counts[code] == 1}
+
     def list_parcel_evidence(self, *, invoice_id: str, invoice_number: str = "", mode: str = "") -> list[PlcParcelEvidence]:
         with self._scope() as session:
             shipments = session.scalars(
@@ -265,6 +285,7 @@ class PlcShipmentRepository:
                 .where(PlcShipment.status.in_(("created", "print_queued", "printed")))
                 .order_by(PlcShipment.created_at, PlcShipment.id)
             ).all()
+            unique_codes = self._unique_codes(session, list(shipments))
             evidence: list[PlcParcelEvidence] = []
             for shipment in shipments:
                 parcels = session.scalars(
@@ -279,7 +300,7 @@ class PlcShipmentRepository:
                         select(PlcTrackingEvent)
                         .where(PlcTrackingEvent.tenant == self.tenant, PlcTrackingEvent.mode == shipment.mode, PlcTrackingEvent.tracking_code == parcel.tracking_code)
                         .order_by(PlcTrackingEvent.occurred_at, PlcTrackingEvent.event_id)
-                    ).all() if parcel.tracking_code else []
+                    ).all() if parcel.tracking_code in unique_codes else []
                     evidence.append(PlcParcelEvidence(
                         shipment_id=str(shipment.id), reference=shipment.reference,
                         status=shipment.status, created_at=shipment.created_at,
@@ -320,11 +341,7 @@ class PlcShipmentRepository:
             if len(modes) != 1:
                 return 0, 0, len(events)
             active_mode = modes.pop()
-            known_codes = {
-                str(code)
-                for shipment in shipments
-                for code in json.loads(shipment.tracking_codes_json or "[]")
-            }
+            known_codes = self._unique_codes(session, list(shipments))
             count = 0
             foreign = 0
             seen = set()
@@ -349,7 +366,8 @@ class PlcShipmentRepository:
             return count, len(events) - count - foreign, foreign
 
     def correct_code(self, *, invoice_id: str, mode: str, shipment_id: str,
-                     package_number: int, code: str, reason: str) -> None:
+                     package_number: int, code: str, reason: str, swap_package: int | None = None,
+                     expected_code: str | None = None) -> None:
         if not reason.strip():
             raise ValueError("Korrektur begründen")
         with self._scope() as session:
@@ -361,20 +379,37 @@ class PlcShipmentRepository:
             parcels = session.scalars(select(PlcParcelManifest).where(
                 PlcParcelManifest.shipment_id == shipment.id
             )).all()
-            target = next((p for p in parcels if p.package_number == package_number), None)
-            if target is None or not target.tracking_code:
-                raise ValueError("Bestätigte Zuordnung fehlt")
+            target = self._correction_target(list(parcels), package_number, expected_code)
             if target.tracking_code == code:
                 return
-            if any(p.tracking_code == code for p in parcels):
-                raise ValueError("Code bereits zugeordnet")
-            data = {"shipment": shipment_id, "package": package_number,
-                    "before": target.tracking_code, "after": code, "reason": reason.strip()}
-            session.add(ShippingChange(scope=self.scope(invoice_id, mode).key,
-                                       kind="code_correction", payload=json.dumps(data, ensure_ascii=False)))
-            target.tracking_code = code
-            target.code_assignment = "corrected"
-            target.confirmed_at = datetime.datetime.now(datetime.timezone.utc)
+            other = next((p for p in parcels if p.tracking_code == code), None)
+            if (other.package_number if other else None) != swap_package:
+                raise ValueError("Code bereits zugeordnet oder Zuordnung geändert")
+            scope = self.scope(invoice_id, mode)
+            if other:
+                self._correct_assignment(session, scope, other, target.tracking_code, reason)
+            self._correct_assignment(session, scope, target, code, reason)
+
+    @staticmethod
+    def _correction_target(parcels: list[PlcParcelManifest], package_number: int,
+                           expected_code: str | None) -> PlcParcelManifest:
+        target = next((p for p in parcels if p.package_number == package_number), None)
+        if target is None or not target.tracking_code:
+            raise ValueError("Bestätigte Zuordnung fehlt")
+        if expected_code is not None and target.tracking_code != expected_code:
+            raise ValueError("Zuordnung zwischenzeitlich geändert")
+        return target
+
+    @staticmethod
+    def _correct_assignment(session: Session, scope: Scope, parcel: PlcParcelManifest,
+                            code: str, reason: str) -> None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+        data = {"shipment": str(parcel.shipment_id), "package": parcel.package_number,
+                "before": parcel.tracking_code, "after": code, "reason": reason.strip(), "time": now.isoformat()}
+        session.add(ShippingChange(scope=scope.key, kind="code_correction", payload=json.dumps(data, ensure_ascii=False)))
+        parcel.tracking_code = code
+        parcel.code_assignment = "corrected"
+        parcel.confirmed_at = now
 
     def confirm_parcel_code(self, *, shipment_id: str, package_number: int, tracking_code: str) -> bool:
         code = tracking_code.strip()

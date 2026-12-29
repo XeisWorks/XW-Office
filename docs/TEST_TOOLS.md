@@ -789,3 +789,29 @@ plc_label_dialog, shipping_context, shipping_workspace sowie test_shipping_dispa
 test_shipping_workspace und test_shipping_evidence. Der Safeguard bestand nach
 Auslagerung der Archivabfrage und Werkzeugleiste. Die übrigen offenen Kriterien
 der vorherigen Tabellen gelten weiter.
+
+
+### Pakete & Versand · kombinierter Verlauf
+
+134 Fachtests und 242 Qt-Tests bestanden. Die Qt-Auswahl enthält zusätzlich
+tests/ui/test_shipping_timeline.py. Nach der Korrektur der Zeitangaben
+bestanden elf gezielte Qt-Prüfungen erneut. Der Test verwendet zwei Sendungen,
+drei Pakete, lokale Belege, vier simulierte Druckjobs und synthetisches XML.
+
+| Fall | Beobachtung | Stand |
+| --- | --- | --- |
+| T07 | Zwei bereits bestätigte Codes nach expliziter Zustimmung getauscht. Zwei getrennte Einträge mit Grund, Zeitpunkt, altem und neuem Code. Wiederholung des gültigen Scans idempotent | Korrektur und Scanner geprüft |
+| T09 | Planung, Rechnungsdatum, Reservierung, PLC-Antwort, Druck und XML gemeinsam sichtbar. Fünf Ereignisse importiert, ein fremdes abgewiesen. Zweiter Import null neue. ANI separat, ZUS ohne ANA zeigt unbekannte Annahmezeit. Gleicher Code auf zwei Rechnungen sperrt Ereigniszuordnung | Kombinierter Verlauf bestanden |
+| T13 | Suche Bergklang ergibt zwei Treffer mit 1 und 3 Stück. Auswahl, Suche und Scrollposition nach Aktualisierung erhalten. Wechsel in der Rechnungsliste separat geprüft | Kombination aus Verlauf und Wechsel als Einzelprüfungen bestanden |
+| T14 | Strg+F, Tab, Pfeiltaste, Bild ab, Leertaste für Originalöffnung und Escape geprüft. Je vier Verlaufstests bei 100, 125 und 150 Prozent bestanden | Verlauf bestanden, vollständige Tastaturprüfung der übrigen Dialoge offen |
+
+Die Verlaufsprüfung lief mit QT_SCALE_FACTOR 0.8, 1 und 1.2 über
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py -k t14.
+Lokale Sichtprüfung von timeline.png, timeline-light_gold-960-1.5.png und
+timeline-dark_gold-1180-1.5.png unter .tmp/shipping. Der Zeittext wurde
+anschließend für fehlende Zeitzonen korrigiert und gezielt nachgeprüft.
+
+Ruff für alle fünf Python-Dateien, gezieltes mypy und CodeScene-Safeguard
+bestanden. CodeScene erfasste plc_shipment, parcel_details, plc_evidence_dialog,
+test_shipping_timeline und test_shipping_evidence. Die PostgreSQL-Prüfungen
+wurden in diesem Durchlauf nicht wiederholt. Die Gesamtfreigabe bleibt offen.

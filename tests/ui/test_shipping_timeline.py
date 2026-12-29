@@ -1,0 +1,200 @@
+"""Combined shipment, document and XML evidence for the synthetic DEMO-42 invoice."""
+from dataclasses import asdict
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QFileDialog, QMessageBox, QInputDialog
+
+from tests.ui.test_shipping_workspace import workspace
+from xw_office.repositories.plc_shipment import PlcShipmentRepository
+from xw_office.services.plc import shipment_documents
+from xw_office.services.plc.packing_list import PackingListContext, PackingListItem
+from xw_office.ui.theme import apply_app_theme
+
+
+def make_delivery(repo, archive, key, codes):
+    suffix = "" if key == "one" else "-2"
+    reference, number = "42" + suffix, "RE-DEMO-42" + suffix
+    contents = [PackingListItem(3, "Bergklang", "BK-01", "3", "wix", "DEMO", "line-0", 4, 3), PackingListItem(2, "Alpenmarsch", "AM-02", "2", "wix", "DEMO", "line-1", 2, 2)]
+    if suffix:
+        contents = [PackingListItem(1, "Bergklang", "BK-01", "1", "wix", "DEMO", "line-0", 4, 1)]
+    snapshots = tuple({"contents": [asdict(item)]} for item in contents)
+    repo.reserve(request_key=key, invoice_id="demo", invoice_number=number, reference=reference,
+                 mode="LIVE", transport="webservice", product_code="10", country_iso2="AT", parcel_snapshots=snapshots)
+    scope = repo.scope("demo")
+    label = archive.packing_lists_dir.parent / f"{reference} - {number}.pdf"
+    label.write_bytes(b"%PDF-1.7 " + key.encode())
+    doc = shipment_documents.archive(repo.ledger, scope, "label", key, label)
+    repo.mark_created(key, tracking_codes=codes, label_sha256=doc.sha256)
+    contexts = tuple(PackingListContext(reference, number, "", index, len(contents), None, (item,))
+                     for index, item in enumerate(contents, 1))
+    packing = shipment_documents.packing(repo.ledger, scope, archive.packing_lists_dir, contexts, key)
+    repo.set_packing_pdf_sha256(key, packing.sha256)
+    for original in (doc, packing):
+        job = repo.ledger.queue(original, lambda _: original.id)
+        repo.ledger.confirm(job)
+    repo.mark_print_queued(key, doc.id)
+    repo.mark_printed_by_job_id(doc.id)
+
+
+def timeline(qtbot, monkeypatch, tmp_path):
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=2, quantities=[4, 2])
+    history = dialog._history
+    qtbot.waitUntil(lambda: history._worker is None)
+    repo = dialog._container.resolve(PlcShipmentRepository)
+    make_delivery(repo, dialog._label_archive, "one", ("B", "A"))
+    first = repo.list_parcel_evidence(invoice_id="demo")[0]
+    for index, code in enumerate(("A", "B"), 1):
+        assert repo.confirm_parcel_code(shipment_id=first.shipment_id, package_number=index, tracking_code=code)
+    make_delivery(repo, dialog._label_archive, "two", ("C",))
+    history.set_invoice_dates("2026-11-08", "2026-11-09")
+    history._reload()
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert dialog._tabs.currentIndex() == 1
+    return dialog, repo
+
+
+def xml_feed(path):
+    events = [("A", "ZUS", "2026-11-12T13:00:00"), ("B", "ANI", "2026-11-10T09:00:00+02:00"),
+              ("A", "ANA", "2026-11-10T08:00:00Z"), ("C", "ZUS", "2026-11-12T14:00:00"),
+              ("A", "AVI", "2026-11-09T08:00:00"), ("X", "ANA", "2026-11-09T09:00:00")]
+    rows = [f"<Event><ParcelEventId>{index}</ParcelEventId><IdentCode>{code}</IdentCode>"
+            f"<EventTimestamp>{stamp}</EventTimestamp><ParcelEventTypeCode>{kind}</ParcelEventTypeCode></Event>"
+            for index, (code, kind, stamp) in enumerate(events)]
+    path.write_text("<TrackingData><TrackingEvents><Header><TrackingVersion>2</TrackingVersion></Header>"
+                    + "".join(rows) + "</TrackingEvents></TrackingData>", encoding="utf8")
+
+
+def test_t09_t13_combined_timeline(qtbot, monkeypatch, tmp_path, qapp):
+    apply_app_theme(qapp, "dark_gold")
+    dialog, repo = timeline(qtbot, monkeypatch, tmp_path)
+    dialog.resize(960, 600)
+    history = dialog._history
+    xml = tmp_path / "events.xml"
+    xml_feed(xml)
+    messages = []
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(xml), ""))
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: messages.append(args[2]))
+    history._search.setText("Bergklang")
+    assert history._list.count() == 2
+    assert "1 × Bergklang" in history._list.item(0).text()
+    assert "3 × Bergklang" in history._list.item(1).text()
+    history._list.setCurrentRow(1)
+    for _ in range(2):
+        history._import_button.click()
+        qtbot.waitUntil(lambda: history._worker is None)
+    assert messages == ["5 neu · 0 bereits bekannt · 1 nicht zugehörig", "0 neu · 5 bereits bekannt · 1 nicht zugehörig"]
+    assert history._current_entry().tracking_code == "A"
+    assert "Versanddatum laut Rechnung" in history._dates.text()
+    detail = history._details.toPlainText()
+    for source in ("Reservierung", "PLC-Antwort", "Druck bestätigt", "eingereiht", "AVI", "ANA", "ZUS",
+                   "2026-11-10T08:00:00Z"):
+        assert source in detail
+    assert "Post-Annahme: 10.11.2026 09:00 · Wien" in detail
+    assert "Zustellung: 12.11.2026 13:00 · ohne Zeitzone" in detail
+    assert "ANI" not in detail
+    bar = history._details.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    scroll = bar.value()
+    assert scroll > 0
+    history._reload()
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert history._search.text() == "Bergklang"
+    assert history._current_entry().tracking_code == "A"
+    assert bar.value() == scroll
+    history._list.setCurrentRow(0)
+    assert "Annahmezeit unbekannt" in history._details.toPlainText()
+    history._search.setText("AM-02")
+    assert "Annahme im Ausland" in history._details.toPlainText()
+    assert "2026-11-10T09:00:00+02:00" in history._details.toPlainText()
+    assert not repo.list_parcel_evidence(invoice_id="another")
+    history._search.clear()
+    history._filter.setCurrentIndex(2)
+    assert history._list.count() == 1
+    assert history._current_entry().tracking_code == "C"
+    history._filter.setCurrentIndex(0)
+    history._search.setText("Bergklang")
+    Path(".tmp/shipping").mkdir(parents=True, exist_ok=True)
+    dialog.grab().save(".tmp/shipping/timeline.png")
+
+
+def test_t07_correct_assigned_pair(qtbot, monkeypatch, tmp_path):
+    dialog, repo = timeline(qtbot, monkeypatch, tmp_path)
+    history = dialog._history
+    history._search.setText("Bergklang")
+    history._list.setCurrentRow(1)
+    entry = history._current_entry()
+    assert entry.tracking_code == "A"
+    answers = iter([("B", True), ("Vertauschte Etiketten", True)])
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_: next(answers))
+    errors = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: errors.append(args[2]))
+    history._correct.click()
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert not errors
+    assert history._current_entry().tracking_code == "B"
+    assert "Vertauschte Etiketten" in history._details.toPlainText()
+    assert repo.confirm_parcel_code(shipment_id=entry.shipment_id, package_number=1, tracking_code="B")
+    assert repo.confirm_parcel_code(shipment_id=entry.shipment_id, package_number=2, tracking_code="A")
+    assert not repo.confirm_parcel_code(shipment_id=entry.shipment_id, package_number=1, tracking_code="A")
+    changes = repo.ledger.changes(repo.scope("demo"), "code_correction")
+    assert [(change["before"], change["after"]) for change in changes] == [("B", "A"), ("A", "B")]
+
+
+@pytest.fixture(params=[("dark_gold", (960, 600)), ("dark_gold", (1180, 680)),
+                        ("light_gold", (960, 600)), ("light_gold", (1180, 680))])
+def display(request, qapp):
+    apply_app_theme(qapp, request.param[0])
+    return request.param
+
+
+def test_t14_history_keyboard(qtbot, monkeypatch, tmp_path, display):
+    theme, size = display
+    from xw_office.ui.modules.rechnungen import plc_evidence_dialog
+
+    from PySide6.QtWidgets import QApplication
+    qapp = QApplication.instance()
+    dialog, repo = timeline(qtbot, monkeypatch, tmp_path)
+    dialog.resize(*size)
+    dialog.activateWindow()
+    history = dialog._history
+    xml = tmp_path / "events.xml"
+    xml_feed(xml)
+    repo.import_tracking_counts(xml.read_bytes(), invoice_id="demo", mode="LIVE")
+    history._reload()
+    qtbot.waitUntil(lambda: history._worker is None)
+    qtbot.waitUntil(dialog.isActiveWindow)
+    qtbot.keyClick(dialog, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+    assert history._search.hasFocus()
+    qtbot.keyClicks(history._search, "Bergklang")
+    assert history._list.count() == 2
+    for _ in range(3):
+        qtbot.keyClick(qapp.focusWidget(), Qt.Key.Key_Tab)
+    assert history._list.hasFocus()
+    qtbot.keyClick(history._list, Qt.Key.Key_Down)
+    assert history._current_entry().tracking_code == "A"
+    qtbot.keyClick(history._list, Qt.Key.Key_Tab)
+    assert history._details.hasFocus()
+    qtbot.keyClick(history._details, Qt.Key.Key_PageDown)
+    assert history._details.verticalScrollBar().value() > 0
+    assert history._documents.currentText().startswith("Packliste")
+    assert history._mode_picker.isVisible()
+    screenshots = Path(".tmp/shipping")
+    screenshots.mkdir(parents=True, exist_ok=True)
+    dialog.grab().save(str(screenshots / f"timeline-{theme}-{size[0]}-{dialog.devicePixelRatioF()}.png"))
+    opened = []
+    monkeypatch.setattr(plc_evidence_dialog.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()))
+    for _ in range(12):
+        if history._open.hasFocus():
+            break
+        qtbot.keyClick(qapp.focusWidget(), Qt.Key.Key_Tab)
+    assert history._open.hasFocus()
+    qtbot.keyClick(history._open, Qt.Key.Key_Space)
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert len(opened) == 1
+    assert "Packlisten" in opened[0]
+    qtbot.keyClick(dialog, Qt.Key.Key_Escape)
+    assert not dialog.isVisible()
+    assert len(repo.ledger.jobs(repo.scope("demo"))) == 4

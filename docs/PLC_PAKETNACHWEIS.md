@@ -91,3 +91,16 @@ verfügbarer Gratisstücke berücksichtigt bereits vergebene Zugaben.
 Unter **Verlauf** wechselt die Auswahl LIVE oder TEST die Archivansicht
 und das Ziel für Tracking-XML. Während einer Abfrage bleibt die Auswahl
 gesperrt. Artikelabgleich und Nachbereitung sind im LIVE-Verlauf verfügbar.
+
+
+Unter **Verlauf → Code korrigieren** den neuen Code und den Grund eingeben.
+Ist der Code bereits einem anderen Paket derselben Sendung zugeordnet,
+fordert der Dialog die Bestätigung des Tauschs an. Beide Änderungen werden
+mit den bisherigen und neuen Codes protokolliert. Eine zwischenzeitlich
+geänderte Zuordnung sperrt den Vorgang.
+
+Der Verlauf zeigt die XML-Quellzeit zusätzlich zur Zusammenfassung. Zeiten
+mit Offset werden in der Zusammenfassung auf Wien umgerechnet. Fehlt die
+Zeitzone, bleibt die Uhrzeit erhalten und wird entsprechend gekennzeichnet.
+Ein mehrfach verwendeter Trackingcode im selben Mandanten und Betriebsmodus
+sperrt die automatische Zuordnung der Postereignisse.
