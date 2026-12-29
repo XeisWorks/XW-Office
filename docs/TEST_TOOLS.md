@@ -1658,3 +1658,33 @@ offen. Ruff und gezieltes mypy für plc_label_dialog und shipping_practice
 bestanden. CodeScene-Baseline für test_shipping_timeline, Review und
 Safeguard für test_shipping_timeline und shipping_practice bestanden.
 Beide Dateien erhielten im Review den Wert 10.
+
+
+### T15 · Vollständiger Altfall in der T14-Matrix
+
+Alle zwölf Kombinationen bestanden. Der Artikelabgleich zeigt bei
+960 × 600 und 1180 × 680 in Dark Gold und Light Gold alle fünf Spalten
+ohne horizontales Scrollen. Nach dem Scrollen bis zur letzten Zeile
+bleiben die Summe von 310 ohne Zuordnung und beide Aktionen sichtbar.
+Der Verlauf zeigt sechs Vorgänge ohne Paketmanifest. Die Prüfung umfasst
+auch den Abgleich, die Kopie und das erneute Öffnen der Rechnung.
+
+Windows mit 125 Prozent Basisskalierung. Qt meldete 1.0, 1.25 und 1.5.
+Sichtprüfung unter .tmp/shipping für altfall-rest-light_gold-960-1.0.png,
+legacy-labels-light_gold-960-1.0.png, altfall-rest-dark_gold-1180-1.5.png
+und legacy-labels-dark_gold-960-1.5.png. Die Screenshots tragen jetzt
+Thema, Breite und Skalierung im Namen.
+
+```powershell
+$env:QT_SCALE_FACTOR="0.8"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_review.py -k 't15_review_from_history' --tb=short -x
+$env:QT_SCALE_FACTOR="1"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_review.py -k 't15_review_from_history' --tb=short -x
+$env:QT_SCALE_FACTOR="1.2"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_review.py -k 't15_review_from_history' --tb=short -x
+```
+
+Ruff bestanden. CodeScene für test_shipping_review vor der Änderung 10.
+Nach Wiederverwendung der gemeinsamen Darstellungsfixture erneut 10,
+Review ohne Befunde und Safeguard für die geänderte Datei bestanden.
+Die Beobachtung durch eine Testperson bleibt offen.

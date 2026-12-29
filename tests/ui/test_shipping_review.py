@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import Qt
 
+from tests.ui.test_shipping_keyboard import capture, display as display
 from tests.ui.test_shipping_workspace import workspace
 from xw_office.repositories.plc_shipment import PlcShipmentRepository
 from xw_office.services.wix.client import WixOrdersClient
@@ -11,7 +12,7 @@ from xw_office.ui.modules.rechnungen.review_confirmation import ReviewConfirmati
 from xw_office.ui.theme import apply_app_theme
 
 
-def capture_review(qtbot, monkeypatch, history):
+def capture_review(qtbot, monkeypatch, history, display):
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QInputDialog
     from xw_office.ui.modules.rechnungen.article_review import ArticleReview
@@ -40,6 +41,7 @@ def capture_review(qtbot, monkeypatch, history):
     results = []
 
     def inspect_review(review):
+        review.resize(*display[1])
         review.show()
         qtbot.waitUntil(lambda: review.table.rowCount() == 22)
         assert review.table.item(0, 4).text() == "10"
@@ -49,8 +51,14 @@ def capture_review(qtbot, monkeypatch, history):
         observed = [[int(review.table.item(row, col).text()) for col in range(1, 5)]
                     for row in range(review.table.rowCount())]
         results.append((observed, review.source.currentText()))
-        Path(".tmp/shipping").mkdir(parents=True, exist_ok=True)
-        review.grab().save(".tmp/shipping/altfall.png")
+        assert "310 ohne Zuordnung" in review.status.text()
+        assert review.status.height() >= review.status.heightForWidth(review.status.width())
+        assert review.table.horizontalScrollBar().maximum() == 0
+        assert review.match.isVisible() and review.release.isVisible()
+        capture(review, display, "altfall")
+        review.table.scrollToBottom()
+        assert review.table.visualItemRect(review.table.item(21, 4)).bottom() < review.table.viewport().height()
+        capture(review, display, "altfall-rest")
         review.reject()
 
     monkeypatch.setattr(ArticleReview, "exec", inspect_review)
@@ -59,7 +67,7 @@ def capture_review(qtbot, monkeypatch, history):
     return results[0]
 
 
-def _check_legacy_history(history):
+def _check_legacy_history(history, display):
     assert len(history._entries) == 6
     assert history._list.count() == 6 and history._package.count() == 0
     assert all("Labelvorgang" in history._list.item(i).text() for i in range(6))
@@ -75,15 +83,14 @@ def _check_legacy_history(history):
     assert not history._code.isVisible() and not history._copy.isVisible()
     history._search.clear()
     assert history._list.count() == 6
-    Path(".tmp/shipping").mkdir(parents=True, exist_ok=True)
-    history.grab().save(".tmp/shipping/legacy-labels.png")
+    assert history._details.horizontalScrollBar().maximum() == 0
+    capture(history.window(), display, "legacy-labels")
 
 
-def test_t15_review_from_history(qtbot, monkeypatch, tmp_path, qapp):
+def test_t15_review_from_history(qtbot, monkeypatch, tmp_path, display):
     from xw_office.services.wix.order_cache import WixOrderCache
     from tests.shipping_history import historical_case
 
-    apply_app_theme(qapp, "dark_gold")
     first = workspace(qtbot, monkeypatch, tmp_path, status="FULFILLED")
     repo = first._container.resolve(PlcShipmentRepository)
     qtbot.waitUntil(lambda: first._history._worker is None)
@@ -98,11 +105,12 @@ def test_t15_review_from_history(qtbot, monkeypatch, tmp_path, qapp):
     assert [item.qty for item in dialog._packing_items] == list(ordered.values())
     history = dialog._history
     qtbot.waitUntil(lambda: history._worker is None)
-    _check_legacy_history(history)
+    dialog.resize(*display[1])
+    dialog._tabs.setCurrentIndex(1)
+    _check_legacy_history(history, display)
     assert not any(dialog._packing_open_quantities)
     assert not dialog._step.isEnabled() and not dialog._packing_print_btn.isEnabled()
-    dialog._tabs.setCurrentIndex(1)
-    observed, source = capture_review(qtbot, monkeypatch, history)
+    observed, source = capture_review(qtbot, monkeypatch, history, display)
     assert len(observed) == 22
     assert [sum(col) for col in zip(*observed)] == [590, 280, 28, 310]
     assert sum(row[-1] > 0 for row in observed) == 7
