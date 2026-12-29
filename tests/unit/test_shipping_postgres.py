@@ -287,3 +287,20 @@ def test_t05_same_filename_on_two_workstations(workstations, tmp_path):
     second.ledger.queue(copy, lambda path: jobs.append(path) or "job", reprint=True)
     assert jobs == [local]
     assert len(first.ledger.originals(scope)) == 1
+
+
+def test_t06_first_archive_print_before_recovery(workstations, tmp_path):
+    first, second = workstations
+    scope = first.scope("demo")
+    archive = PlcLabelArchive(tmp_path)
+    contexts = (context(item()),)
+    document = shipment_documents.packing(first.ledger, scope, archive.packing_lists_dir, contexts)
+    jobs = []
+    first.ledger.queue(document, lambda path: jobs.append(path) or "archive-job", reprint=True)
+    restored = shipment_documents.packing(second.ledger, scope, archive.packing_lists_dir, contexts, "one")
+    assert second.ledger.queue(restored, lambda path: jobs.append(path) or "duplicate") == "archive-job"
+    assert jobs == [document.path]
+    assert len(second.ledger.jobs(scope)[document.id]) == 1
+    second.ledger.queue(restored, lambda path: jobs.append(path) or "explicit", reprint=True)
+    assert jobs == [document.path, document.path]
+    assert first.ledger.queue(document, lambda _: "duplicate") == "archive-job"

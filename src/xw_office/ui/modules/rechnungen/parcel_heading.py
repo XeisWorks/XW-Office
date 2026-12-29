@@ -7,7 +7,8 @@ from xw_office.ui.modules.rechnungen.parcel_details import local_time, event_tim
 
 def heading(entry: PlcParcelEvidence, prints: dict[str, str], corrections: dict[tuple[str, int], str]) -> str:
     title = f"<h3>{html.escape(entry.reference)} · Paket {entry.package_number}</h3>"
-    title += f"<b>{status_text(entry)}</b><br>Reservierung · {local_time(entry.created_at)}"
+    origin = "Reservierung" if entry.responded_at else "Anlage des Datensatzes"
+    title += f"<b>{status_text(entry)}</b><br>{origin} · {local_time(entry.created_at)}"
     if entry.responded_at:
         title += f"<br>PLC-Antwort · {local_time(entry.responded_at)}"
     if entry.printed_at:

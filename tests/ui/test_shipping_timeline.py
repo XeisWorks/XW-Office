@@ -435,3 +435,14 @@ def test_original_page_with_archive_copy(qtbot, monkeypatch, tmp_path):
     qtbot.waitUntil(lambda: history._worker is None)
     assert Path(opened[0].toLocalFile()) == original
     assert opened[0].fragment() == "page=2"
+
+
+def test_t09_legacy_record_without_response_time(qtbot, monkeypatch, tmp_path):
+    dialog, _ = timeline(qtbot, monkeypatch, tmp_path)
+    history = dialog._history
+    legacy = replace(history._entries[0], responded_at=None)
+    history._render(([legacy], []))
+    text = history._details.toPlainText()
+    assert "Anlage des Datensatzes" in text
+    assert "Reservierung" not in text
+    assert "PLC-Antwort" not in text

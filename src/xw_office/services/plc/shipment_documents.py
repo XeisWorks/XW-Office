@@ -112,13 +112,18 @@ def check_printed(ledger: ShippingLedger, scope: Scope, contexts: tuple[PackingL
 
 def _printed_version(rows: list[ShippingDocument], jobs: dict[str, list[ShippingPrint]],
                      invoice: str) -> ShippingDocument | None:
+    versions = []
     for row in rows:
         if row.kind != "packing_list" or row.id not in jobs:
             continue
         _check_jobs(jobs[row.id])
-        if json.loads(row.manifest)["contexts"][0]["invoice_number"] == invoice:
-            return row
-    return None
+        if _invoice_number(row) == invoice:
+            versions.append(row)
+    return next(iter(versions), None)
+
+
+def _invoice_number(row: ShippingDocument) -> str:
+    return str(json.loads(row.manifest)["contexts"][0]["invoice_number"])
 
 
 def _verify_matching_version(originals: list[ShippingDocument], root: Path, key: str) -> None:

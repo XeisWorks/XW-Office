@@ -1221,3 +1221,47 @@ Dateien in Review und Safeguard. evidence_archive, packing_distribution,
 plc_evidence_dialog, plc_label_dialog, test_shipping_dispatch und
 test_shipping_timeline. Neue Komplexitätsbefunde im Archiv behoben.
 Safeguard bestanden. Bestehende Befunde in den beiden Dialogen bleiben.
+
+
+### Abgleich B und C · Druckaufträge und Zeitquellen
+
+T05 und T06. test_t06_first_archive_print_before_recovery reproduzierte
+auf zwei PostgreSQL-Verbindungen einen zweiten automatischen Auftrag nach
+dem ersten Druck aus dem Archiv. Nach der Korrektur verwendete der zweite
+Arbeitsplatz den bestehenden Auftrag. Ein expliziter Nachdruck erzeugte
+genau einen weiteren Auftrag. test_t06_reuse_legacy_archive_job bestätigte
+die Wiederverwendung einer alten Druckkennung. Ein ungeklärter Nachdruck
+einer älteren Version sperrte die Freigabe trotz neuerer eingereihter
+Packliste. Die gemeinsamen Drucktests stehen jetzt in test_shipping_print.py.
+
+T09. test_t09_legacy_record_without_response_time zeigte die Anlage des
+Datensatzes ohne behauptete Reservierung oder Antwortzeit. Die neuen
+Prüfungen bestanden. Sichtprüfung unter Windows bei 150 Prozent im
+Verlauf .tmp/shipping/timeline-dark_gold-960-1.5.png. Suche, Paket,
+Tracking, Ereignisquellen und Aktionen sichtbar.
+
+244 Fachtests einschließlich PostgreSQL 16, 293 Qt-Tests und zusätzlich
+21 Verlaufstests bestanden. PostgreSQL ausschließlich im lokalen
+Testcontainer, anschließend entfernt. Die Containerportnummer wird je
+Lauf neu vergeben. Die Qt-Prüfung verwendete ein isoliertes Archiv und
+Attrappen. Für T09 und T14 je sieben Prüfungen mit QT_SCALE_FACTOR 0.8,
+1 und 1.2 bei 125 Prozent Basisskalierung.
+
+```powershell
+$env:XW_SHIPPING_TEST_PORT="$testPort"
+.venv/Scripts/python -m pytest -q (rg --files tests/unit | rg 'test_(plc|packing_list|repositories|inventory_start_workflow|start_run_history|shipping_evidence|post_tracking)') --tb=short tests/unit/test_shipping_releases.py tests/unit/test_shipping_postgres.py tests/unit/test_shipping_print.py tests/unit/test_shipping_adjustments.py tests/unit/test_shipping_plan.py tests/unit/test_shipping_countries.py
+.venv/Scripts/python -m pytest -q tests/ui/test_rechnungen_view_smoke.py tests/ui/test_plc_label_dialog_feedback.py tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_workspace.py tests/ui/test_tagesgeschaeft_lieferkorrektur_badges.py tests/ui/test_shipping_dispatch.py --tb=short tests/ui/test_shipping_timeline.py tests/ui/test_shipping_keyboard.py tests/ui/test_packing_actions.py
+$env:QT_SCALE_FACTOR="0.8"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py -k 't09 or t14' --tb=short -x
+$env:QT_SCALE_FACTOR="1"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py -k t14 --tb=short -x
+$env:QT_SCALE_FACTOR="1.2"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py -k t14 --tb=short -x
+```
+
+Ruff, gezieltes mypy und CodeScene-Safeguard bestanden. Review und
+Safeguard erfassten alle sieben Dateien shipping_ledger,
+shipment_documents, parcel_heading, test_shipping_timeline,
+test_shipping_evidence, test_shipping_postgres und test_shipping_print.
+Die neuen Befunde zu Komplexität und Kohäsion wurden behoben.
+Migration 037 ist gegenüber b1b2a1e9 unverändert.

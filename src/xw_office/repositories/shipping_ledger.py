@@ -132,22 +132,29 @@ class ShippingLedger:
 
     def queue(self, document: Stored, submit: Callable[[Path], str], *, reprint: bool = False) -> str:
         verify(document.path, document.sha256)
-        claim = fingerprint(document.id, str(uuid4()) if reprint else "initial")
         with self.transaction(document.id) as session:
-            pending = session.scalar(select(ShippingPrint).where(
-                ShippingPrint.document_id == document.id, ShippingPrint.job_id.is_(None)
-            ))
-            if pending is not None:
-                raise ValueError("Druckausgang unklar · Warteschlange prüfen")
-            existing = session.get(ShippingPrint, claim)
-            if existing:
-                if not existing.job_id:
-                    raise ValueError("Druckausgang unklar · Warteschlange prüfen")
-                return existing.job_id
+            previous = self._previous_print(session, document.id)
+            if previous and not reprint:
+                return previous
             if session.get(ShippingDocument, document.id) is None:
                 raise ValueError("Dokument fehlt im gemeinsamen Speicher")
+            claim = fingerprint(document.id, str(uuid4()) if previous else "initial")
             session.add(ShippingPrint(claim=claim, document_id=document.id))
         return shipping_print.submit_claim(self, document, claim, submit)
+
+    @staticmethod
+    def _previous_print(session: Session, document_id: str) -> str:
+        # Older archive-first jobs may already have a separate reprint claim.
+        rows = session.scalars(select(ShippingPrint).where(
+            ShippingPrint.document_id == document_id
+        ).order_by(ShippingPrint.claimed, ShippingPrint.claim)).all()
+        if any(not row.job_id for row in rows):
+            raise ValueError("Druckausgang unklar · Warteschlange prüfen")
+        if not rows:
+            return ""
+        initial = fingerprint(document_id, "initial")
+        first = next((row for row in rows if row.claim == initial), rows[0])
+        return first.job_id or ""
 
     def reconcile_print(self, scope: Scope, evidence: shipping_print.PrintEvidence) -> None:
         shipping_print.reconcile(self, scope, evidence)
