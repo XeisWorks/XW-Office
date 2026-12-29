@@ -460,6 +460,7 @@ class PlcEvidenceDialog(QDialog):
             self._documents.setCurrentIndex(-1)
             self._details.setPlainText("Keine passenden Pakete · Archivkandidaten unten prüfen")
             if mode == 4:
+                self._documents.setCurrentIndex(0)
                 self._details.setPlainText("\n".join(path.name for path, _ in self._files))
         if self._archive is None:
             self._details.setHtml("".join(

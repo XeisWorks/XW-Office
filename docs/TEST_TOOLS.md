@@ -1158,3 +1158,31 @@ allocation, legacy_progress, partial_fulfillment, service, plc_label_dialog,
 test_shipping_dispatch, test_shipping_workspace, test_shipping_postgres
 und test_shipping_releases. Bestehende Komplexitätsbefunde bleiben sichtbar.
 Die DPI-Matrix wurde in diesem Durchlauf nicht wiederholt.
+
+
+### Übergreifende Prüfung · Bedienung und Entwurf
+
+D und E wurden mit tests/ui/test_packing_actions.py und
+test_archive_filter_opens_selected_original ergänzt. Die Prüfungen
+reproduzierten veraltete zugängliche Zelltexte, zurückgesetzte Teilmengen,
+fehlenden Gratisvorschlag und eine leere Dokumentauswahl im Archivfilter.
+Nach der Korrektur nennt der Zelltext Artikel, Paket und aktuelle Menge.
+Ein neuer Ladevorgang mit gleicher Grundlage erhält Mengen und Gewichte.
+Bei unklarer Historie lassen sich alte Mengen auch mit Strg+Z nicht
+zurückholen. Der explizite B2B-Vorschlag behielt 10+1, ergänzte 20+2 und
+ließ zehn Basisstücke offen. Abbruch, B2C und ungültiger Entwurf lösen
+keine Ausgabe aus. Der Archivfilter öffnete das geprüfte Original über
+eine Attrappe.
+
+156 Fachtests, 291 Qt-Tests und erneut 66 T14-Prüfungen bestanden.
+Drei Läufe mit QT_SCALE_FACTOR 0.8, 1 und 1.2 unter Windows bei
+125 Prozent Basisskalierung. Je 22 Prüfungen in test_shipping_timeline,
+test_shipping_workspace und test_shipping_keyboard. Native Sichtprüfung
+.tmp/shipping/pack-two-dark_gold-960-1.5.png und
+.tmp/shipping/pack-two-light_gold-960-1.5.png. Zwei Paketspalten, Offen,
+Rest und neue Aktion sichtbar. PostgreSQL wurde diesmal nicht wiederholt.
+Ruff, gezieltes mypy und CodeScene-Safeguard bestanden. Review und
+Safeguard erfassten acht von acht Dateien allocation, packing_actions,
+packing_draft, plc_evidence_dialog, plc_label_dialog, shipping_workspace,
+test_packing_actions und test_shipping_timeline. Bestehende
+Komplexitätsbefunde bleiben sichtbar.

@@ -217,3 +217,14 @@ erneut. Bei zwischenzeitlichen Änderungen die Rechnung neu öffnen und die
 Belege prüfen. Für eine separat freigegebene Ersatzlieferung gilt die
 gebundene Freigabe. Bereits verwendete Referenzpaare sind für neue
 archivierte Aufträge gesperrt. Eine Folgesendung erhält ein eigenes Paar.
+
+
+**Packen → Gratisstücke vorschlagen** berücksichtigt die bereits zugeteilte
+Basismenge, vorhandene Gratisstücke und die verbleibende B2B-Grenze.
+Die Änderungen je Paket und Artikel erscheinen vor der Bestätigung.
+Abbrechen ist vorausgewählt. Mit Strg+I oder Doppelklick auf den Artikel
+lassen sich die vollständigen Angaben und das Stückgewicht prüfen.
+Bei gleicher Auftragsgrundlage bleibt ein bearbeiteter Entwurf beim
+erneuten Laden erhalten. Bei geänderten Mengen oder unklarer Herkunft
+wird die Rückgängig-Liste zurückgesetzt. Unter **Verlauf → Nur Archiv**
+ist das gewählte Original direkt erreichbar.

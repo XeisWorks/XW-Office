@@ -44,6 +44,24 @@ def validate(rows: list[list[Allocation]], available: list[int], b2b: bool, bonu
     return rest
 
 
+def propose_bonus(rows: list[list[Allocation]], available: list[int],
+                  bonus_limit: int | None) -> list[tuple[int, int, Allocation]]:
+    """Suggest at most one bonus per ten assigned base pieces within the remaining entitlement."""
+    rest = validate(rows, available, True, bonus_limit)
+    maximum = (sum(available) - sum(rest)) // 10
+    if bonus_limit is not None:
+        maximum = min(maximum, bonus_limit)
+    remaining = maximum - sum(cell.bonus for row in rows for cell in row)
+    changes = []
+    for row, cells in enumerate(rows):
+        for column, cell in enumerate(cells):
+            extra = min(remaining, cell.base // 10 - cell.bonus)
+            if extra > 0:
+                changes.append((row, column, Allocation(cell.base, cell.bonus + extra)))
+                remaining -= extra
+    return changes
+
+
 def _validate_packages(rows: list[list[Allocation]], b2b: bool, maximum: int) -> None:
     for index, column in enumerate(zip(*rows), 1):
         if not sum(cell.physical for cell in column):

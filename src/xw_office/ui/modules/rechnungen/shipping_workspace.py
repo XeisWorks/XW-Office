@@ -15,6 +15,9 @@ from xw_office.core.worker import BackgroundWorker
 from xw_office.services.plc import allocation, documents, shipment_documents
 from xw_office.repositories.plc_shipment import PlcShipmentRepository
 from xw_office.ui.modules.rechnungen.plc_evidence_dialog import PlcEvidenceDialog
+from xw_office.ui.modules.rechnungen import packing_actions
+from xw_office.ui.modules.rechnungen.packing_actions import article
+from xw_office.ui.modules.rechnungen.packing_draft import remember, undo
 from xw_office.ui.widgets.actions import ActionButton
 
 if TYPE_CHECKING:
@@ -67,6 +70,7 @@ def setup_workspace(dialog: PlcLabelPrintDialog) -> None:
     dialog._packing_table.cellDoubleClicked.connect(lambda row, col: article(dialog, row, col))
 
     dialog._packing_table.itemChanged.connect(lambda _: setattr(dialog, "_tab_selected", True))
+    QShortcut(QKeySequence("Ctrl+I"), dialog, lambda: article(dialog, dialog._packing_table.currentRow(), 0))
     dialog._undo = []
     QShortcut(QKeySequence("Ctrl+Z"), dialog, lambda: undo(dialog))
     dialog._price_label.hide()
@@ -98,6 +102,7 @@ def _configure_keyboard(dialog: PlcLabelPrintDialog) -> None:
         button.setAutoDefault(False)
         button.setDefault(False)
     dialog._packing_table.setTabKeyNavigation(False)
+    dialog._packing_table.setToolTip("Artikeldetails mit Strg+I oder Doppelklick auf den Artikel")
     dialog._address_edit.setTabChangesFocus(True)
     dialog._customs_edit.setTabChangesFocus(True)
     dialog._customs_table.setTabKeyNavigation(False)
@@ -142,6 +147,10 @@ def _setup_toolbar(dialog: PlcLabelPrintDialog, layout: QVBoxLayout) -> None:
     dialog._weight_edit.setFixedWidth(85)
     toolbar.addWidget(dialog._weight_edit)
     toolbar.addWidget(dialog._auto_distribute_btn)
+    dialog._bonus_proposal = ActionButton("Gratisstücke vorschlagen", "draft")
+    dialog._bonus_proposal.setEnabled(False)
+    dialog._bonus_proposal.clicked.connect(lambda: packing_actions.propose_bonus(dialog))
+    toolbar.addWidget(dialog._bonus_proposal)
     toolbar.addStretch()
     dialog._totals = QLabel()
     dialog._totals.setWordWrap(True)
@@ -182,41 +191,6 @@ def set_page(dialog: PlcLabelPrintDialog, index: int) -> None:
     dialog._step.setVisible(index == 0)
     dialog._send_btn.setVisible(index == 0 and not dialog._packing_only)
     dialog._packing_print_btn.setVisible(index == 0 and dialog._packing_only)
-
-
-def article(dialog: PlcLabelPrintDialog, row: int, column: int) -> None:
-    if column != 0 or row < 1:
-        return
-    cell = dialog._packing_table.item(row, 0)
-    assert cell is not None
-    item = cell.data(Qt.ItemDataRole.UserRole)
-    available = dialog._packing_open_quantities[row - 1]
-    text = f"{cell.toolTip()}\nBestellt {item.qty} · bisher zugeteilt {item.qty - available} · {dialog._context.source}"
-    box = QMessageBox(dialog)
-    box.setTextFormat(Qt.TextFormat.PlainText)
-    box.setText(text)
-    change = box.addButton("Stückgewicht ändern", QMessageBox.ButtonRole.ActionRole)
-    box.addButton(QMessageBox.StandardButton.Close)
-    box.exec()
-    if box.clickedButton() is change:
-        value, ok = QInputDialog.getDouble(dialog, "Stückgewicht", "kg", item.unit_weight_kg or 0, 0.001, 50, 3)
-        if ok:
-            item.unit_weight_kg = value
-            update_totals(dialog)
-
-
-def remember(dialog: PlcLabelPrintDialog) -> None:
-    current = dialog._snapshot_parcel_state()
-    if current and (not dialog._undo or dialog._undo[-1] != current):
-        dialog._undo.append(current)
-        del dialog._undo[:-50]
-
-
-def undo(dialog: PlcLabelPrintDialog) -> None:
-    if len(dialog._undo) > 1:
-        dialog._undo.pop()
-        quantities, weights = dialog._undo[-1]
-        dialog._set_package_count(len(quantities[0]), state=([row[:] for row in quantities], weights[:]))
 
 
 def focus_search(dialog: PlcLabelPrintDialog) -> None:
@@ -291,6 +265,7 @@ def _print_notice(packages: int) -> str:
 
 def update_totals(dialog: PlcLabelPrintDialog) -> None:
     remember(dialog)
+    dialog._bonus_proposal.setEnabled(False)
     if dialog._context.blocked:
         dialog._totals.setText("Historie lückenhaft · Automatische Restverteilung pausiert")
         return
@@ -312,6 +287,7 @@ def update_totals(dialog: PlcLabelPrintDialog) -> None:
         return
     enabled = not dialog._has_active_write_worker()
     dialog._packing_print_btn.setEnabled(enabled)
+    dialog._bonus_proposal.setEnabled(enabled and dialog._is_b2b_packing_order() and bool(dialog._context.bonus_limit))
     dialog._send_btn.setEnabled(enabled)
     dialog._step.setEnabled(True)
     show_totals(dialog, rows, rest)
@@ -340,6 +316,7 @@ def update_remaining(dialog: PlcLabelPrintDialog, rows: list[list[allocation.All
             if field is not None:
                 field.setText(str(remaining))
                 field.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        packing_actions.accessible_cells(dialog, rows)
     finally:
         table.blockSignals(False)
 

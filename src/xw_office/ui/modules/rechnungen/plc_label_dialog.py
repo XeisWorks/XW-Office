@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QTabWidget
 from xw_office.ui.modules.rechnungen.plc_evidence_dialog import PlcEvidenceDialog
 from xw_office.services.plc.archived_reprint import verified_pair
 from xw_office.services.plc import allocation, documents, shipment_documents
-from xw_office.ui.modules.rechnungen import packing_distribution
+from xw_office.ui.modules.rechnungen import packing_distribution, packing_draft
 from xw_office.repositories.plc_shipment import PlcShipmentRepository
 
 from xw_office.ui.widgets.semantic_text import set_text_role
@@ -291,6 +291,7 @@ class PlcLabelPrintDialog(QDialog):
     _step: ActionButton
     _preview_dir: TemporaryDirectory[str]
     _undo: list[tuple[list[list[str]], list[str]]]
+    _bonus_proposal: ActionButton
 
     _mail_ref_counters: dict[str, int] = {}
 
@@ -716,6 +717,7 @@ class PlcLabelPrintDialog(QDialog):
         if not isinstance(result, _PlcDialogContext):
             self._status.setText("Analyse unvollständig geladen")
             return
+        draft = packing_draft.preserve_draft(self, result)
         self._context = result
         self._partial_fulfillments = result.partial_fulfillment_store
         if result.address_lines and not self._address_edited:
@@ -741,7 +743,7 @@ class PlcLabelPrintDialog(QDialog):
             for item, quantity in zip(self._packing_items, all_open_quantities)
             if not item.is_digital
         ]
-        self._rebuild_parcel_controls()
+        self._rebuild_parcel_controls(state=draft)
         self._sync_product_options()
         self._update_customs_visibility()
         physical_count = sum(max(1, int(item.qty or 1)) for item in result.items if not item.is_digital)

@@ -393,3 +393,19 @@ def test_t13_invoice_button_uses_selected_archive(qtbot, monkeypatch, tmp_path):
     assert len(files) == 4
     assert all(map(Path.is_file, files))
     assert len(hits) == 2 and "C ·" in hits[0] and "A ·" in hits[1]
+
+
+def test_archive_filter_opens_selected_original(qtbot, monkeypatch, tmp_path):
+    from xw_office.ui.modules.rechnungen import plc_evidence_dialog
+
+    dialog, _ = timeline(qtbot, monkeypatch, tmp_path)
+    history = dialog._history
+    opened = []
+    monkeypatch.setattr(plc_evidence_dialog.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()))
+    history._filter.setCurrentIndex(4)
+    assert history._documents.currentIndex() >= 0
+    assert history._open.isEnabled()
+    selected = history._files[history._documents.currentIndex()][0]
+    history._open.click()
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert opened == [str(selected).replace("\\", "/")]
