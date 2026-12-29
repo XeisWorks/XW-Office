@@ -265,7 +265,11 @@ springt, hängt vom installierten PDF-Programm ab.
 und Packliste auswählen. Unter **Dokumentstelle erfassen** Seite, Hälfte
 (1 links, 2 rechts), Paket, Basis und Gratis angeben. Bei einer Korrektur
 den Grund ergänzen. Bei mehreren PDF-Versionen derselben Lieferung die
-gleiche Lieferungs-ID verwenden.
+gleiche Lieferungs-ID verwenden. Für dieselbe Auftragszeile im selben
+Paket zählt die letzte bestätigte Korrektur, auch wenn sie auf einer
+anderen Seite oder Hälfte steht. Die früheren Dokumentstellen bleiben
+im Verlauf sichtbar. Ohne Lieferungs-ID gilt die jeweilige Prüfsumme
+als Bezug.
 
 Die Vorschau zeigt den Text der gewählten Hälfte, die Auftragszeile,
 Dateiname und SHA-256. Die Paketnummer im Kopf muss zur Eingabe passen.

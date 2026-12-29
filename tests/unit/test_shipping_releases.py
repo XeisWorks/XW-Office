@@ -74,6 +74,28 @@ def test_t10_revised_same_delivery_is_not_a_second_assignment(tmp_path):
     assert totals(review.read(), {"line": 10}) == {"line": (4, 0, 6)}
 
 
+def test_t10_revised_package_moves_to_another_page(tmp_path):
+    review = Review(tmp_path, "demo")
+    service = PackingListService()
+    ordered = {"line": 10}
+    first = replace(context(item(2)), package_count=2)
+    second = replace(context(item(4)), package_number=2, package_count=2)
+    original = service.generate_pdf((first, second), output_dir=tmp_path)
+    match = Match(documents.digest(original), 1, 2, 2, "line", 4, 0, delivery="DEMO")
+    review.append(original, match, ordered)
+    changed = replace(first, items=(replace(item(2), name="Bergklang\n" * 24),))
+    revised = service.generate_pdf((changed, replace(second, items=(item(3),))), output_dir=tmp_path)
+    correction = replace(match, document=documents.digest(revised), page=2, half=1, base=3)
+    with pytest.raises(ValueError, match="Korrektur"):
+        review.append(revised, correction, ordered)
+    review.append(revised, replace(correction, reason="Korrigierte Fassung"), ordered)
+    assert totals(review.read(), ordered) == {"line": (3, 0, 7)}
+    assert [(row.page, row.half) for row in review.read()] == [(1, 2), (2, 1)]
+    other = replace(match, half=1, parcel=1, base=2)
+    review.append(original, other, ordered)
+    assert totals(review.read(), ordered) == {"line": (5, 0, 5)}
+
+
 def test_duplicate_line_in_single_package_is_ambiguous(tmp_path):
     from dataclasses import asdict
 

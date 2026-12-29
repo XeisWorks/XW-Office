@@ -2000,3 +2000,26 @@ Ruff und gezieltes mypy bestanden. CodeScene erfasste article_review
 und test_shipping_review. Nach Auslagerung der Aktionsfreigabe wieder
 die Ausgangswerte 8.81 und 10. Safeguard für beide bestanden.
 Die Bedienbeobachtung durch eine Testperson bleibt offen.
+
+
+### T10 · Geänderte Seitenaufteilung einer Lieferung
+
+test_t10_revised_package_moves_to_another_page reproduzierte eine
+erneute Erfassung ohne Korrekturgrund. Ein längerer Titel verschob
+Paket 2 von Seite 1 rechts auf Seite 2 links. Die korrigierte Fassung
+enthält drei statt vier Stück. Bei gleicher Lieferungs-ID, Paketnummer
+und Auftragszeile wird jetzt ein Korrekturgrund verlangt. Beide
+Dokumentstellen bleiben im Verlauf erhalten. In der Summe zählen
+drei Stück in Paket 2 plus zwei in Paket 1. Keine Doppelzählung.
+
+257 Fachtests einschließlich PostgreSQL 16 und 25 Qt-Tests bestanden.
+Testcontainer entfernt. Ruff und gezieltes mypy bestanden. CodeScene
+erfasste reconciliation und test_shipping_releases mit unveränderten
+Werten 8.4 und 10. Safeguard für beide bestanden.
+Die Bedienbeobachtung durch eine Testperson bleibt offen.
+
+```powershell
+$env:XW_SHIPPING_TEST_PORT="$testPort"
+.venv/Scripts/python -m pytest -q (rg --files tests/unit | rg 'test_(plc|packing_list|repositories|inventory_start_workflow|start_run_history|shipping_evidence|post_tracking)') --tb=short tests/unit/test_shipping_releases.py tests/unit/test_shipping_postgres.py tests/unit/test_shipping_print.py tests/unit/test_shipping_adjustments.py tests/unit/test_shipping_plan.py tests/unit/test_shipping_countries.py
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_review.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_dispatch.py tests/ui/test_shipping_keyboard.py -k 't10 or t15 or t14_review' --tb=short -x
+```

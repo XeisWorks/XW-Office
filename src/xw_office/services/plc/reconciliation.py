@@ -32,8 +32,9 @@ class Match:
     recorded_at: str = ""
 
     @property
-    def location(self) -> tuple[str, int, int, str]:
-        return self.delivery or self.document, self.page, self.half, self.line_id
+    def location(self) -> tuple[str, int, str]:
+        # A revision can move the same parcel to another page or half.
+        return self.delivery or self.document, self.parcel, self.line_id
 
 
 def totals(entries: list[Match], ordered: dict[str, int]) -> dict[str, tuple[int, int, int]]:
@@ -106,8 +107,8 @@ class Review:
         if any(previous.section == match.section and previous.line_id == match.line_id
                and previous.location != match.location for previous in entries):
             raise ValueError("Gleicher Dokumentabschnitt · vorhandene Zuordnung prüfen")
-        if any(previous.document == match.document and previous.page == match.page
-               and previous.half == match.half and previous.line_id == match.line_id
+        if any(previous.document == match.document and previous.parcel == match.parcel
+               and previous.line_id == match.line_id
                and previous.delivery != match.delivery for previous in entries):
             raise ValueError("Dokumentstelle bereits einer Lieferung zugeordnet")
         if any(previous.location == match.location for previous in entries) and not match.reason.strip():
