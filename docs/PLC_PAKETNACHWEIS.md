@@ -30,7 +30,9 @@ eine temporäre Datei. **PDF speichern** archiviert die Fassung. **Packliste
 drucken** reiht die Liste ein. Das Erstellen eines Labels ist ein eigener
 Schritt über **Weiter zum PLC-Label**. Bei einem Paket bleibt der automatische
 Listendruck aus. Bei mehreren Paketen wird die identische, bereits eingereihte
-Version wiederverwendet.
+Version wiederverwendet. Während einer Ausgabe oder Nachbereitung sind
+die Eingaben und der Reiterwechsel gesperrt. Der Status unter dem
+Packbereich zeigt den laufenden Vorgang.
 
 **Verlauf** zeigt Paketinhalt und Tracking. Strg+F führt zur Suche. Die
 Auswahl der offenen Pakete dient der Codezuordnung. Ein XML-Ereignis belegt

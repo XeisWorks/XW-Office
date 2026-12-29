@@ -2052,6 +2052,8 @@ class PlcLabelPrintDialog(QDialog):
             lambda current=worker: self._on_packing_lists_print_finished(current)
         )
         self._packing_print_worker = worker
+        if self._workspace:
+            self._update_send_button_state()
         worker.start()
 
     def _on_packing_lists_printed(self, payload: object) -> None:
@@ -2072,7 +2074,7 @@ class PlcLabelPrintDialog(QDialog):
             self._packing_print_worker = None
         self._packing_print_btn.setEnabled(not self._context.blocked)
         if self._workspace:
-            self._update_parcel_summaries()
+            self._update_send_button_state()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._has_active_write_worker() or (self._workspace and self._history._write_worker is not None):
@@ -2297,6 +2299,7 @@ class PlcLabelPrintDialog(QDialog):
         self._send_worker.signals.finished.connect(
             lambda current=self._send_worker: self._on_send_worker_finished(current)
         )
+        self._update_send_button_state()
         self._send_worker.start()
 
     def _on_send_worker_finished(self, worker: BackgroundWorker | None) -> None:
@@ -2305,12 +2308,12 @@ class PlcLabelPrintDialog(QDialog):
         self._update_send_button_state()
 
     def _update_send_button_state(self) -> None:
-        active = any(
-            worker is not None
-            for worker in (self._send_worker, self._finalize_worker, self._archived_reprint_worker)
-        )
+        active = self._has_active_write_worker()
         self._send_btn.setEnabled(not active and not self._context.blocked)
         self._customs_abandon_check.setEnabled(not active)
+        if self._workspace:
+            from xw_office.ui.modules.rechnungen.shipping_workspace import set_writing
+            set_writing(self, active)
 
     def _on_send_result(self, shipment: PlcShipmentDraft, result: object) -> None:
         if not isinstance(result, _PlcSendResult):
@@ -2444,6 +2447,7 @@ class PlcLabelPrintDialog(QDialog):
             lambda current=worker: self._on_plc_finalize_finished(current)
         )
         self._finalize_worker = worker
+        self._update_send_button_state()
         worker.start()
 
     def _finalize_shipment(self, shipment: PlcShipmentDraft, result: _PlcSendResult,
@@ -2786,6 +2790,7 @@ class PlcLabelPrintDialog(QDialog):
             lambda current=worker: self._on_archived_reprint_finished(current)
         )
         self._archived_reprint_worker = worker
+        self._update_send_button_state()
         worker.start()
 
     def _on_archived_reprint_result(self, payload: object) -> None:

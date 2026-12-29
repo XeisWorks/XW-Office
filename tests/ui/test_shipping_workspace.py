@@ -368,6 +368,52 @@ def test_t05_changed_weight_while_checking_printed_list(qtbot, monkeypatch, tmp_
     assert not repo.list_parcel_evidence(invoice_id="demo")
 
 
+@pytest.mark.parametrize("operation", ["print", "label", "save", "preview", "finalize"])
+def test_t06_edit_during_output(qtbot, monkeypatch, tmp_path, operation):
+    from tests.ui.test_shipping_dispatch import simulated_dispatch
+    from xw_office.ui.modules.rechnungen import shipping_workspace
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
+    calls, jobs = [], []
+    repo = simulated_dispatch(dialog, monkeypatch, (calls, jobs))
+    qtbot.waitUntil(lambda: dialog._history._worker is None)
+    table = dialog._packing_table
+    table.item(1, 2).setText("9")
+    table.item(1, 2).setText("10")
+    target, method = {
+        "preview": (shipping_workspace.documents, "preview"),
+        "finalize": (dialog, "_finalize_shipment"),
+    }.get(operation, (dialog, "_verify_current_draft"))
+    started, release = pause_first_call(monkeypatch, target, method)
+    if operation == "print":
+        dialog._packing_print_btn.click()
+    elif operation in ("preview", "save"):
+        shipping_workspace.output(dialog, operation == "preview")
+    else:
+        dialog._step.click()
+        dialog._send_btn.click()
+    qtbot.waitUntil(started.is_set)
+    try:
+        table.setCurrentCell(1, 2)
+        qtbot.keyClick(table, Qt.Key.Key_F2)
+        qtbot.keyClick(dialog, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        qtbot.keyClick(dialog, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+        assert dialog._tabs.currentIndex() == 0
+        assert not table.isEnabled()
+        assert not dialog._step.isEnabled()
+        assert not dialog._weight_edit.isEnabled()
+        assert not dialog._send_btn.isEnabled()
+        assert not dialog._packing_print_btn.isEnabled()
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not dialog._has_active_write_worker())
+    assert table.item(1, 2).text() == "10"
+    assert len(jobs) == int(operation in ("label", "print", "finalize"))
+    assert len(calls) == int(operation in ("label", "finalize"))
+    assert repo.progress("demo")[0] == ({"line-0": 10} if calls else {})
+    assert table.isEnabled() and dialog._step.isEnabled()
+
+
 def test_t13_switch_while_loading(qtbot, monkeypatch, tmp_path):
     from xw_office.ui.modules.rechnungen.plc_evidence_dialog import PlcEvidenceDialog
 

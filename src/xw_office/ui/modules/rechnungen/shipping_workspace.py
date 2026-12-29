@@ -68,9 +68,9 @@ def setup_workspace(dialog: PlcLabelPrintDialog) -> None:
     dialog._packing_table.cellDoubleClicked.connect(lambda row, col: article(dialog, row, col))
 
     dialog._packing_table.itemChanged.connect(lambda _: setattr(dialog, "_tab_selected", True))
-    QShortcut(QKeySequence("Ctrl+I"), dialog, lambda: article(dialog, dialog._packing_table.currentRow(), 0))
+    QShortcut(QKeySequence("Ctrl+I"), page, lambda: article(dialog, dialog._packing_table.currentRow(), 0))
     dialog._undo = []
-    QShortcut(QKeySequence("Ctrl+Z"), dialog, lambda: undo(dialog))
+    QShortcut(QKeySequence("Ctrl+Z"), page, lambda: undo(dialog))
     dialog._price_label.hide()
     dialog._parcel_group.setTitle("Diese Sendung")
     group = dialog._parcel_group.layout()
@@ -187,6 +187,15 @@ def _setup_tools(dialog: PlcLabelPrintDialog, layout: QVBoxLayout) -> None:
         tools.addWidget(button)
 
 
+def set_writing(dialog: PlcLabelPrintDialog, active: bool) -> None:
+    dialog._tabs.setEnabled(not active)
+    if active:
+        dialog._step.setEnabled(False)
+        dialog._packing_print_btn.setEnabled(False)
+        return
+    dialog._update_parcel_summaries()
+
+
 def set_page(dialog: PlcLabelPrintDialog, index: int) -> None:
     dialog._step.setVisible(index == 0)
     dialog._send_btn.setVisible(index == 0 and not dialog._packing_only)
@@ -194,6 +203,8 @@ def set_page(dialog: PlcLabelPrintDialog, index: int) -> None:
 
 
 def focus_search(dialog: PlcLabelPrintDialog) -> None:
+    if not dialog._tabs.isEnabled():
+        return
     dialog._tabs.setCurrentIndex(1)
     dialog._history._search.setFocus()
 
@@ -458,6 +469,7 @@ def output(dialog: PlcLabelPrintDialog, preview: bool) -> None:
     worker.signals.error.connect(dialog._on_packing_lists_print_error)
     worker.signals.finished.connect(lambda: dialog._on_packing_lists_print_finished(worker))
     dialog._packing_print_worker = worker
+    dialog._update_send_button_state()
     worker.start()
 
 def review(dialog: PlcLabelPrintDialog) -> None:

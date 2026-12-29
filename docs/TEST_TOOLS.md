@@ -1828,3 +1828,34 @@ Ruff und gezieltes mypy bestanden. CodeScene erfasste packing_actions,
 test_shipping_workspace und test_packing_actions. Ausgangswerte 10,
 9.68 und 10 im Review bestätigt. Safeguard für alle drei bestanden.
 Die Bedienbeobachtung durch eine Testperson bleibt offen.
+
+
+### T06 · Bearbeitung während der Ausgabe
+
+test_t06_edit_during_output reproduzierte eine weiterhin aktivierte
+Mengentabelle während des Listenauftrags und der PLC-Einreichung.
+Die korrigierte Oberfläche sperrt Bearbeitung und Reiterwechsel während
+Vorschau, PDF-Speicherung, Druck, Einreichung und Nachbereitung. Die fünf
+Varianten prüfen mit verzögerten Antworten F2, Strg+Z, Strg+F, Gewichte
+und Aktionen. Die Menge bleibt zehn. Die Oberfläche wird nach Abschluss
+wieder bedienbar. Vorschau und Speichern erzeugen keinen Druckauftrag.
+Listenauftrag und simuliertes Label erzeugen je einen Auftrag. Nur der
+Labelweg rechnet zehn Stück an. T06 bestanden.
+
+333 Qt-Tests bestanden. Zusätzlich je acht Prüfungen bei 100, 125 und
+150 Prozent mit der lokalen Screenshot-Erweiterung
+.tmp/shipping/test_write_screen.py für Listenauftrag und Label.
+Windows mit 125 Prozent Basisskalierung. Sichtprüfung unter .tmp/shipping
+für busy-label-light_gold-960-1.0.png und busy-print-dark_gold-1180-1.5.png.
+Der laufende Vorgang ist unterhalb der gesperrten Eingaben lesbar.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/ui/test_rechnungen_view_smoke.py tests/ui/test_plc_label_dialog_feedback.py tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_workspace.py tests/ui/test_tagesgeschaeft_lieferkorrektur_badges.py tests/ui/test_shipping_dispatch.py --tb=short tests/ui/test_shipping_timeline.py tests/ui/test_shipping_keyboard.py tests/ui/test_packing_actions.py tests/ui/test_shipping_review.py -x
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_workspace.py -k t06_edit_during_output --tb=short
+```
+
+Ruff und gezieltes mypy bestanden. CodeScene erfasste plc_label_dialog,
+shipping_workspace und test_shipping_workspace mit unveränderten
+Bewertungen 2.02, 9.24 und 9.68. Safeguard bestanden. Die bestehenden
+Komplexitätsbefunde im PLC-Dialog bleiben sichtbar. Die Beobachtung
+durch eine Testperson bleibt offen.
