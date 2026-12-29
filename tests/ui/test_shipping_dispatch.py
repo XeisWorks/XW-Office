@@ -138,6 +138,7 @@ def test_t03_consumed_bonus_blocks_followup(qtbot, monkeypatch, tmp_path):
     followup = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=20)
     qtbot.waitUntil(lambda: followup._history._worker is None)
     followup._tabs.setCurrentIndex(0)
+    qtbot.waitUntil(followup._packing_print_btn.isEnabled)
     assert followup._customer_type_b2b.isVisible()
     assert followup._packing_table.item(1, 2).text() == "10"
     followup._packing_table.item(1, 2).setText("10+1")
@@ -516,33 +517,6 @@ def test_t06_reopen_reconcile_and_resume(qtbot, monkeypatch, tmp_path, theme):
     assert not repo.pending("demo")
     assert repo.progress("demo")[0]["line-0"] == 10
     assert not history._resume.isVisible()
-
-
-@pytest.mark.parametrize("source", ["local", "shared", "archive"])
-def test_changed_history_cannot_submit_stale_draft(qtbot, monkeypatch, tmp_path, source):
-    from PySide6.QtWidgets import QMessageBox
-
-    dialog = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
-    calls, jobs = [], []
-    repo = simulated_dispatch(dialog, monkeypatch, (calls, jobs))
-    warnings = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
-    monkeypatch.setattr(QMessageBox, "critical", lambda *args: warnings.append(args[2]))
-    if source == "archive":
-        (tmp_path / "42 - RE-DEMO-42.pdf").write_bytes(b"%PDF-1.7 old")
-    else:
-        store = dialog._partial_fulfillments
-        payload = '{"orders":{"42":{"line:line-0":4}}}'
-        if source == "local":
-            monkeypatch.setattr(store, "_read_local", lambda: payload)
-        else:
-            monkeypatch.setattr(store._settings_repo, "get_value_json", lambda _: payload)
-    dialog._step.click()
-    dialog._send_btn.click()
-    qtbot.waitUntil(lambda: not dialog._has_active_write_worker())
-    assert warnings and not calls and not jobs
-    assert not repo.progress("demo")[0] and not repo.pending("demo")
-    assert not repo.shipment_count("demo")
 
 
 def test_direct_invoice_label_checks_gross_weight(qtbot, monkeypatch, tmp_path):

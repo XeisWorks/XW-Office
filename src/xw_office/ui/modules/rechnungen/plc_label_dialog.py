@@ -2036,7 +2036,7 @@ class PlcLabelPrintDialog(QDialog):
                 job_id = documents.version(output_dir, reference, packing_contexts).queue(submit)
             else:
                 repo = self._container.resolve(PlcShipmentRepository)
-                shipping_release.check_draft(self, packing_contexts)
+                self._verify_current_draft(packing_contexts)
                 document = shipment_documents.packing(repo.ledger, repo.scope(self._summary.id), output_dir, packing_contexts)
                 job_id = repo.ledger.queue(document, submit)
             return _PackingPrintResult(len(packing_contexts), job_id)
@@ -2235,7 +2235,10 @@ class PlcLabelPrintDialog(QDialog):
         store = self._partial_fulfillments
         if store is None:
             raise ValueError("Versandstand fehlt")
-        current, _ = self._safe_quantities(self._context, store)
+        source = shipping_release.current_source(self)
+        if source.blocked:
+            raise ValueError(source.blocked)
+        current, _ = self._safe_quantities(source, store)
         physical = [count for item, count in zip(self._context.items, current) if not item.is_digital]
         if physical != self._packing_open_quantities:
             raise ValueError("Versandstand geändert · Rechnung neu öffnen")

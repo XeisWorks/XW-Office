@@ -18,12 +18,18 @@ def _identity(context: DialogContext) -> tuple[str, str, list[tuple[str, int, st
     ]
 
 
-def check_source(dialog: "PlcLabelPrintDialog") -> PlcShipmentRepository:
-    context = dialog._context
+def current_source(dialog: "PlcLabelPrintDialog") -> DialogContext:
     current = load_context(dialog._container, dialog._summary)
-    if not current.can_release or _identity(current) != _identity(context):
+    if _identity(current) != _identity(dialog._context):
         raise ValueError("Auftragsherkunft oder Bestellmenge geändert · Rechnung neu öffnen")
-    store = context.partial_fulfillment_store
+    return current
+
+
+def check_source(dialog: "PlcLabelPrintDialog") -> PlcShipmentRepository:
+    current = current_source(dialog)
+    if not current.can_release:
+        raise ValueError("Auftragsherkunft unklar · Belege prüfen")
+    store = dialog._context.partial_fulfillment_store
     if store is None:
         raise ValueError("Versandstand fehlt")
     store.check_history(current.order_number, current.order_id)

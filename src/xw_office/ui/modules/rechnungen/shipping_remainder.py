@@ -32,11 +32,16 @@ def update(dialog: "PlcLabelPrintDialog") -> None:
 def _open(dialog: "PlcLabelPrintDialog") -> None:
     if dialog._history._mode != "LIVE" or dialog._has_active_write_worker():
         return
-    dialog._tab_selected = True
     dialog._tabs.setCurrentIndex(0)
+
+
+def enter(dialog: "PlcLabelPrintDialog", index: int) -> None:
+    if index != 0 or dialog._has_active_write_worker():
+        return
+    dialog._tab_selected = True
     if not dialog._packing_only:
         dialog._step.click()
-    if not dialog._release_id:
+    if not dialog._release_id and dialog._load_worker is not None:
         dialog._load_context()
 
 

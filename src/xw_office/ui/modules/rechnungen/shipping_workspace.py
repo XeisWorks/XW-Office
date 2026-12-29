@@ -91,6 +91,7 @@ def setup_workspace(dialog: PlcLabelPrintDialog) -> None:
     _configure_keyboard(dialog)
     dialog._customer_type_b2b.toggled.connect(lambda: update_totals(dialog))
     tabs.currentChanged.connect(lambda index: set_page(dialog, index))
+    tabs.currentChanged.connect(lambda index: shipping_remainder.enter(dialog, index))
 
 
 def _configure_keyboard(dialog: PlcLabelPrintDialog) -> None:
@@ -400,8 +401,7 @@ def output(dialog: PlcLabelPrintDialog, preview: bool) -> None:
             path.write_bytes(documents.preview(contexts))
             return path
         repo = dialog._container.resolve(PlcShipmentRepository)
-        from xw_office.ui.modules.rechnungen import shipping_release
-        shipping_release.check_draft(dialog, contexts)
+        dialog._verify_current_draft(contexts)
         return shipment_documents.packing(
             repo.ledger, repo.scope(dialog._summary.id), dialog._label_archive.packing_lists_dir, contexts
         ).path

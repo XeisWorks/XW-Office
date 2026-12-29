@@ -278,3 +278,11 @@ bleibt die Aktion deaktiviert. Im TEST-Verlauf ist sie ausgeblendet.
 Bei unverändertem Stand bleibt der Entwurf erhalten. Nach dem Wechsel
 steht der Fokus in der ersten Mengenspalte. Mit F2 bearbeiten und mit
 Enter übernehmen.
+
+
+Auch der Wechsel vom Verlauf direkt auf den Reiter **Packen** prüft
+die offenen Mengen erneut. Bei gleicher Auftragsgrundlage bleibt die
+bearbeitete Teilmenge erhalten. Vor **PDF speichern**, **Packliste
+drucken** und der PLC-Einreichung prüft die Anwendung erneut die
+Auftrags-ID, Zeilen und Mengen, den Versandstand und die Archivbelege.
+Bei einer Änderung die Rechnung neu öffnen und die Belege prüfen.

@@ -536,3 +536,25 @@ def test_t13_reopen_fully_shipped_invoice_has_no_remainder(qtbot, monkeypatch, t
     assert not any(reopened._packing_open_quantities)
     assert not reopened._send_btn.isEnabled()
     assert not reopened._packing_print_btn.isEnabled()
+
+
+def test_t13_pack_tab_rechecks_shared_progress(qtbot, monkeypatch, tmp_path):
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=2, quantities=[10, 2])
+    history = dialog._history
+    qtbot.waitUntil(lambda: history._worker is None)
+    dialog._tabs.setCurrentIndex(1)
+    repo = dialog._container.resolve(PlcShipmentRepository)
+    make_delivery(repo, dialog._label_archive, "partial", ("B", "A"))
+    tabs = dialog._tabs.tabBar()
+    qtbot.mouseClick(tabs, Qt.MouseButton.LeftButton, pos=tabs.tabRect(0).center())
+    qtbot.waitUntil(lambda: dialog._packing_open_quantities == [6, 0])
+    assert dialog._packing_table.item(1, 2).text() == "6"
+    assert dialog._build_reference() == "42-2"
+    assert dialog._packing_print_btn.isEnabled()
+    dialog._packing_table.item(1, 2).setText("4")
+    dialog._tabs.setCurrentIndex(1)
+    dialog._tabs.setCurrentIndex(0)
+    qtbot.waitUntil(lambda: dialog._packing_print_btn.isEnabled())
+    assert dialog._packing_table.item(1, 2).text() == "4"
+    assert dialog._packing_table.item(1, 4).text() == "2"
+    assert len(repo.ledger.jobs(repo.scope("demo"))) == 2

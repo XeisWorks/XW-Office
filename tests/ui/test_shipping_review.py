@@ -196,6 +196,10 @@ def _add_conflict(dialog, repo, monkeypatch, conflict):
     raw = '{"orders":{"42":{"line-0":4}}}'
     if conflict in {"local", "shared"}:
         _progress_conflict(store, monkeypatch, conflict, raw)
+    elif conflict == "order":
+        client = dialog._container.resolve(WixOrdersClient)
+        cached = client.get_cached_plc_order_context("42")
+        cached["meta"]["wix_order_id"] = "FOREIGN"
     elif conflict == "archive":
         (dialog._label_archive.packing_lists_dir.parent / "42 - RE-DEMO-42.pdf").write_bytes(b"%PDF-1.7 old")
     else:
@@ -217,8 +221,7 @@ def _progress_conflict(store, monkeypatch, conflict, raw):
 
 @pytest.mark.parametrize("conflict", ["local", "archive", "pending"])
 def test_t10_changed_after_release_blocks_print_and_label(qtbot, monkeypatch, tmp_path, conflict):
-    from PySide6.QtWidgets import QInputDialog, QMessageBox
-    from tests.ui.test_shipping_dispatch import simulated_dispatch
+    from PySide6.QtWidgets import QInputDialog
     from xw_office.ui.modules.rechnungen.article_review import ArticleReview
 
     dialog = workspace(qtbot, monkeypatch, tmp_path, status="FULFILLED", size=1, quantity=10)
@@ -232,11 +235,31 @@ def test_t10_changed_after_release_blocks_print_and_label(qtbot, monkeypatch, tm
     monkeypatch.setattr(QInputDialog, "getText", lambda *_: ("Belegter Ersatz", True))
     review.release.click()
     qtbot.waitUntil(lambda: bool(dialog._release_id))
+    verify_conflict(qtbot, dialog, monkeypatch, conflict)
+
+
+@pytest.mark.parametrize("source", ["local", "shared", "archive", "order"])
+def test_changed_history_cannot_submit_stale_draft(qtbot, monkeypatch, tmp_path, source):
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
+    repo = verify_conflict(qtbot, dialog, monkeypatch, source)
+    assert not repo.progress("demo")[0] and not repo.pending("demo")
+    assert not repo.shipment_count("demo")
+
+
+def verify_conflict(qtbot, dialog, monkeypatch, conflict):
+    from PySide6.QtWidgets import QMessageBox
+    from tests.ui.test_shipping_dispatch import simulated_dispatch
+    from xw_office.ui.modules.rechnungen import shipping_workspace
+
     calls, jobs, errors = [], [], []
     repo = simulated_dispatch(dialog, monkeypatch, (calls, jobs))
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: errors.append(args[2]))
     monkeypatch.setattr(QMessageBox, "critical", lambda *args: errors.append(args[2]))
     _add_conflict(dialog, repo, monkeypatch, conflict)
+    shipping_workspace.output(dialog, False)
+    qtbot.waitUntil(lambda: not dialog._has_active_write_worker())
+    assert errors and not repo.ledger.originals(repo.scope("demo"))
+    errors.clear()
     dialog._packing_print_btn.click()
     qtbot.waitUntil(lambda: not dialog._has_active_write_worker())
     assert errors and not jobs
@@ -246,3 +269,4 @@ def test_t10_changed_after_release_blocks_print_and_label(qtbot, monkeypatch, tm
     qtbot.waitUntil(lambda: not dialog._has_active_write_worker())
     assert errors and not calls and not jobs
     assert not repo.ledger.originals(repo.scope("demo"))
+    return repo

@@ -1425,3 +1425,44 @@ und vier Stück für die nächste Sendung vorzubereiten. Erwartet werden
 Paket 1, 09:00 Uhr in Wien aus der XML-Datei und zwei Stück Rest. Die
 automatisierte Prüfung belegt den Ablauf und ersetzt keine Beobachtung
 durch eine Person. Es wurden keine Bedienzeiten gemessen.
+
+
+### Reiter Packen und Ausgabe nach Änderung des Versandstands
+
+T13. test_t13_pack_tab_rechecks_shared_progress reproduzierte den
+veralteten Rest beim direkten Klick auf den Reiter. Nach der Korrektur
+wechselte der Entwurf von zehn auf sechs offene Stücke mit Referenz 42-2.
+Nach erneuter Rückkehr blieben vier zugeteilte und zwei offene Stücke
+erhalten. Keine zusätzliche Ausgabe.
+
+test_changed_history_cannot_submit_stale_draft in test_shipping_review.py
+reproduzierte zunächst die PDF-Ausgabe trotz geändertem lokalem oder
+gemeinsamem Fortschritt und zusätzlichem Archivbeleg. Nach der Korrektur
+blieben bei allen drei Konflikten und bei geänderter Auftrags-ID die
+Aktionen Speichern, Drucken und PLC gesperrt. Kein Dokument, kein
+Druckauftrag und keine Sendung. Der Test für separat freigegebene Mengen
+verwendet dieselbe Prüfung.
+
+311 Qt-Tests im vollständigen Lauf, anschließend 18 gezielte Prüfungen
+mit dem zusätzlichen Fall der geänderten Auftrags-ID. 84 T13/T14-
+Wiederholungen, je 28 bei gemessenen 100, 125 und 150 Prozent. Alle
+bestanden. Native Sichtprüfung .tmp/shipping/partial-followup-dark_gold-960-1.5.png
+und .tmp/shipping/timeline-light_gold-1180-1.5.png. Mengen, Fokus,
+Zeitquellen und Aktionen sichtbar. Ausschließlich synthetische Daten.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/ui/test_rechnungen_view_smoke.py tests/ui/test_plc_label_dialog_feedback.py tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_workspace.py tests/ui/test_tagesgeschaeft_lieferkorrektur_badges.py tests/ui/test_shipping_dispatch.py --tb=short tests/ui/test_shipping_timeline.py tests/ui/test_shipping_keyboard.py tests/ui/test_packing_actions.py tests/ui/test_shipping_review.py -x
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_review.py tests/ui/test_shipping_dispatch.py tests/ui/test_shipping_timeline.py -k 'changed_history or changed_after_release or conflicting_state or rest_after or pack_tab_rechecks' --tb=short -x
+$env:QT_SCALE_FACTOR="0.8"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_review.py -k 't14 or rest_after_sku or pack_tab_rechecks' --tb=short -x
+$env:QT_SCALE_FACTOR="1"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_review.py -k 't14 or rest_after_sku' --tb=short -x
+$env:QT_SCALE_FACTOR="1.2"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_review.py -k 't14 or rest_after_sku' --tb=short -x
+```
+
+Ruff, gezieltes mypy und CodeScene-Safeguard bestanden. Review und
+Safeguard erfassten alle sieben Dateien plc_label_dialog, shipping_release,
+shipping_remainder, shipping_workspace, test_shipping_dispatch,
+test_shipping_review und test_shipping_timeline. Neue Komplexitätsbefunde
+in den Tests durch gemeinsame Konfliktprüfung behoben.
