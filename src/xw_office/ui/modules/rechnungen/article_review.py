@@ -47,6 +47,7 @@ class ArticleReview(QDialog):
         self.table.setColumnWidth(4, 176)
         self.table.setColumnWidth(2, 114)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         layout.addWidget(self.table, 1)
         self.status = QLabel("Belege werden geladen …")
@@ -101,6 +102,7 @@ class ArticleReview(QDialog):
                 if column:
                     cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 self.table.setItem(index, column, cell)
+        self._show_history()
         self.table.selectRow(0)
         remaining = sum(row[2] for row in counts.values())
         self.status.setText(f"Historie lückenhaft · {remaining} Basisstücke ohne Zuordnung · Frühere Lieferungen sind möglich. "
@@ -109,6 +111,15 @@ class ArticleReview(QDialog):
         self.match.setEnabled(valid and bool(self.files))
         self.release.setEnabled(valid and bool(self.owner._context.order_id))
 
+    def _show_history(self) -> None:
+        for row, item in enumerate(self.items):
+            notes = [f"Seite {entry.page} · Hälfte {entry.half} · Paket {entry.parcel} · "
+                     f"{entry.base}+{entry.bonus} · {entry.reason or 'Erfassung'}"
+                     for entry in self.entries if entry.line_id == item.line_item_id]
+            evidence = self.table.item(row, 2)
+            if evidence is not None and notes:
+                evidence.setToolTip("\n".join(notes))
+
     def assign(self) -> None:
         index = self.source.currentIndex()
         row = self.table.currentRow()
@@ -116,16 +127,17 @@ class ArticleReview(QDialog):
             return
         path, expected = self.files[index]
         item = self.items[row]
-        text, ok = QInputDialog.getText(self, item.name, "Seite, Hälfte, Paket, Basis, Gratis, Korrekturgrund")
+        text, ok = QInputDialog.getText(self, item.name, "Seite, Hälfte, Paket, Basis, Gratis, Grund, Lieferungs-ID (optional)")
         if not ok:
             return
-        fields = text.split(",", 5)
+        fields = text.split(",", 6)
         try:
             page, half, parcel, base, bonus = map(int, fields[:5])
         except ValueError:
             self.status.setText("Bitte fünf Zahlen eingeben")
             return
         reason = fields[5] if len(fields) > 5 else ""
+        delivery = fields[6].strip() if len(fields) > 6 else ""
         if QMessageBox.question(self, "Dokumentstelle bestätigen", f"{path.name}\n{item.sku} · {text}",
                                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                                 QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
@@ -133,7 +145,7 @@ class ArticleReview(QDialog):
         store = self.store
 
         def job() -> list[Match]:
-            match = Match(expected or documents.digest(path), page, half, parcel, item.line_item_id, base, bonus, reason)
+            match = Match(expected or documents.digest(path), page, half, parcel, item.line_item_id, base, bonus, reason, delivery)
             store.append(path, match, self.ordered)
             return store.read()
 

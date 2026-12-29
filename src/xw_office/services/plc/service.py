@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from decimal import Decimal
 import threading
 from pathlib import Path
@@ -11,6 +11,7 @@ from xw_office.repositories.plc_shipment import PlcShipmentRepository
 from xw_office.services.plc.models import PlcShipmentDraft
 from xw_office.services.plc.label_archive import PlcLabelArchive
 from xw_office.services.plc.recovery import Recovery
+from xw_office.services.plc.customs_document import PlcCustomsPrintDetails
 from xw_office.services.plc.packing_list import PackingListContext
 from xw_office.services.plc.pricing import quote_plc_price
 from xw_office.services.plc.webservice import (
@@ -29,6 +30,12 @@ class PlcDuplicateShipmentError(PlcWebserviceError):
 
 class PlcSubmissionBlockedError(PlcWebserviceError):
     """A prior transport result is uncertain, so retrying could duplicate a parcel."""
+
+
+@dataclass(frozen=True)
+class ShipmentArchive:
+    archive: PlcLabelArchive
+    customs: PlcCustomsPrintDetails | None
 
 
 class PlcShipmentService:
@@ -50,7 +57,7 @@ class PlcShipmentService:
         shipment: PlcShipmentDraft,
         *,
         packing_contexts: tuple[PackingListContext, ...] = (),
-        archive: PlcLabelArchive | None = None,
+        archive: PlcLabelArchive | ShipmentArchive | None = None,
     ) -> PlcWebserviceResult:
         request_key = shipment.request_fingerprint()
         if settings.mode != shipment.mode:
@@ -71,26 +78,39 @@ class PlcShipmentService:
             self._mark_unknown(request_key, str(exc))
             raise
 
-        label_sha256 = hashlib.sha256(result.pdf_bytes).hexdigest()
-        if self._audit_repository is not None:
-            plan = Recovery.from_response(archive, shipment, result, packing_contexts) if archive else None
-            recorded = self._audit_repository.mark_created(
-                request_key,
-                tracking_codes=result.tracking_codes,
-                label_sha256=label_sha256,
-                collo_codes=result.collo_codes, recovery_json=plan.encode() if plan else "",
-            )
-            if recorded is None:
-                raise PlcSubmissionBlockedError("PLC-Antwort konnte nicht gesichert werden · Abgleich erforderlich")
-            if archive:
-                target = archive.for_mode(shipment.mode)
-                target.save(shipment, result.pdf_bytes)
-                if result.shipment_documents:
-                    target.save_customs_document(shipment, result.shipment_documents)
-        else:
+        if self._audit_repository is None:
             with self._memory_lock:
                 self._memory_states[request_key] = "created"
+        else:
+            self._accept(shipment, result, packing_contexts, archive)
         return result
+
+    def _accept(self, shipment: PlcShipmentDraft, result: PlcWebserviceResult,
+                packing_contexts: tuple[PackingListContext, ...],
+                archive: PlcLabelArchive | ShipmentArchive | None) -> None:
+        customs_details = None
+        if isinstance(archive, ShipmentArchive):
+            customs_details = archive.customs
+            archive = archive.archive
+        request_key = shipment.request_fingerprint()
+        plan = Recovery.from_response(archive, shipment, result, packing_contexts) if archive else None
+        try:
+            if archive and plan:
+                plan = plan.stage(archive, result, customs_details)
+        finally:
+            # A local disk or CN23 failure must never release accepted quantities.
+            self._record_response(request_key, result, plan)
+        if archive and plan:
+            plan.verify_files(archive)
+
+    def _record_response(self, key: str, result: PlcWebserviceResult, plan: Recovery | None) -> None:
+        assert self._audit_repository is not None
+        recorded = self._audit_repository.mark_created(
+            key, tracking_codes=result.tracking_codes, label_sha256=hashlib.sha256(result.pdf_bytes).hexdigest(),
+            collo_codes=result.collo_codes, recovery_json=plan.encode() if plan else "",
+        )
+        if recorded is None:
+            raise PlcSubmissionBlockedError("PLC-Antwort konnte nicht gesichert werden · Abgleich erforderlich")
 
     def mark_print_queued(self, shipment: PlcShipmentDraft, print_job_id: str) -> None:
         request_key = shipment.request_fingerprint()

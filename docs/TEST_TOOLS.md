@@ -660,3 +660,43 @@ CodeScene meldete bei beiden ORM-Modellen keinen Score. Die Auslagerung von
 Kontext und Paketdetails verbesserte die Dialogwerte gegenüber der ersten
 Messung in diesem Durchlauf. Der Nachweisdialog und das Repository bleiben
 komplex. Der Safeguard ist kein bestandener Freigabenachweis.
+
+
+### Pakete & Versand · ergänzende Prüfung auf main
+
+Die folgenden Ergebnisse ergänzen die vorstehende Tabelle. Alle aufgeführten
+Teilprüfungen bestanden. Die Gesamtfreigabe bleibt offen. Die Tests verwenden
+temporäre SQLite-Datenbanken, synthetische Belege und Druck- bzw. PLC-Attrappen.
+
+| Fall | Ergänzende Beobachtung | Offene Abnahme |
+| --- | --- | --- |
+| T01 | Ein PDF und ein Auftrag bei wiederholtem Klick | Klickfolge ab Rechnungsliste |
+| T02 | Nach 4 von 10 bleiben 6 und beide Referenzen erhalten -2. Fremdes Altlabel sperrt den Entwurf | kompletter Folgeversand im Dialog |
+| T03 | Gratisstücke fließen ins Mindestgewicht ein | vollständiger B2B-Ablauf |
+| T04 | Fehlgeschlagene Textplatzierung bricht Ausgabe ab | Sichtkontrolle aller Varianten |
+| T05 | Altformat, Suffixpaare, Hashprüfung, veraltete Version und Nachdruck geprüft | durchgängiger Menüablauf |
+| T06 | Ablehnung, Timeout, konkurrierende Reservierung, Neustart vor Archivierung und CN23 geprüft | gemeinsamer PostgreSQL-Betrieb und unklarer DB-Commit |
+| T07 | Nach Wiederöffnung P2 ausgewählt. Fremdcode und Doppelcode abgewiesen, Scanner-Enter bestätigt B | vollständiger Korrekturablauf |
+| T08 | Gleicher Code in TEST und LIVE getrennt | Moduswechsel im Rechnungsdialog |
+| T09 | Rechnungsdaten, Quellzeit, ausländische Annahme und unbekannte Zeit geprüft | alle Quellen in einer Sendung |
+| T10 | DEMO-91 mit zwei Listen ergibt 50 Basis, 5 gratis und 50 ohne Zuordnung. Kopien abgewiesen, kein Druckjob | widersprüchlicher Fortschritt im selben Datensatz |
+| T11 | Verschieben, Rückgängig, lange Titel, doppelte SKU, fehlendes Gewicht, Vorschauabbruch, Übermenge geprüft | lokale Gewichtskorrektur im Dialog |
+| T12 | Abweichende Zollmenge blockiert, korrigierte Teilmenge akzeptiert, NON_EU mit zwei Paketen blockiert | Gesamtweg mit CN23 |
+| T13 | Verzögerte Abfrage im ersten Dialog beeinflusst den zweiten nicht | Wechsel über die Rechnungsliste |
+| T14 | 6 Tests je DPI einschließlich Scanner-Enter. Light Gold bei 960 × 600 und 150 % visuell kontrolliert | vollständiger Tastaturdurchlauf in allen Dialogen |
+| T15 | Cache-Abfrage über Nummer und ID ergibt genau einen Auftrag. Drei Listen, sechs Vorgänge und eine Labeldatei im selben Test. 310 ohne Zuordnung, Fortschritt gesperrt | gemeinsamer Durchlauf über die Oberfläche |
+
+Erneut 132 Fachtests und 226 Qt-Tests bestanden. Zusätzlich je 6 bestandene
+Tests mit QT_SCALE_FACTOR 0.8, 1 und 1.2 über
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_workspace.py -k t14.
+Die Fachtests umfassten auch test_post_tracking*. Ruff und gezieltes mypy
+mit --follow-imports=silent bestanden. Die Aufnahmen liegen lokal unter
+.tmp/shipping, zuletzt light_gold-960-1.5.png.
+
+CodeScene prüfte 12 von 12 Python-Dateien. Erfasst wurden unter services/plc
+allocation, label_archive, reconciliation, recovery, service und shipment_documents,
+unter ui/modules/rechnungen article_review, plc_evidence_dialog, plc_label_dialog
+und shipping_workspace sowie test_shipping_workspace und test_shipping_evidence.
+Nach Auslagerung von Scannerwahl, Summen, Abgleichverlauf und Antwortverarbeitung
+bestand der Safeguard ohne neue Verschlechterung. Bestehende Komplexität
+bleibt insbesondere in plc_label_dialog (1,93) und plc_evidence_dialog (6,61).

@@ -4,8 +4,10 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from xw_office.models.shipping_ledger import ShippingPrint
 from xw_office.repositories.shipping_ledger import Original, Scope, ShippingLedger, Stored, fingerprint
 from xw_office.services.plc import documents
+from xw_office.services.plc.label_archive import PlcLabelArchive
 from xw_office.services.plc.packing_list import PackingListContext, PackingListItem, PackingListService
 
 
@@ -41,6 +43,17 @@ def archive(ledger: ShippingLedger, scope: Scope, kind: str, key: str, path: Pat
     return stored
 
 
+def check_archive(ledger: ShippingLedger, scope: Scope, archive: PlcLabelArchive,
+                  order: str, invoice: str) -> None:
+    originals = {(row.kind, row.archive_key): row.sha256 for row in ledger.originals(scope)}
+    labels = archive.find_all_for_invoice(order_reference=order, invoice_number=invoice)
+    lists = archive.find_packing_lists_for_invoice(order_reference=order, invoice_number=invoice)
+    for kind, paths in (("label", labels), ("packing_list", lists)):
+        for path in paths:
+            if originals.get((kind, path.name)) != documents.digest(path):
+                raise ValueError(f"{path.name} ohne eindeutigen Nachweis")
+
+
 def preflight(contexts: tuple[PackingListContext, ...]) -> None:
     with TemporaryDirectory() as directory:
         PackingListService().generate_pdf(contexts, output_dir=Path(directory))
@@ -58,9 +71,17 @@ def check_printed(ledger: ShippingLedger, scope: Scope, contexts: tuple[PackingL
     jobs = ledger.jobs(scope)
     key = fingerprint("packing_list", snapshot(contexts))
     for row in ledger.originals(scope):
-        if row.kind != "packing_list" or row.shipment_key or row.id not in jobs:
+        if row.kind != "packing_list" or row.shipment_key:
             continue
+        if row.id not in jobs:
+            continue
+        _check_jobs(jobs[row.id])
         if row.snapshot == key:
             return f"Packliste bereits eingereiht · Version {row.version}"
         raise ValueError(f"Packliste veraltet · Version {row.version} · aktuelle Fassung prüfen und drucken")
     return ""
+
+
+def _check_jobs(jobs: list[ShippingPrint]) -> None:
+    if not all(job.job_id for job in jobs):
+        raise ValueError("Druckausgang unklar · Warteschlange prüfen")

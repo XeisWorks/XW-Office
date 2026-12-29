@@ -60,21 +60,7 @@ class PlcLabelArchive:
         return self._root / f"{order} - {invoice}.pdf"
 
     def save(self, shipment: PlcShipmentDraft, pdf_bytes: bytes) -> Path:
-        if not bytes(pdf_bytes).startswith(b"%PDF-"):
-            raise ValueError("PLC-Labelarchiv erwartet ein gültiges PDF")
-        target = self.path_for(shipment)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False, suffix=".tmp") as handle:
-            handle.write(pdf_bytes)
-            temp_path = Path(handle.name)
-        try:
-            os.link(temp_path, target)
-        except FileExistsError:
-            if target.read_bytes() != pdf_bytes:
-                raise ValueError("Archivversion existiert bereits · Original bleibt erhalten")
-        finally:
-            temp_path.unlink()
-        return target
+        return save_original(self.path_for(shipment), pdf_bytes)
 
     def customs_path_for(self, shipment: PlcShipmentDraft) -> Path:
         order = _safe_filename_part(shipment.reference, fallback="unbekannte-bestellung")
@@ -83,21 +69,7 @@ class PlcLabelArchive:
 
     def save_customs_document(self, shipment: PlcShipmentDraft, pdf_bytes: bytes) -> Path:
         """Archive the generated CN23 separately from the reprintable label."""
-        if not bytes(pdf_bytes).startswith(b"%PDF-"):
-            raise ValueError("PLC-Zollformulararchiv erwartet ein gültiges PDF")
-        target = self.customs_path_for(shipment)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False, suffix=".tmp") as handle:
-            handle.write(pdf_bytes)
-            temp_path = Path(handle.name)
-        try:
-            os.link(temp_path, target)
-        except FileExistsError:
-            if target.read_bytes() != pdf_bytes:
-                raise ValueError("Archivversion existiert bereits · Original bleibt erhalten")
-        finally:
-            temp_path.unlink()
-        return target
+        return save_original(self.customs_path_for(shipment), pdf_bytes)
 
     def customs_print_path_for(self, shipment: PlcShipmentDraft) -> Path:
         """Return the persistent A5 derivative path without creating it."""
@@ -323,3 +295,23 @@ def _customs_pair(path: Path) -> tuple[str, str] | None:
     order = _strip_numeric_suffix(_safe_filename_part(raw_order, fallback=""))
     invoice = _strip_numeric_suffix(_safe_filename_part(raw_invoice, fallback=""))
     return (order, invoice) if order and invoice else None
+
+
+def save_original(target: Path, data: bytes) -> Path:
+    """Publish a complete file exclusively, including on a concurrent retry."""
+    if not data.startswith(b"%PDF-"):
+        raise ValueError("PLC-Archiv erwartet ein gültiges PDF")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False, suffix=".tmp") as handle:
+        temporary = Path(handle.name)
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+    try:
+        os.link(temporary, target)
+    except FileExistsError:
+        if target.read_bytes() != data:
+            raise ValueError("Archivversion existiert bereits · Original bleibt erhalten")
+    finally:
+        temporary.unlink()
+    return target

@@ -59,3 +59,15 @@ Migration 043 ergänzt den Mandantenkontext anhand von Wix-Konto und Website.
 Für bisher ungebundene Datensätze bleibt eine manuelle Prüfung erforderlich.
 Alte XML-Einträge ohne Betriebsmodus bleiben als LEGACY erhalten und sind
 im modusspezifischen Verlauf ausgeblendet.
+
+
+Auch bei bereits dokumentierten Teilmengen prüft **RECHNUNGEN → Pakete & Versand**
+die gefundenen Labels und Packlisten gegen den gemeinsamen Nachweis. Bei einem
+zusätzlichen oder abweichenden Original bleiben Vorbelegung und Einreichung
+gesperrt. Unter **Verlauf → Belege prüfen** lässt sich die Zuordnung prüfen.
+
+Nach einer PLC-Antwort legt die lokale Nachbereitung die Originale zunächst
+unter .pending im Archiv ab. Das Dateisystem muss Hardlinks unterstützen.
+Beim Fortsetzen prüft die Anwendung die Prüfsummen vor der weiteren Ausgabe.
+Bei einem fehlenden Original muss die Datei auf dem bearbeitenden PC verfügbar
+gemacht werden. Die Nachbereitung verwendet die bestehende Antwort.

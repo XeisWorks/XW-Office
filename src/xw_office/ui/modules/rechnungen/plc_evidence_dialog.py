@@ -28,6 +28,7 @@ from xw_office.core.worker import BackgroundWorker
 
 
 class PlcEvidenceDialog(QDialog):
+    _next_open = ""
     def __init__(
         self, repository: PlcShipmentRepository | Container, *, invoice_id: str,
         invoice_number: str = "", parent: QWidget | None = None, mode: str = "",
@@ -47,7 +48,6 @@ class PlcEvidenceDialog(QDialog):
         self._write_worker: BackgroundWorker | None = None
         self._closing = False
         self._reload_pending = False
-        self._next_open = ""
         self.setWindowTitle("PLC: Paketinhalt und Sendungsnachweis")
         self.resize(780, 610)
         layout = QVBoxLayout(self)
@@ -75,7 +75,8 @@ class PlcEvidenceDialog(QDialog):
         columns.addWidget(self._details, 3)
         row = QHBoxLayout()
         self._package = QComboBox(self)
-        self._package.setMinimumWidth(280)
+        self._package.setMinimumWidth(220)
+        self._package.activated.connect(self._select_package)
         self._code = QLineEdit(self)
         self._code.setPlaceholderText("Barcode vom Paketlabel scannen/eingeben")
         self._confirm = ActionButton("Code zuordnen", "check", role="primary")
@@ -195,17 +196,22 @@ class PlcEvidenceDialog(QDialog):
                         note += f" · bestätigt {self._time(job.confirmed)}"
                     notes.append(note)
                 print_history[original.sha256] = "<br>".join(notes)
-            versions = {row.archive_key: row.sha256 for row in originals}
+            versions: dict[Path, str] = {}
             for row in originals:
                 base = self._archive.packing_lists_dir if row.kind == "packing_list" else self._archive.packing_lists_dir.parent
+                if row.kind == "customs":
+                    base = base / "customs"
                 if row.kind == "customs_print":
                     base = base / "customs" / "print_ready"
                 path = base / row.archive_key
+                if not path.resolve().is_relative_to(base.resolve()):
+                    raise ValueError("Ungültiger Archivschlüssel")
+                versions[path] = row.sha256
                 if path not in paths:
                     paths.append(path)
             for path in paths:
                 checksum = documents.digest(path) if path.is_file() else ""
-                expected = versions.get(path.name, checksum if checksum in known else "")
+                expected = versions.get(path, checksum if checksum in known else "")
                 files.append((path, expected))
         return entries, files, bool(repo.pending(self._invoice_id, self._mode)) if self._archive else False, print_history
 
@@ -258,19 +264,36 @@ class PlcEvidenceDialog(QDialog):
         self._filter_entries()
         if previous:
             self._restore_selection(previous, scroll)
-        if self._next_open:
-            for index in range(self._package.count()):
-                if self._package.itemData(index)[0] == self._next_open:
-                    self._package.setCurrentIndex(index)
-                    self._code.setFocus()
-                    break
-            self._next_open = ""
+        self._focus_scanner(previous is None)
         if self._archive is not None and (self._entries or self._files):
             owner = self.parentWidget()
             while owner is not None and not hasattr(owner, "_tabs"):
                 owner = owner.parentWidget()
             if owner is not None and not getattr(owner, "_tab_selected", False):
                 owner._tabs.setCurrentIndex(1)
+
+    def _focus_scanner(self, initial: bool) -> None:
+        if self._next_open:
+            for index in range(self._package.count()):
+                if self._package.itemData(index)[0] == self._next_open:
+                    self._package.setCurrentIndex(index)
+                    self._select_package(index)
+                    self._code.setFocus()
+                    break
+            self._next_open = ""
+        elif initial and self._package.count():
+            self._select_package(0)
+
+    def _select_package(self, index: int) -> None:
+        key = self._package.itemData(index)
+        for row in range(self._list.count()):
+            value = self._list.item(row).data(Qt.ItemDataRole.UserRole)
+            if value < 0:
+                continue
+            entry = self._entries[value]
+            if (entry.shipment_id, entry.package_number) == key:
+                self._list.setCurrentRow(row)
+                return
 
     def _current_entry(self) -> PlcParcelEvidence | None:
         item = self._list.currentItem()
@@ -358,6 +381,23 @@ class PlcEvidenceDialog(QDialog):
         self._copy.setVisible(bool(entry.tracking_code))
         self._label.setVisible(bool(entry.label_sha256 and any(h == entry.label_sha256 for _, h in self._files)))
         self._label.setText("Sammellabel" if not entry.tracking_code else "Label ansehen")
+        title = self._heading(entry)
+        self._details.setHtml(title + self._parcel_html(entry))
+        if self._search.text():
+            self._details.find(self._search.text())
+        selection = self._package.findData((entry.shipment_id, entry.package_number))
+        if selection >= 0:
+            self._package.setCurrentIndex(selection)
+        if self._archive is not None:
+            self._package.setVisible(selection >= 0)
+            self._confirm.setVisible(selection >= 0)
+            self._code.setVisible(selection >= 0)
+        for index, (_, checksum) in enumerate(self._files):
+            if checksum and checksum == entry.packing_pdf_sha256:
+                self._documents.setCurrentIndex(index)
+                break
+
+    def _heading(self, entry: PlcParcelEvidence) -> str:
         title = f"<h3>{html.escape(entry.reference)} · Paket {entry.package_number}</h3>"
         title += f"<b>{self._status_text(entry)}</b><br>Reservierung · {self._time(entry.created_at)}"
         if entry.responded_at:
@@ -367,16 +407,7 @@ class PlcEvidenceDialog(QDialog):
         for key in (entry.label_sha256, entry.packing_pdf_sha256):
             if key and self._print_history.get(key):
                 title += "<br>" + self._print_history[key]
-        self._details.setHtml(title + self._parcel_html(entry))
-        if self._search.text():
-            self._details.find(self._search.text())
-        selection = self._package.findData((entry.shipment_id, entry.package_number))
-        if selection >= 0:
-            self._package.setCurrentIndex(selection)
-        for index, (_, checksum) in enumerate(self._files):
-            if checksum and checksum == entry.packing_pdf_sha256:
-                self._documents.setCurrentIndex(index)
-                break
+        return title
 
     @staticmethod
     def _time(value: datetime) -> str:

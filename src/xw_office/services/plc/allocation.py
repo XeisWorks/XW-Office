@@ -18,6 +18,13 @@ class Allocation:
         return f"{self.base}+{self.bonus}" if self.bonus else str(self.base)
 
 
+class AllocationError(ValueError):
+    def __init__(self, message: str, row: int = 0, package: int = 0) -> None:
+        super().__init__(message)
+        self.row = row
+        self.package = package
+
+
 def parse(value: str) -> Allocation:
     match = re.fullmatch(r"([0-9]+)(?:\s*\+\s*([0-9]+))?", value.strip())
     if not match:
@@ -30,21 +37,26 @@ def validate(rows: list[list[Allocation]], available: list[int], b2b: bool) -> l
         raise ValueError("Paketaufteilung fehlt")
     if not 1 <= len(rows[0]) <= 20:
         raise ValueError("Paketanzahl ungültig")
-    _validate_packages(rows, b2b, sum(available))
     rest = [_remaining(index, row, limit, len(rows[0]))
             for index, (row, limit) in enumerate(zip(rows, available), 1)]
+    _validate_packages(rows, b2b, sum(available))
     return rest
 
 
 def _validate_packages(rows: list[list[Allocation]], b2b: bool, available: int) -> None:
     for index, column in enumerate(zip(*rows), 1):
         if not sum(cell.physical for cell in column):
-            raise ValueError(f"Paket {index} enthält keine Artikel")
+            raise AllocationError(f"Paket {index} enthält keine Artikel", package=index - 1)
     bonus = sum(cell.bonus for row in rows for cell in row)
-    if bonus and not b2b:
-        raise ValueError("Gratisstücke nur für B2B")
-    if bonus > available // 10:
-        raise ValueError(f"Maximal {available // 10} Gratisstücke erlaubt")
+    if bonus:
+        _check_bonus(rows, b2b, available, bonus)
+
+
+def _check_bonus(rows: list[list[Allocation]], b2b: bool, available: int, bonus: int) -> None:
+    if not b2b or bonus > available // 10:
+        row, package = next((r, c) for r, cells in enumerate(rows) for c, cell in enumerate(cells) if cell.bonus)
+        message = f"Maximal {available // 10} Gratisstücke erlaubt" if b2b else "Gratisstücke nur für B2B"
+        raise AllocationError(message, row, package)
 
 
 
@@ -53,7 +65,7 @@ def _remaining(index: int, row: list[Allocation], limit: int, count: int) -> int
         raise ValueError(f"Position {index}: ungültige Aufteilung")
     remaining = limit - sum(cell.base for cell in row)
     if remaining < 0:
-        raise ValueError(f"Position {index}: Übermenge")
+        raise AllocationError(f"Position {index}: Übermenge", row=index - 1)
     return remaining
 
 

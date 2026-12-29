@@ -102,7 +102,7 @@ def setup_workspace(dialog: PlcLabelPrintDialog) -> None:
     dialog._packing_table.setMinimumHeight(170)
     dialog._packing_table.setAlternatingRowColors(True)
     dialog._packing_table.cellDoubleClicked.connect(lambda row, col: article(dialog, row, col))
-    dialog._packing_table.itemChanged.connect(lambda _: remember(dialog))
+
     dialog._packing_table.itemChanged.connect(lambda _: setattr(dialog, "_tab_selected", True))
     dialog._undo = []
     QShortcut(QKeySequence("Ctrl+Z"), dialog, lambda: undo(dialog))
@@ -157,6 +157,7 @@ def article(dialog: PlcLabelPrintDialog, row: int, column: int) -> None:
         value, ok = QInputDialog.getDouble(dialog, "Stückgewicht", "kg", item.unit_weight_kg or 0, 0.001, 50, 3)
         if ok:
             item.unit_weight_kg = value
+            update_totals(dialog)
 
 
 def remember(dialog: PlcLabelPrintDialog) -> None:
@@ -226,6 +227,7 @@ def show_print_status(dialog: PlcLabelPrintDialog) -> None:
 
 
 def update_totals(dialog: PlcLabelPrintDialog) -> None:
+    remember(dialog)
     if dialog._context.blocked:
         dialog._totals.setText("Historie lückenhaft · Automatische Restverteilung pausiert")
         return
@@ -238,6 +240,8 @@ def update_totals(dialog: PlcLabelPrintDialog) -> None:
         rest = allocation.validate(rows, dialog._packing_open_quantities, dialog._is_b2b_packing_order())
     except ValueError as exc:
         dialog._totals.setText(str(exc))
+        if isinstance(exc, allocation.AllocationError):
+            dialog._packing_table.setCurrentCell(exc.row + 1, exc.package + 2)
         dialog._packing_print_btn.setEnabled(False)
         dialog._send_btn.setEnabled(False)
         dialog._step.setEnabled(not dialog._packing_only)
@@ -246,11 +250,18 @@ def update_totals(dialog: PlcLabelPrintDialog) -> None:
     dialog._packing_print_btn.setEnabled(enabled)
     dialog._send_btn.setEnabled(enabled)
     dialog._step.setEnabled(True)
+    show_totals(dialog, rows, rest)
+
+
+def show_totals(dialog: PlcLabelPrintDialog, rows: list[list[allocation.Allocation]], rest: list[int]) -> None:
     physical = sum(cell.physical for row in rows for cell in row)
     assigned = sum(dialog._packing_open_quantities) - sum(rest)
+    items = [item for item in dialog._packing_items if not item.is_digital]
+    net = sum(cell.physical * float(item.unit_weight_kg or 0) for item, row in zip(items, rows) for cell in row)
+    weight = f"{net:.3f} kg Ware" if all(item.unit_weight_kg for item in items) else "Stückgewicht fehlt"
     dialog._totals.setText(
         f"{assigned} von {sum(dialog._packing_open_quantities)} Basisstücken · {physical} physisch"
-        f" · Rest {sum(rest)} · {len(rows[0])} Pakete · mindestens {(len(rows[0]) + 1) // 2} Blatt A5"
+        f" · {weight} · Rest {sum(rest)} · {len(rows[0])} Pakete · mindestens {(len(rows[0]) + 1) // 2} Blatt A5"
     )
 
 
@@ -307,8 +318,13 @@ def move(dialog: PlcLabelPrintDialog) -> None:
         value = allocation.parse(amount)
         if value.base > source.base or value.bonus > source.bonus:
             raise ValueError("Menge übersteigt Paketinhalt")
-        source_cell.setText(str(allocation.Allocation(source.base - value.base, source.bonus - value.bonus)))
-        dest_cell.setText(str(allocation.Allocation(dest.base + value.base, dest.bonus + value.bonus)))
+        table.blockSignals(True)
+        try:
+            source_cell.setText(str(allocation.Allocation(source.base - value.base, source.bonus - value.bonus)))
+            dest_cell.setText(str(allocation.Allocation(dest.base + value.base, dest.bonus + value.bonus)))
+        finally:
+            table.blockSignals(False)
+        dialog._update_parcel_summaries()
     except ValueError as exc:
         dialog._status.setText(str(exc))
 

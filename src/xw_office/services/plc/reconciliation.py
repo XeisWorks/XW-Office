@@ -66,6 +66,11 @@ class Review:
         with fitz.open(path) as pdf:
             if not 1 <= match.page <= len(pdf):
                 raise ValueError("Seite fehlt")
+            page = pdf[match.page - 1]
+            half = page.rect.width / 2
+            box = fitz.Rect((match.half - 1) * half, 0, match.half * half, page.rect.height)
+            if not page.get_text(clip=box).strip():
+                raise ValueError("Leerer Dokumentabschnitt")
         if match.half not in (1, 2) or not 1 <= match.parcel <= 20 or match.line_id not in ordered:
             raise ValueError("Dokumentstelle oder Position ungültig")
         if min(match.base, match.bonus) < 0:
@@ -92,6 +97,10 @@ class Review:
 
     @staticmethod
     def _validate(entries: list[Match], match: Match, ordered: dict[str, int]) -> None:
+        if any(previous.document == match.document and previous.page == match.page
+               and previous.half == match.half and previous.line_id == match.line_id
+               and previous.delivery != match.delivery for previous in entries):
+            raise ValueError("Dokumentstelle bereits einer Lieferung zugeordnet")
         if any(previous.location == match.location for previous in entries) and not match.reason.strip():
             raise ValueError("Korrektur begründen")
         if totals([*entries, match], ordered)[match.line_id][2] < 0:

@@ -17,7 +17,7 @@ from xw_office.ui.modules.rechnungen import plc_label_dialog
 from xw_office.ui.theme import apply_app_theme
 
 
-def workspace(qtbot, monkeypatch, tmp_path, status="NOT_FULFILLED", size=3):
+def workspace(qtbot, monkeypatch, tmp_path, status="NOT_FULFILLED", size=3, quantity=3):
     monkeypatch.setenv("PLC_LABEL_ARCHIVE_DIR", str(tmp_path))
     container = Container(AppConfig())
     engine = create_engine(f"sqlite:///{tmp_path}/demo.sqlite")
@@ -26,7 +26,7 @@ def workspace(qtbot, monkeypatch, tmp_path, status="NOT_FULFILLED", size=3):
     container.register(PlcShipmentRepository, lambda _: repository)
     container.register(SettingKvRepository, lambda _: SimpleNamespace(get_value_json=lambda key: None))
     items = [
-        WixOrderItem(line_item_id=f"line-{i}", sku="A-01", name=f"Bergklang {i}", qty=3, unit_weight_kg=0.1)
+        WixOrderItem(line_item_id=f"line-{i}", sku="A-01", name=f"Bergklang {i}", qty=quantity, unit_weight_kg=0.1)
         for i in range(size)
     ]
     items.append(WixOrderItem(sku="DIG", name="Download", qty=1, is_digital=True))
@@ -209,3 +209,221 @@ def test_t14_keyboard_edit(qtbot, monkeypatch, tmp_path):
     assert table.item(1, 2).text() == "2"
     assert not list(tmp_path.rglob("*.pdf"))
     assert dialog.isVisible()
+
+
+def test_t14_scanner_reopen(qtbot, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QMessageBox
+    from xw_office.ui.modules.rechnungen.plc_evidence_dialog import PlcEvidenceDialog
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path)
+    repo = dialog._container.resolve(PlcShipmentRepository)
+    repo.reserve(request_key="demo", invoice_id="demo", invoice_number="RE-DEMO-42",
+                 reference="42", mode="LIVE", transport="webservice", product_code="10", country_iso2="AT",
+                 parcel_snapshots=({"contents": []}, {"contents": []}))
+    repo.mark_created("demo", tracking_codes=("B", "A"), label_sha256="hash")
+    shipment = repo.list_parcel_evidence(invoice_id="demo", mode="LIVE")[0].shipment_id
+    repo.confirm_parcel_code(shipment_id=shipment, package_number=1, tracking_code="A")
+    history = PlcEvidenceDialog(repo, invoice_id="demo", invoice_number="RE-DEMO-42",
+                                mode="LIVE", archive=dialog._label_archive, reference="42")
+    qtbot.addWidget(history)
+    history.show()
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert history._current_entry().package_number == 2
+    assert history._package.count() == 1
+    errors = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: errors.append(args))
+    for code in ("FOREIGN", "A", "B"):
+        history._code.setText(code)
+        qtbot.keyClick(history._code, Qt.Key.Key_Return)
+        qtbot.waitUntil(lambda: history._worker is None)
+    assert len(errors) == 2
+    assert history._package.count() == 0
+    assert [entry.tracking_code for entry in repo.list_parcel_evidence(invoice_id="demo")] == ["A", "B"]
+    assert not list(tmp_path.rglob("*.pdf"))
+
+
+def test_t11_move_undo(qtbot, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QInputDialog
+    from xw_office.ui.modules.rechnungen.shipping_workspace import move
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=10)
+    table = dialog._packing_table
+    dialog._package_count.setValue(2)
+    table.item(1, 2).setText("3+1")
+    table.setCurrentCell(1, 2)
+    monkeypatch.setattr(QInputDialog, "getInt", lambda *args: (2, True))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *args, **kwargs: ("2+1", True))
+    move(dialog)
+    assert [table.item(1, column).text() for column in (2, 3)] == ["1", "2+1"]
+    qtbot.keyClick(dialog, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert [table.item(1, column).text() for column in (2, 3)] == ["3+1", "0"]
+    dialog._delete_parcel(1)
+    assert dialog._package_count.value() == 1
+    qtbot.keyClick(dialog, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert dialog._package_count.value() == 2
+    assert table.item(1, 2).text() == "3+1"
+
+
+def test_t03_bonus_weight(qtbot, monkeypatch, tmp_path):
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=1)
+    dialog._packing_items[0].qty = 10
+    dialog._packing_open_quantities = [10]
+    dialog._rebuild_parcel_controls()
+    dialog._packing_table.item(1, 2).setText("10+1")
+    dialog._weight_edit.setText("1,0")
+    with pytest.raises(ValueError, match="Warengewicht"):
+        dialog._build_parcels_and_packing_lists(reference="42", package_type="PC")
+    dialog._weight_edit.setText("1,2")
+    _, contexts = dialog._build_parcels_and_packing_lists(reference="42", package_type="PC")
+    assert contexts[0].items[0].quantity == 11
+    assert contexts[0].items[0].base == 10
+    dialog._customer_type_b2c.setChecked(True)
+    assert not dialog._packing_print_btn.isEnabled()
+    dialog._customer_type_b2b.setChecked(True)
+    dialog._packing_table.item(1, 2).setText("10+2")
+    assert not dialog._packing_print_btn.isEnabled()
+
+
+def test_t13_switch_while_loading(qtbot, monkeypatch, tmp_path):
+    from threading import Event
+    from xw_office.ui.modules.rechnungen.plc_evidence_dialog import PlcEvidenceDialog
+
+    first = workspace(qtbot, monkeypatch, tmp_path)
+    qtbot.waitUntil(lambda: first._history._worker is None)
+    repo = first._container.resolve(PlcShipmentRepository)
+    entered, release = Event(), Event()
+    load = repo.list_parcel_evidence
+
+    def delayed(**args):
+        if args["invoice_id"] == "demo":
+            entered.set()
+            assert release.wait(5)
+        return load(**args)
+
+    monkeypatch.setattr(repo, "list_parcel_evidence", delayed)
+    first._history._reload()
+    qtbot.waitUntil(entered.is_set)
+    first.reject()
+    other = PlcEvidenceDialog(repo, invoice_id="other", invoice_number="RE-OTHER", mode="LIVE",
+                              archive=first._label_archive, reference="OTHER")
+    qtbot.addWidget(other)
+    other.show()
+    qtbot.waitUntil(lambda: other._worker is None)
+    release.set()
+    qtbot.waitUntil(lambda: first._history._worker is None)
+    assert other._invoice_id == "other"
+    assert not other._files and not other._entries
+    assert not other._open.isEnabled()
+
+
+def test_t02_followup_dialog(qtbot, monkeypatch, tmp_path):
+    from dataclasses import asdict
+    from xw_office.services.plc.packing_list import PackingListItem
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=1)
+    repo = dialog._container.resolve(PlcShipmentRepository)
+    item = PackingListItem(4, "Bergklang", "A-01", "4", "wix", "DEMO", "line-0", 10, 4)
+    repo.reserve(request_key="first", invoice_id="demo", invoice_number="RE-DEMO-42",
+                 reference="42", mode="LIVE", transport="webservice", product_code="10", country_iso2="AT",
+                 parcel_snapshots=({"contents": [asdict(item)]},))
+    repo.mark_created("first", tracking_codes=("A",), label_sha256="hash")
+    dialog.reject()
+    second = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
+    assert second._packing_table.item(1, 2).text() == "6"
+    assert second._package_count.value() == 1
+    assert second._build_reference() == "42-2"
+    assert second._packing_invoice_number() == "RE-DEMO-42-2"
+    second.reject()
+    (tmp_path / "42 - RE-DEMO-42.pdf").write_bytes(b"early label")
+    conflict = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
+    assert not any(conflict._packing_open_quantities)
+    assert not conflict._packing_print_btn.isEnabled()
+    assert not conflict._step.isEnabled()
+
+
+def test_t12_non_eu_partial_checks(qtbot, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QMessageBox
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
+    dialog._address_edit.setPlainText("Beispiel\nTeststraße 1\n8000 Zürich\nSchweiz")
+    dialog._step.click()
+    dialog._recipient_email.setText("demo@example.invalid")
+    dialog._packing_table.item(1, 2).setText("4")
+    dialog._weight_edit.setText("1,0")
+    dialog._customs_table.item(0, 4).setText("20")
+    warnings, sent = [], []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    monkeypatch.setattr(dialog, "_confirm_allocation_warnings", lambda **kwargs: True)
+    monkeypatch.setattr(dialog, "_start_send", lambda *args: sent.append(args))
+    dialog._send_to_plc()
+    assert not sent and warnings
+    dialog._customs_table.item(0, 2).setText("4")
+    dialog._send_to_plc()
+    assert len(sent) == 1, warnings
+    assert sent[0][0].country_group == "NON_EU"
+    dialog._package_count.setValue(2)
+    dialog._send_to_plc()
+    assert len(sent) == 1
+
+
+def test_t09_timeline_sources(qtbot, monkeypatch, tmp_path):
+    from datetime import datetime, timezone
+    from xw_office.repositories.plc_shipment import PlcParcelEvidence
+    from xw_office.services.post_tracking import PostTrackingEvent
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path)
+    history = dialog._history
+    qtbot.waitUntil(lambda: history._worker is None)
+    history.set_invoice_dates("2026-11-08", "2026-11-09")
+    entries = []
+    for number, codes in enumerate([("AVI",), ("ANI", "ANA", "ZUS", "XYZ"), ("ZUS",)], 1):
+        events = tuple(PostTrackingEvent(
+            f"CODE-{number}", str(index), datetime(2026, 11, 9 + index, 10), code, "",
+            "", "", "", "digest", f"2026-11-{9 + index:02}T10:00:00",
+        ) for index, code in enumerate(codes))
+        entries.append(PlcParcelEvidence(
+            "shipment", "DEMO-42", "created", datetime(2026, 11, 8), number, 3, None,
+            (), f"CODE-{number}", (), "operator_confirmed", None, "", events,
+            responded_at=datetime(2026, 11, 9, 7, tzinfo=timezone.utc),
+        ))
+    history._render((entries, []))
+    assert "2026-11-08" in history._dates.text() and "2026-11-09" in history._dates.text()
+    assert "Angekündigt" in history._details.toPlainText()
+    assert "08:00 · Wien" in history._details.toPlainText()
+    history._list.setCurrentRow(1)
+    assert "Annahme im Ausland" in history._details.toPlainText()
+    assert "XYZ" in history._details.toPlainText()
+    history._list.setCurrentRow(2)
+    assert "Annahmezeit unbekannt" in history._details.toPlainText()
+    assert "XYZ" not in history._details.toPlainText()
+    assert "2026-11-09T10:00:00" in history._details.toPlainText()
+
+
+def test_t11_long_names_and_missing_weight(qtbot, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QMessageBox
+    from xw_office.ui.modules.rechnungen import shipping_workspace
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=100)
+    item = dialog._packing_items[0]
+    item.name = "Langer Titel · " * 18
+    item.unit_weight_kg = 0
+    dialog._rebuild_parcel_controls()
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    dialog._auto_distribute_by_weight()
+    assert item.name.strip() in warnings[-1]
+    item.unit_weight_kg = 0.1
+    for index, row in enumerate(dialog._packing_items[:-1]):
+        row.sku = f"SKU-{index // 2}"
+    monkeypatch.setattr(shipping_workspace, "confirm_distribution", lambda *_: False)
+    dialog._auto_distribute_by_weight()
+    assert dialog._package_count.value() == 1
+    monkeypatch.setattr(shipping_workspace, "confirm_distribution", lambda *_: True)
+    dialog._auto_distribute_by_weight()
+    assert dialog._package_count.value() > 1
+    table = dialog._packing_table
+    for row in range(1, 101):
+        assert sum(int(table.item(row, col).text()) for col in range(2, 2 + dialog._package_count.value())) == 3
+    table.item(1, 2).setText("4")
+    assert not dialog._packing_print_btn.isEnabled()
+    assert table.currentRow() == 1

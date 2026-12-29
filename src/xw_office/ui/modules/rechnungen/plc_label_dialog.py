@@ -77,7 +77,7 @@ from xw_office.services.plc.customs_document import (
 from xw_office.services.plc.label_archive import PlcLabelArchive
 from xw_office.services.plc.packing_list import PackingListContext, PackingListItem
 from xw_office.services.plc.partial_fulfillment import PartialFulfillmentStore
-from xw_office.services.plc.service import PlcDuplicateShipmentError, PlcShipmentService
+from xw_office.services.plc.service import PlcDuplicateShipmentError, PlcShipmentService, ShipmentArchive
 from xw_office.services.plc.webservice import PlcWebserviceResult, webservice_settings_from_secrets
 from xw_office.services.printing.print_jobs import (
     PageOrientationName,
@@ -698,17 +698,9 @@ class PlcLabelPrintDialog(QDialog):
         sent, _ = repo.progress(self._summary.id)
         if set(sent) - set(lines):
             raise ValueError("Auftragspositionen geändert")
-        if not sent and self._label_archive.find_all_for_invoice(
-            order_reference=order, invoice_number=self._summary.invoice_number
-        ):
-            raise ValueError("Label ohne Paketnachweis")
-        if not sent:
-            paths = self._label_archive.find_packing_lists_for_invoice(
-                order_reference=order, invoice_number=self._summary.invoice_number
-            )
-            versions = {row.archive_key: row.sha256 for row in repo.ledger.originals(repo.scope(self._summary.id))}
-            if any(path.name not in versions or documents.digest(path) != versions[path.name] for path in paths):
-                raise ValueError("Packliste ohne eindeutigen Nachweis")
+        shipment_documents.check_archive(
+            repo.ledger, repo.scope(self._summary.id), self._label_archive, order, self._summary.invoice_number
+        )
         remaining = [item.qty - sent[item.line_item_id] for item in items]
         if min(remaining) < 0:
             raise ValueError("Widersprüchliche Mengen")
@@ -865,7 +857,10 @@ class PlcLabelPrintDialog(QDialog):
             ]
             for row in range(len(physical_items))
         ]
-        return quantities, [edit.text() for edit in self._parcel_weight_edits]
+        weights = [edit.text() for edit in self._parcel_weight_edits]
+        if self._workspace and self._parcel_rendered_package_count == 1:
+            weights = [self._weight_edit.text()]
+        return quantities, weights
 
     @staticmethod
     def _split_package_quantity(value: str) -> tuple[int, int] | None:
@@ -888,6 +883,8 @@ class PlcLabelPrintDialog(QDialog):
             return None
         quantities, weights = state
         old_count = max((len(row) for row in quantities), default=len(weights))
+        if self._workspace and package_count > old_count:
+            weights.clear()
         if old_count > package_count:
             # A direct spinbox reduction must not silently lose physical pieces.
             # Merge removed values into the first remaining package instead.
@@ -903,6 +900,8 @@ class PlcLabelPrintDialog(QDialog):
                     row[0] = self._format_package_quantity(target[0] + source[0], target[1] + source[1])
                 del row[package_count:]
             del weights[package_count:]
+            if self._workspace:
+                weights.clear()
         return quantities, weights
 
     def _set_package_count(
@@ -925,7 +924,10 @@ class PlcLabelPrintDialog(QDialog):
                 f"Es sind höchstens {self._package_count.maximum()} Pakete möglich.",
             )
             return
-        self._set_package_count(current + 1, state=self._snapshot_parcel_state())
+        state = self._snapshot_parcel_state()
+        if self._workspace and state:
+            state[1].clear()
+        self._set_package_count(current + 1, state=state)
         self._status.setText(f"Paket {current + 1} hinzugefügt.")
 
     def _clear_package(self, package_index: int) -> None:
@@ -958,6 +960,8 @@ class PlcLabelPrintDialog(QDialog):
             del row[package_index]
         if package_index < len(weights):
             del weights[package_index]
+        if self._workspace:
+            weights.clear()
         self._set_package_count(package_count - 1, state=(quantities, weights))
         self._status.setText(
             f"Paket {package_index + 1} gelöscht; dessen Mengen wurden in ein verbleibendes Paket übernommen. "
@@ -1148,6 +1152,8 @@ class PlcLabelPrintDialog(QDialog):
         if not is_multiple:
             self._parcel_rendered_package_count = 1
             if self._workspace:
+                if saved_weights:
+                    self._weight_edit.setText(saved_weights[0])
                 self._update_parcel_summaries()
             return
         for number in range(1, package_count + 1):
@@ -1870,6 +1876,8 @@ class PlcLabelPrintDialog(QDialog):
 
         assignments = self._assignments(package_count, allow_partial)
         weights = self._packing_weights(package_count, list_only)
+        if self._workspace:
+            self._check_goods_weight(assignments, weights)
         parcels: list[PlcParcel] = []
         contexts: list[PackingListContext] = []
         for package_index, (parcel_items, weight) in enumerate(zip(assignments, weights), start=1):
@@ -1935,6 +1943,13 @@ class PlcLabelPrintDialog(QDialog):
             f"'{name}': aufgeteilt {assigned}, offen {limit}." for name, assigned, limit in self._warning_rows
         )
         return assignments
+
+    def _check_goods_weight(self, packages: list[list[PackingListItem]], weights: list[float]) -> None:
+        units = {item.line_item_id: float(item.unit_weight_kg or 0) for item in self._packing_items}
+        for index, (items, gross) in enumerate(zip(packages, weights), 1):
+            net = sum(item.quantity * units[item.line_id] for item in items)
+            if gross and gross + 0.0001 < net:
+                raise ValueError(f"Paket {index}: Bruttogewicht liegt unter dem Warengewicht {net:.3f} kg")
 
     def _packing_weights(self, package_count: int, list_only: bool) -> list[float]:
         weights: list[float] = []
@@ -2205,8 +2220,12 @@ class PlcLabelPrintDialog(QDialog):
                     shipment_documents.preflight(packing_contexts)
                     repo = self._container.resolve(PlcShipmentRepository)
                     shipment_documents.check_printed(repo.ledger, repo.scope(shipment.invoice_id), packing_contexts)
-                options = {"archive": self._label_archive} if packing_contexts else {}
-                result = service.submit_webservice(settings, shipment, packing_contexts=packing_contexts, **options)
+                    result = service.submit_webservice(
+                        settings, shipment, packing_contexts=packing_contexts,
+                        archive=ShipmentArchive(self._label_archive, details),
+                    )
+                else:
+                    result = service.submit_webservice(settings, shipment, packing_contexts=())
                 return _PlcSendResult(
                     transport="webservice",
                     reference=shipment.reference,
@@ -2380,16 +2399,14 @@ class PlcLabelPrintDialog(QDialog):
     def _finalize_shipment(self, shipment: PlcShipmentDraft, result: _PlcSendResult,
                            contexts: tuple[PackingListContext, ...]) -> _PlcFinalizeOutcome:
         from xw_office.services.plc.recovery import Recovery, resume
+        import json
 
         response = result.webservice_result
         assert response is not None
-        plan = Recovery.from_response(self._label_archive, shipment, response, contexts)
         repo = self._container.resolve(PlcShipmentRepository)
         target = self._label_archive.for_mode(shipment.mode)
-        if plan.customs:
-            path = target.ensure_customs_print_document(shipment, details=result.customs_print_details)
-            shipment_documents.archive(repo.ledger, repo.scope(shipment.invoice_id, shipment.mode),
-                                       "customs_print", plan.key, path)
+        plans = [Recovery(**json.loads(raw)) for raw in repo.pending(shipment.invoice_id, shipment.mode)]
+        plan = next(entry for entry in plans if entry.key == shipment.request_fingerprint())
         jobs = resume(repo, self._label_archive, plan, self._submit_document)
         if shipment.mode == "LIVE":
             try:
