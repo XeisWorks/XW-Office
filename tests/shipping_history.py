@@ -25,24 +25,39 @@ def check_cache_duplicates(tmp_path, ordered, reference):
     assert sum(line["quantity"] for order in unique.values() for line in order["lineItems"]) == 590
 
 
+def _t15():
+    data = yaml.safe_load(Path("markdowns/rechnungen-packlisten-2026-12-29/Umsetzung.yaml").read_text(encoding="utf-8"))
+    return next(test for test in data["abnahme"] if test["id"] == "T15")
+
+
 def historical_case(tmp_path, repo, identifiers=("DEMO", "RE"), *, defer_first=False):
     reference, invoice = identifiers
-    data = yaml.safe_load(Path("markdowns/rechnungen-packlisten-2026-12-29/Umsetzung.yaml").read_text(encoding="utf-8"))
-    case = next(test for test in data["abnahme"] if test["id"] == "T15")
-    ordered = {f"line-{n}": qty for n, qty in enumerate(case["basis_je_zeile"])}
-    check_cache_duplicates(tmp_path, ordered, reference)
     archive = PlcLabelArchive(tmp_path)
     review = Review(archive.packing_lists_dir, "demo", ledger=repo.ledger, scope=repo.scope("demo"))
-    for number in range(6):
-        repo.reserve(request_key=f"old-{number}", invoice_id="demo", invoice_number=invoice, reference=reference,
-                     mode="LIVE", transport="webservice", country_iso2="AT", product_code="10",
-                     parcel_snapshots=({"contents": []},))
-        repo.mark_created(f"old-{number}", tracking_codes=(f"TEST-{number}",), label_sha256="hash")
-    (tmp_path / f"{reference} - {invoice}.pdf").write_bytes(b"%PDF-1.7 synthetic")
+    label = tmp_path / f"{reference} - {invoice}.pdf"
+    label.write_bytes(b"%PDF-1.7 synthetic")
+    _legacy_labels(repo, reference, invoice, documents.digest(label))
     assert len(archive.find_all_for_invoice(order_reference=reference, invoice_number=invoice)) == 1
-    assert len(repo.list_parcel_evidence(invoice_id="demo", mode="LIVE")) == 6
+    _check_label_evidence(repo)
     with pytest.raises(ValueError):
         repo.progress("demo")
+    ordered = _review_lists(archive.packing_lists_dir, review, identifiers, defer_first)
+    check_cache_duplicates(tmp_path, ordered, reference)
+    return review, ordered
+
+
+def _check_label_evidence(repo):
+    records = repo.list_parcel_evidence(invoice_id="demo", mode="LIVE")
+    assert len(records) == 6
+    assert len({code for record in records for code in record.available_codes}) == 11
+    assert all(not record.contents and not record.tracking_code and not record.events for record in records)
+    assert all(record.package_count == 0 for record in records)
+
+
+def _review_lists(root, review, identifiers, defer_first):
+    reference, invoice = identifiers
+    case = _t15()
+    ordered = {f"line-{n}": qty for n, qty in enumerate(case["basis_je_zeile"])}
     outstanding = list(ordered.items())[:15]
     for listing in case["listen"]:
         contexts = []
@@ -52,7 +67,7 @@ def historical_case(tmp_path, repo, identifiers=("DEMO", "RE"), *, defer_first=F
             assert sum(item.quantity for item in contents) == base + listing["bonus_je_paket"][number - 1]
             contexts.append(PackingListContext(reference, invoice, "", number, len(listing["basis_je_paket"]),
                                                None, tuple(contents)))
-        path = PackingListService().generate_pdf(tuple(contexts), output_dir=archive.packing_lists_dir)
+        path = PackingListService().generate_pdf(tuple(contexts), output_dir=root)
         check_sections(path, len(contexts))
         if defer_first:
             matches.pop(0)
@@ -61,7 +76,18 @@ def historical_case(tmp_path, repo, identifiers=("DEMO", "RE"), *, defer_first=F
             review.append(path, Match(documents.digest(path), (number + 1) // 2, (number - 1) % 2 + 1,
                                       number, line, amount, amount // 10), ordered)
     assert not outstanding
-    return review, ordered
+    return ordered
+
+
+def _legacy_labels(repo, reference, invoice, visible_hash):
+    # The PDF sections and the old PLC responses are independent evidence sources.
+    counts = (1, 1, 1, 2, 2, 4)
+    for number, count in enumerate(counts):
+        key = f"old-{number}"
+        repo.reserve(request_key=key, invoice_id="demo", invoice_number=invoice, reference=reference,
+                     mode="LIVE", transport="webservice", country_iso2="AT", product_code="10")
+        codes = tuple(f"DEMO-{number}-{index}" for index in range(count))
+        repo.mark_created(key, tracking_codes=codes, label_sha256=visible_hash if number == 5 else "")
 
 
 def check_sections(path, expected):

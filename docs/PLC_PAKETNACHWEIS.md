@@ -312,3 +312,13 @@ Sendung. Für die Zuweisung die Suche löschen und das offene Paket
 auswählen. Die Suche selbst ändert keine Zuordnung. Unter **Nur Archiv**
 bleibt die ausgewählte Datei beim Aktualisieren erhalten, solange sie
 weiterhin im Archivverzeichnis aufgeführt ist.
+
+
+### Labelvorgänge ohne Paketmanifest
+
+Unter RECHNUNGEN → Pakete & Versand → Verlauf steht bei alten Vorgängen
+ohne Paketzeilen „Paketinhalt unbekannt“. Der erste PLC-Code hilft beim
+Wiederfinden. Die Suche erfasst alle Codes des Vorgangs. Die Details zeigen
+die Codes der Sendung und das Sammellabel bei geprüftem Original. Die
+Paketzuordnung bleibt offen. Über „Belege prüfen“ lassen sich die
+unabhängigen Packlisten abgleichen.

@@ -18,8 +18,11 @@ def _parcel_text(entry: PlcParcelEvidence, search: str) -> str:
     if not any(search in field.casefold() for field in fields):
         return ""
     status = status_text(entry).split(" · ")[0]
+    label = f"Paket {entry.package_number}/{entry.package_count}" if entry.package_number else "Labelvorgang"
+    if not entry.package_number and entry.available_codes:
+        label += f" · {entry.available_codes[0]}"
     return (
-        f"{entry.reference} · {entry.created_at:%d.%m.%Y} · Paket {entry.package_number}/{entry.package_count}"
+        f"{entry.reference} · {entry.created_at:%d.%m.%Y} · {label}"
         f"\n{contents or 'Inhalt unbekannt'}\n{entry.tracking_code or 'Zuordnung offen'} · {status}"
     )
 

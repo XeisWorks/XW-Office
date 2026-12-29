@@ -1589,3 +1589,36 @@ Ruff, gezieltes mypy und CodeScene-Safeguard bestanden. Review und
 Safeguard erfassten alle drei Dateien evidence_search, plc_evidence_dialog
 und test_shipping_timeline. Die neue Komplexität in der Suche wurde
 reduziert. Bestehende Befunde des Nachweisdialogs bleiben sichtbar.
+
+
+### T15 · Historische Labelvorgänge ohne Paketmanifest
+
+Die frühere Testvorbereitung erzeugte leere Paketzeilen. Ohne diese
+fehlten zunächst alle sechs Labelvorgänge im Verlauf. Der korrigierte
+Test verwendet sechs Vorgänge mit elf Codes und drei unabhängige
+Packlisten mit 2, 2 und 4 Paketen. Alle sechs Vorgänge erscheinen mit
+unbekanntem Inhalt. Die Suche nach DEMO-5-3 findet den Vorgang mit
+geprüftem Sammellabel. Keine Paketauswahl, kein Scan, keine automatische
+Zuordnung. Altfall zeigt 280 Basisstücke und 28 Gratisstücke auf Listen
+sowie 310 ohne Zuordnung. T15 bestanden.
+
+249 Tests einschließlich PostgreSQL 16, 316 Qt-Tests und je 29
+Skalierungsprüfungen bestanden. Sichtprüfung .tmp/shipping/altfall.png
+und .tmp/shipping/legacy-labels.png. Nach Ergänzung des ersten PLC-Codes
+je Vorgang erneut T07 und T15 bei allen drei Skalierungen bestanden.
+Die sechs Einträge sind unterscheidbar. Windows 125 Prozent Basisskalierung.
+Nur synthetische Daten und Attrappen.
+
+```powershell
+$env:XW_SHIPPING_TEST_PORT="$testPort"
+.venv/Scripts/python -m pytest -q (rg --files tests/unit | rg 'test_(plc|packing_list|repositories|inventory_start_workflow|start_run_history|shipping_evidence|post_tracking)') --tb=short tests/unit/test_shipping_releases.py tests/unit/test_shipping_postgres.py tests/unit/test_shipping_print.py tests/unit/test_shipping_adjustments.py tests/unit/test_shipping_plan.py tests/unit/test_shipping_countries.py
+.venv/Scripts/python -m pytest -q tests/ui/test_rechnungen_view_smoke.py tests/ui/test_plc_label_dialog_feedback.py tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_workspace.py tests/ui/test_tagesgeschaeft_lieferkorrektur_badges.py tests/ui/test_shipping_dispatch.py --tb=short tests/ui/test_shipping_timeline.py tests/ui/test_shipping_keyboard.py tests/ui/test_packing_actions.py tests/ui/test_shipping_review.py -x
+$env:QT_SCALE_FACTOR="0.8"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_review.py -k 't14 or t15_review_from_history or t07_unassigned or t13_rest_after_sku' --tb=short -x
+```
+
+Für 125 und 150 Prozent QT_SCALE_FACTOR auf 1 bzw. 1.2 setzen.
+Für die letzte Wiederholung mit -k 't15_review_from_history or t07_unassigned'
+filtern. Ruff, gezieltes mypy und CodeScene-Safeguard bestanden. Baseline,
+Review und Safeguard erfassten plc_shipment, evidence_search, parcel_details,
+parcel_heading, plc_evidence_dialog, shipping_history und test_shipping_review.

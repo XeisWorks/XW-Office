@@ -8,7 +8,7 @@ from xw_office.repositories.plc_shipment import PlcParcelEvidence
 
 
 def parcel_html(entry: PlcParcelEvidence) -> str:
-    title = f"Paket {entry.package_number}/{entry.package_count}"
+    title = f"Paket {entry.package_number}/{entry.package_count}" if entry.package_number else "Keine Paketzuordnung"
     if entry.weight_kg is not None:
         title += f" · {entry.weight_kg} kg"
     contents = "".join(
@@ -55,7 +55,8 @@ def parcel_html(entry: PlcParcelEvidence) -> str:
     return (
         f"<h4>{html.escape(title)}</h4><ul>{contents}</ul>"
         f"<p>Tracking: {tracking}<br>{pdf_note}<br>{acceptance_note}<br>{delivery_note}<br>"
-        "Offizielle Details über den Tracking-Link prüfen.</p>" + event_note
+        + ("Offizielle Details über den Tracking-Link prüfen." if entry.tracking_code else "")
+        + "</p>" + event_note
     )
 
 

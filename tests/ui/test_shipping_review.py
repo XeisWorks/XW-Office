@@ -59,6 +59,26 @@ def capture_review(qtbot, monkeypatch, history):
     return results[0]
 
 
+def _check_legacy_history(history):
+    assert len(history._entries) == 6
+    assert history._list.count() == 6 and history._package.count() == 0
+    assert all("Labelvorgang" in history._list.item(i).text() for i in range(6))
+    for i in range(6):
+        assert history._entries[i].available_codes[0] in history._list.item(i).text()
+    assert "Keine Paketzuordnung" in history._details.toPlainText()
+    assert "Paket 0" not in history._details.toPlainText()
+    assert not history._confirm.isVisible()
+    assert len(history._files) == 4
+    history._search.setText("DEMO-5-3")
+    assert history._list.count() == 1
+    assert history._label.isVisible() and history._label.text() == "Sammellabel"
+    assert not history._code.isVisible() and not history._copy.isVisible()
+    history._search.clear()
+    assert history._list.count() == 6
+    Path(".tmp/shipping").mkdir(parents=True, exist_ok=True)
+    history.grab().save(".tmp/shipping/legacy-labels.png")
+
+
 def test_t15_review_from_history(qtbot, monkeypatch, tmp_path, qapp):
     from xw_office.services.wix.order_cache import WixOrderCache
     from tests.shipping_history import historical_case
@@ -78,8 +98,7 @@ def test_t15_review_from_history(qtbot, monkeypatch, tmp_path, qapp):
     assert [item.qty for item in dialog._packing_items] == list(ordered.values())
     history = dialog._history
     qtbot.waitUntil(lambda: history._worker is None)
-    assert len(history._entries) == 6
-    assert len(history._files) == 4
+    _check_legacy_history(history)
     assert not any(dialog._packing_open_quantities)
     assert not dialog._step.isEnabled() and not dialog._packing_print_btn.isEnabled()
     dialog._tabs.setCurrentIndex(1)

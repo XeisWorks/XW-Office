@@ -357,17 +357,7 @@ class PlcEvidenceDialog(QDialog):
         self._pages = result[7] if len(result) > 7 else {}
         self._pending_prints = result[6] if len(result) > 6 else {}
         self._render_documents(result[5] if len(result) > 5 else set())
-        self._package.clear()
-        for entry in self._entries:
-            if entry.available_codes and not entry.tracking_code:
-                self._package.addItem(
-                    f"{entry.reference} · Paket {entry.package_number}",
-                    (entry.shipment_id, entry.package_number),
-                )
-        enabled = self._package.count() > 0
-        self._package.setVisible(enabled)
-        self._code.setVisible(enabled)
-        self._confirm.setVisible(enabled)
+        self._render_scanner()
         self._filter_entries()
         if previous:
             self._restore_selection(previous, scroll)
@@ -382,6 +372,21 @@ class PlcEvidenceDialog(QDialog):
                 owner = owner.parentWidget()
             if owner is not None and not getattr(owner, "_tab_selected", False):
                 owner._tabs.setCurrentIndex(1)
+
+    def _render_scanner(self) -> None:
+        self._package.clear()
+        for entry in self._entries:
+            if not entry.package_number:
+                continue
+            if entry.available_codes and not entry.tracking_code:
+                self._package.addItem(
+                    f"{entry.reference} · Paket {entry.package_number}",
+                    (entry.shipment_id, entry.package_number),
+                )
+        enabled = self._package.count() > 0
+        self._package.setVisible(enabled)
+        self._code.setVisible(enabled)
+        self._confirm.setVisible(enabled)
 
     def _render_documents(self, missing: set[Path]) -> None:
         self._missing = missing

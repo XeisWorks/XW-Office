@@ -66,6 +66,17 @@ class PlcParcelEvidence:
     mode: str = "LIVE"
     code_conflict: bool = False
 
+    @classmethod
+    def without_manifest(cls, shipment: PlcShipment, codes: tuple[str, ...], conflict: bool) -> PlcParcelEvidence:
+        """Expose a historical response without manufacturing a parcel or a code assignment."""
+        return cls(
+            shipment_id=str(shipment.id), reference=shipment.reference, status=shipment.status,
+            created_at=shipment.created_at, package_number=0, package_count=0, weight_kg=None,
+            contents=(), tracking_code="", available_codes=codes, code_assignment="", confirmed_at=None,
+            packing_pdf_sha256="", responded_at=shipment.responded_at, label_sha256=shipment.label_sha256,
+            printed_at=shipment.printed_at, mode=shipment.mode, code_conflict=conflict,
+        )
+
 
 class PlcShipmentRepository:
     """Reserve PLC requests before a remote call and retain its safe outcome."""
@@ -328,41 +339,49 @@ class PlcShipmentRepository:
             unique_codes = self._unique_codes(session, list(shipments))
             evidence: list[PlcParcelEvidence] = []
             for shipment in shipments:
-                parcels = session.scalars(
-                    select(PlcParcelManifest)
-                    .where(PlcParcelManifest.shipment_id == shipment.id)
-                    .order_by(PlcParcelManifest.package_number)
-                ).all()
-                response = json.loads(shipment.tracking_codes_json or "[]")
-                codes = tuple(code for code in response if code in unique_codes)
-                for parcel in parcels:
-                    contents = json.loads(parcel.contents_json or "[]")
-                    tracking_events = session.scalars(
-                        select(PlcTrackingEvent)
-                        .where(PlcTrackingEvent.tenant == self.tenant, PlcTrackingEvent.mode == shipment.mode, PlcTrackingEvent.tracking_code == parcel.tracking_code)
-                        .order_by(PlcTrackingEvent.occurred_at, PlcTrackingEvent.event_id)
-                    ).all() if parcel.tracking_code in unique_codes else []
-                    evidence.append(PlcParcelEvidence(
-                        shipment_id=str(shipment.id), reference=shipment.reference,
-                        status=shipment.status, created_at=shipment.created_at,
-                        package_number=parcel.package_number, package_count=len(parcels),
-                        weight_kg=parcel.weight_kg, contents=tuple(contents),
-                        tracking_code=parcel.tracking_code if parcel.tracking_code in unique_codes else "",
-                        available_codes=codes, code_conflict=len(codes) != len(response),
-                        code_assignment=parcel.code_assignment, confirmed_at=parcel.confirmed_at,
-                        packing_pdf_sha256=parcel.packing_pdf_sha256,
-                        responded_at=shipment.responded_at, label_sha256=shipment.label_sha256,
-                        printed_at=shipment.printed_at, mode=shipment.mode,
-                        events=tuple(PostTrackingEvent(
-                            tracking_code=event.tracking_code, event_id=event.event_id,
-                            occurred_at=event.occurred_at, event_type=event.event_type,
-                            event_reason=event.event_reason,
-                            event_postal_code=event.event_postal_code,
-                            event_city=event.event_city, event_country=event.event_country,
-                            source_sha256=event.source_sha256, source_time=event.source_time,
-                        ) for event in tracking_events),
-                    ))
+                evidence.extend(self._shipment_evidence(session, shipment, unique_codes))
             return evidence
+
+    def _shipment_evidence(self, session: Session, shipment: PlcShipment, unique_codes: set[str]
+                          ) -> list[PlcParcelEvidence]:
+        evidence: list[PlcParcelEvidence] = []
+        parcels = session.scalars(
+            select(PlcParcelManifest)
+            .where(PlcParcelManifest.shipment_id == shipment.id)
+            .order_by(PlcParcelManifest.package_number)
+        ).all()
+        response = json.loads(shipment.tracking_codes_json or "[]")
+        codes = tuple(code for code in response if code in unique_codes)
+        if not parcels:
+            evidence.append(PlcParcelEvidence.without_manifest(shipment, codes, len(codes) != len(response)))
+        for parcel in parcels:
+            contents = json.loads(parcel.contents_json or "[]")
+            tracking_events = session.scalars(
+                select(PlcTrackingEvent)
+                .where(PlcTrackingEvent.tenant == self.tenant, PlcTrackingEvent.mode == shipment.mode, PlcTrackingEvent.tracking_code == parcel.tracking_code)
+                .order_by(PlcTrackingEvent.occurred_at, PlcTrackingEvent.event_id)
+            ).all() if parcel.tracking_code in unique_codes else []
+            evidence.append(PlcParcelEvidence(
+                shipment_id=str(shipment.id), reference=shipment.reference,
+                status=shipment.status, created_at=shipment.created_at,
+                package_number=parcel.package_number, package_count=len(parcels),
+                weight_kg=parcel.weight_kg, contents=tuple(contents),
+                tracking_code=parcel.tracking_code if parcel.tracking_code in unique_codes else "",
+                available_codes=codes, code_conflict=len(codes) != len(response),
+                code_assignment=parcel.code_assignment, confirmed_at=parcel.confirmed_at,
+                packing_pdf_sha256=parcel.packing_pdf_sha256,
+                responded_at=shipment.responded_at, label_sha256=shipment.label_sha256,
+                printed_at=shipment.printed_at, mode=shipment.mode,
+                events=tuple(PostTrackingEvent(
+                    tracking_code=event.tracking_code, event_id=event.event_id,
+                    occurred_at=event.occurred_at, event_type=event.event_type,
+                    event_reason=event.event_reason,
+                    event_postal_code=event.event_postal_code,
+                    event_city=event.event_city, event_country=event.event_country,
+                    source_sha256=event.source_sha256, source_time=event.source_time,
+                ) for event in tracking_events),
+            ))
+        return evidence
 
     def import_post_tracking_xml(
         self, raw: bytes, *, invoice_id: str, invoice_number: str = "", mode: str = ""
