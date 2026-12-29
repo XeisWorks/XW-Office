@@ -271,6 +271,7 @@ def test_t03_bonus_weight(qtbot, monkeypatch, tmp_path):
     dialog = workspace(qtbot, monkeypatch, tmp_path, size=1)
     dialog._packing_items[0].qty = 10
     dialog._packing_open_quantities = [10]
+    dialog._context.bonus_limit = 1
     dialog._rebuild_parcel_controls()
     dialog._packing_table.item(1, 2).setText("10+1")
     dialog._weight_edit.setText("1,0")

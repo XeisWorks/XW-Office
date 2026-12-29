@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 from xw_office.ui.widgets.actions import ActionButton
+from xw_office.ui.modules.rechnungen.evidence_archive import EvidenceArchive
 
 import html
 from collections.abc import Callable
-from datetime import datetime
-from zoneinfo import ZoneInfo
 from pathlib import Path
-from xw_office.ui.modules.rechnungen.parcel_details import parcel_html
+from xw_office.ui.modules.rechnungen.parcel_details import parcel_html, local_time
 from typing import Any
 
 from PySide6.QtCore import Qt
@@ -40,7 +39,8 @@ class PlcEvidenceDialog(QDialog):
         self._invoice_number = invoice_number
         self._mode = mode
         self._reference = reference
-        self._archive = archive
+        self._base_archive = archive
+        self._archive = archive.for_mode(mode) if archive and mode else archive
         self._entries: list[PlcParcelEvidence] = []
         self._files: list[tuple[Path, str]] = []
         self._print_history: dict[str, str] = {}
@@ -54,14 +54,7 @@ class PlcEvidenceDialog(QDialog):
         self._dates = QLabel()
         self._dates.hide()
         layout.addWidget(self._dates)
-        self._search = QLineEdit()
-        self._search.setPlaceholderText("Artikel, SKU, Referenz oder Code suchen")
-        self._filter = QComboBox()
-        self._filter.addItems(["Alle", "Zuordnung offen", "Annahme offen", "Zugestellt", "Nur Archiv"])
-        search_row = QHBoxLayout()
-        search_row.addWidget(self._search, 1)
-        search_row.addWidget(self._filter)
-        layout.addLayout(search_row)
+        self._setup_search(layout)
         columns = QHBoxLayout()
         self._list = QListWidget()
         self._list.setWordWrap(True)
@@ -112,7 +105,7 @@ class PlcEvidenceDialog(QDialog):
         self._resume = ActionButton("Nachbereitung fortsetzen", "refresh")
         self._resume.hide()
         actions.addWidget(self._resume)
-        self._review.setVisible(archive is not None)
+        self._review.setVisible(archive is not None and mode == "LIVE")
         actions.addWidget(self._review)
         self._open.clicked.connect(self._open_document)
         actions.addWidget(self._open)
@@ -121,6 +114,46 @@ class PlcEvidenceDialog(QDialog):
         close.clicked.connect(self.accept)
         actions.addWidget(close)
         close.setVisible(archive is None)
+        self._reload()
+
+    def _setup_search(self, layout: QVBoxLayout) -> None:
+        self._search = QLineEdit()
+        self._search.setPlaceholderText("Artikel, SKU, Referenz oder Code suchen")
+        self._mode_picker = self._mode_control()
+        self._filter = QComboBox()
+        self._filter.addItems(["Alle", "Zuordnung offen", "Annahme offen", "Zugestellt", "Nur Archiv"])
+        search_row = QHBoxLayout()
+        search_row.addWidget(self._search, 1)
+        search_row.addWidget(self._filter)
+        search_row.addWidget(self._mode_picker)
+        layout.addLayout(search_row)
+
+    def _mode_control(self) -> QComboBox:
+        picker = QComboBox(self)
+        picker.addItems(["LIVE", "TEST"])
+        picker.setCurrentText(self._mode)
+        picker.setAccessibleName("Betriebsmodus des Verlaufs")
+        picker.setVisible(self._base_archive is not None and self._mode in ("LIVE", "TEST"))
+        picker.currentTextChanged.connect(self._switch_mode)
+        return picker
+
+    def _switch_mode(self, mode: str) -> None:
+        if self._base_archive is None or self._worker is not None:
+            self._mode_picker.setCurrentText(self._mode)
+            return
+        self._mode = mode
+        self._archive = self._base_archive.for_mode(mode)
+        self._entries.clear()
+        self._files.clear()
+        self._list.clear()
+        self._details.clear()
+        self._documents.clear()
+        self._package.clear()
+        self._code.clear()
+        self._next_open = ""
+        self._print_history.clear()
+        self._resume.hide()
+        self._review.setVisible(mode == "LIVE")
         self._reload()
 
     def set_invoice_dates(self, planned: str, shipped: str) -> None:
@@ -173,47 +206,12 @@ class PlcEvidenceDialog(QDialog):
             args["mode"] = self._mode
         repo = self._repository()
         entries = repo.list_parcel_evidence(**args)
-        files = []
+        files: list[tuple[Path, str]] = []
         print_history: dict[str, str] = {}
         if self._archive and self._reference:
-            paths = self._archive.find_all_for_invoice(order_reference=self._reference, invoice_number=self._invoice_number)
-            paths += self._archive.find_packing_lists_for_invoice(order_reference=self._reference, invoice_number=self._invoice_number)
-            known = {value for entry in entries for value in (entry.label_sha256, entry.packing_pdf_sha256)}
-            scope = repo.scope(self._invoice_id, self._mode)
-            try:
-                repo.check_identity(self._invoice_id, self._invoice_number, self._reference)
-            except ValueError:
-                paths = []
-            originals = repo.ledger.originals(scope)
-            jobs = repo.ledger.jobs(scope)
-            for original in originals:
-                notes = []
-                for job in jobs.get(original.id, []):
-                    kind = {"label": "Label", "packing_list": "Packliste", "customs_print": "Zoll"}.get(original.kind, "Dokument")
-                    note = f"{kind} · V{original.version} · "
-                    note += f"eingereiht {self._time(job.queued)}" if job.queued else "Druckausgang unklar"
-                    if job.confirmed:
-                        note += f" · bestätigt {self._time(job.confirmed)}"
-                    notes.append(note)
-                print_history[original.sha256] = "<br>".join(notes)
-            versions: dict[Path, str] = {}
-            for row in originals:
-                base = self._archive.packing_lists_dir if row.kind == "packing_list" else self._archive.packing_lists_dir.parent
-                if row.kind == "customs":
-                    base = base / "customs"
-                if row.kind == "customs_print":
-                    base = base / "customs" / "print_ready"
-                path = base / row.archive_key
-                if not path.resolve().is_relative_to(base.resolve()):
-                    raise ValueError("Ungültiger Archivschlüssel")
-                versions[path] = row.sha256
-                if path not in paths:
-                    paths.append(path)
-            for path in paths:
-                checksum = documents.digest(path) if path.is_file() else ""
-                expected = versions.get(path, checksum if checksum in known else "")
-                files.append((path, expected))
-        return entries, files, bool(repo.pending(self._invoice_id, self._mode)) if self._archive else False, print_history
+            archive = EvidenceArchive(self._archive, self._reference, self._invoice_number)
+            files, print_history = archive.load(repo, repo.scope(self._invoice_id, self._mode), entries)
+        return entries, files, bool(repo.pending(self._invoice_id, self._mode)) if self._archive and self._mode == "LIVE" else False, print_history
 
     def _open_document(self) -> None:
         index = self._documents.currentIndex()
@@ -399,21 +397,15 @@ class PlcEvidenceDialog(QDialog):
 
     def _heading(self, entry: PlcParcelEvidence) -> str:
         title = f"<h3>{html.escape(entry.reference)} · Paket {entry.package_number}</h3>"
-        title += f"<b>{self._status_text(entry)}</b><br>Reservierung · {self._time(entry.created_at)}"
+        title += f"<b>{self._status_text(entry)}</b><br>Reservierung · {local_time(entry.created_at)}"
         if entry.responded_at:
-            title += f"<br>PLC-Antwort · {self._time(entry.responded_at)}"
+            title += f"<br>PLC-Antwort · {local_time(entry.responded_at)}"
         if entry.printed_at:
-            title += f"<br>Druck bestätigt · {self._time(entry.printed_at)}"
+            title += f"<br>Druck bestätigt · {local_time(entry.printed_at)}"
         for key in (entry.label_sha256, entry.packing_pdf_sha256):
             if key and self._print_history.get(key):
                 title += "<br>" + self._print_history[key]
         return title
-
-    @staticmethod
-    def _time(value: datetime) -> str:
-        if value.tzinfo is None:
-            return value.strftime("%d.%m.%Y %H:%M") + " · ohne Zeitzone"
-        return value.astimezone(ZoneInfo("Europe/Vienna")).strftime("%d.%m.%Y %H:%M · Wien")
 
     @staticmethod
     def _status_text(entry: PlcParcelEvidence) -> str:
@@ -429,11 +421,12 @@ class PlcEvidenceDialog(QDialog):
         return "Keine Postdaten · Annahme offen"
 
     def _set_busy(self, busy: bool) -> None:
+        self._mode_picker.setEnabled(not busy)
         self._import_button.setEnabled(not busy)
         self._resume.setEnabled(not busy)
         self._open.setEnabled(not busy and bool(self._files))
         self._label.setEnabled(not busy)
-        self._review.setEnabled(not busy and self._archive is not None)
+        self._review.setEnabled(not busy and self._archive is not None and self._mode == "LIVE")
         self._confirm.setEnabled(not busy and self._package.count() > 0)
         self._correct.setEnabled(not busy)
         self._package.setEnabled(not busy)

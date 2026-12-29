@@ -84,3 +84,10 @@ die Prüfsumme im Hintergrund. Vor dem Speichern der Dokumentstelle zeigt sie
 den Dateinamen und SHA-256 zur Bestätigung an. Wird die Datei zwischenzeitlich
 ersetzt, schlägt die Prüfung fehl. Den Abgleich dann neu öffnen und die
 Dokumentstelle erneut prüfen.
+
+
+Im Tab **Packen** steht B2B oder B2C neben den Werkzeugen. Die Anzahl
+verfügbarer Gratisstücke berücksichtigt bereits vergebene Zugaben.
+Unter **Verlauf** wechselt die Auswahl LIVE oder TEST die Archivansicht
+und das Ziel für Tracking-XML. Während einer Abfrage bleibt die Auswahl
+gesperrt. Artikelabgleich und Nachbereitung sind im LIVE-Verlauf verfügbar.

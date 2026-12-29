@@ -391,6 +391,8 @@ def test_t05_shared_hash_and_stale_version(tmp_path):
     assert "bereits eingereiht" in shipment_documents.check_printed(repo.ledger, scope, contexts)
     with pytest.raises(ValueError, match="veraltet"):
         shipment_documents.check_printed(repo.ledger, scope, (context(item(3)),))
+    next_delivery = (replace(context(item(3)), reference="DEMO-2", invoice_number="RE-2"),)
+    assert shipment_documents.check_printed(repo.ledger, scope, next_delivery) == ""
     other = tmp_path / "other"
     other.mkdir()
     copy = other / document.path.name

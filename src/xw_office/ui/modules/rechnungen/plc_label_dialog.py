@@ -671,10 +671,10 @@ class PlcLabelPrintDialog(QDialog):
         open_quantities = [0] * len(items)
         if not blocked and items and not self._customs_only:
             try:
-                open_quantities = self._safe_quantities(context, partial_fulfillments)
+                open_quantities, bonus_limit = self._safe_quantities(context, partial_fulfillments)
                 repo = self._container.resolve(PlcShipmentRepository)
                 count = repo.shipment_count(self._summary.id)
-                context = replace(context, delivery_index=count + 1)
+                context = replace(context, delivery_index=count + 1, bonus_limit=bonus_limit)
             except (KeyError, ValueError) as exc:
                 blocked = f"Belege prüfen · {exc}"
         if source == "none":
@@ -685,7 +685,7 @@ class PlcLabelPrintDialog(QDialog):
             weight = 0.0
         return replace(context, weight_kg=weight, open_quantities=open_quantities, blocked=blocked)
 
-    def _safe_quantities(self, context: _PlcDialogContext, store: PartialFulfillmentStore) -> list[int]:
+    def _safe_quantities(self, context: _PlcDialogContext, store: PartialFulfillmentStore) -> tuple[list[int], int]:
         items, order = context.items, context.order_number
         lines = [item.line_item_id for item in items if not item.is_digital]
         if not all(lines) or len(set(lines)) != len(lines):
@@ -696,14 +696,15 @@ class PlcLabelPrintDialog(QDialog):
         repo.check_identity(self._summary.id, self._summary.invoice_number, order)
         source = "sevdesk" if context.source == "sevdesk" else "wix"
         expected = {item.line_item_id: (source, context.order_id, item.qty) for item in items if not item.is_digital}
-        sent, _ = repo.progress(self._summary.id, expected)
+        sent, used_bonus = repo.progress(self._summary.id, expected)
         shipment_documents.check_archive(
             repo.ledger, repo.scope(self._summary.id), self._label_archive, order, self._summary.invoice_number
         )
         remaining = [item.qty - sent[item.line_item_id] for item in items]
         if min(remaining) < 0:
             raise ValueError("Widersprüchliche Mengen")
-        return remaining
+        bonus_limit = max(0, sum(value[2] for value in expected.values()) // 10 - used_bonus)
+        return remaining, bonus_limit
 
     def _on_context_loaded(self, result: object) -> None:
         if not isinstance(result, _PlcDialogContext):
@@ -1919,7 +1920,7 @@ class PlcLabelPrintDialog(QDialog):
                     raise
             rows.append(row)
             available.append(self._open_quantity_for_item(index, item))
-        rest = allocation.validate(rows, available, self._is_b2b_packing_order())
+        rest = allocation.validate(rows, available, self._is_b2b_packing_order(), self._context.bonus_limit)
         self._warning_rows = []
         for index, (item, row) in enumerate(zip(physical_items, rows)):
             name = item.name or "Produkt"

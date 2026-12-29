@@ -1,6 +1,7 @@
 """Render one package, retaining post source times and the carrier event codes."""
 import html
-from datetime import timezone
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from urllib.parse import quote
 
 from xw_office.repositories.plc_shipment import PlcParcelEvidence
@@ -78,3 +79,9 @@ def tracking_link(entry: PlcParcelEvidence) -> str:
                 html.escape(code) for code in entry.available_codes
             )
     return tracking
+
+
+def local_time(value: datetime) -> str:
+    if value.tzinfo is None:
+        return value.strftime("%d.%m.%Y %H:%M") + " · ohne Zeitzone"
+    return value.astimezone(ZoneInfo("Europe/Vienna")).strftime("%d.%m.%Y %H:%M · Wien")

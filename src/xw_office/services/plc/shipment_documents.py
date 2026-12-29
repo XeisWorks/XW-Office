@@ -76,6 +76,8 @@ def check_printed(ledger: ShippingLedger, scope: Scope, contexts: tuple[PackingL
         if row.id not in jobs:
             continue
         _check_jobs(jobs[row.id])
+        if json.loads(row.manifest)["contexts"][0]["invoice_number"] != contexts[0].invoice_number:
+            continue
         if row.snapshot == key:
             return f"Packliste bereits eingereiht · Version {row.version}"
         raise ValueError(f"Packliste veraltet · Version {row.version} · aktuelle Fassung prüfen und drucken")

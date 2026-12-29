@@ -53,49 +53,8 @@ def setup_workspace(dialog: PlcLabelPrintDialog) -> None:
         layout.addWidget(widget)
     root.removeItem(dialog._print_actions)
     layout.addLayout(dialog._print_actions)
-    toolbar = QHBoxLayout()
-    layout.insertLayout(0, toolbar)
-    for widget in (dialog._package_count, dialog._weight_edit, dialog._auto_distribute_btn, dialog._status):
-        row = dialog._plc_form.takeRow(widget)
-        if row.labelItem and widget is not dialog._weight_edit:
-            label = row.labelItem.widget()
-            if label is not None:
-                label.deleteLater()
-    toolbar.addWidget(QLabel("Pakete"))
-    toolbar.addWidget(dialog._package_count)
-    add = ActionButton("+ Paket", "draft")
-    add.clicked.connect(dialog._add_parcel)
-    toolbar.addWidget(add)
-    remove = ActionButton("Paket entfernen", "close")
-    remove.clicked.connect(lambda: dialog._delete_parcel(dialog._package_count.value() - 1))
-    toolbar.addWidget(remove)
-    toolbar.addWidget(dialog._weight_label)
-    dialog._package_count.setFixedWidth(72)
-    dialog._weight_edit.setFixedWidth(85)
-    toolbar.addWidget(dialog._weight_edit)
-    toolbar.addWidget(dialog._auto_distribute_btn)
-    toolbar.addStretch()
-    dialog._totals = QLabel()
-    dialog._totals.setWordWrap(True)
-    layout.insertWidget(1, dialog._totals)
-    dialog._status.setWordWrap(True)
-    layout.insertWidget(3, dialog._status)
-    dialog._retry = ActionButton("Erneut laden", "refresh")
-    dialog._retry.clicked.connect(dialog._load_context)
-    dialog._retry.hide()
-    toolbar.addWidget(dialog._retry)
-    tools = QHBoxLayout()
-    layout.insertLayout(1, tools)
-    tools.addStretch()
-    for title, action in (
-        ("Verschieben", lambda: move(dialog)),
-        ("Rest in Paket 1", lambda: fill(dialog)),
-        ("Vorschau", lambda: output(dialog, True)),
-        ("PDF speichern", lambda: output(dialog, False)),
-    ):
-        button = ActionButton(title, "file")
-        button.clicked.connect(action)
-        tools.addWidget(button)
+    _setup_toolbar(dialog, layout)
+    _setup_tools(dialog, layout)
     dialog._plc_panel.hide()
     dialog._weight_label.setText("Brutto kg")
     dialog._packing_table.horizontalHeader().setFixedHeight(34)
@@ -131,6 +90,59 @@ def setup_workspace(dialog: PlcLabelPrintDialog) -> None:
     for button in dialog.findChildren(ActionButton):
         button.setAutoDefault(False)
         button.setDefault(False)
+
+
+def _setup_toolbar(dialog: PlcLabelPrintDialog, layout: QVBoxLayout) -> None:
+    toolbar = QHBoxLayout()
+    layout.insertLayout(0, toolbar)
+    for widget in (dialog._package_count, dialog._weight_edit, dialog._auto_distribute_btn, dialog._status):
+        row = dialog._plc_form.takeRow(widget)
+        if row.labelItem and widget is not dialog._weight_edit:
+            label = row.labelItem.widget()
+            if label is not None:
+                label.deleteLater()
+    toolbar.addWidget(QLabel("Pakete"))
+    toolbar.addWidget(dialog._package_count)
+    add = ActionButton("+ Paket", "draft")
+    add.clicked.connect(dialog._add_parcel)
+    toolbar.addWidget(add)
+    remove = ActionButton("Paket entfernen", "close")
+    remove.clicked.connect(lambda: dialog._delete_parcel(dialog._package_count.value() - 1))
+    toolbar.addWidget(remove)
+    toolbar.addWidget(dialog._weight_label)
+    dialog._package_count.setFixedWidth(72)
+    dialog._weight_edit.setFixedWidth(85)
+    toolbar.addWidget(dialog._weight_edit)
+    toolbar.addWidget(dialog._auto_distribute_btn)
+    toolbar.addStretch()
+    dialog._totals = QLabel()
+    dialog._totals.setWordWrap(True)
+    layout.insertWidget(1, dialog._totals)
+    dialog._status.setWordWrap(True)
+    layout.insertWidget(3, dialog._status)
+    dialog._retry = ActionButton("Erneut laden", "refresh")
+    dialog._retry.clicked.connect(dialog._load_context)
+    dialog._retry.hide()
+    toolbar.addWidget(dialog._retry)
+
+
+def _setup_tools(dialog: PlcLabelPrintDialog, layout: QVBoxLayout) -> None:
+    tools = QHBoxLayout()
+    layout.insertLayout(1, tools)
+    customer_type = dialog._customer_type_b2b.parentWidget()
+    assert customer_type is not None
+    dialog._plc_form.takeRow(customer_type)
+    tools.addWidget(customer_type)
+    tools.addStretch()
+    for title, action in (
+        ("Verschieben", lambda: move(dialog)),
+        ("Rest in Paket 1", lambda: fill(dialog)),
+        ("Vorschau", lambda: output(dialog, True)),
+        ("PDF speichern", lambda: output(dialog, False)),
+    ):
+        button = ActionButton(title, "file")
+        button.clicked.connect(action)
+        tools.addWidget(button)
 
 
 def set_page(dialog: PlcLabelPrintDialog, index: int) -> None:
@@ -244,7 +256,8 @@ def update_totals(dialog: PlcLabelPrintDialog) -> None:
     try:
         rows = [[allocation.parse(value) for value in row] for row in state[0]]
         update_remaining(dialog, rows)
-        rest = allocation.validate(rows, dialog._packing_open_quantities, dialog._is_b2b_packing_order())
+        rest = allocation.validate(rows, dialog._packing_open_quantities, dialog._is_b2b_packing_order(),
+                                   dialog._context.bonus_limit)
     except ValueError as exc:
         dialog._totals.setText(str(exc))
         if isinstance(exc, allocation.AllocationError):

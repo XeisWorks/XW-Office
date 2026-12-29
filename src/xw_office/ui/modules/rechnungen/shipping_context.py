@@ -24,6 +24,7 @@ class DialogContext:
     blocked: str = ""
     order_id: str = ""
     delivery_index: int = 1
+    bonus_limit: int | None = None
     partial_fulfillment_store: PartialFulfillmentStore | None = None
 
 

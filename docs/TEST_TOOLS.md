@@ -760,3 +760,32 @@ docker stop xw-shipping-test
 Der lokale Screenshot .tmp/shipping/altfall.png zeigt den manuellen Abgleich
 in Dark Gold. Die übrigen offenen Kriterien der vorstehenden Tabellen bleiben
 für die Gesamtfreigabe maßgeblich.
+
+
+### Pakete & Versand · Folgesendung, B2B und Betriebsmodus
+
+133 Fachtests und 236 Qt-Tests bestanden. Die Qt-Auswahl enthält zusätzlich
+tests/ui/test_shipping_dispatch.py. Der Test verwendet das echte PLC-Service
+mit synthetischer Antwort, temporärem Archiv, SQLite und Druckattrappen.
+Die PostgreSQL-Integration wurde in diesem Durchlauf ausgelassen.
+
+| Fall | Beobachtung | Stand |
+| --- | --- | --- |
+| T02 | PDF-Speicherung für 4 von 10 ohne Anrechnung. Ein Listenjob, danach Label und 6 offen. Zweite Sendung mit einem Paket und Referenz 42-2. Insgesamt ein Listenjob und zwei Labeljobs. Enter allein löst keine Ausgabe aus, geänderter Stand verlangt neue Bestätigung | Simulierter Dialogablauf bestanden |
+| T03 | 10+1 im PDF und Manifest, 11 physisch, 10 angerechnet, 1 gratis. B2C, Übermenge und zu geringes Bruttogewicht blockiert. Nach 10+2 von 20 keine weitere Zugabe. Verschieben mit Bonus und Rückgängig im Pakettest geprüft | Dialog- und Mengenprüfungen bestanden |
+| T05 | Gedruckte Vorversion derselben Sendung sperrt veralteten Entwurf. Andere Folgereferenz bleibt möglich | Teilprüfung bestanden |
+| T08 | LIVE und TEST mit gleichem Code und Dateinamen. In TEST ein neuer XML-Eintrag, beim zweiten Import null. LIVE ohne dieses Ereignis. Moduswechsel während Abfrage gesperrt | Moduswechsel und XML im Dialog bestanden |
+
+Bei parallelen Qt-Läufen verfehlte Strg+F einmal den Verlauf in Light Gold
+bei 960 × 600 und 150 %. Wiederholung mit QT_SCALE_FACTOR 0.8, 1 und 1.2
+je sechs Tests bestanden. Beide Farbthemen bei 960 × 600 und 150 % visuell
+kontrolliert, Aufnahmen unter .tmp/shipping als dark_gold-960-1.5.png und
+light_gold-960-1.5.png. Die vollständige Tastaturprüfung bleibt offen.
+
+Ruff für alle elf Python-Dateien und mypy für die acht Produktivmodule mit
+--follow-imports=silent bestanden. CodeScene erfasste allocation,
+shipment_documents, evidence_archive, parcel_details, plc_evidence_dialog,
+plc_label_dialog, shipping_context, shipping_workspace sowie test_shipping_dispatch,
+test_shipping_workspace und test_shipping_evidence. Der Safeguard bestand nach
+Auslagerung der Archivabfrage und Werkzeugleiste. Die übrigen offenen Kriterien
+der vorherigen Tabellen gelten weiter.
