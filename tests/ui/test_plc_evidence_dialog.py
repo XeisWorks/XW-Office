@@ -257,3 +257,40 @@ def test_t13_stale_original_after_parcel_switch(qtbot, monkeypatch, tmp_path, ch
     qtbot.waitUntil(lambda: history._worker is None)
     assert len(opened) == 1
     assert "RE-DEMO-42 - Packlisten" in opened[0].toLocalFile()
+
+
+
+def test_t13_close_during_pending_reads(qtbot, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QMessageBox
+    from tests.ui.test_shipping_workspace import workspace
+    from xw_office.ui.modules.rechnungen import plc_label_dialog
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path)
+    history = dialog._history
+    qtbot.waitUntil(lambda: history._worker is None)
+    entered, loading, release = Event(), Event(), Event()
+    warnings = []
+
+    def delayed_archive():
+        entered.set()
+        assert release.wait(5)
+        raise OSError("Archiv offline")
+
+    def delayed_order(*args):
+        loading.set()
+        assert release.wait(5)
+        raise OSError("Bestellung offline")
+
+    monkeypatch.setattr(history, "_load", delayed_archive)
+    monkeypatch.setattr(plc_label_dialog, "load_context", delayed_order)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    history._reload()
+    dialog._load_context()
+    qtbot.waitUntil(lambda: entered.is_set() and loading.is_set())
+    status = dialog._status.text()
+    dialog.reject()
+    assert not dialog.isVisible()
+    release.set()
+    qtbot.waitUntil(lambda: history._worker is None and not dialog._load_worker.isRunning())
+    assert not warnings
+    assert dialog._status.text() == status

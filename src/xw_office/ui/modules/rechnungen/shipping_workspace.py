@@ -38,6 +38,7 @@ def setup_workspace(dialog: PlcLabelPrintDialog) -> None:
         archive=dialog._label_archive,
     )
     history.setWindowFlags(Qt.WindowType.Widget)
+    dialog.finished.connect(lambda: _stop_reads(dialog))
     _setup_header(dialog, root)
     root.insertWidget(1, tabs, 1)
     history._review.clicked.connect(lambda: review(dialog))
@@ -92,6 +93,15 @@ def setup_workspace(dialog: PlcLabelPrintDialog) -> None:
     dialog._customer_type_b2b.toggled.connect(lambda: update_totals(dialog))
     tabs.currentChanged.connect(lambda index: set_page(dialog, index))
     tabs.currentChanged.connect(lambda index: shipping_remainder.enter(dialog, index))
+
+
+def _stop_reads(dialog: PlcLabelPrintDialog) -> None:
+    history = dialog._history
+    history._closing = True
+    if history._worker is not None and history._write_worker is None:
+        history._worker.cancel()
+    if dialog._load_worker is not None and dialog._load_worker.isRunning():
+        dialog._load_worker.cancel()
 
 
 def _setup_header(dialog: PlcLabelPrintDialog, root: QVBoxLayout) -> None:

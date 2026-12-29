@@ -2170,3 +2170,24 @@ mypy bestanden. CodeScene erfasste plc_shipment (8.84), reconciliation
 (8.4), release_guard (10), test_shipping_review (10) und
 test_shipping_releases (10). Safeguard 5/5 bestanden. Die Beobachtung
 durch eine Testperson bleibt offen.
+
+### T13 · Schließen während laufender Leseabfragen
+
+test_t13_close_during_pending_reads hielt Bestell- und Archivabfrage an.
+Nach Schließen des Fensters zeigte der Verlauf zunächst noch eine Warnung
+und die Bestellabfrage änderte den Status. Die Lesevorgänge werden beim
+Schließen jetzt abgebrochen. Der Test bestätigt den unveränderten Status
+und das Ausbleiben der Warnung.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_review.py tests/ui/test_shipping_dispatch.py --tb=short -x -o faulthandler_timeout=35
+.venv/Scripts/python -m pytest -q tests/unit/test_shipping_releases.py tests/ui/test_shipping_review.py tests/ui/test_shipping_dispatch.py tests/unit/test_shipping_evidence.py --tb=short -x -o faulthandler_timeout=35
+```
+
+54 Qt-Tests und 102 kombinierte Tests bestanden. Beim lokalen Versuch mit
+zusätzlicher Beobachtung der Objektfreigabe blieb ein T15-Lauf nach dem
+ersten Screenshot stehen und wurde beendet. Die vier T15-Varianten liefen
+anschließend regulär und mit Beobachtung erfolgreich. Der frühere
+Windows-Zugriffsfehler trat erneut nicht auf. Die Ursache bleibt ungeklärt.
+Ruff und gezieltes mypy bestanden. CodeScene erfasste shipping_workspace
+(9.24) und test_plc_evidence_dialog (10). Safeguard 2/2 bestanden.
