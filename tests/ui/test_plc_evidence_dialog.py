@@ -66,8 +66,8 @@ def test_evidence_dialog_confirms_scanned_code_for_specific_package(qtbot: objec
     dialog._reload()  # noqa: SLF001
     qtbot.waitUntil(lambda: dialog._worker is None, timeout=3000)  # noqa: SLF001
     details = dialog._details.toPlainText()  # noqa: SLF001
-    assert "Post-Annahme: 10.11.2026 10:00" in details
-    assert "Zustellung: 11.11.2026 11:00" in details
+    assert "Post-Annahme: 10.11.2026 10:00 · ohne Zeitzone · XML" in details
+    assert "Zustellung: 11.11.2026 11:00 · ohne Zeitzone · XML" in details
 
 
 def _entry() -> PlcParcelEvidence:

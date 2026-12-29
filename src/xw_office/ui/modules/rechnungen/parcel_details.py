@@ -20,13 +20,13 @@ def parcel_html(entry: PlcParcelEvidence) -> str:
     accepted_abroad = event_time(entry, "ANI")
     delivered = event_time(entry, "ZUS")
     acceptance_note = (
-        "Post-Annahme: " + accepted
+        "Post-Annahme: " + accepted + " · XML"
         if accepted else "Post-Annahme: nicht aus importierten Ereignissen belegt"
     )
     if accepted_abroad:
-        acceptance_note += "<br>Annahme im Ausland: " + accepted_abroad
+        acceptance_note += "<br>Annahme im Ausland: " + accepted_abroad + " · XML"
     delivery_note = (
-        "Zustellung: " + delivered
+        "Zustellung: " + delivered + " · XML"
         if delivered else "Zustellung: nicht aus importierten Ereignissen belegt"
     )
     return (

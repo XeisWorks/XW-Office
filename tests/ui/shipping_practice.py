@@ -22,7 +22,7 @@ def observe_search(dialog):
             history._search.text().strip().upper(),
             history._list.count(),
             history._current_entry().package_number if history._current_entry() else None,
-            "Post-Annahme: 10.11.2026 09:00" in details,
+            "Post-Annahme: 10.11.2026 09:00 · Wien (CET) · XML" in details,
             "2026-11-10T08:00:00Z" in details and "XML-SHA-256" in details,
         ))
 

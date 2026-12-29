@@ -2274,3 +2274,30 @@ weitere Regressionstests bestanden. Die drei Läufe decken T01 bis T15
 und die angrenzenden Bestandsfunktionen ab. Der zuvor beobachtete
 Windows-Zugriffsfehler trat nicht erneut auf. Die Ursache bleibt offen.
 Die mündliche Zuordnung durch eine Testperson steht weiterhin aus.
+
+### T09 und T13 · Zeitquelle beim Wechsel zum Packen
+
+Die native Aufnahme vor dem Wechsel zeigte die XML-Quelle bei der
+Zustellung, bei der Post-Annahme erst in der Ereignisliste. Jetzt steht
+XML direkt bei jeder belegten Annahme, Auslandsannahme und Zustellung.
+Der Test prüft die Quelle neben der Zeit und zusätzlich den Dateinachweis.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_timeline.py --tb=short -x
+foreach ($scale in "0.8","1","1.2") {
+  $env:QT_SCALE_FACTOR=$scale
+  .venv/Scripts/python -m pytest -q .tmp/shipping/test_followup_screen.py --tb=short -x
+}
+```
+
+34 bestanden. Der lokale Screenshot-Test verwendet den bestehenden
+test_t13_rest_after_sku_search und erfasst zusätzlich den Suchtreffer.
+Je vier bestanden bei 100, 125 und 150 Prozent in beiden Themen und
+Dialoggrößen. Sichtprüfung unter .tmp/shipping für partial-search-dark_gold-960-1.5.png
+sowie die vorherigen Aufnahmen partial-search-light_gold-960-1.0.png
+und partial-followup-light_gold-960-1.0.png. Paket 1, vier Stück,
+Annahmezeit und Quelle sichtbar. Im Packentwurf sechs offen, vier
+zugeteilt, zwei Rest. Ruff und gezieltes mypy bestanden. CodeScene
+erfasste parcel_details, shipping_practice, test_shipping_timeline
+und test_plc_evidence_dialog mit je 10. Safeguard 4/4 bestanden.
+Die Bedienbeobachtung bleibt offen.

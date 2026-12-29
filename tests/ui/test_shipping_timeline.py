@@ -111,7 +111,7 @@ def test_t09_t13_combined_timeline(qtbot, monkeypatch, tmp_path, qapp):
                    "2026-11-10T08:00:00Z"):
         assert source in detail
     assert "Post-Annahme: 10.11.2026 09:00 · Wien" in detail
-    assert "Zustellung: 12.11.2026 13:00 · ohne Zeitzone" in detail
+    assert "Zustellung: 12.11.2026 13:00 · ohne Zeitzone · XML" in detail
     assert "ANI" not in detail
     bar = history._details.verticalScrollBar()
     bar.setValue(bar.maximum())
@@ -380,8 +380,8 @@ def test_t09_dst_fallback_in_history(qtbot, monkeypatch, tmp_path):
     history._search.setText("BK-01")
     history._list.setCurrentRow(1)
     detail = history._details.toPlainText()
-    assert "Post-Annahme: 25.10.2026 02:55 · Wien (CEST)" in detail
-    assert "Zustellung: 25.10.2026 02:05 · Wien (CET)" in detail
+    assert "Post-Annahme: 25.10.2026 02:55 · Wien (CEST) · XML" in detail
+    assert "Zustellung: 25.10.2026 02:05 · Wien (CET) · XML" in detail
     assert detail.index("02:55:00+02:00") < detail.index("02:05:00+01:00")
 
 
