@@ -2255,3 +2255,22 @@ Bei widersprüchlichem Status, Mengen oder IDs bleibt der Versand gesperrt.
 Konfliktvarianten bestanden. Ruff und gezieltes mypy bestanden. CodeScene
 erfasste order_cache (7.86), client (1.95), test_shipping_review (10).
 Safeguard 3/3 bestanden. Die Bedienbeobachtung bleibt offen.
+
+### Abschließender gemeinsamer Regressionstest
+
+Am Stand 22a02f09 wurden die drei Testgruppen aus dem Abschnitt
+„Nachweis im aktuellen Stand“ erneut ausgeführt. Die Testdaten waren
+synthetisch. Der lokale PostgreSQL-16-Testcontainer wurde entfernt.
+
+```powershell
+$env:XW_SHIPPING_TEST_PORT="$testPort"
+.venv/Scripts/python -m pytest -q (rg --files tests/unit | rg 'test_(plc|packing_list|repositories|inventory_start_workflow|start_run_history|shipping_evidence|post_tracking)') --tb=short tests/unit/test_shipping_releases.py tests/unit/test_shipping_postgres.py tests/unit/test_shipping_print.py tests/unit/test_shipping_adjustments.py tests/unit/test_shipping_plan.py tests/unit/test_shipping_countries.py -x
+.venv/Scripts/python -m pytest -q tests/ui/test_rechnungen_view_smoke.py tests/ui/test_plc_label_dialog_feedback.py tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_workspace.py tests/ui/test_tagesgeschaeft_lieferkorrektur_badges.py tests/ui/test_shipping_dispatch.py --tb=short tests/ui/test_shipping_timeline.py tests/ui/test_shipping_keyboard.py tests/ui/test_packing_actions.py tests/ui/test_shipping_review.py -x -o faulthandler_timeout=45
+.venv/Scripts/python -m pytest -q tests/unit/test_invoice_processing_count.py tests/unit/test_invoice_processing_fullflow.py tests/unit/test_invoice_processing_service.py tests/unit/test_print_queue.py tests/unit/test_rechnungen_product_print.py tests/ui/test_plc_statistics_dialog.py tests/ui/test_rechnungen_download_links.py tests/ui/test_rechnungen_search.py tests/integration/test_rechnungen_rapid_switch.py --tb=short -x
+```
+
+259 Fachtests einschließlich PostgreSQL, 356 native Qt-Tests und 185
+weitere Regressionstests bestanden. Die drei Läufe decken T01 bis T15
+und die angrenzenden Bestandsfunktionen ab. Der zuvor beobachtete
+Windows-Zugriffsfehler trat nicht erneut auf. Die Ursache bleibt offen.
+Die mündliche Zuordnung durch eine Testperson steht weiterhin aus.
