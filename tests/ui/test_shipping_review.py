@@ -469,8 +469,9 @@ def test_t10_remote_review_without_local_pdf(qtbot, monkeypatch, tmp_path):
 
 
 
-@pytest.mark.parametrize("conflict", ["status", "quantity", "order"])
-def test_t15_conflicting_wix_aliases(qtbot, monkeypatch, tmp_path, conflict):
+@pytest.mark.parametrize("case", [(field, expired) for field in ("status", "quantity", "order")
+                                   for expired in (False, True)])
+def test_t15_conflicting_wix_aliases(qtbot, monkeypatch, tmp_path, case):
     import sqlite3
     from xw_office.services.wix.order_cache import WixOrderCache
 
@@ -480,11 +481,14 @@ def test_t15_conflicting_wix_aliases(qtbot, monkeypatch, tmp_path, conflict):
     cache.put_order(site_id="demo", account_id="demo", reference="42", order=order)
     changes = {"status": ("fulfillmentStatus", "FULFILLED"), "quantity": ("quantity", 5),
                "order": ("id", "OTHER")}
+    conflict, expired = case
     field, value = changes[conflict]
     path = "$.lineItems[0].quantity" if conflict == "quantity" else "$." + field
     with sqlite3.connect(cache.path) as con:
         con.execute("UPDATE wix_order_cache SET order_json=json_set(order_json, ?, ?) WHERE reference=?",
                     (path, value, "DEMO-15"))
+        if expired:
+            con.execute("UPDATE wix_order_cache SET fetched_at=0")
     client = WixOrdersClient(order_cache=cache)
     monkeypatch.setattr(client, "has_credentials", lambda: True)
     monkeypatch.setattr(client, "_cache_scope", lambda: ("demo", "demo"))

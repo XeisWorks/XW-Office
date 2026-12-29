@@ -102,7 +102,16 @@ class WixOrderCache:
         order = payload if isinstance(payload, dict) else {}
         return CachedWixOrder(found=True, order=order, age_seconds=age)
 
-    def shipping_aliases_agree(self, site: str, account: str, reference: str, order: dict[str, Any]) -> bool:
+    def shipping_conflict(self, site: str, account: str, reference: str, order: dict[str, Any] | None) -> bool:
+        """Check expired snapshots for conflicts without using them as current order data."""
+        if order is None:
+            previous = self.get_order(site_id=site, account_id=account, reference=reference, max_age_seconds=None)
+            if previous is None or not previous.found:
+                return False
+            order = previous.order
+        return not self._shipping_aliases_agree(site, account, reference, order)
+
+    def _shipping_aliases_agree(self, site: str, account: str, reference: str, order: dict[str, Any]) -> bool:
         """Check the order number and ID together, including stale aliases."""
         refs = self._order_references(reference, order)
         placeholders = ", ".join("?" for _ in refs)
@@ -112,7 +121,10 @@ class WixOrderCache:
                     WHERE site_id = ? AND account_id = ? AND reference IN ({placeholders})""",
                 (site, account, *refs),
             ).fetchall()
-        return bool(rows) and all(row["found"] and json.loads(row["order_json"]) == order for row in rows)
+        try:
+            return bool(rows) and all(row["found"] and json.loads(row["order_json"]) == order for row in rows)
+        except json.JSONDecodeError:
+            return False
 
     def put_order(
         self,

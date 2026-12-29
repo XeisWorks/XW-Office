@@ -2238,3 +2238,20 @@ im Konfliktfall.
 order_cache (7.86), client (1.95) und test_shipping_review (10).
 Ausgangswerte erhalten, bestehende Komplexitätsbefunde in den Wix-Modulen.
 Safeguard 3/3 bestanden. Die Bedienbeobachtung bleibt offen.
+
+### T15 · Cache-Frist und Konflikte
+
+Bei abgelaufenen Cache-Einträgen erreichte der erste Test die Attrappe für
+den Wix-Abruf. Die Konfliktprüfung berücksichtigt nun vor dem Abruf auch
+abgelaufene Einträge. Deren Mengen dienen ausschließlich dem Vergleich.
+Bei widersprüchlichem Status, Mengen oder IDs bleibt der Versand gesperrt.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_review.py tests/unit/test_wix_order_cache.py tests/unit/test_wix_orders_client.py --tb=short -x
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_review.py -k conflicting_wix_aliases --tb=short -x
+```
+
+88 bestanden. Nach Zusammenfassung der Testparameter erneut alle sechs
+Konfliktvarianten bestanden. Ruff und gezieltes mypy bestanden. CodeScene
+erfasste order_cache (7.86), client (1.95), test_shipping_review (10).
+Safeguard 3/3 bestanden. Die Bedienbeobachtung bleibt offen.

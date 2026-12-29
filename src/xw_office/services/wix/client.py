@@ -1964,12 +1964,12 @@ class WixOrdersClient:
         if not ref:
             return None
         cached = self._cached_order(ref)
+        if self._order_cache is not None and self._order_cache.shipping_conflict(*self._cache_scope(), ref, cached):
+            return {"meta": {"wix_fulfillment_status": "CONFLICT"}, "shipping": {}, "items": []}
         if cached is None:
             return None
         if not cached:
             return {"meta": {}, "shipping": {}, "items": []}
-        if self._order_cache is not None and not self._order_cache.shipping_aliases_agree(*self._cache_scope(), ref, cached):
-            return {"meta": {"wix_fulfillment_status": "CONFLICT"}, "shipping": {}, "items": []}
         if not isinstance(cached.get("lineItems"), list):
             return None
         if self._shipping_address_is_name_only(cached):
