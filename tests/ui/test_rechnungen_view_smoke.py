@@ -1497,13 +1497,33 @@ def assert_t05_invalid_original_blocked(view, qtbot, monkeypatch, packlist):
     assert not opened
 
 
+def verified_archive(qtbot, monkeypatch, tmp_path):
+    from tests.unit.test_shipping_evidence import repository
+    from xw_office.repositories.plc_shipment import PlcShipmentRepository
+    from xw_office.services.plc import shipment_documents
+
+    container, service = _build_rechnungen_test_container()
+    repo = repository(tmp_path)
+    container.register(PlcShipmentRepository, lambda _: repo)
+    monkeypatch.setattr(RechnungenView, "_prime_plc_archive_index", lambda *_: None)
+    view = RechnungenView(container)
+    qtbot.addWidget(view)
+    summary = service._open
+    view._summaries = [summary]
+    view._table.set_data([summary.as_table_row()])
+    view._table.select_source_row(0)
+    label = tmp_path / "label.pdf"
+    label.write_bytes(b"%PDF-1.7 synthetic")
+    shipment_documents.archive(repo.ledger, repo.scope(summary.id), "label", "demo", label)
+    return view, container, label
+
+
 def test_archived_plc_reprint_runs_off_ui_thread_and_ignores_duplicate(
     qtbot: object,
     monkeypatch: object,
+    tmp_path: Path,
 ) -> None:
-    container, _invoice_service = _build_rechnungen_test_container()
-    view = RechnungenView(container)
-    qtbot.addWidget(view)
+    view, container, label = verified_archive(qtbot, monkeypatch, tmp_path)
     started = Event()
     release = Event()
     calls: list[tuple[int, object, str, str]] = []
@@ -1529,12 +1549,12 @@ def test_archived_plc_reprint_runs_off_ui_thread_and_ignores_duplicate(
     timer = QTimer(view)
     timer.timeout.connect(lambda: heartbeat.append(True))
     timer.start(5)
-    view._reprint_archived_plc_documents("label.pdf", "", "20844")  # noqa: SLF001
+    view._reprint_archived_plc_documents(str(label), "", "20844")  # noqa: SLF001
     qtbot.waitUntil(started.is_set)  # type: ignore[attr-defined]
     qtbot.waitUntil(lambda: bool(heartbeat))  # type: ignore[attr-defined]
     view._reprint_archived_plc_documents("duplicate.pdf", "", "20844")  # noqa: SLF001
     assert len(calls) == 1
-    assert calls[0] == (calls[0][0], container, "label.pdf", "20844")
+    assert calls[0] == (calls[0][0], container, str(label), "20844")
     assert calls[0][0] != ui_thread_id
     release.set()
     qtbot.waitUntil(  # type: ignore[attr-defined]
@@ -1549,10 +1569,9 @@ def test_archived_plc_reprint_runs_off_ui_thread_and_ignores_duplicate(
 def test_archived_plc_reprint_worker_is_waited_for_during_shutdown(
     qtbot: object,
     monkeypatch: object,
+    tmp_path: Path,
 ) -> None:
-    container, _invoice_service = _build_rechnungen_test_container()
-    view = RechnungenView(container)
-    qtbot.addWidget(view)
+    view, container, label = verified_archive(qtbot, monkeypatch, tmp_path)
     started = Event()
     release = Event()
 
@@ -1565,7 +1584,7 @@ def test_archived_plc_reprint_worker_is_waited_for_during_shutdown(
         "xw_office.ui.modules.rechnungen.view.queue_archived_plc_label",
         queue_label,
     )
-    view._reprint_archived_plc_documents("label.pdf", "", "20844")  # noqa: SLF001
+    view._reprint_archived_plc_documents(str(label), "", "20844")  # noqa: SLF001
     qtbot.waitUntil(started.is_set)  # type: ignore[attr-defined]
     view.request_shutdown()
     assert not view.shutdown_complete()
@@ -1576,10 +1595,9 @@ def test_archived_plc_reprint_worker_is_waited_for_during_shutdown(
 def test_archived_plc_reprint_reports_queue_errors(
     qtbot: object,
     monkeypatch: object,
+    tmp_path: Path,
 ) -> None:
-    container, _invoice_service = _build_rechnungen_test_container()
-    view = RechnungenView(container)
-    qtbot.addWidget(view)
+    view, container, label = verified_archive(qtbot, monkeypatch, tmp_path)
     warnings: list[str] = []
     reported = Event()
 
@@ -1595,7 +1613,7 @@ def test_archived_plc_reprint_reports_queue_errors(
         queue_label,
     )
     monkeypatch.setattr(QMessageBox, "warning", warning)
-    view._reprint_archived_plc_documents("label.pdf", "", "20844")  # noqa: SLF001
+    view._reprint_archived_plc_documents(str(label), "", "20844")  # noqa: SLF001
     qtbot.waitUntil(reported.is_set)  # type: ignore[attr-defined]
 
     assert len(warnings) == 1
@@ -5885,3 +5903,86 @@ def test_t13_switch_invoice_during_archive_lookup(qtbot, monkeypatch, tmp_path):
     assert not view._print_packing_lists_menu.isEnabled()
     view._reprint_archived_packing_list(str(old), first.order_reference)
     assert view._archived_packing_list_worker is None
+
+
+def test_t05_no_selection_or_mixed_customs_reprint(qtbot, monkeypatch, tmp_path):
+    from xw_office.repositories.plc_shipment import PlcShipmentRepository
+    from xw_office.services.plc import shipment_documents
+    from xw_office.services.plc.customs_document import customs_a5_print_path
+    from xw_office.ui.modules.rechnungen import view as invoices
+
+    view, container, label = verified_archive(qtbot, monkeypatch, tmp_path)
+    repo = container.resolve(PlcShipmentRepository)
+    scope = repo.scope(view._selected_summary().id)
+    calls = []
+    errors = []
+    monkeypatch.setattr(invoices, "queue_archived_plc_label", lambda *args: calls.append(args) or "label")
+    monkeypatch.setattr(invoices, "queue_archived_plc_customs", lambda *args: calls.append(args) or "customs")
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: errors.append(args))
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: None)
+    with monkeypatch.context() as missing:
+        missing.setattr(view, "_selected_summary", lambda: None)
+        view._reprint_archived_plc_documents(str(label), "", "42")
+        assert view._archived_plc_reprint_worker is None
+
+    for key in ("other", "demo"):
+        source = tmp_path / f"{key}.pdf"
+        printable = customs_a5_print_path(source)
+        printable.parent.mkdir(exist_ok=True)
+        for path, kind in ((source, "customs"), (printable, "customs_print")):
+            path.write_bytes(b"%PDF-1.7 " + path.name.encode())
+            shipment_documents.archive(repo.ledger, scope, kind, key, path)
+        view._reprint_archived_plc_documents(str(label), str(source), "42")
+        qtbot.waitUntil(lambda: view._archived_plc_reprint_worker is None)
+        if key == "other":
+            assert not calls and len(errors) == 1
+    assert [args[1] for args in calls] == [str(label), str(printable)]
+    printable.write_bytes(b"modified")
+    view._reprint_archived_plc_documents(str(label), str(source), "42")
+    qtbot.waitUntil(lambda: view._archived_plc_reprint_worker is None)
+    assert len(calls) == len(errors) == 2
+
+
+def test_t05_original_menu_reprint(qtbot, monkeypatch, tmp_path):
+    from dataclasses import replace
+    from xw_office.repositories.plc_shipment import PlcShipmentRepository
+    from xw_office.services.plc import shipment_documents
+    from xw_office.ui.modules.rechnungen import view as invoices
+    from tests.unit.test_shipping_evidence import context, item
+
+    view, container, _ = verified_archive(qtbot, monkeypatch, tmp_path)
+    summary = view._selected_summary()
+    repo = container.resolve(PlcShipmentRepository)
+    archive = PlcLabelArchive(tmp_path)
+    view._plc_label_archive = archive
+    view._plc_archive_index_ready = True
+    root = archive.packing_lists_dir
+    root.mkdir(exist_ok=True)
+    order = summary.order_reference
+    number = summary.invoice_number
+    legacy = root / f"packlisten_{order}_20261109_120000.pdf"
+    legacy.write_bytes(b"%PDF-1.7 old")
+    original = shipment_documents.packing(
+        repo.ledger, repo.scope(summary.id), root, (replace(context(item()), reference=order, invoice_number=number),)
+    )
+    calls = []
+    errors = []
+    monkeypatch.setattr(invoices, "queue_packing_lists", lambda *args: calls.append(args) or "packing")
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: errors.append(args))
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: None)
+    view._plc_archive_lookup_cache.clear()
+    view._update_plc_controls()
+    qtbot.waitUntil(lambda: len(view._selected_packing_list_paths) == 2)
+    view._populate_packing_list_menus()
+    actions = view._print_packing_lists_menu.actions()
+    assert [action.isEnabled() for action in actions] == [True, False]
+    for content in (None, b"wrong", b""):
+        if content is not None:
+            if content:
+                original.path.write_bytes(content)
+            else:
+                original.path.unlink()
+        actions[0].trigger()
+        qtbot.waitUntil(lambda: view._archived_packing_list_worker is None)
+    assert len(errors) == 2
+    assert [args[1] for args in calls] == [str(original.path)]

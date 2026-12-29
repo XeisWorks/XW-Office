@@ -152,3 +152,11 @@ als Archivkandidat. Bei konkurrierenden Treffern entfällt dieser Hinweis.
 Die LIVE-Sperre bleibt bestehen. Beim Paketwechsel wählt der Verlauf die
 eindeutig belegte Packliste oder das belegte Label. Fehlt beides, ist die
 Dokumentauswahl leer. Archivkandidaten lassen sich gezielt auswählen.
+
+
+**RECHNUNGEN → Drucken → Archivierte Packlisten** bietet den Nachdruck
+für geprüfte Originale der ausgewählten Rechnung an. Bei PLC-Label und
+Zollformular prüft XW-Office die Originale und die A5-Druckfassung vor
+dem ersten Druckjob. Die Dokumente müssen zur selben Sendung gehören.
+Im Rückfragedialog ist Abbrechen vorausgewählt. TEST-Dateien liegen im
+Unterordner TEST. Auch die Suche bei einer doppelten Anfrage bleibt dort.

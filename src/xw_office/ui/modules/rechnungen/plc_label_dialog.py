@@ -5,6 +5,7 @@ import math
 from tempfile import TemporaryDirectory
 from PySide6.QtWidgets import QTabWidget
 from xw_office.ui.modules.rechnungen.plc_evidence_dialog import PlcEvidenceDialog
+from xw_office.services.plc.archived_reprint import verified_pair
 from xw_office.services.plc import allocation, documents, shipment_documents
 from xw_office.repositories.plc_shipment import PlcShipmentRepository
 
@@ -2307,6 +2308,7 @@ class PlcLabelPrintDialog(QDialog):
             archive_path = customs_path = customs_print_path = packing_list_path = None
             if packing_contexts and not self._manual_entry:
                 return self._finalize_shipment(shipment, result, packing_contexts)
+            archive = self._label_archive.for_mode(shipment.mode)
             label_job_id = customs_job_id = packing_list_job_id = ""
             try:
                 customs_pdf = webservice_result.shipment_documents
@@ -2318,11 +2320,11 @@ class PlcLabelPrintDialog(QDialog):
 
                 # Persist both remote documents before starting their print jobs.
                 if shipment.country_group == "NON_EU":
-                    customs_path = self._label_archive.save_customs_document(shipment, customs_pdf)
+                    customs_path = archive.save_customs_document(shipment, customs_pdf)
                 if not customs_only:
-                    archive_path = self._label_archive.save(shipment, webservice_result.pdf_bytes)
+                    archive_path = archive.save(shipment, webservice_result.pdf_bytes)
                 if customs_path is not None:
-                    customs_print_path = self._label_archive.ensure_customs_print_document(
+                    customs_print_path = archive.ensure_customs_print_document(
                         shipment, details=result.customs_print_details
                     )
 
@@ -2348,11 +2350,11 @@ class PlcLabelPrintDialog(QDialog):
 
                 if packing_contexts and any(context.items for context in packing_contexts):
                     document = documents.existing(
-                        self._label_archive.packing_lists_dir, shipment.invoice_id, packing_contexts
+                        archive.packing_lists_dir, shipment.invoice_id, packing_contexts
                     )
                     if document is None and len(shipment.parcels) >= 2:
                         document = documents.version(
-                            self._label_archive.packing_lists_dir, shipment.invoice_id, packing_contexts
+                            archive.packing_lists_dir, shipment.invoice_id, packing_contexts
                         )
                     if document is not None:
                         packing_list_path = document.path
@@ -2578,8 +2580,9 @@ class PlcLabelPrintDialog(QDialog):
 
     def _on_send_error(self, shipment: PlcShipmentDraft, exc: Exception) -> None:
         if isinstance(exc, PlcDuplicateShipmentError):
-            archive_path = self._label_archive.find(shipment)
-            customs_path = self._label_archive.find_customs_document(shipment)
+            archive = self._label_archive.for_mode(shipment.mode)
+            archive_path = archive.find(shipment)
+            customs_path = archive.find_customs_document(shipment)
             if archive_path is not None or (self._customs_only and customs_path is not None):
                 self._handle_duplicate_archived_label(shipment, archive_path)
                 return
@@ -2608,13 +2611,9 @@ class PlcLabelPrintDialog(QDialog):
         archive_path: Path | None,
     ) -> None:
         box = QMessageBox(self)
-        customs_path = self._label_archive.find_customs_document(shipment)
-        customs_print_path = self._label_archive.find_customs_print_document(shipment)
-        if customs_path is not None and customs_print_path is None:
-            try:
-                customs_print_path = self._label_archive.ensure_customs_print_document(shipment)
-            except Exception as exc:  # noqa: BLE001 - the PLC original remains available.
-                logger.warning("Archived customs A5 preparation failed path=%s: %s", customs_path, exc)
+        archive = self._label_archive.for_mode(shipment.mode)
+        customs_path = archive.find_customs_document(shipment)
+        customs_print_path = archive.find_customs_print_document(shipment)
         box.setWindowTitle("Zollerklärung bereits erstellt" if self._customs_only else "PLC-Sendung bereits erstellt")
         box.setIcon(QMessageBox.Icon.Question)
         box.setText(
@@ -2654,8 +2653,8 @@ class PlcLabelPrintDialog(QDialog):
             "Neue Zollerklärung erstellen" if self._customs_only else "Neues Label erstellen",
             QMessageBox.ButtonRole.ActionRole,
         )
-        box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
-        box.setDefaultButton(reprint_btn)
+        cancel = box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel)
         box.exec()
         clicked = box.clickedButton()
         if clicked is reprint_btn:
@@ -2667,20 +2666,17 @@ class PlcLabelPrintDialog(QDialog):
             )
             return
         if open_btn is not None and clicked is open_btn and archive_path is not None:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(os.fspath(archive_path)))
-            self._status.setText("Archiviertes PLC-Label geöffnet")
+            self._open_verified_archive(shipment, archive_path, "label")
             return
         if customs_open_btn is not None and clicked is customs_open_btn and customs_path is not None:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(os.fspath(customs_path)))
-            self._status.setText("Archiviertes PLC-Zolloriginal geöffnet")
+            self._open_verified_archive(shipment, customs_path, "customs")
             return
         if (
             customs_print_open_btn is not None
             and clicked is customs_print_open_btn
             and customs_print_path is not None
         ):
-            QDesktopServices.openUrl(QUrl.fromLocalFile(os.fspath(customs_print_path)))
-            self._status.setText("Archivierte A5-Druckfassung geöffnet")
+            self._open_verified_archive(shipment, customs_print_path, "customs_print")
             return
         if clicked is additional_btn:
             next_shipment = self._next_additional_shipment(shipment)
@@ -2691,6 +2687,21 @@ class PlcLabelPrintDialog(QDialog):
             )
             self._status.setText(f"{prefix}{next_shipment.reference} / {next_shipment.invoice_number}")
             self._start_send(next_shipment, "webservice")
+
+    def _open_verified_archive(self, shipment: PlcShipmentDraft, path: Path, kind: str) -> None:
+        def job() -> Path:
+            repo = self._container.resolve(PlcShipmentRepository)
+            scope = repo.scope(shipment.invoice_id, shipment.mode)
+            return shipment_documents.original_for_print(repo.ledger, scope, path, kind).path
+
+        worker = BackgroundWorker(job)
+        worker.signals.result.connect(self._display_verified_archive)
+        worker.signals.error.connect(self._on_archived_reprint_error)
+        worker.start()
+
+    def _display_verified_archive(self, path: Path) -> None:
+        if self.isVisible():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
     def _start_archived_reprint(
         self,
@@ -2707,31 +2718,21 @@ class PlcLabelPrintDialog(QDialog):
         self._status.setText("Archivierte PLC-Dokumente werden erneut eingereiht...")
 
         def job() -> _ArchivedReprintOutcome:
-            if customs_only:
-                if customs_path is None:
-                    raise RuntimeError("Keine archivierte Zollerklärung verfügbar.")
-                customs_job_id = self._queue_customs_document(
-                    customs_print_path or customs_path,
-                    shipment.reference,
-                )
-                return _ArchivedReprintOutcome(
-                    customs_only=True,
-                    customs_job_id=customs_job_id,
-                )
-            if archive_path is None:
-                raise RuntimeError("Kein archiviertes PLC-Label verfügbar.")
-            label_job_id = self._queue_webservice_label(archive_path, shipment.reference)
-            customs_job_id = ""
-            if customs_path is not None:
-                customs_job_id = self._queue_customs_document(
-                    customs_print_path or customs_path,
-                    shipment.reference,
-                )
-            return _ArchivedReprintOutcome(
-                customs_only=False,
-                label_job_id=label_job_id,
-                customs_job_id=customs_job_id,
+            repo = self._container.resolve(PlcShipmentRepository)
+            scope = repo.scope(shipment.invoice_id, shipment.mode)
+            label, customs = verified_pair(
+                repo.ledger, scope, None if customs_only else archive_path, customs_path
             )
+            required = customs if customs_only else label
+            if required is None:
+                raise ValueError("Archiviertes Original fehlt")
+            label_job_id = repo.ledger.queue(
+                label, lambda path: self._queue_webservice_label(path, shipment.reference), reprint=True
+            ) if label else ""
+            customs_job_id = repo.ledger.queue(
+                customs, lambda path: self._queue_customs_document(path, shipment.reference), reprint=True
+            ) if customs else ""
+            return _ArchivedReprintOutcome(customs_only, label_job_id, customs_job_id)
 
         worker = BackgroundWorker(job)
         worker.signals.result.connect(self._on_archived_reprint_result)

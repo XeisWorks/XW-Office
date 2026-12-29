@@ -116,6 +116,7 @@ from xw_office.services.inventory import InventoryService
 from xw_office.services.product_hub.inventory import InventoryV2Service
 from xw_office.services.mailing.outlook_compose import open_classic_outlook_draft
 from xw_office.services.plc.label_archive import PlcLabelArchive, packing_list_created
+from xw_office.services.plc.archived_reprint import verified_pair
 from xw_office.services.plc import documents, shipment_documents
 from xw_office.repositories.plc_shipment import PlcShipmentRepository
 from xw_office.services.printer_status.service import PrinterStatusService
@@ -6215,30 +6216,30 @@ class RechnungenView(QWidget):
                     QMessageBox.ButtonRole.ActionRole,
                 )
             new_btn = box.addButton("Neues Label erstellen", QMessageBox.ButtonRole.ActionRole)
-            box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
-            box.setDefaultButton(reprint_btn)
+            cancel = box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(cancel)
             box.exec()
             clicked = box.clickedButton()
             if clicked is reprint_btn:
                 reference = str(summary.order_reference or summary.invoice_number or summary.id or "").strip()
                 self._reprint_archived_plc_documents(
                     existing_label_path,
-                    existing_customs_print_path or existing_customs_path,
+                    existing_customs_path,
                     reference,
                 )
                 return
             if clicked is open_btn:
-                QDesktopServices.openUrl(QUrl.fromLocalFile(existing_label_path))
+                self._open_archived_plc_label(existing_label_path, "label")
                 return
             if customs_open_btn is not None and clicked is customs_open_btn and existing_customs_path:
-                QDesktopServices.openUrl(QUrl.fromLocalFile(existing_customs_path))
+                self._open_archived_plc_label(existing_customs_path, "customs")
                 return
             if (
                 customs_print_open_btn is not None
                 and clicked is customs_print_open_btn
                 and existing_customs_print_path
             ):
-                QDesktopServices.openUrl(QUrl.fromLocalFile(existing_customs_print_path))
+                self._open_archived_plc_label(existing_customs_print_path, "customs_print")
                 return
             if clicked is not new_btn:
                 return
@@ -7163,28 +7164,24 @@ class RechnungenView(QWidget):
 
         summary = self._selected_summary()
 
+        if summary is None:
+            return
+
         def job() -> _ArchivedPlcReprintResult:
-            if summary is not None:
-                repo = self._container.resolve(PlcShipmentRepository)
-                scope = repo.scope(summary.id)
-                label = shipment_documents.original_for_print(repo.ledger, scope, Path(label_path), "label")
-                customs = None
-                if customs_path:
-                    customs = shipment_documents.original_for_print(repo.ledger, scope, Path(customs_path), "customs_print")
-                label_id = repo.ledger.queue(
-                    label, lambda _: queue_archived_plc_label(self._container, label_path, reference), reprint=True
-                )
-                customs_id = repo.ledger.queue(
-                    customs, lambda _: queue_archived_plc_customs(self._container, customs_path, reference), reprint=True
-                ) if customs else ""
-                return _ArchivedPlcReprintResult(label_id, customs_id)
-            label_job_id = queue_archived_plc_label(self._container, label_path, reference)
-            customs_job_id = (
-                queue_archived_plc_customs(self._container, customs_path, reference)
-                if customs_path
-                else ""
+            repo = self._container.resolve(PlcShipmentRepository)
+            scope = repo.scope(summary.id)
+            label, customs = verified_pair(
+                repo.ledger, scope, Path(label_path), Path(customs_path) if customs_path else None
             )
-            return _ArchivedPlcReprintResult(label_job_id, customs_job_id)
+            if label is None:
+                raise ValueError("PLC-Label fehlt")
+            label_id = repo.ledger.queue(
+                label, lambda path: queue_archived_plc_label(self._container, str(path), reference), reprint=True
+            )
+            customs_id = repo.ledger.queue(
+                customs, lambda path: queue_archived_plc_customs(self._container, str(path), reference), reprint=True
+            ) if customs else ""
+            return _ArchivedPlcReprintResult(label_id, customs_id)
 
         worker = BackgroundWorker(job)
         worker.signals.result.connect(self._on_archived_plc_reprint_result)
@@ -7313,14 +7310,14 @@ class RechnungenView(QWidget):
             return
         self._open_archived_plc_label(path)
 
-    def _open_archived_plc_label(self, path: str) -> None:
+    def _open_archived_plc_label(self, path: str, kind: str = "label") -> None:
         summary = self._selected_summary()
         if summary is None:
             return
 
         def job() -> Path:
             repo = self._container.resolve(PlcShipmentRepository)
-            return shipment_documents.original_for_print(repo.ledger, repo.scope(summary.id), Path(path), "label").path
+            return shipment_documents.original_for_print(repo.ledger, repo.scope(summary.id), Path(path), kind).path
 
         def display(result: object) -> None:
             current = self._selected_summary()
@@ -7336,8 +7333,7 @@ class RechnungenView(QWidget):
         path = str(self._selected_plc_customs_path or "").strip()
         if not path:
             return
-        if not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
-            QMessageBox.warning(self, "Zolldokument oeffnen", "Das Zolldokument konnte nicht geoeffnet werden.")
+        self._open_archived_plc_label(path, "customs")
 
     def _on_open_invoice_pdf_clicked(self) -> None:
         summary = self._require_selected_invoice()

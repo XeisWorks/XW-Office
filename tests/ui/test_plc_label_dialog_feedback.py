@@ -387,13 +387,14 @@ def test_post_plc_archiving_and_queue_do_not_block_ui_or_allow_close(
     qtbot.addWidget(dialog)
     dialog.show()
     dialog._label_archive = PlcLabelArchive(tmp_path)  # noqa: SLF001
+    live = dialog._label_archive.save(replace(_shipment(), mode="LIVE"), b"%PDF-1.7 live")
     started = Event()
     release = Event()
     heartbeat: list[bool] = []
     shown: list[str] = []
 
     def queue_label(path: object, _reference: str) -> str:
-        assert dialog._label_archive.find(_shipment()) is not None  # noqa: SLF001
+        assert dialog._label_archive.for_mode("TEST").find(_shipment()) is not None  # noqa: SLF001
         started.set()
         assert release.wait(3)
         assert path
@@ -424,6 +425,8 @@ def test_post_plc_archiving_and_queue_do_not_block_ui_or_allow_close(
     qtbot.waitUntil(lambda: shown == ["PLC-Label erstellt"])  # type: ignore[attr-defined]
     qtbot.waitUntil(lambda: dialog._finalize_worker is None)  # type: ignore[attr-defined]  # noqa: SLF001
     assert plc_service.marked_jobs == ["print-job-async"]
+    assert live.read_bytes() == b"%PDF-1.7 live"
+    assert dialog._label_archive.for_mode("TEST").path_for(_shipment()).read_bytes() == b"%PDF-1.7\nPLC label"
     assert dialog._send_btn.isEnabled()  # noqa: SLF001
 
 
@@ -435,7 +438,16 @@ def test_archived_plc_reprint_queue_is_async_and_cannot_be_submitted_twice(
     qtbot.addWidget(dialog)
     dialog.show()
     shipment = _shipment()
+    from tests.unit.test_shipping_evidence import repository
+    from xw_office.repositories.plc_shipment import PlcShipmentRepository
+    from xw_office.services.plc import shipment_documents
+
+    repo = repository(tmp_path)
+    dialog._container.register(PlcShipmentRepository, lambda _: repo)
     archive_path = tmp_path / "archived-label.pdf"
+    archive_path.write_bytes(b"%PDF-1.7 synthetic")
+    scope = repo.scope(shipment.invoice_id, shipment.mode)
+    shipment_documents.archive(repo.ledger, scope, "label", "demo", archive_path)
     started = Event()
     release = Event()
     heartbeat: list[bool] = []
@@ -495,15 +507,15 @@ def test_customs_result_archives_both_pdfs_before_first_print_job(
     queue_order: list[str] = []
 
     def queue_label(_path: object, _reference: str) -> str:
-        assert dialog._label_archive.find(shipment) is not None  # noqa: SLF001
-        assert dialog._label_archive.find_customs_document(shipment) is not None  # noqa: SLF001
-        assert dialog._label_archive.find_customs_print_document(shipment) is not None  # noqa: SLF001
+        assert dialog._label_archive.for_mode("TEST").find(shipment) is not None  # noqa: SLF001
+        assert dialog._label_archive.for_mode("TEST").find_customs_document(shipment) is not None  # noqa: SLF001
+        assert dialog._label_archive.for_mode("TEST").find_customs_print_document(shipment) is not None  # noqa: SLF001
         queue_order.append("label")
         return "label-job"
 
     def queue_customs(print_path: object, _reference: str) -> str:
-        assert dialog._label_archive.find(shipment) is not None  # noqa: SLF001
-        assert dialog._label_archive.find_customs_document(shipment) is not None  # noqa: SLF001
+        assert dialog._label_archive.for_mode("TEST").find(shipment) is not None  # noqa: SLF001
+        assert dialog._label_archive.for_mode("TEST").find_customs_document(shipment) is not None  # noqa: SLF001
         assert Path(str(print_path)).parent.name == "print_ready"
         queue_order.append("customs")
         return "customs-job"
@@ -565,8 +577,8 @@ def test_customs_only_result_creates_and_prints_cn23_without_queuing_label(
     qtbot.waitUntil(lambda: shown == ["Zollerklärung erstellt"])  # type: ignore[attr-defined]
     qtbot.waitUntil(lambda: dialog._finalize_worker is None)  # type: ignore[attr-defined]  # noqa: SLF001
     assert dialog.windowTitle() == "Zollerklärung erstellen"
-    assert dialog._label_archive.find(shipment) is None  # noqa: SLF001
-    assert dialog._label_archive.find_customs_document(shipment) is not None  # noqa: SLF001
+    assert dialog._label_archive.for_mode("TEST").find(shipment) is None  # noqa: SLF001
+    assert dialog._label_archive.for_mode("TEST").find_customs_document(shipment) is not None  # noqa: SLF001
     assert queued == ["customs"]
     assert shown == ["Zollerklärung erstellt"]
 
@@ -679,9 +691,9 @@ def test_customs_result_keeps_both_archives_when_first_print_queue_fails(
 
     qtbot.waitUntil(lambda: bool(warnings))  # type: ignore[attr-defined]
     qtbot.waitUntil(lambda: dialog._finalize_worker is None)  # type: ignore[attr-defined]  # noqa: SLF001
-    assert dialog._label_archive.find(shipment) is not None  # noqa: SLF001
-    assert dialog._label_archive.find_customs_document(shipment) is not None  # noqa: SLF001
-    assert dialog._label_archive.find_customs_print_document(shipment) is not None  # noqa: SLF001
+    assert dialog._label_archive.for_mode("TEST").find(shipment) is not None  # noqa: SLF001
+    assert dialog._label_archive.for_mode("TEST").find_customs_document(shipment) is not None  # noqa: SLF001
+    assert dialog._label_archive.for_mode("TEST").find_customs_print_document(shipment) is not None  # noqa: SLF001
     assert warnings and "Lokal archiviert" in warnings[0]
 
 
@@ -1127,3 +1139,21 @@ def test_incomplete_wix_customs_weight_expands_details_automatically(qtbot: obje
 
     assert not dialog._customs_details.isHidden()  # noqa: SLF001
     assert "unvollständig" in dialog._customs_summary.text()  # noqa: SLF001
+
+
+def test_duplicate_uses_only_mode_archive(qtbot, monkeypatch, tmp_path):
+    from xw_office.services.plc.service import PlcDuplicateShipmentError
+
+    dialog = PlcLabelPrintDialog(_container(), None)
+    qtbot.addWidget(dialog)
+    archive = PlcLabelArchive(tmp_path)
+    dialog._label_archive = archive
+    shipment = _shipment()
+    archive.save(replace(shipment, mode="LIVE"), b"%PDF-1.7 live")
+    results = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: results.append(None))
+    monkeypatch.setattr(dialog, "_handle_duplicate_archived_label", lambda _, path: results.append(path))
+    dialog._on_send_error(shipment, PlcDuplicateShipmentError("duplicate"))
+    test = archive.for_mode("TEST").save(shipment, b"%PDF-1.7 test")
+    dialog._on_send_error(shipment, PlcDuplicateShipmentError("duplicate"))
+    assert results == [None, test]

@@ -952,3 +952,33 @@ CodeScene Baseline, Review und Safeguard für plc_shipment.py,
 evidence_archive.py, plc_evidence_dialog.py und test_shipping_timeline.py.
 Vier von vier geprüft. Neue komplexe Bedingung vereinfacht, Safeguard
 bestanden. Bestehende Komplexitätsbefunde in Repository und Dialog bleiben.
+
+
+### Nachdruck aus der Rechnung und TEST-Archiv
+
+T05 über das Rechnungsmenü in test_t05_original_menu_reprint. Das Altformat
+war für den Nachdruck gesperrt. Die geprüfte Packliste erzeugte einen
+simulierten Job. Nach Hashänderung und anschließendem Löschen gab es zwei
+Fehlermeldungen und keinen weiteren Job. test_t05_no_selection_or_mixed_customs_reprint
+prüfte die fehlende Auswahl, fremden Sendungsbezug und veränderte A5-Datei.
+Nur die zusammengehörigen Originale erzeugten einen Label- und einen Zolljob.
+Die bisherigen asynchronen Nachdrucktests verwenden jetzt verifizierte
+synthetische Originale. Im Rückfragedialog ist Abbrechen vorausgewählt.
+
+T08/T12 ergänzend mit test_duplicate_uses_only_mode_archive und
+test_post_plc_archiving_and_queue_do_not_block_ui_or_allow_close.
+Gleichnamige TEST- und LIVE-Dateien bleiben getrennt. Das TEST-Archiv
+löste zunächst einen Windows-Pfadfehler bei der Versionsdatei aus.
+Mit erweitertem Windows-Pfad bestand auch der Mehrpaketlauf.
+
+142 Fachtests und 271 Qt-Tests bestanden. Ruff und gezieltes mypy bestanden.
+CodeScene-Review und Safeguard erfassten alle sechs Python-Dateien
+archived_reprint, documents, plc_label_dialog, view, test_plc_label_dialog_feedback
+und test_rechnungen_view_smoke. Nach Auslagerung der Dokumentprüfung und
+Vereinfachung der Bedingung bestand der Safeguard. Die bestehenden
+Komplexitätsbefunde der großen Dialoge bleiben sichtbar. PostgreSQL und
+die DPI-Matrix wurden in diesem Durchlauf nicht wiederholt.
+
+Offen bleibt die Gegenbuchung je betroffener Zuordnung für Korrektur oder
+Storno gemäß Umsetzung.yaml. Die protokollierte Codekorrektur allein
+deckt diese Mengenregel nicht ab.

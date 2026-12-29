@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
+import os
 from tempfile import TemporaryDirectory
 from typing import Callable
 from uuid import uuid4
@@ -41,8 +42,21 @@ def archived_job(path: Path, request_key: str, submit: Callable[[Path], str]) ->
     return Document(path, digest(path), 1, claim).queue(submit)
 
 
-def checksums(root: Path, invoice_id: str) -> dict[str, str]:
+def _version_directory(root: Path, invoice_id: str) -> Path:
     directory = root / ".versions" / sha256(invoice_id.encode()).hexdigest()
+    if os.name != "nt":
+        return directory
+    # The two SHA-256 names can exceed MAX_PATH in a nested TEST archive.
+    absolute = str(directory.absolute())
+    if absolute.startswith("\\\\?\\"):
+        return directory
+    if absolute.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + absolute[2:])
+    return Path("\\\\?\\" + absolute)
+
+
+def checksums(root: Path, invoice_id: str) -> dict[str, str]:
+    directory = _version_directory(root, invoice_id)
     result = {}
     for metadata in directory.glob("*.json"):
         record = json.loads(metadata.read_text(encoding="utf-8"))
@@ -54,7 +68,7 @@ def checksums(root: Path, invoice_id: str) -> dict[str, str]:
 def _metadata(root: Path, invoice_id: str, contexts: tuple[PackingListContext, ...]) -> Path:
     snapshot = [asdict(context) for context in contexts]
     key = sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
-    return root / ".versions" / sha256(invoice_id.encode()).hexdigest() / f"{key}.json"
+    return _version_directory(root, invoice_id) / f"{key}.json"
 
 
 def existing(root: Path, invoice_id: str, contexts: tuple[PackingListContext, ...]) -> Document | None:
