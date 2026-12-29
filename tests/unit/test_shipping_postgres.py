@@ -171,6 +171,34 @@ def test_concurrent_reversal(workstations):
     assert reserve(second, "new", item(10, 1)).state == "reserved"
 
 
+@pytest.mark.parametrize("mode", ["LIVE", "TEST"])
+@pytest.mark.parametrize("early", [True, False])
+def test_t08_foreign_tenant_print_confirmation(workstations, tmp_path, mode, early):
+    from xw_office.repositories.shipping_print import print_job_id
+
+    first, second = workstations
+    first.tenant, second.tenant = "demo-one", "demo-two"
+    scope = first.scope("demo", mode)
+    original = shipment_documents.packing(first.ledger, scope, tmp_path, (context(item()),))
+    foreign = PlcShipmentService(SimpleNamespace(), second)
+    owner = PlcShipmentService(SimpleNamespace(), first)
+
+    def send(_path):
+        job = print_job_id()
+        if early:
+            assert not foreign.mark_printed_by_job_id(job)
+            receipt, = first.ledger.jobs(scope)[original.id]
+            assert receipt.job_id is None and receipt.confirmed is None
+        return job
+
+    job = first.ledger.queue(original, send)
+    assert not foreign.mark_printed_by_job_id(job)
+    receipt, = first.ledger.jobs(scope)[original.id]
+    assert receipt.confirmed is None
+    assert owner.mark_printed_by_job_id(job)
+    assert first.ledger.jobs(scope)[original.id][0].confirmed is not None
+
+
 def test_t06_early_print_confirmation(workstations, tmp_path):
     from xw_office.repositories.shipping_print import print_job_id
 

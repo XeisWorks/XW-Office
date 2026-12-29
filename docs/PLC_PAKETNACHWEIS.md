@@ -49,8 +49,8 @@ gleichen relativen Archivpfad verfügbar sein. Altdateien ohne verbindlichen
 Hash sind Kandidaten für den Abgleich. Der Nachdruck aus dem Rechnungsmenü
 verlangt eine hinterlegte Prüfsumme. Vor der Ausgabe prüft die Warteschlange
 Dokument-ID, Version, Archivschlüssel und Hash im gemeinsamen Speicher.
-Ein unklarer Druckstatus sperrt weitere
-Aufträge bis zur Klärung.
+Die Spooler-Bestätigung wird nur im Mandanten des Dokuments übernommen.
+Ein unklarer Druckstatus sperrt weitere Aufträge bis zur Klärung.
 
 **Verlauf → Nachbereitung fortsetzen** verwendet die gespeicherte PLC-Antwort
 und die geprüften Originale. Bei fehlendem Original oder unklarem Druckausgang

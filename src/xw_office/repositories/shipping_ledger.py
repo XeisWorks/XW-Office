@@ -186,17 +186,22 @@ class ShippingLedger:
                 result.setdefault(row.document_id, []).append(row)
         return result
 
-    def confirm(self, job: str) -> bool:
+    def confirm(self, job: str, *, tenant: str = "") -> bool:
         with self.transaction(job) as session:
             row = session.scalar(select(ShippingPrint).where(ShippingPrint.job_id == job))
             if row is None:
                 row = session.scalar(select(ShippingPrint).where(
                     ShippingPrint.claim == job, ShippingPrint.job_id.is_(None)
                 ).with_for_update())
-                if row is not None:
-                    row.job_id = job
             if row is None:
                 return False
+            original = session.get(ShippingDocument, row.document_id)
+            if original is None:
+                return False
+            scope = Scope(original.invoice_id, original.mode, tenant)
+            if original.scope != scope.key:
+                return False
+            row.job_id = job
             if row.confirmed is None:
                 row.confirmed = datetime.now(timezone.utc)
             return True
