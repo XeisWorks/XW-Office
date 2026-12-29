@@ -5791,6 +5791,20 @@ def test_start_stop_during_product_dialog_prevents_execution(qtbot: QtBot, monke
     assert not view._btn_stop.isEnabled()
 
 
+def verify_single_list(path):
+    import fitz
+
+    with fitz.open(path) as pdf:
+        assert len(pdf) == 1
+        page = pdf[0]
+        assert (page.rect.width, page.rect.height) == tuple(reversed(fitz.paper_size("a5")))
+        left = page.get_text(clip=fitz.Rect(0, 0, page.rect.width / 2, page.rect.height))
+        right = page.get_text(clip=fitz.Rect(page.rect.width / 2, 0, page.rect.width, page.rect.height))
+        assert left.count("PACKLISTE") == 1 and "PAKET 1 VON 1" in left
+        assert "3\nBergklang · A-01" in left and "Download" not in left
+        assert "Gewicht nicht erfasst" in left and not right
+
+
 def test_t01_shipping_from_selected_invoice(qtbot, monkeypatch, tmp_path):
     from types import SimpleNamespace
     from sqlalchemy import create_engine
@@ -5818,6 +5832,9 @@ def test_t01_shipping_from_selected_invoice(qtbot, monkeypatch, tmp_path):
     container.register(WixOrdersClient, lambda _: SimpleNamespace(
         has_credentials=lambda: True, get_cached_plc_order_context=lambda _: cache))
     jobs = []
+    calls = []
+    container.register(plc_label_dialog.PlcShipmentService, lambda _: SimpleNamespace(
+        submit_webservice=lambda *args, **kwargs: calls.append(args)))
     monkeypatch.setattr(plc_label_dialog, "queue_packing_lists", lambda *args: jobs.append(args) or "demo-job")
     view = RechnungenView(container)
     qtbot.addWidget(view)
@@ -5857,6 +5874,8 @@ def test_t01_shipping_from_selected_invoice(qtbot, monkeypatch, tmp_path):
     timeout.stop()
     assert observed == ["3"]
     assert len(jobs) == 1
+    assert not calls and not repository.list_parcel_evidence(invoice_id=summary.id)
+    verify_single_list(jobs[0][1])
     assert not repository.progress(summary.id)[0]
 
 

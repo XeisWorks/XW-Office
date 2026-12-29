@@ -182,3 +182,12 @@ Der Abgleich ordnet den vorhandenen Auftrag zu und protokolliert den
 Zeitpunkt der Prüfung. Ohne Nachweis bleibt die Sperre bestehen. Der
 Abgleich erzeugt keinen weiteren Job und behauptet keine Druckbestätigung.
 Anschließend kann **Nachbereitung fortsetzen** fehlende Schritte erledigen.
+
+
+**Packen → Nach Gewicht verteilen** gruppiert die bereits zugeteilten
+Mengen einschließlich Gratisstücken. Der Rest bleibt offen. Die Vorschau
+zeigt Warengewicht und Reserve. Erst Übernehmen ändert die Aufteilung.
+Das vorgeschlagene Bruttogewicht erscheint als Platzhalter. Für das Label
+die tatsächlichen Paketgewichte eingeben. Eine Liste ohne Wiegung trägt den
+Hinweis „Gewicht nicht erfasst“. Geänderte Stückgewichte erfordern bei
+Teillieferungen eine erneute Bestätigung.

@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QTabWidget
 from xw_office.ui.modules.rechnungen.plc_evidence_dialog import PlcEvidenceDialog
 from xw_office.services.plc.archived_reprint import verified_pair
 from xw_office.services.plc import allocation, documents, shipment_documents
+from xw_office.ui.modules.rechnungen import packing_distribution
 from xw_office.repositories.plc_shipment import PlcShipmentRepository
 
 from xw_office.ui.widgets.semantic_text import set_text_role
@@ -1254,10 +1255,13 @@ class PlcLabelPrintDialog(QDialog):
         # The table normally has one row per Wix item. Wix can, however, return
         # the same SKU in more than one line. Group those lines before packing
         # so every instance of the same product is guaranteed to stay together.
+        quantities = packing_distribution.draft(self)
+        if not quantities:
+            return
         product_groups: dict[str, list[tuple[int, WixOrderItem, float]]] = {}
         missing_weights: list[str] = []
         for row, item in enumerate(physical_items):
-            quantity = self._open_quantity_for_item(row, item)
+            quantity = quantities[row].physical
             if quantity <= 0:
                 continue
             unit_weight = float(item.unit_weight_kg or 0)
@@ -1334,20 +1338,14 @@ class PlcLabelPrintDialog(QDialog):
             )
             return
 
-        if self._workspace:
-            state = self._snapshot_parcel_state()
-            if state and any("+" in value for row in state[0] for value in row):
-                self._status.setText("Gratisstücke manuell verschieben")
-                return
-            from xw_office.ui.modules.rechnungen.shipping_workspace import confirm_distribution
-            if not confirm_distribution(self, bin_weights):
-                return
+        if not packing_distribution.confirm(self, bin_weights):
+            return
         self._package_count.blockSignals(True)
         self._package_count.setValue(len(bins))
         self._package_count.blockSignals(False)
         self._rebuild_parcel_controls()
 
-        if len(bins) == 1:
+        if len(bins) == 1 and not self._workspace:
             estimated_gross = bin_weights[0] + _PACKING_WEIGHT_RESERVE_KG
             self._weight_edit.setText(f"{estimated_gross:.2f}".replace(".", ","))
             self._status.setText(
@@ -1367,10 +1365,12 @@ class PlcLabelPrintDialog(QDialog):
                 for row, item, _line_weight in product_rows:
                     cell = self._packing_table.item(row + 1, 2 + package_index)
                     if cell is not None:
-                        cell.setText(str(self._open_quantity_for_item(row, item)))
+                        cell.setText(str(quantities[row]))
         self._packing_table.blockSignals(False)
         self._update_parcel_summaries()
-
+        if self._workspace:
+            packing_distribution.show_estimates(self, bin_weights, _PACKING_WEIGHT_RESERVE_KG)
+            return
         estimated_gross_weights = [weight + _PACKING_WEIGHT_RESERVE_KG for weight in bin_weights]
         for edit, estimated_gross in zip(self._parcel_weight_edits, estimated_gross_weights):
             edit.setText(f"{estimated_gross:.2f}".replace(".", ","))
@@ -1738,6 +1738,7 @@ class PlcLabelPrintDialog(QDialog):
         if not self._last_allocation_warnings:
             return True
         split = (self._snapshot_parcel_state(), self._weight_edit.text(), self._primary_order_number.text(),
+                 tuple(item.unit_weight_kg for item in self._packing_items if not item.is_digital),
                  self._secondary_order_number.text(), self._is_b2b_packing_order(), self._release_id)
         if split == self._confirmed_split:
             return True

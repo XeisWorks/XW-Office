@@ -5,6 +5,7 @@ from datetime import datetime
 from itertools import chain
 from typing import TYPE_CHECKING
 from collections.abc import Callable
+from xw_office.services.plc.packing_positions import check_positions, check_unused
 
 import fitz  # type: ignore[import-untyped]
 
@@ -19,14 +20,22 @@ def verify(data: bytes, sections: list[tuple[PackingListContext, int, int, list[
             width = page.rect.width / 2
             left = index % 2 * width
             clip = fitz.Rect(left, 0, left + width, page.rect.height)
+            check_positions(page, clip, rows, reissue_of)
             lines = page.get_text(clip=clip).splitlines()
-            expected = ["PACKLISTE", f"PAKET {context.package_number} VON {context.package_count}    ·    Blatt {number} von {count}",
-                        *_header(context), "Menge", "Inhalt"]
-            expected.extend(filter(None, chain.from_iterable(rows)))
-            if reissue_of is not None:
-                expected.append(_notice(reissue_of))
-            if lines[:-1] != expected or not lines[-1].startswith("XeisWorks · erstellt "):
-                raise ValueError(f"Paket {context.package_number} · Blatt {number}: Druckbereich unvollständig")
+            _check_text(lines, (context, number, count, rows), reissue_of)
+        check_unused(document, len(sections))
+
+
+def _check_text(lines: list[str], section: tuple[PackingListContext, int, int, list[tuple[str, str]]],
+                reissue_of: int | None) -> None:
+    context, number, count, rows = section
+    expected = ["PACKLISTE", f"PAKET {context.package_number} VON {context.package_count}    ·    Blatt {number} von {count}",
+                *_header(context), "Menge", "Inhalt"]
+    expected.extend(filter(None, chain.from_iterable(rows)))
+    if reissue_of is not None:
+        expected.append(_notice(reissue_of))
+    if lines[:-1] != expected or not lines[-1].startswith("XeisWorks · erstellt "):
+        raise ValueError(f"Paket {context.package_number} · Blatt {number}: Druckbereich unvollständig")
 
 
 def draw_slip(

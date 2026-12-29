@@ -1049,3 +1049,28 @@ plc_label_dialog, print_review, test_shipping_dispatch, test_shipping_timeline
 und test_shipping_postgres. Nach Auslagerung der Druckprüfung und der
 Dokumentaktionen bestand der Safeguard. Die bestehenden Komplexitätsbefunde
 in den großen Dialogen und im PLC-Service bleiben sichtbar.
+
+
+### Abgleich der YAML-Kriterien T01 bis T04
+
+| Fall | Nachweis im aktuellen Stand | Ergebnis |
+| --- | --- | --- |
+| T01 | test_t01_shipping_from_selected_invoice in test_rechnungen_view_smoke.py | Ab ausgewählter Rechnung zwei Aktionen. Ein Listenjob trotz wiederholtem Klick. A5 quer, genau eine bedruckte Hälfte mit drei Stück, ohne Download. Gewicht nicht erfasst. Kein PLC-Aufruf, keine Sendung und keine Anrechnung. Bestanden. |
+| T02 | test_t02_partial_live_workflow, test_t02_confirmation_per_draft und test_t02_multiple_label_print_policy in test_shipping_dispatch.py | 4 von 10, nach PDF weiterhin 10 offen. Nach dem Label 6 offen. Zwei verschiedene Sendungs-IDs mit je einem Paket, Referenzen 42 und 42-2. Ein Listenjob, zwei Labeljobs. Änderungen verlangen erneute Bestätigung. Enter allein löst keine Ausgabe aus. Bestanden. |
+| T03 | test_t03_b2b_live_manifest, test_t03_consumed_bonus_blocks_followup, test_t03_bonus_weight und test_t03_distribution_preserves_partial_and_bonus | Ausdruck 10+1, Manifest 11 physisch, 10 Basis und 1 gratis. Sperre bei B2C, Überbonus, verbrauchter Zugabe und zu geringem Bruttogewicht. Verteilung mit 4+1 erhält sechs offene Stück. Bestanden. |
+| T04 | test_t04_full_pdf, test_t04_oversized_position, test_t04_reject_silent_text_loss, test_t04_reject_failed_text_placement und test_t04_reject_misplaced_text | Alle 16 Kombinationen mit 1, 2, 3 und 20 Paketen sowie 16, 17, 18 und 40 Zeilen pro Paket geprüft. Titel, SKU, Mengen, Blattnummern und Fortsetzungen vollständig. Drei zunächst unerkannte Fehler bei Spalte, Zeile und ungenutzter Hälfte verhindern jetzt die PDF-Ausgabe. Alle 22 Prüfungen bestanden. |
+
+Die 260 gerenderten Seiten liegen unter .tmp/shipping/t04. Sichtprüfung
+der 16 Varianten in .tmp/shipping/t04-variants.png und einzeln
+T04-01-16-001.png, T04-03-18-003.png und T04-20-40-070.png.
+Die Gewichtsverteilung und der Wechsel der Paketanzahl wurden zusätzlich
+mit T11 und den bisherigen PLC-Gewichtstests geprüft.
+
+152 Fachtests und 276 Qt-Tests bestanden. PostgreSQL und die DPI-Matrix
+wurden in diesem Durchlauf ausgelassen. Ruff und gezieltes mypy bestanden.
+CodeScene-Review und Safeguard für alle neun Python-Dateien packing_pdf,
+packing_positions, packing_distribution, plc_label_dialog, shipping_workspace,
+test_rechnungen_view_smoke, test_shipping_dispatch, test_shipping_workspace
+und test_packing_list. Nach Auslagerung der Positionsprüfung und
+Gewichtsberechnung bestand der Safeguard. Die Bestätigung der Teillieferung
+bleibt eine lange Methode im PLC-Dialog.

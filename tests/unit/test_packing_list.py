@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import fitz
+import pytest
 
 from xw_office.services.plc.packing_list import PackingListContext, PackingListItem, PackingListService
 
@@ -93,3 +94,25 @@ def test_t05_reissue_is_separate_and_idempotent(tmp_path):
         assert pdf[0].get_text().count("Bergklang") == 40
     with pytest.raises(ValueError):
         shipment_documents.original_for_print(repo.ledger, scope, copy.path)
+
+
+@pytest.mark.parametrize("error", ["wrong_column", "wrong_row", "empty_half"])
+def test_t04_reject_misplaced_text(tmp_path, monkeypatch, error):
+    original = fitz.Page.insert_text
+
+    def misplaced(page, point, text, *args, **kwargs):
+        if text.startswith("Bergklang"):
+            x, y = point
+            if error == "wrong_column":
+                point = (x + 25, y)
+            elif error == "wrong_row":
+                point = (x, y + 6)
+            else:
+                original(page, (x + page.rect.width / 2, y), text, *args, **kwargs)
+        return original(page, point, text, *args, **kwargs)
+
+    monkeypatch.setattr(fitz.Page, "insert_text", misplaced)
+    with pytest.raises(ValueError, match="Druckbereich"):
+        context = PackingListContext("DEMO", "RE", "", 1, 1, None, (PackingListItem(3, "Bergklang"),))
+        PackingListService().generate_pdf((context,), output_dir=tmp_path)
+    assert not list(tmp_path.glob("*.pdf"))

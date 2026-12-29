@@ -398,7 +398,7 @@ def confirm_distribution(dialog: PlcLabelPrintDialog, weights: list[float]) -> b
     text = "\n".join(f"Paket {number} · {weight:.2f} kg Warengewicht" for number, weight in enumerate(weights, 1))
     box = QMessageBox(dialog)
     box.setWindowTitle("Verteilung prüfen")
-    box.setText(text)
+    box.setText(text + "\n\nJe Paket 0,8 kg Reserve. Bruttogewichte nach dem Packen eintragen.")
     accept = box.addButton("Übernehmen", QMessageBox.ButtonRole.AcceptRole)
     box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Cancel))
     box.exec()

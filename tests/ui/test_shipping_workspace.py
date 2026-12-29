@@ -543,3 +543,29 @@ def test_t10_demo_91_conflicting_progress(qtbot, monkeypatch, tmp_path, legacy):
     assert not repo.ledger.jobs(repo.scope("demo"))
     assert not dialog._release_id
     assert dialog._partial_fulfillments._read_local() == legacy
+
+
+def test_t03_distribution_preserves_partial_and_bonus(qtbot, monkeypatch, tmp_path):
+    from xw_office.ui.modules.rechnungen import shipping_workspace
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=2, quantity=10)
+    table = dialog._packing_table
+    dialog._packing_items[0].unit_weight_kg = 1.0
+    dialog._packing_items[1].unit_weight_kg = 1.0
+    dialog._packing_items[1].sku = "A-02"
+    table.item(1, 2).setText("4+1")
+    proposals = []
+    monkeypatch.setattr(shipping_workspace, "confirm_distribution", lambda _, weights: proposals.append(weights) or True)
+    dialog._auto_distribute_by_weight()
+    assert proposals == [[10.0, 5.0]]
+    assert dialog._package_count.value() == 2
+    assert [table.item(1, col).text() for col in (2, 3)] == ["0", "4+1"]
+    assert table.item(1, 5).text() == "6"
+    assert [edit.text() for edit in dialog._parcel_weight_edits] == ["", ""]
+    with pytest.raises(ValueError, match="Gewicht"):
+        dialog._build_parcels_and_packing_lists(reference="42", package_type="PC", allow_partial=True)
+    for edit, value in zip(dialog._parcel_weight_edits, ("10,8", "5,8")):
+        edit.setText(value)
+    _, contexts = dialog._build_parcels_and_packing_lists(reference="42", package_type="PC", allow_partial=True)
+    assert [context.items[0].quantity for context in contexts] == [10, 5]
+    assert contexts[1].items[0].bonus == 1

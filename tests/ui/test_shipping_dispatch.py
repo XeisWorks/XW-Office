@@ -76,12 +76,16 @@ def test_t02_partial_live_workflow(qtbot, monkeypatch, tmp_path):
     qtbot.waitUntil(lambda: dialog._packing_print_worker is None)
     assert len(accepted) == 1
     assert not repo.progress("demo")[0] and not jobs and not calls
+    assert dialog._packing_table.item(1, 1).text() == "10"
+    assert dialog._packing_table.item(1, 4).text() == "6"
     assert len(repo.ledger.originals(repo.scope("demo"))) == 1
     dialog._packing_print_btn.click()
     qtbot.waitUntil(lambda: dialog._packing_print_worker is None)
     send_label(qtbot, dialog)
     assert len(accepted) == 1
     assert repo.progress("demo")[0]["line-0"] == 4
+    first, = repo.list_parcel_evidence(invoice_id="demo")
+    assert first.package_count == 1 and first.contents[0]["base"] == 4
     assert [job[0] for job in jobs] == ["list", "label"]
     dialog.reject()
     followup = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
@@ -90,6 +94,9 @@ def test_t02_partial_live_workflow(qtbot, monkeypatch, tmp_path):
     assert followup._package_count.value() == 1
     send_label(qtbot, followup)
     assert [call.reference for call in calls] == ["42", "42-2"]
+    assert len(calls[0].parcels) == len(calls[1].parcels) == 1
+    entries = repo.list_parcel_evidence(invoice_id="demo")
+    assert entries[0].shipment_id != entries[1].shipment_id
     assert repo.progress("demo")[0]["line-0"] == 10
     assert [job[0] for job in jobs] == ["list", "label", "label"]
 
