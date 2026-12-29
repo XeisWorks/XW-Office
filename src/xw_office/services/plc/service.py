@@ -9,6 +9,7 @@ from pathlib import Path
 
 from xw_office.repositories.plc_shipment import PlcShipmentRepository
 from xw_office.services.plc.models import PlcShipmentDraft
+from xw_office.services.plc import shipment_documents
 from xw_office.services.plc.label_archive import PlcLabelArchive
 from xw_office.services.plc.recovery import Recovery
 from xw_office.services.plc.customs_document import PlcCustomsPrintDetails
@@ -20,8 +21,12 @@ from xw_office.services.plc.webservice import (
     PlcWebserviceRejectedError,
     PlcWebserviceResult,
     PlcWebserviceSettings,
-    PlcWebserviceTransportError,
 )
+
+
+def _check_mode(settings: PlcWebserviceSettings, shipment: PlcShipmentDraft) -> None:
+    if settings.mode != shipment.mode:
+        raise ValueError("Betriebsmodus von Auftrag und PLC-Zugang stimmt nicht überein")
 
 
 class PlcDuplicateShipmentError(PlcWebserviceError):
@@ -60,21 +65,17 @@ class PlcShipmentService:
         archive: PlcLabelArchive | ShipmentArchive | None = None,
     ) -> PlcWebserviceResult:
         request_key = shipment.request_fingerprint()
-        if settings.mode != shipment.mode:
-            raise ValueError("Betriebsmodus von Auftrag und PLC-Zugang stimmt nicht überein")
-        if shipment.mode == "LIVE" and packing_contexts and self._audit_repository is None:
-            raise PlcSubmissionBlockedError("Gemeinsamer Versandstand fehlt")
+        _check_mode(settings, shipment)
+        target = ShipmentArchive(archive, None) if isinstance(archive, PlcLabelArchive) else archive
+        self._check_documents(shipment, packing_contexts, target)
         self._reserve(request_key, shipment, packing_contexts)
         try:
             result = self._webservice_client.submit(settings, shipment)
         except PlcWebserviceRejectedError as exc:
             self._mark_failed(request_key, exc.error_code, exc.error_message)
             raise
-        except PlcWebserviceTransportError as exc:
-            # A timeout can occur after PLC accepted the request. Never resend it blindly.
-            self._mark_unknown(request_key, str(exc))
-            raise
         except PlcWebserviceError as exc:
+            # A timeout can occur after PLC accepted the request. Never resend it blindly.
             self._mark_unknown(request_key, str(exc))
             raise
 
@@ -82,26 +83,39 @@ class PlcShipmentService:
             with self._memory_lock:
                 self._memory_states[request_key] = "created"
         else:
-            self._accept(shipment, result, packing_contexts, archive)
+            self._accept(shipment, result, packing_contexts, target)
         return result
+
+    def _check_documents(self, shipment: PlcShipmentDraft, contexts: tuple[PackingListContext, ...],
+                         archive: ShipmentArchive | None) -> None:
+        if not contexts:
+            return
+        if self._audit_repository is None:
+            if shipment.mode == "LIVE":
+                raise PlcSubmissionBlockedError("Gemeinsamer Versandstand fehlt")
+            return
+        if archive is None:
+            return
+        target = archive.archive
+        repo = self._audit_repository
+        scope = repo.scope(shipment.invoice_id, shipment.mode)
+        shipment_documents.check_printed(repo.ledger, scope, contexts, target.for_mode(shipment.mode).packing_lists_dir)
+        shipment_documents.preflight(contexts)
 
     def _accept(self, shipment: PlcShipmentDraft, result: PlcWebserviceResult,
                 packing_contexts: tuple[PackingListContext, ...],
-                archive: PlcLabelArchive | ShipmentArchive | None) -> None:
-        customs_details = None
-        if isinstance(archive, ShipmentArchive):
-            customs_details = archive.customs
-            archive = archive.archive
+                archive: ShipmentArchive | None) -> None:
         request_key = shipment.request_fingerprint()
-        plan = Recovery.from_response(archive, shipment, result, packing_contexts) if archive else None
+        if archive is None:
+            self._record_response(request_key, result, None)
+            return
+        plan = Recovery.from_response(archive.archive, shipment, result, packing_contexts)
         try:
-            if archive and plan:
-                plan = plan.stage(archive, result, customs_details)
+            plan = plan.stage(archive.archive, result, archive.customs)
         finally:
             # A local disk or CN23 failure must never release accepted quantities.
             self._record_response(request_key, result, plan)
-        if archive and plan:
-            plan.verify_files(archive)
+        plan.verify_files(archive.archive)
 
     def _record_response(self, key: str, result: PlcWebserviceResult, plan: Recovery | None) -> None:
         assert self._audit_repository is not None
@@ -132,38 +146,43 @@ class PlcShipmentService:
         recorded = self._audit_repository.mark_printed_by_job_id(print_job_id) is not None
         return self._audit_repository.ledger.confirm(print_job_id) or recorded
 
+    @staticmethod
+    def _parcel_snapshots(shipment: PlcShipmentDraft, packing_contexts: tuple[PackingListContext, ...]
+                          ) -> tuple[dict[str, object], ...]:
+        if packing_contexts and (
+            len(packing_contexts) != len(shipment.parcels)
+            or sorted(context.package_number for context in packing_contexts)
+            != list(range(1, len(shipment.parcels) + 1))
+        ):
+            raise ValueError("Packlisten und PLC-Pakete stimmen nicht überein")
+        by_number = {context.package_number: context for context in packing_contexts}
+        for number, context in by_number.items():
+            parcel = shipment.parcels[number - 1]
+            if (context.reference, context.invoice_number, context.package_count, context.weight_kg) != (
+                shipment.reference, shipment.invoice_number, len(shipment.parcels), parcel.weight_kg
+            ):
+                raise ValueError("Packliste stimmt nicht mit dem bestätigten Auftrag überein")
+        return tuple(
+            {
+                "reference": parcel.reference,
+                "weight_kg": str(parcel.weight_kg),
+                "contents": [
+                    asdict(item) if item.line_id else {
+                        "quantity": item.quantity, "display_quantity": item.display_quantity,
+                        "name": item.name, "sku": item.sku,
+                    }
+                    for item in by_number[index].items
+                ] if index in by_number else [],
+            }
+            for index, parcel in enumerate(shipment.parcels, start=1)
+        )
+
     def _reserve(
         self, request_key: str, shipment: PlcShipmentDraft,
         packing_contexts: tuple[PackingListContext, ...] = (),
     ) -> None:
         if self._audit_repository is not None:
-            if packing_contexts and (
-                len(packing_contexts) != len(shipment.parcels)
-                or sorted(context.package_number for context in packing_contexts)
-                != list(range(1, len(shipment.parcels) + 1))
-            ):
-                raise ValueError("Packlisten und PLC-Pakete stimmen nicht überein")
-            by_number = {context.package_number: context for context in packing_contexts}
-            for number, context in by_number.items():
-                parcel = shipment.parcels[number - 1]
-                if (context.reference, context.invoice_number, context.package_count, context.weight_kg) != (
-                    shipment.reference, shipment.invoice_number, len(shipment.parcels), parcel.weight_kg
-                ):
-                    raise ValueError("Packliste stimmt nicht mit dem bestätigten Auftrag überein")
-            parcel_snapshots: tuple[dict[str, object], ...] = tuple(
-                {
-                    "reference": parcel.reference,
-                    "weight_kg": str(parcel.weight_kg),
-                    "contents": [
-                        asdict(item) if item.line_id else {
-                            "quantity": item.quantity, "display_quantity": item.display_quantity,
-                            "name": item.name, "sku": item.sku,
-                        }
-                        for item in by_number[index].items
-                    ] if index in by_number else [],
-                }
-                for index, parcel in enumerate(shipment.parcels, start=1)
-            )
+            parcel_snapshots = self._parcel_snapshots(shipment, packing_contexts)
             weight_kg = Decimal(str(sum(float(parcel.weight_kg) for parcel in shipment.parcels)))
             quote = quote_plc_price(
                 product_id=shipment.product_id,

@@ -910,3 +910,24 @@ Der lokale PostgreSQL-16-Testcontainer wurde entfernt. Ruff, gezieltes mypy
 und der CodeScene-Safeguard bestanden. Erfasst wurden plc_shipment, allocation,
 reconciliation, article_review, test_shipping_dispatch, test_shipping_evidence
 und test_shipping_releases.
+
+
+### Pakete & Versand · Dokumentprüfung vor dem PLC-Aufruf
+
+T05 reproduzierte eine verspätete Prüfung bei gelöschtem Original.
+Die PLC-Attrappe erhielt im ersten Lauf eine Anfrage vor dem Archivfehler.
+Nach der Korrektur blieben bei fehlender Datei, verändertem Hash,
+geändertem Gewicht und abweichender Menge die PLC-Aufrufe, Reservierungen
+und Anrechnungen bei null. Die Vorschau erzeugte keinen Archivstand.
+Der Dialog zeigte Version 1 und 2. Nach dem Druck der neuen Version
+wurde ausschließlich diese mit der Sendung verknüpft.
+
+T02 mit zwei Paketen bestätigte den angekündigten automatischen Listendruck
+mit einem Labeljob und einem Listenjob. Die vier PostgreSQL-Integrationsfälle
+liefen erneut mit einem lokalen Container, der anschließend entfernt wurde.
+
+Ruff, gezieltes mypy und der CodeScene-Safeguard bestanden. Erfasst wurden
+service, shipment_documents, plc_label_dialog, shipping_workspace und
+test_shipping_dispatch.
+
+Im abschließenden Lauf bestanden 146 Fachtests und 266 Qt-Tests.

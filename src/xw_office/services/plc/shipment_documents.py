@@ -85,27 +85,50 @@ def preflight(contexts: tuple[PackingListContext, ...]) -> None:
 
 
 def original_for_print(ledger: ShippingLedger, scope: Scope, path: Path, kind: str = "packing_list") -> Stored:
-    rows = [row for row in ledger.originals(scope) if row.archive_key == path.name and row.kind == kind]
+    rows = [row for row in ledger.originals(scope) if (row.archive_key, row.kind) == (path.name, kind)]
     if len(rows) != 1:
         raise ValueError("Original ohne eindeutigen Nachweis · Belege prüfen")
     row = rows[0]
     return Stored(row.id, documents.verify(path, row.sha256), row.sha256, row.version)
 
 
-def check_printed(ledger: ShippingLedger, scope: Scope, contexts: tuple[PackingListContext, ...]) -> str:
+def check_printed(ledger: ShippingLedger, scope: Scope, contexts: tuple[PackingListContext, ...],
+                  root: Path | None = None) -> str:
     jobs = ledger.jobs(scope)
     key = fingerprint("packing_list", snapshot(contexts))
-    unlinked = [row for row in ledger.originals(scope) if not row.shipment_key]
-    for row in unlinked:
+    originals = ledger.originals(scope)
+    if root is not None:
+        _verify_matching_version(originals, root, key)
+    unlinked = [row for row in originals if not row.shipment_key]
+    printed = _printed_version(unlinked, jobs, contexts[0].invoice_number)
+    if printed is None:
+        return ""
+    if printed.snapshot == key:
+        return f"Packliste bereits eingereiht · Version {printed.version}"
+    versions = {row.snapshot: f"Version {row.version}" for row in unlinked}
+    version = versions.get(key, "neue Fassung")
+    raise ValueError(f"Packliste veraltet · Version {printed.version} · {version} prüfen und drucken")
+
+
+def _printed_version(rows: list[ShippingDocument], jobs: dict[str, list[ShippingPrint]],
+                     invoice: str) -> ShippingDocument | None:
+    for row in rows:
         if row.kind != "packing_list" or row.id not in jobs:
             continue
         _check_jobs(jobs[row.id])
-        if json.loads(row.manifest)["contexts"][0]["invoice_number"] != contexts[0].invoice_number:
+        if json.loads(row.manifest)["contexts"][0]["invoice_number"] == invoice:
+            return row
+    return None
+
+
+def _verify_matching_version(originals: list[ShippingDocument], root: Path, key: str) -> None:
+    for row in originals:
+        if (row.kind, row.snapshot) != ("packing_list", key):
             continue
-        if row.snapshot == key:
-            return f"Packliste bereits eingereiht · Version {row.version}"
-        raise ValueError(f"Packliste veraltet · Version {row.version} · aktuelle Fassung prüfen und drucken")
-    return ""
+        path = root / row.archive_key
+        if not path.resolve().is_relative_to(root.resolve()):
+            raise ValueError("Ungültiger Archivschlüssel")
+        documents.verify(path, row.sha256)
 
 
 def _check_jobs(jobs: list[ShippingPrint]) -> None:

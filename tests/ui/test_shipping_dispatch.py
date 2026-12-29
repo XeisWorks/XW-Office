@@ -353,3 +353,89 @@ def test_t10_authorized_followup_from_historical_label(qtbot, monkeypatch, tmp_p
     reopened = workspace(qtbot, monkeypatch, tmp_path, status="FULFILLED", size=2, quantity=10)
     assert not any(reopened._packing_open_quantities)
     assert not reopened._step.isEnabled()
+
+
+@pytest.mark.parametrize("change", ["missing", "tampered", "weight", "quantity"])
+def test_t05_stale_document_before_label(qtbot, monkeypatch, tmp_path, change):
+    from PySide6.QtWidgets import QMessageBox
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
+    calls, jobs = [], []
+    repo = simulated_dispatch(dialog, monkeypatch, (calls, jobs))
+    monkeypatch.setattr(dialog, "_confirm_allocation_warnings", lambda **kwargs: True)
+    errors = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: errors.append(args[2]))
+    monkeypatch.setattr(QMessageBox, "critical", lambda *args: errors.append(args[2]))
+    dialog._packing_print_btn.click()
+    qtbot.waitUntil(lambda: dialog._packing_print_worker is None)
+    original = jobs[0][1]
+    if change == "missing":
+        original.unlink()
+    elif change == "tampered":
+        original.write_bytes(b"synthetic changed")
+    elif change == "weight":
+        dialog._weight_edit.setText("1,5")
+    else:
+        dialog._packing_table.item(1, 2).setText("4")
+    dialog._step.click()
+    dialog._send_btn.click()
+    qtbot.waitUntil(lambda: not dialog._has_active_write_worker())
+    assert not calls
+    assert len(jobs) == 1
+    assert not repo.progress("demo")[0]
+    assert not repo.pending("demo")
+    assert not repo.list_parcel_evidence(invoice_id="demo")
+
+
+def test_t05_preview_and_revised_list(qtbot, monkeypatch, tmp_path):
+    from xw_office.ui.modules.rechnungen import shipping_workspace
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
+    calls, jobs = [], []
+    repo = simulated_dispatch(dialog, monkeypatch, (calls, jobs))
+    monkeypatch.setattr(dialog, "_confirm_allocation_warnings", lambda **kwargs: True)
+    shipping_workspace.output(dialog, True)
+    qtbot.waitUntil(lambda: dialog._packing_print_worker is None)
+    scope = repo.scope("demo")
+    assert not repo.ledger.originals(scope)
+    assert not list(tmp_path.rglob("*.pdf"))
+    dialog._packing_print_btn.click()
+    qtbot.waitUntil(lambda: dialog._packing_print_worker is None)
+    original = repo.ledger.originals(scope)[0]
+    dialog._packing_table.item(1, 2).setText("4")
+    shipping_workspace.output(dialog, False)
+    qtbot.waitUntil(lambda: dialog._packing_print_worker is None)
+    revised = repo.ledger.originals(scope)[0]
+    assert revised.version == original.version + 1
+    dialog._step.click()
+    qtbot.waitUntil(lambda: "veraltet" in dialog._status.text())
+    assert "Version 1" in dialog._status.text()
+    assert "Version 2" in dialog._status.text()
+    dialog._step.click()
+    dialog._packing_print_btn.click()
+    qtbot.waitUntil(lambda: dialog._packing_print_worker is None)
+    send_label(qtbot, dialog)
+    assert len(calls) == 1
+    assert [job[0] for job in jobs] == ["list", "list", "label"]
+    assert repo.list_parcel_evidence(invoice_id="demo")[0].packing_pdf_sha256 == revised.sha256
+    assert original.shipment_key is None
+    assert jobs[0][1].exists()
+
+
+def test_t02_multiple_label_print_policy(qtbot, monkeypatch, tmp_path):
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
+    calls, jobs = [], []
+    repo = simulated_dispatch(dialog, monkeypatch, (calls, jobs))
+    dialog._package_count.setValue(2)
+    for column in (2, 3):
+        dialog._packing_table.item(1, column).setText("5")
+    for edit in dialog._parcel_weight_edits:
+        edit.setText("0,6")
+    dialog._step.click()
+    assert "Packlisten" in dialog._send_btn.text()
+    dialog._send_btn.click()
+    qtbot.waitUntil(lambda: not dialog._has_active_write_worker())
+    assert len(calls) == 1
+    assert [job[0] for job in jobs] == ["label", "list"]
+    assert repo.progress("demo")[0]["line-0"] == 10
+    assert len(repo.list_parcel_evidence(invoice_id="demo")) == 2

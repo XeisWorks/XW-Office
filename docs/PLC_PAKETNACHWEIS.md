@@ -134,3 +134,13 @@ Die begründete Ersatzlieferung kann separat eingereicht werden. Offene
 Anfragen, unklare Antworten und ausstehende Nachbereitung sperren die
 Einreichung weiterhin. Bei geänderten Mengen oder Gratisstücken ist die
 Freigabe ungültig. Nach erneutem Öffnen bleibt die Restverteilung gesperrt.
+
+
+**Weiter zum PLC-Label** zeigt den Stand der Packliste. Bei einer
+veralteten Druckfassung nennt der Dialog die gedruckte und die aktuelle
+Version, soweit die aktuelle Fassung bereits gespeichert ist. Zum Packen
+zurückkehren, die geänderte Aufteilung prüfen und die neue Fassung drucken.
+Vor der Reservierung prüft der PLC-Service die vorhandene passende Version
+und ihre Prüfsumme. Fehlende oder veränderte Dateien sperren die Einreichung.
+Bei einem Paket bleibt der Listendruck optional. Bei mehreren Paketen weist
+die Aktion auf den Listendruck hin. Polling verwendet „Importdatei erstellen“.

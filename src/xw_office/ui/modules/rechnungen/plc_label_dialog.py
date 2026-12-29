@@ -1519,13 +1519,20 @@ class PlcLabelPrintDialog(QDialog):
             self._send_btn.setEnabled(needs_customs)
             self._send_btn.setToolTip("Erstellt und druckt nur das CN23; die PLC-Marke wird nicht gedruckt.")
         else:
-            self._send_btn.setText(
-                "PLC-Marke + Zollformular drucken" if needs_customs else "PLC-Marke drucken"
-            )
+            self._send_btn.setText(self._dispatch_action(needs_customs))
         if needs_customs and not self._customs_edit.toPlainText().strip():
             self._customs_edit.setPlainText(_CUSTOMS_DESCRIPTION)
         if needs_customs and self._manual_entry and self._customs_table.rowCount() == 0:
             self._add_empty_customs_row()
+
+    def _dispatch_action(self, needs_customs: bool) -> str:
+        if self._transport_combo.currentData() == "polling":
+            return "Importdatei erstellen"
+        if needs_customs:
+            return "PLC-Marke + Zollformular drucken"
+        if self._workspace and self._package_count.value() > 1:
+            return "PLC-Marke + Packlisten drucken"
+        return "PLC-Marke drucken"
 
     def _find_product(self) -> dict[str, object]:
         label = self._product_combo.currentText().strip()
@@ -2217,9 +2224,6 @@ class PlcLabelPrintDialog(QDialog):
                 settings = webservice_settings_from_secrets(secrets, mode=shipment.mode)
                 service: PlcShipmentService = self._container.resolve(PlcShipmentService)
                 if packing_contexts:
-                    shipment_documents.preflight(packing_contexts)
-                    repo = self._container.resolve(PlcShipmentRepository)
-                    shipment_documents.check_printed(repo.ledger, repo.scope(shipment.invoice_id), packing_contexts)
                     result = service.submit_webservice(
                         settings, shipment, packing_contexts=packing_contexts,
                         archive=ShipmentArchive(self._label_archive, details),

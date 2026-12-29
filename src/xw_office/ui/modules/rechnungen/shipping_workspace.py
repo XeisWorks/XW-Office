@@ -264,16 +264,26 @@ def show_print_status(dialog: PlcLabelPrintDialog) -> None:
 
     def job() -> str:
         repo = dialog._container.resolve(PlcShipmentRepository)
-        return shipment_documents.check_printed(repo.ledger, repo.scope(dialog._summary.id), contexts)
+        return shipment_documents.check_printed(repo.ledger, repo.scope(dialog._summary.id), contexts,
+                                                dialog._label_archive.packing_lists_dir)
+
+    default = _print_notice(len(contexts))
+    status = dialog._status.text()
 
     def display(result: object) -> None:
-        if result:
-            dialog._status.setText(str(result))
+        if dialog._status.text() == status and not dialog._packing_only:
+            dialog._status.setText(str(result or default))
 
     worker = BackgroundWorker(job)
     worker.signals.result.connect(display)
-    worker.signals.error.connect(lambda exc: dialog._status.setText(str(exc)))
+    worker.signals.error.connect(display)
     worker.start()
+
+
+def _print_notice(packages: int) -> str:
+    if packages == 1:
+        return "Einzelpaket · Packliste optional · nur PLC-Marke drucken"
+    return "Mehrpaket · fehlende Packlisten automatisch einreihen"
 
 
 def update_totals(dialog: PlcLabelPrintDialog) -> None:
