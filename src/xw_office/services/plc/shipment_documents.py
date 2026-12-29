@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from xw_office.models.shipping_ledger import ShippingPrint
+from xw_office.models.shipping_ledger import ShippingDocument, ShippingPrint
 from xw_office.repositories.shipping_ledger import Original, Scope, ShippingLedger, Stored, fingerprint
 from xw_office.services.plc import documents
 from xw_office.services.plc.label_archive import PlcLabelArchive
@@ -33,6 +33,31 @@ def packing(ledger: ShippingLedger, scope: Scope, root: Path, contexts: tuple[Pa
     manifest = json.dumps({"contexts": json.loads(content), "pages": pages}, ensure_ascii=False)
     origin = Original("packing_list", fingerprint("packing_list", content), manifest, shipment_key)
     return ledger.store(scope, origin, root, lambda: service.generate_pdf(contexts, output_dir=root))
+
+
+def reissue(ledger: ShippingLedger, scope: Scope, root: Path, path: Path, checksum: str) -> Stored:
+    source = _reissue_source(ledger, scope, path, checksum)
+    if path.parent != root:
+        raise ValueError("Falscher Archivpfad")
+    manifest = json.loads(source.manifest)
+    contexts = restore(json.dumps(manifest["contexts"]))
+    if fingerprint("packing_list", snapshot(contexts)) != source.snapshot:
+        raise ValueError("Gesicherter Packlistenstand widersprüchlich")
+    manifest["reissue_of"] = source.id
+    origin = Original("packing_reissue", fingerprint("packing_reissue", source.id), json.dumps(manifest))
+    return ledger.store(scope, origin, root, lambda: PackingListService().generate_pdf(
+        contexts, output_dir=root, reissue_of=source.version
+    ))
+
+
+def _reissue_source(ledger: ShippingLedger, scope: Scope, path: Path, checksum: str) -> ShippingDocument:
+    if path.exists():
+        raise ValueError("Original ist verfügbar")
+    records = ledger.originals(scope)
+    originals = [row for row in records if (row.kind, row.archive_key, row.sha256) == ("packing_list", path.name, checksum)]
+    if len(originals) != 1:
+        raise ValueError("Neuausgabe benötigt eindeutigen Nachweis")
+    return originals[0]
 
 
 def archive(ledger: ShippingLedger, scope: Scope, kind: str, key: str, path: Path) -> Stored:
@@ -70,10 +95,9 @@ def original_for_print(ledger: ShippingLedger, scope: Scope, path: Path, kind: s
 def check_printed(ledger: ShippingLedger, scope: Scope, contexts: tuple[PackingListContext, ...]) -> str:
     jobs = ledger.jobs(scope)
     key = fingerprint("packing_list", snapshot(contexts))
-    for row in ledger.originals(scope):
-        if row.kind != "packing_list" or row.shipment_key:
-            continue
-        if row.id not in jobs:
+    unlinked = [row for row in ledger.originals(scope) if not row.shipment_key]
+    for row in unlinked:
+        if row.kind != "packing_list" or row.id not in jobs:
             continue
         _check_jobs(jobs[row.id])
         if json.loads(row.manifest)["contexts"][0]["invoice_number"] != contexts[0].invoice_number:

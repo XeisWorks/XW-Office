@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from itertools import chain
 from typing import TYPE_CHECKING
+from collections.abc import Callable
 
 import fitz  # type: ignore[import-untyped]
 
@@ -11,7 +12,7 @@ if TYPE_CHECKING:
     from xw_office.services.plc.packing_list import PackingListContext
 
 
-def verify(data: bytes, sections: list[tuple[PackingListContext, int, int, list[tuple[str, str]]]]) -> None:
+def verify(data: bytes, sections: list[tuple[PackingListContext, int, int, list[tuple[str, str]]]], reissue_of: int | None) -> None:
     with fitz.open(stream=data, filetype="pdf") as document:
         for index, (context, number, count, rows) in enumerate(sections):
             page = document[index // 2]
@@ -22,12 +23,15 @@ def verify(data: bytes, sections: list[tuple[PackingListContext, int, int, list[
             expected = ["PACKLISTE", f"PAKET {context.package_number} VON {context.package_count}    ·    Blatt {number} von {count}",
                         *_header(context), "Menge", "Inhalt"]
             expected.extend(filter(None, chain.from_iterable(rows)))
+            if reissue_of is not None:
+                expected.append(_notice(reissue_of))
             if lines[:-1] != expected or not lines[-1].startswith("XeisWorks · erstellt "):
                 raise ValueError(f"Paket {context.package_number} · Blatt {number}: Druckbereich unvollständig")
 
 
 def draw_slip(
     page: fitz.Page, x: float, section: tuple[PackingListContext, int, int, list[tuple[str, str]]],
+    reissue_of: int | None,
 ) -> None:
     context, number, count, rows = section
 
@@ -49,8 +53,19 @@ def draw_slip(
         if quantity:
             draw(15, top, 44, quantity, bold=True)
         draw(62, top, 220, content)
+    _footer(draw, reissue_of)
+
+
+def _footer(draw: Callable[..., None], reissue_of: int | None) -> None:
+    if reissue_of is not None:
+        draw(15, 393, 260, _notice(reissue_of), 8, True)
     draw(15, 406, 260, f"XeisWorks · erstellt {datetime.now():%d.%m.%Y}", 7)
+
 
 def _header(context: PackingListContext) -> tuple[str, str, str]:
     weight = f"{context.weight_kg:.2f} kg" if context.weight_kg else "Gewicht nicht erfasst"
     return context.reference, context.invoice_number, weight
+
+
+def _notice(version: int) -> str:
+    return f"NEUAUSGABE · aus Packliste V{version} · kein Original"

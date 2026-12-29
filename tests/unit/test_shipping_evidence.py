@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from dataclasses import asdict, replace
 import importlib
 from pathlib import Path
@@ -310,12 +311,24 @@ def test_t06_shared_claim_and_restart(tmp_path):
     contexts = (context(item()),)
     document = shipment_documents.packing(first.ledger, scope, archive.packing_lists_dir, contexts)
     jobs = []
+    entered, finish = Event(), Event()
+
     def queue(path):
         jobs.append(path)
+        entered.set()
+        assert finish.wait(5)
         return "packing-job"
 
-    with ThreadPoolExecutor(2) as pool:
-        assert list(pool.map(lambda repo: repo.ledger.queue(document, queue), [first, second])) == ["packing-job"] * 2
+    with ThreadPoolExecutor(1) as pool:
+        first_job = pool.submit(first.ledger.queue, document, queue)
+        try:
+            assert entered.wait(5)
+            with pytest.raises(ValueError, match="Druckausgang"):
+                second.ledger.queue(document, queue)
+        finally:
+            finish.set()
+        assert first_job.result(timeout=5) == "packing-job"
+    assert second.ledger.queue(document, queue) == "packing-job"
     assert len(jobs) == 1
     assert second.ledger.confirm("packing-job")
     assert first.ledger.jobs(scope)[document.id][0].confirmed

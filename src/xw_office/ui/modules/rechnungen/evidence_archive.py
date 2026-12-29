@@ -17,7 +17,7 @@ class EvidenceArchive:
     invoice: str
 
     def load(self, repo: PlcShipmentRepository, scope: Scope, entries: list[PlcParcelEvidence]
-             ) -> tuple[list[tuple[Path, str]], dict[str, str]]:
+             ) -> tuple[list[tuple[Path, str]], dict[str, str], set[Path]]:
         paths = self._candidates(repo, scope)
         originals = repo.ledger.originals(scope)
         jobs = repo.ledger.jobs(scope)
@@ -25,10 +25,13 @@ class EvidenceArchive:
         versions = {self._path(row): row.sha256 for row in originals}
         known = {value for entry in entries for value in (entry.label_sha256, entry.packing_pdf_sha256)}
         files = []
+        missing = set()
         for path in dict.fromkeys([*paths, *versions]):
-            checksum = documents.digest(path) if path.is_file() else ""
+            if not path.is_file():
+                missing.add(path)
+            checksum = "" if path in missing else documents.digest(path)
             files.append((path, versions.get(path, checksum if checksum in known else "")))
-        return files, history
+        return files, history, missing
 
     def _candidates(self, repo: PlcShipmentRepository, scope: Scope) -> list[Path]:
         try:
@@ -41,7 +44,8 @@ class EvidenceArchive:
 
     def _path(self, row: ShippingDocument) -> Path:
         root = self.archive.packing_lists_dir.parent
-        base = {"packing_list": self.archive.packing_lists_dir, "customs": root / "customs",
+        base = {"packing_list": self.archive.packing_lists_dir, "packing_reissue": self.archive.packing_lists_dir,
+                "customs": root / "customs",
                 "customs_print": root / "customs" / "print_ready"}.get(row.kind, root)
         path = base / row.archive_key
         if not path.resolve().is_relative_to(base.resolve()):

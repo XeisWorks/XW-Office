@@ -869,3 +869,26 @@ shipping_workspace, test_shipping_dispatch und test_shipping_keyboard.
 Die Datenbankprüfung mit PostgreSQL wurde in diesem Durchlauf ausgelassen.
 
 Im abschließenden Lauf bestanden 137 Fachtests und 258 Qt-Tests.
+
+
+### Pakete & Versand · fehlendes Original
+
+138 Fachtests und 259 Qt-Tests bestanden. Der neue Test
+test_t05_missing_original_reissue in tests/ui/test_shipping_timeline.py
+entfernt eine synthetische Packliste und öffnet den Verlauf erneut.
+Die Auswahl meldet „Nicht verfügbar“. Nach ausdrücklicher Bestätigung
+entsteht eine eigene Neuausgabe. Originalhash, Sendungsbezug und vorhandene
+Druckaufträge bleiben erhalten. test_t05_reissue_is_separate_and_idempotent
+in tests/unit/test_packing_list.py prüft beide PDF-Hälften, falsche Rechnung,
+falschen Hash, Wiederholung und den gesperrten Originalnachdruck.
+
+T06 zeigte im ersten Lauf eine zeitabhängige Testannahme. Der zweite
+Arbeitsplatz erhielt während der offenen Druckantwort die erwartete Sperre.
+Der Test hält nun den ersten Auftrag gezielt an und prüft nach seiner
+Freigabe die Wiederverwendung derselben Job-ID. Genau ein Auftrag wurde
+eingereiht. Die Wiederholung der Fachsuite bestand.
+
+Ruff, gezieltes mypy und CodeScene-Safeguard bestanden. Erfasst wurden
+packing_list, packing_pdf, shipment_documents, evidence_archive,
+plc_evidence_dialog, test_shipping_timeline, test_packing_list und
+test_shipping_evidence. Die PostgreSQL-Prüfungen wurden diesmal ausgelassen.

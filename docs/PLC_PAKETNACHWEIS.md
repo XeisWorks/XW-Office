@@ -119,3 +119,9 @@ der Tabelle mit Pfeiltasten navigieren, mit F2 die Menge bearbeiten und
 mit Enter übernehmen. Escape verwirft die laufende Bearbeitung. Eine
 fokussierte Aktion mit der Leertaste auslösen. Im schmalen PLC-Schritt
 stehen Adressdaten und Paketinhalt untereinander. Die Ansicht ist scrollbar.
+
+
+**Verlauf → Dokumentauswahl → Neuausgabe** ist für eine fehlende Packliste
+mit gesichertem Stand verfügbar. Nach Bestätigung entsteht ein eigenes PDF
+mit dem Hinweis NEUAUSGABE auf jeder Hälfte. Die Sendung behält den Bezug
+zum Original. Die Neuausgabe löst weder Druck noch Anrechnung aus.

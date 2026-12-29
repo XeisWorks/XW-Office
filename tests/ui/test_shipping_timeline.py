@@ -198,3 +198,36 @@ def test_t14_history_keyboard(qtbot, monkeypatch, tmp_path, display):
     qtbot.keyClick(dialog, Qt.Key.Key_Escape)
     assert not dialog.isVisible()
     assert len(repo.ledger.jobs(repo.scope("demo"))) == 4
+
+
+def test_t05_missing_original_reissue(qtbot, monkeypatch, tmp_path):
+    import fitz
+
+    dialog, repo = timeline(qtbot, monkeypatch, tmp_path)
+    history = dialog._history
+    scope = repo.scope("demo")
+    originals = repo.ledger.originals(scope)
+    original = next(row for row in originals if row.kind == "packing_list")
+    path = dialog._label_archive.packing_lists_dir / original.archive_key
+    path.unlink()
+    history._reload()
+    qtbot.waitUntil(lambda: history._worker is None)
+    index = next(i for i, (file, _) in enumerate(history._files) if file == path)
+    history._documents.setCurrentIndex(index)
+    assert "nicht verfügbar" in history._documents.currentText().lower()
+    assert not history._open.isEnabled()
+    assert history._reissue.isVisible()
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
+    history._reissue.click()
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert not path.exists()
+    assert len(repo.ledger.jobs(scope)) == 4
+    rows = repo.ledger.originals(scope)
+    assert len(rows) == len(originals) + 1
+    assert rows[0].kind == "packing_reissue"
+    assert rows[0].sha256 != original.sha256
+    assert not rows[0].shipment_key
+    assert "Neuausgabe" in history._documents.currentText()
+    with fitz.open(dialog._label_archive.packing_lists_dir / rows[0].archive_key) as pdf:
+        assert "NEUAUSGABE" in pdf[0].get_text()
+    assert repo.list_parcel_evidence(invoice_id="demo")[-1].packing_pdf_sha256 == original.sha256

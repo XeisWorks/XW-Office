@@ -13,7 +13,7 @@ from typing import Any
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtCore import QUrl
-from xw_office.services.plc import documents
+from xw_office.services.plc import documents, shipment_documents
 from xw_office.services.plc.label_archive import PlcLabelArchive
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFileDialog, QHBoxLayout, QLineEdit, QMessageBox,
@@ -43,6 +43,8 @@ class PlcEvidenceDialog(QDialog):
         self._archive = archive.for_mode(mode) if archive and mode else archive
         self._entries: list[PlcParcelEvidence] = []
         self._files: list[tuple[Path, str]] = []
+        self._missing: set[Path] = set()
+        self._new_path: Path | None = None
         self._print_history: dict[str, str] = {}
         self._corrections: dict[tuple[str, int], str] = {}
         self._worker: BackgroundWorker | None = None
@@ -68,6 +70,11 @@ class PlcEvidenceDialog(QDialog):
         self._details.setOpenExternalLinks(True)
         columns.addWidget(self._details, 3)
         self._setup_scanner(layout)
+        self._setup_actions(layout)
+        self._keyboard_order()
+        self._reload()
+
+    def _setup_actions(self, layout: QVBoxLayout) -> None:
         self._import_button = ActionButton("Tracking-XML", "file")
         self._import_button.clicked.connect(self._import_tracking)
         actions = QHBoxLayout()
@@ -77,6 +84,7 @@ class PlcEvidenceDialog(QDialog):
         self._documents.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         actions.addWidget(self._documents, 1)
         self._open = ActionButton("Original öffnen", "eye")
+        self._setup_reissue(actions)
         self._copy = ActionButton("Code kopieren", "file")
         self._copy.clicked.connect(self._copy_code)
         self._copy.hide()
@@ -89,7 +97,7 @@ class PlcEvidenceDialog(QDialog):
         self._resume = ActionButton("Nachbereitung fortsetzen", "refresh")
         self._resume.hide()
         actions.addWidget(self._resume)
-        self._review.setVisible(archive is not None and mode == "LIVE")
+        self._review.setVisible(self._archive is not None and self._mode == "LIVE")
         actions.addWidget(self._review)
         self._open.clicked.connect(self._open_document)
         actions.addWidget(self._open)
@@ -97,9 +105,51 @@ class PlcEvidenceDialog(QDialog):
         close = ActionButton("Schließen", "close")
         close.clicked.connect(self.accept)
         actions.addWidget(close)
-        close.setVisible(archive is None)
-        self._keyboard_order()
-        self._reload()
+        close.setVisible(self._archive is None)
+
+    def _setup_reissue(self, actions: QHBoxLayout) -> None:
+        self._reissue = ActionButton("Neuausgabe", "draft")
+        self._reissue.hide()
+        self._reissue.setAutoDefault(False)
+        self._reissue.clicked.connect(self._reissue_document)
+        self._documents.currentIndexChanged.connect(self._document_selected)
+        actions.addWidget(self._reissue)
+
+    def _document_selected(self, index: int) -> None:
+        if index < 0:
+            self._reissue.hide()
+            self._open.setEnabled(False)
+            return
+        path, checksum = self._files[index]
+        missing = path in self._missing
+        self._open.setEnabled(not missing and self._documents.isEnabled())
+        self._reissue.setVisible(missing and bool(checksum) and path.parent.name == "packlists"
+                                 and " - Packlisten - " in path.name)
+        self._open.setText("Neuausgabe öffnen" if " - Neuausgabe - " in path.name else "Original öffnen")
+
+    def _reissue_document(self) -> None:
+        index = self._documents.currentIndex()
+        if index < 0 or self._archive is None:
+            return
+        path, checksum = self._files[index]
+        if QMessageBox.question(
+            self, "Neuausgabe", f"{path.name}\nAus gesichertem Stand eine neue Packliste erstellen?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        root = self._archive.packing_lists_dir
+
+        def job() -> Path:
+            repo = self._repository()
+            scope = repo.scope(self._invoice_id, self._mode)
+            return shipment_documents.reissue(repo.ledger, scope, root, path, checksum).path
+
+        def saved(result: object) -> None:
+            if isinstance(result, Path):
+                self._new_path = result
+                self._reload_pending = True
+
+        self._start_worker(job, saved, blocks_close=True)
 
     def _setup_scanner(self, layout: QVBoxLayout) -> None:
         row = QHBoxLayout()
@@ -124,7 +174,7 @@ class PlcEvidenceDialog(QDialog):
     def _keyboard_order(self) -> None:
         controls = [self._search, self._filter, self._mode_picker, self._list, self._details,
                     self._package, self._code, self._confirm, self._correct, self._import_button,
-                    self._documents, self._copy, self._label, self._resume, self._review, self._open]
+                    self._documents, self._copy, self._label, self._resume, self._review, self._reissue, self._open]
         for first, second in zip(controls, controls[1:]):
             QWidget.setTabOrder(first, second)
 
@@ -157,6 +207,8 @@ class PlcEvidenceDialog(QDialog):
         self._archive = self._base_archive.for_mode(mode)
         self._entries.clear()
         self._files.clear()
+        self._missing.clear()
+        self._new_path = None
         self._list.clear()
         self._details.clear()
         self._documents.clear()
@@ -213,7 +265,7 @@ class PlcEvidenceDialog(QDialog):
         self._set_busy(True)
         self._start_worker(self._load, self._render)
 
-    def _load(self) -> tuple[list[PlcParcelEvidence], list[tuple[Path, str]], bool, dict[str, str], dict[tuple[str, int], str]]:
+    def _load(self) -> tuple[list[PlcParcelEvidence], list[tuple[Path, str]], bool, dict[str, str], dict[tuple[str, int], str], set[Path]]:
         args = {"invoice_id": self._invoice_id, "invoice_number": self._invoice_number}
         if self._mode:
             args["mode"] = self._mode
@@ -221,12 +273,13 @@ class PlcEvidenceDialog(QDialog):
         entries = repo.list_parcel_evidence(**args)
         files: list[tuple[Path, str]] = []
         print_history: dict[str, str] = {}
+        missing: set[Path] = set()
         if self._archive and self._reference:
             archive = EvidenceArchive(self._archive, self._reference, self._invoice_number)
-            files, print_history = archive.load(repo, repo.scope(self._invoice_id, self._mode), entries)
+            files, print_history, missing = archive.load(repo, repo.scope(self._invoice_id, self._mode), entries)
         pending = bool(repo.pending(self._invoice_id, self._mode)) if self._archive and self._mode == "LIVE" else False
         corrections = correction_notes(repo.ledger.changes(repo.scope(self._invoice_id, self._mode), "code_correction")) if self._archive else {}
-        return entries, files, pending, print_history, corrections
+        return entries, files, pending, print_history, corrections, missing
 
     def _open_document(self) -> None:
         index = self._documents.currentIndex()
@@ -260,11 +313,7 @@ class PlcEvidenceDialog(QDialog):
         previous = self._current_entry()
         scroll = self._details.verticalScrollBar().value()
         self._entries = sorted(entries, key=lambda e: (e.created_at, e.shipment_id, -e.package_number), reverse=True)
-        self._documents.clear()
-        for path, checksum in self._files:
-            self._documents.addItem(self._document_title(path, checksum))
-            self._documents.setItemData(self._documents.count() - 1, path.name, Qt.ItemDataRole.ToolTipRole)
-        self._open.setEnabled(bool(self._files))
+        self._render_documents(result[5] if len(result) > 5 else set())
         self._package.clear()
         for entry in self._entries:
             if entry.available_codes and not entry.tracking_code:
@@ -280,6 +329,7 @@ class PlcEvidenceDialog(QDialog):
         if previous:
             self._restore_selection(previous, scroll)
         self._focus_scanner(previous is None)
+        self._select_reissue()
         if self._archive is not None and (self._entries or self._files):
             owner = self.parentWidget()
             while owner is not None and not hasattr(owner, "_tabs"):
@@ -287,10 +337,26 @@ class PlcEvidenceDialog(QDialog):
             if owner is not None and not getattr(owner, "_tab_selected", False):
                 owner._tabs.setCurrentIndex(1)
 
+    def _render_documents(self, missing: set[Path]) -> None:
+        self._missing = missing
+        self._documents.clear()
+        for path, checksum in self._files:
+            title = self._document_title(path, checksum)
+            self._documents.addItem(f"Nicht verfügbar · {title}" if path in self._missing else title)
+            self._documents.setItemData(self._documents.count() - 1, path.name, Qt.ItemDataRole.ToolTipRole)
+        self._document_selected(self._documents.currentIndex())
+    def _select_reissue(self) -> None:
+        if self._new_path is not None:
+            index = next((i for i, (path, _) in enumerate(self._files) if path == self._new_path), -1)
+            self._documents.setCurrentIndex(index)
+            self._new_path = None
+
     @staticmethod
     def _document_title(path: Path, checksum: str) -> str:
         if not checksum:
             return f"Archivkandidat · {path.name}"
+        if " - Neuausgabe - " in path.name:
+            return f"Neuausgabe · {path.stem.split(' - ')[0]}"
         if path.parent.name == "packlists":
             return f"Packliste · {path.stem.split(' - ')[0]} · {path.stem.rsplit(' - ', 1)[-1]}"
         return f"Original · {path.stem}"
@@ -451,7 +517,9 @@ class PlcEvidenceDialog(QDialog):
         self._mode_picker.setEnabled(not busy)
         self._import_button.setEnabled(not busy)
         self._resume.setEnabled(not busy)
-        self._open.setEnabled(not busy and bool(self._files))
+        self._reissue.setEnabled(not busy)
+        self._documents.setEnabled(not busy)
+        self._document_selected(self._documents.currentIndex())
         self._label.setEnabled(not busy)
         self._review.setEnabled(not busy and self._archive is not None and self._mode == "LIVE")
         self._confirm.setEnabled(not busy and self._package.count() > 0)

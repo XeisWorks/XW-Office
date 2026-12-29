@@ -44,14 +44,15 @@ class PackingListContext:
 class PackingListService:
     """Render paired A6 portrait packing lists onto landscape A5 PDF pages."""
 
-    def generate_pdf(self, contexts: tuple[PackingListContext, ...], *, output_dir: Path) -> Path:
+    def generate_pdf(self, contexts: tuple[PackingListContext, ...], *, output_dir: Path, reissue_of: int | None = None) -> Path:
         if not contexts:
             raise ValueError("Mindestens eine Packliste wird benötigt")
         output_dir.mkdir(parents=True, exist_ok=True)
         reference = self._safe_part(contexts[0].reference, "unbekannte-bestellung")
         invoice = self._safe_part(contexts[0].invoice_number, "unbekannte-rechnung")
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        target = output_dir / f"{reference} - {invoice} - Packlisten - {stamp}.pdf"
+        kind = "Neuausgabe" if reissue_of is not None else "Packlisten"
+        target = output_dir / f"{reference} - {invoice} - {kind} - {stamp}.pdf"
         width, height = reversed(fitz.paper_size("a5"))
         sections = list(self._sections(contexts))
         with fitz.open() as document:
@@ -59,10 +60,10 @@ class PackingListService:
                 if index % 2 == 0:
                     page = document.new_page(width=width, height=height)
                     page.draw_line((width / 2, 7), (width / 2, height - 7), dashes="[2 2] 0")
-                packing_pdf.draw_slip(page, index % 2 * width / 2, slip)
+                packing_pdf.draw_slip(page, index % 2 * width / 2, slip, reissue_of)
             document.set_metadata({"title": "XeisWorks Packlisten", "producer": "XW-Office PLC PackingList"})
             data = document.tobytes()
-        packing_pdf.verify(data, sections)
+        packing_pdf.verify(data, sections, reissue_of)
         with target.open("xb") as handle:
             handle.write(data)
         return target

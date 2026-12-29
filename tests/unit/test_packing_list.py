@@ -66,3 +66,30 @@ def test_packing_list_compacts_rows_when_more_than_eight_items_are_assigned(tmp_
     text = document[0].get_text()
     assert "Artikel 1" in text
     assert "Artikel 10" in text
+
+
+def test_t05_reissue_is_separate_and_idempotent(tmp_path):
+    import pytest
+    from tests.unit.test_shipping_evidence import item, repository
+    from xw_office.services.plc import shipment_documents
+
+    repo = repository(tmp_path)
+    scope = repo.scope("demo")
+    contexts = (PackingListContext("DEMO", "RE", "", 1, 1, None, tuple(item() for _ in range(40))),)
+    original = shipment_documents.packing(repo.ledger, scope, tmp_path, contexts)
+    with pytest.raises(ValueError):
+        shipment_documents.reissue(repo.ledger, scope, tmp_path, original.path, original.sha256)
+    original.path.unlink()
+    with pytest.raises(ValueError):
+        shipment_documents.reissue(repo.ledger, repo.scope("other"), tmp_path, original.path, original.sha256)
+    with pytest.raises(ValueError):
+        shipment_documents.reissue(repo.ledger, scope, tmp_path, original.path, "wrong")
+    copy = shipment_documents.reissue(repo.ledger, scope, tmp_path, original.path, original.sha256)
+    assert copy == shipment_documents.reissue(repo.ledger, scope, tmp_path, original.path, original.sha256)
+    assert not original.path.exists()
+    assert not repo.ledger.jobs(scope)
+    with fitz.open(copy.path) as pdf:
+        assert pdf[0].get_text().count("NEUAUSGABE") == 2
+        assert pdf[0].get_text().count("Bergklang") == 40
+    with pytest.raises(ValueError):
+        shipment_documents.original_for_print(repo.ledger, scope, copy.path)
