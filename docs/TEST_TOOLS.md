@@ -2192,22 +2192,29 @@ Windows-Zugriffsfehler trat erneut nicht auf. Die Ursache bleibt ungeklärt.
 Ruff und gezieltes mypy bestanden. CodeScene erfasste shipping_workspace
 (9.24) und test_plc_evidence_dialog (10). Safeguard 2/2 bestanden.
 
-### T13 und T15 ? Bedienablauf und lokaler Bestellabgleich
+### T13 und T15 · Bedienablauf und lokaler Bestellabgleich
 
 Der lokale Wix-Cache wurde mit SQLite mode=ro und query_only gelesen.
-Zwei Eintr?ge derselben ID enthielten dieselben 22 Zeilen mit 590 St?ck
-und Status erf?llt. F?r die Qt-Pr?fung wurden ausschlie?lich die
-synthetischen F?lle genutzt. Der Praxistest pr?ft beim Bet?tigen von
-?Rest packen? jetzt auch die Suche, den einzelnen Treffer, Paket 1,
-die Annahmezeit und den XML-Nachweis. Der automatisierte Tastaturtest
-nutzt dieselbe Pr?fung. Vier St?ck im Entwurf, zwei Rest, keine ?nderung
-der Anrechnung. T15 zeigte 310 St?ck in sieben Zeilen ohne Zuordnung.
+Zwei Einträge derselben ID enthielten dieselben 22 Zeilen mit 590 Stück
+und Status erfüllt. Die drei lokalen Packlisten wurden separat lesend
+ausgewertet. Die 18 Artikelzeilen wurden je A6-Hälfte anhand der
+vollständigen SKU und der Zeilenlage mit den Mengen verglichen. Die
+Abschnitte ergaben 80 + 8, 70 + 7 und 130 + 13 Stück (Basis + Gratis).
+Alle 15 zugeordneten SKUs stimmen in der Basismenge mit der Bestellung
+überein. Für sieben Zeilen mit 310 Stück fehlt die Paketzuordnung.
+
+Für die Qt-Prüfung wurden ausschließlich die synthetischen Fälle genutzt.
+Der Praxistest prüft beim Betätigen von „Rest packen“ jetzt auch die Suche,
+den einzelnen Treffer, Paket 1, die Annahmezeit und den XML-Nachweis.
+Der automatisierte Tastaturtest nutzt dieselbe Prüfung. Vier Stück im
+Entwurf, zwei Rest, keine Änderung der Anrechnung. T15 zeigte 310 Stück
+in sieben Zeilen ohne Zuordnung.
 
 ```powershell
 .venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_review.py -k 'rest_after_sku or t15_review_from_history' --tb=short -x
 ```
 
-Acht bestanden bei 125 Prozent in beiden Themen und Dialoggr??en.
+Acht bestanden bei 125 Prozent in beiden Themen und Dialoggrößen.
 Ruff und CodeScene bestanden. shipping_practice und test_shipping_timeline
-je 10 vor und nach der ?nderung, Safeguard 2/2. Die m?ndliche Zuordnung
+je 10 vor und nach der Änderung, Safeguard 2/2. Die mündliche Zuordnung
 durch eine Testperson bleibt offen.
