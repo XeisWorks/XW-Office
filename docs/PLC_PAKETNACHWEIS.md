@@ -303,3 +303,12 @@ Bei **Druckausgang unklar** zuerst **Druck abgleichen**. Die Schaltfläche
 Dokumente einer Sendung mit offener Nachbereitung ist auch der Nachdruck
 aus dem Rechnungsmenü gesperrt. Nach Abschluss lässt sich ein Original
 wieder bewusst nachdrucken.
+
+
+**Verlauf → Zuordnung offen** findet auch den unbestätigten Code einer
+Sendung, wenn Paket 1 bereits bestätigt ist. Der Treffer zeigt die
+Sendung und öffnet über **Sammellabel** das geprüfte Label dieser
+Sendung. Für die Zuweisung die Suche löschen und das offene Paket
+auswählen. Die Suche selbst ändert keine Zuordnung. Unter **Nur Archiv**
+bleibt die ausgewählte Datei beim Aktualisieren erhalten, solange sie
+weiterhin im Archivverzeichnis aufgeführt ist.

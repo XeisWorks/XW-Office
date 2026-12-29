@@ -1553,3 +1553,39 @@ Safeguard erfassten alle sieben Dateien shipping_ledger, shipping_print,
 recovery, plc_evidence_dialog, test_rechnungen_view_smoke,
 test_shipping_dispatch und test_shipping_print. Neue Testkomplexität
 durch Auslagerung der Screenshot-Prüfung behoben.
+
+
+### T07, T13 und T14 · Suche nach unzugeordnetem Code
+
+test_t07_unassigned_code_opens_only_collective_label reproduzierte
+einen fehlenden Treffer im Filter Zuordnung offen. Paket 1 hatte bereits
+Code A, Paket 2 war offen und Code B noch unzugeordnet. Nach der Korrektur
+zeigte die Suche nach B genau die Sendung 42. Auch nach Auswahl einer
+anderen Datei öffnete Sammellabel das geprüfte Label der Sendung 42.
+Scanner und Bestätigungsaktion waren im Suchtreffer ausgeblendet.
+Die Codes blieben A, leer und C. Eine Suche ohne Treffer zeigte keine
+veraltete Scanaktion. test_archive_filter_opens_selected_original
+bestätigte die Auswahl derselben Datei nach Aktualisierung im Filter
+Nur Archiv. Beide Prüfungen bestanden.
+
+316 Qt-Tests und zusätzlich 90 Wiederholungen bestanden. Windows mit
+125 Prozent Basisskalierung und QT_SCALE_FACTOR 0.8, 1 und 1.2.
+Je 30 Tests. Sichtprüfung .tmp/shipping/timeline-dark_gold-960-1.5.png
+und .tmp/shipping/timeline-light_gold-1180-1.5.png. Zwei Treffer für
+Bergklang, markierter Artikel, Zeitquellen und Aktionen sichtbar.
+Synthetische Daten und Attrappen. Keine Änderung der Datenbankstruktur.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/ui/test_rechnungen_view_smoke.py tests/ui/test_plc_label_dialog_feedback.py tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_workspace.py tests/ui/test_tagesgeschaeft_lieferkorrektur_badges.py tests/ui/test_shipping_dispatch.py --tb=short tests/ui/test_shipping_timeline.py tests/ui/test_shipping_keyboard.py tests/ui/test_packing_actions.py tests/ui/test_shipping_review.py -x
+$env:QT_SCALE_FACTOR="0.8"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_review.py -k 't14 or rest_after_sku or unassigned_code or archive_filter or t09_t13_combined' --tb=short -x
+$env:QT_SCALE_FACTOR="1"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_review.py -k 't14 or rest_after_sku or unassigned_code or archive_filter or t09_t13_combined' --tb=short -x
+$env:QT_SCALE_FACTOR="1.2"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_review.py -k 't14 or rest_after_sku or unassigned_code or archive_filter or t09_t13_combined' --tb=short -x
+```
+
+Ruff, gezieltes mypy und CodeScene-Safeguard bestanden. Review und
+Safeguard erfassten alle drei Dateien evidence_search, plc_evidence_dialog
+und test_shipping_timeline. Die neue Komplexität in der Suche wurde
+reduziert. Bestehende Befunde des Nachweisdialogs bleiben sichtbar.

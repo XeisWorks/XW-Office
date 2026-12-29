@@ -409,7 +409,11 @@ def test_archive_filter_opens_selected_original(qtbot, monkeypatch, tmp_path):
     history._filter.setCurrentIndex(4)
     assert history._documents.currentIndex() >= 0
     assert history._open.isEnabled()
+    history._documents.setCurrentIndex(1)
     selected = history._files[history._documents.currentIndex()][0]
+    history._reload()
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert history._files[history._documents.currentIndex()][0] == selected
     history._open.click()
     qtbot.waitUntil(lambda: history._worker is None)
     assert opened == [str(selected).replace("\\", "/")]
@@ -558,3 +562,36 @@ def test_t13_pack_tab_rechecks_shared_progress(qtbot, monkeypatch, tmp_path):
     assert dialog._packing_table.item(1, 2).text() == "4"
     assert dialog._packing_table.item(1, 4).text() == "2"
     assert len(repo.ledger.jobs(repo.scope("demo"))) == 2
+
+
+def test_t07_unassigned_code_opens_only_collective_label(qtbot, monkeypatch, tmp_path):
+    from xw_office.ui.modules.rechnungen import plc_evidence_dialog
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=2, quantities=[4, 2])
+    history = dialog._history
+    qtbot.waitUntil(lambda: history._worker is None)
+    repo = dialog._container.resolve(PlcShipmentRepository)
+    make_delivery(repo, dialog._label_archive, "one", ("B", "A"))
+    first = repo.list_parcel_evidence(invoice_id="demo")[0]
+    assert repo.confirm_parcel_code(shipment_id=first.shipment_id, package_number=1, tracking_code="A")
+    make_delivery(repo, dialog._label_archive, "two", ("C",))
+    history._reload()
+    qtbot.waitUntil(lambda: history._worker is None)
+    history._filter.setCurrentIndex(1)
+    history._search.setText("B")
+    assert history._list.count() == 1
+    assert "Code ohne Paketzuordnung" in history._list.item(0).text()
+    assert history._current_entry() is None
+    assert history._label.isVisible() and history._label.text() == "Sammellabel"
+    history._documents.setCurrentIndex(next(i for i, (path, _) in enumerate(history._files)
+                                            if path.name == "42-2 - RE-DEMO-42-2.pdf"))
+    assert not history._code.isVisible() and not history._confirm.isVisible()
+    opened = []
+    monkeypatch.setattr(plc_evidence_dialog.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()))
+    history._label.click()
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert [Path(path).name for path in opened] == ["42 - RE-DEMO-42.pdf"]
+    assert [entry.tracking_code for entry in repo.list_parcel_evidence(invoice_id="demo")] == ["A", "", "C"]
+    history._search.setText("XYZ")
+    assert not history._list.count()
+    assert not history._code.isVisible() and not history._confirm.isVisible()

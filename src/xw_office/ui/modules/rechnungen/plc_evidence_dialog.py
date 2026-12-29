@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 from xw_office.ui.widgets.actions import ActionButton
-from xw_office.ui.modules.rechnungen import allocation_correction, print_review
+from xw_office.ui.modules.rechnungen import allocation_correction, evidence_search, print_review
 from xw_office.ui.modules.rechnungen.evidence_archive import EvidenceArchive, Pages, document_url, original_index
 
 import html
 from collections.abc import Callable
 from pathlib import Path
 from xw_office.ui.modules.rechnungen.parcel_details import parcel_html, correction_notes
-from xw_office.ui.modules.rechnungen.parcel_heading import heading, status_text
+from xw_office.ui.modules.rechnungen.parcel_heading import heading
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
@@ -268,12 +268,15 @@ class PlcEvidenceDialog(QDialog):
             QApplication.clipboard().setText(entry.tracking_code)
 
     def _open_label(self) -> None:
-        entry = self._current_entry()
-        if entry and entry.label_sha256:
-            matches = [index for index, (_, checksum) in enumerate(self._files) if checksum == entry.label_sha256]
-            if len(matches) == 1:
-                self._documents.setCurrentIndex(matches[0])
-                self._open_document()
+        item = self._list.currentItem()
+        if item is None:
+            return
+        index = item.data(Qt.ItemDataRole.UserRole)
+        entry = self._entries[index if index >= 0 else -index - 1]
+        index = evidence_search.label_index(self._files, entry)
+        if index >= 0:
+            self._documents.setCurrentIndex(index)
+            self._open_document()
 
     def accept(self) -> None:
         if self._write_worker is not None:
@@ -342,6 +345,8 @@ class PlcEvidenceDialog(QDialog):
             return
         if not isinstance(result, tuple):
             return
+        selected = self._documents.currentIndex()
+        archive_path = self._files[selected][0] if selected >= 0 and self._filter.currentIndex() == 4 else None
         entries, self._files = result[:2]
         self._resume.setVisible(len(result) > 2 and result[2])
         self._print_history = result[3] if len(result) > 3 else {}
@@ -367,6 +372,9 @@ class PlcEvidenceDialog(QDialog):
         if previous:
             self._restore_selection(previous, scroll)
         self._focus_scanner(previous is None)
+        if archive_path is not None:
+            self._documents.setCurrentIndex(next((i for i, (path, _) in enumerate(self._files) if path == archive_path), -1))
+            self._details.verticalScrollBar().setValue(scroll)
         self._select_reissue()
         if self._archive is not None and (self._entries or self._files):
             owner = self.parentWidget()
@@ -440,18 +448,9 @@ class PlcEvidenceDialog(QDialog):
         self._reverse.hide()
         self._copy.hide()
         self._label.hide()
-        for index, entry in enumerate(self._entries):
-            if not self._matches_filter(entry, mode):
-                continue
-            contents = " · ".join(f"{item.get('quantity')} × {item.get('name')}" for item in entry.contents)
-            if not self._matches_text(entry, search, contents):
-                self._unassigned_result(entry, search)
-                continue
-            status = status_text(entry).split(" · ")[0]
-            self._list.addItem(
-                f"{entry.reference} · {entry.created_at:%d.%m.%Y} · Paket {entry.package_number}/{entry.package_count}"
-                f"\n{contents or 'Inhalt unbekannt'}\n{entry.tracking_code or 'Zuordnung offen'} · {status}"
-            )
+        self._show_scanner(False)
+        for index, text in evidence_search.matching_rows(self._entries, search, mode):
+            self._list.addItem(text)
             item = self._list.item(self._list.count() - 1)
             item.setData(Qt.ItemDataRole.UserRole, index)
             if key == index:
@@ -473,41 +472,33 @@ class PlcEvidenceDialog(QDialog):
                 for entry in self._entries
             ))
 
-    @staticmethod
-    def _matches_filter(entry: PlcParcelEvidence, mode: int) -> bool:
-        types = {event.event_type for event in entry.events}
-        return (True, not entry.tracking_code, not types.intersection({"ANA", "ANI", "ZUS"}), "ZUS" in types, False)[mode]
-
-    @staticmethod
-    def _matches_text(entry: PlcParcelEvidence, search: str, contents: str) -> bool:
-        fields = [entry.reference, entry.tracking_code, contents, *(str(i.get("sku")) for i in entry.contents)]
-        return any(search in field.casefold() for field in fields)
-
-    def _unassigned_result(self, entry: PlcParcelEvidence, search: str) -> None:
-        if entry.package_number != 1 or not any(search in code.casefold() for code in entry.available_codes):
-            return
-        if any(e.tracking_code and search in e.tracking_code.casefold() for e in self._entries):
-            return
-        self._list.addItem(f"{entry.reference} · Code ohne Paketzuordnung")
-        self._list.item(self._list.count() - 1).setData(Qt.ItemDataRole.UserRole, -1)
+    def _show_scanner(self, visible: bool) -> None:
+        if self._archive is not None:
+            self._package.setVisible(visible)
+            self._confirm.setVisible(visible)
+            self._code.setVisible(visible)
 
     def _detail(self, row: int) -> None:
         if row < 0:
             return
         index = self._list.item(row).data(Qt.ItemDataRole.UserRole)
         if index < 0:
-            self._documents.setCurrentIndex(-1)
-            self._label.hide()
+            shipment = self._entries[-index - 1]
+            label = evidence_search.label_index(self._files, shipment)
+            self._documents.setCurrentIndex(label)
+            self._label.setVisible(label >= 0)
+            self._label.setText("Sammellabel")
             self._reverse.hide()
             self._correct.hide()
             self._copy.hide()
-            self._details.setPlainText("Code ohne Paketzuordnung · Sammeldokument prüfen")
+            self._show_scanner(False)
+            self._details.setPlainText(f"{shipment.reference} · Code ohne Paketzuordnung · Sammeldokument prüfen")
             return
         entry = self._entries[index]
         self._reverse.setVisible(allocation_correction.available(entry, self._mode, self._archive is not None))
         self._correct.setVisible(bool(entry.tracking_code and entry.package_count > 1))
         self._copy.setVisible(bool(entry.tracking_code))
-        self._label.setVisible(bool(entry.label_sha256 and any(h == entry.label_sha256 for _, h in self._files)))
+        self._label.setVisible(evidence_search.label_index(self._files, entry) >= 0)
         self._label.setText("Sammellabel" if not entry.tracking_code else "Label ansehen")
         title = heading(entry, self._print_history, self._corrections)
         self._details.setHtml(title + self._parcel_html(entry))
@@ -516,10 +507,7 @@ class PlcEvidenceDialog(QDialog):
         selection = self._package.findData((entry.shipment_id, entry.package_number))
         if selection >= 0:
             self._package.setCurrentIndex(selection)
-        if self._archive is not None:
-            self._package.setVisible(selection >= 0)
-            self._confirm.setVisible(selection >= 0)
-            self._code.setVisible(selection >= 0)
+        self._show_scanner(selection >= 0)
         self._documents.setCurrentIndex(original_index(self._files, entry))
 
     def _set_busy(self, busy: bool) -> None:
