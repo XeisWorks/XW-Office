@@ -52,6 +52,17 @@ def test_t02_partial(tmp_path):
     assert documents.version(tmp_path, "demo", (context(item(6)),)).version == 2
 
 
+def test_t02_disjoint_followup_and_changed_quantity(tmp_path):
+    repo = repository(tmp_path)
+    reserve(repo, "one", item())
+    repo.mark_created("one", tracking_codes=("A",), label_sha256="hash")
+    with pytest.raises(ValueError, match="Bestellmenge"):
+        reserve(repo, "changed", replace(item(), ordered=20))
+    reserve(repo, "two", replace(item(), line_id="other"))
+    repo.mark_created("two", tracking_codes=("B",), label_sha256="hash")
+    assert repo.progress("demo")[0] == {"line": 4, "other": 4}
+
+
 def test_t03_bonus(tmp_path):
     row = [[allocation.parse("10+1")]]
     assert allocation.validate(row, [10], True) == [0]
@@ -355,60 +366,12 @@ def test_t10_approval_is_single_use(tmp_path):
         reserve(repo, "two", replace(item(), release_id=key))
 
 
-def check_cache_duplicates(tmp_path, ordered):
-    from xw_office.services.wix.order_cache import WixOrderCache
-
-    cache = WixOrderCache(tmp_path / "cache.sqlite")
-    order = {"id": "DEMO-15", "number": "15000", "fulfillmentStatus": "FULFILLED",
-             "lineItems": [{"id": key, "quantity": value} for key, value in ordered.items()]}
-    cache.put_order(site_id="demo", account_id="demo", reference="15000", order=order)
-    snapshots = [cache.get_order(site_id="demo", account_id="demo", reference=ref)
-                 for ref in ("15000", "DEMO-15")]
-    assert all(snapshot is not None for snapshot in snapshots)
-    unique = {snapshot.order["id"]: snapshot.order for snapshot in snapshots}
-    assert len(unique) == 1
-    assert sum(line["quantity"] for order in unique.values() for line in order["lineItems"]) == 590
-
 def test_t15_three_lists_and_six_labels(tmp_path):
-    data = yaml.safe_load(Path("markdowns/rechnungen-packlisten-2026-12-29/Umsetzung.yaml").read_text(encoding="utf-8"))
-    case = next(test for test in data["abnahme"] if test["id"] == "T15")
-    ordered = {str(n): qty for n, qty in enumerate(case["basis_je_zeile"])}
-    check_cache_duplicates(tmp_path, ordered)
+    from tests.shipping_history import historical_case
+
     repo = repository(tmp_path)
+    review, ordered = historical_case(tmp_path, repo)
     archive = PlcLabelArchive(tmp_path)
-    review = Review(archive.packing_lists_dir, "demo", ledger=repo.ledger, scope=repo.scope("demo"))
-    for number in range(6):
-        repo.reserve(request_key=f"old-{number}", invoice_id="demo", invoice_number="RE", reference="DEMO",
-                     mode="LIVE", transport="webservice", country_iso2="AT", product_code="10",
-                     parcel_snapshots=({"contents": []},))
-        repo.mark_created(f"old-{number}", tracking_codes=(f"TEST-{number}",), label_sha256="hash")
-    (tmp_path / "DEMO - RE.pdf").write_bytes(b"%PDF-1.7 synthetic")
-    assert len(archive.find_all_for_invoice(order_reference="DEMO", invoice_number="RE")) == 1
-    assert len(repo.list_parcel_evidence(invoice_id="demo", mode="LIVE")) == 6
-    with pytest.raises(ValueError):
-        repo.progress("demo")
-    outstanding = list(ordered.items())[:15]
-    for listing in case["listen"]:
-        contexts = []
-        matches = []
-        for number, base in enumerate(listing["basis_je_paket"], 1):
-            contents = []
-            remaining = base
-            while remaining:
-                line, quantity = outstanding.pop(0)
-                amount = min(quantity, remaining)
-                contents.append(PackingListItem(amount + amount // 10, f"Artikel {line}", f"SKU-{line}"))
-                matches.append((number, line, amount))
-                remaining -= amount
-                if amount < quantity:
-                    outstanding.insert(0, (line, quantity - amount))
-            contexts.append(replace(context(item()), items=tuple(contents), package_number=number,
-                                    package_count=len(listing["basis_je_paket"])))
-        path = PackingListService().generate_pdf(tuple(contexts), output_dir=archive.packing_lists_dir)
-        for number, line, amount in matches:
-            review.append(path, Match(documents.digest(path), (number + 1) // 2, (number - 1) % 2 + 1,
-                                      number, line, amount, amount // 10), ordered)
-    assert not outstanding
     assert len(archive.find_packing_lists_for_invoice(order_reference="DEMO", invoice_number="RE")) == 3
     result = totals(review.read() * 2, ordered)
     assert [sum(group) for group in zip(*result.values())] == [280, 28, 310]

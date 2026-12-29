@@ -5818,3 +5818,48 @@ def test_t01_shipping_from_selected_invoice(qtbot, monkeypatch, tmp_path):
     assert observed == ["3"]
     assert len(jobs) == 1
     assert not repository.progress(summary.id)[0]
+
+
+def test_t13_switch_invoice_during_archive_lookup(qtbot, monkeypatch, tmp_path):
+    container, service = _build_rechnungen_test_container()
+    monkeypatch.setattr(RechnungenView, "_prime_plc_archive_index", lambda *_: None)
+    view = RechnungenView(container)
+    qtbot.addWidget(view)
+    first, second = service._draft, service._open
+    view._summaries = [first, second]
+    view._table.set_data([first.as_table_row(), second.as_table_row()])
+    archive = PlcLabelArchive(tmp_path)
+    view._plc_label_archive = archive
+    view._plc_archive_index_ready = True
+    entered, release, finished = Event(), Event(), Event()
+    old = tmp_path / "old.pdf"
+    old.write_bytes(b"synthetic")
+
+    def delayed(*, invoice_number, **kwargs):
+        if invoice_number != first.invoice_number:
+            return []
+        entered.set()
+        try:
+            assert release.wait(5)
+            return [old]
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(archive, "find_packing_lists_for_invoice", delayed)
+    view._table.select_source_row(0)
+    view._update_plc_controls()
+    qtbot.waitUntil(entered.is_set)
+    try:
+        view._table.select_source_row(1)
+        view._update_plc_controls()
+        assert view._selected_summary().id == second.id
+        assert not view._print_packing_lists_menu.isEnabled()
+    finally:
+        release.set()
+    qtbot.waitUntil(finished.is_set)
+    qtbot.waitUntil(lambda: view._plc_archive_lookup_handle is None)
+    assert not view._selected_packing_list_paths
+    assert not view._packing_hashes
+    assert not view._print_packing_lists_menu.isEnabled()
+    view._reprint_archived_packing_list(str(old), first.order_reference)
+    assert view._archived_packing_list_worker is None

@@ -666,13 +666,12 @@ class PlcLabelPrintDialog(QDialog):
         items = context.items
         blocked = context.blocked
         source = context.source
-        order_number = context.order_number
         partial_fulfillments = context.partial_fulfillment_store
         assert partial_fulfillments is not None
         open_quantities = [0] * len(items)
         if not blocked and items and not self._customs_only:
             try:
-                open_quantities = self._safe_quantities(items, order_number, partial_fulfillments)
+                open_quantities = self._safe_quantities(context, partial_fulfillments)
                 repo = self._container.resolve(PlcShipmentRepository)
                 count = repo.shipment_count(self._summary.id)
                 context = replace(context, delivery_index=count + 1)
@@ -686,8 +685,8 @@ class PlcLabelPrintDialog(QDialog):
             weight = 0.0
         return replace(context, weight_kg=weight, open_quantities=open_quantities, blocked=blocked)
 
-    def _safe_quantities(self, items: list[WixOrderItem], order: str,
-                         store: PartialFulfillmentStore) -> list[int]:
+    def _safe_quantities(self, context: _PlcDialogContext, store: PartialFulfillmentStore) -> list[int]:
+        items, order = context.items, context.order_number
         lines = [item.line_item_id for item in items if not item.is_digital]
         if not all(lines) or len(set(lines)) != len(lines):
             raise ValueError("Zeilen-ID fehlt oder ist doppelt")
@@ -695,9 +694,9 @@ class PlcLabelPrintDialog(QDialog):
             raise ValueError("Historischer Fortschritt muss abgeglichen werden")
         repo = self._container.resolve(PlcShipmentRepository)
         repo.check_identity(self._summary.id, self._summary.invoice_number, order)
-        sent, _ = repo.progress(self._summary.id)
-        if set(sent) - set(lines):
-            raise ValueError("Auftragspositionen geändert")
+        source = "sevdesk" if context.source == "sevdesk" else "wix"
+        expected = {item.line_item_id: (source, context.order_id, item.qty) for item in items if not item.is_digital}
+        sent, _ = repo.progress(self._summary.id, expected)
         shipment_documents.check_archive(
             repo.ledger, repo.scope(self._summary.id), self._label_archive, order, self._summary.invoice_number
         )

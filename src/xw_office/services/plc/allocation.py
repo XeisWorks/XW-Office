@@ -69,18 +69,29 @@ def _remaining(index: int, row: list[Allocation], limit: int, count: int) -> int
     return remaining
 
 
-def progress(previous: list[tuple[str, list[dict[str, Any]]]]) -> tuple[Counter[str], int]:
+def progress(previous: list[tuple[str, list[dict[str, Any]]]],
+             expected: dict[str, tuple[str, str, int]] | None = None) -> tuple[Counter[str], int]:
     sent: Counter[str] = Counter()
     bonus = 0
     for status, items in previous:
         if status in {"sending", "unknown"} or not items:
             raise ValueError("Historie lückenhaft · Versandstand prüfen")
-        if not all(_identified(item) for item in items):
-            raise ValueError("Historische Position ohne eindeutige Zuordnung")
+        _check_history(items, expected)
         for item in items:
             sent[item["line_id"]] += item["base"]
             bonus += item["bonus"]
     return sent, bonus
+
+
+def _check_history(items: list[dict[str, Any]], expected: dict[str, tuple[str, str, int]] | None) -> None:
+    if not all(_identified(item) for item in items):
+        raise ValueError("Historische Position ohne eindeutige Zuordnung")
+    if expected is None:
+        return
+    for item in items:
+        identity = (item.get("source"), item["order_id"], item["ordered"])
+        if expected.get(item["line_id"]) != identity:
+            raise ValueError("Auftragsherkunft oder Bestellmenge geändert")
 
 
 def _identified(item: dict[str, Any]) -> bool:
@@ -99,7 +110,6 @@ def _requested(item: dict[str, Any], ordered: dict[str, int]) -> Allocation:
 
 
 def check_reservation(packages: list[Any], previous: list[tuple[str, list[dict[str, Any]]]]) -> None:
-    sent, used_bonus = progress(previous)
     ordered: dict[str, int] = {}
     requested: Counter[str] = Counter()
     bonus = 0
@@ -109,6 +119,10 @@ def check_reservation(packages: list[Any], previous: list[tuple[str, list[dict[s
         cell = _requested(item, ordered)
         requested[item["line_id"]] += cell.base
         bonus += cell.bonus
+    sent, used_bonus = progress(previous)
+    for _, items in previous:
+        for item in items:
+            _requested(item, ordered)
     if any(sent[line] + count > ordered[line] for line, count in requested.items()):
         raise ValueError("Menge bereits reserviert oder angerechnet")
     if bonus and bonus + used_bonus > sum(ordered.values()) // 10:

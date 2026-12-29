@@ -17,7 +17,7 @@ from xw_office.ui.modules.rechnungen import plc_label_dialog
 from xw_office.ui.theme import apply_app_theme
 
 
-def workspace(qtbot, monkeypatch, tmp_path, status="NOT_FULFILLED", size=3, quantity=3):
+def workspace(qtbot, monkeypatch, tmp_path, status="NOT_FULFILLED", size=3, quantity=3, *, order_id="DEMO", quantities=None):
     monkeypatch.setenv("PLC_LABEL_ARCHIVE_DIR", str(tmp_path))
     container = Container(AppConfig())
     engine = create_engine(f"sqlite:///{tmp_path}/demo.sqlite")
@@ -29,8 +29,11 @@ def workspace(qtbot, monkeypatch, tmp_path, status="NOT_FULFILLED", size=3, quan
         WixOrderItem(line_item_id=f"line-{i}", sku="A-01", name=f"Bergklang {i}", qty=quantity, unit_weight_kg=0.1)
         for i in range(size)
     ]
+    if quantities:
+        for item, amount in zip(items, quantities, strict=True):
+            item.qty = amount
     items.append(WixOrderItem(sku="DIG", name="Download", qty=1, is_digital=True))
-    cache = {"meta": {"wix_order_id": "DEMO", "wix_order_number": "42", "wix_fulfillment_status": status},
+    cache = {"meta": {"wix_order_id": order_id, "wix_order_number": "42", "wix_fulfillment_status": status},
              "items": items}
     container.register(WixOrdersClient, lambda _: SimpleNamespace(
         has_credentials=lambda: True, get_cached_plc_order_context=lambda ref: cache))
@@ -334,6 +337,11 @@ def test_t02_followup_dialog(qtbot, monkeypatch, tmp_path):
     assert second._build_reference() == "42-2"
     assert second._packing_invoice_number() == "RE-DEMO-42-2"
     second.reject()
+    for order_id, quantity in (("OTHER", 10), ("DEMO", 12)):
+        changed = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=quantity, order_id=order_id)
+        assert not any(changed._packing_open_quantities)
+        assert not changed._step.isEnabled()
+        changed.reject()
     (tmp_path / "42 - RE-DEMO-42.pdf").write_bytes(b"early label")
     conflict = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
     assert not any(conflict._packing_open_quantities)
@@ -412,7 +420,12 @@ def test_t11_long_names_and_missing_weight(qtbot, monkeypatch, tmp_path):
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
     dialog._auto_distribute_by_weight()
     assert item.name.strip() in warnings[-1]
-    item.unit_weight_kg = 0.1
+    from PySide6.QtWidgets import QInputDialog
+    monkeypatch.setattr(QMessageBox, "exec", lambda *_: 0)
+    monkeypatch.setattr(QMessageBox, "clickedButton", lambda box: next(btn for btn in box.buttons() if box.buttonRole(btn) == QMessageBox.ButtonRole.ActionRole))
+    monkeypatch.setattr(QInputDialog, "getDouble", lambda *_: (0.1, True))
+    shipping_workspace.article(dialog, 1, 0)
+    assert item.unit_weight_kg == 0.1
     for index, row in enumerate(dialog._packing_items[:-1]):
         row.sku = f"SKU-{index // 2}"
     monkeypatch.setattr(shipping_workspace, "confirm_distribution", lambda *_: False)
@@ -427,3 +440,65 @@ def test_t11_long_names_and_missing_weight(qtbot, monkeypatch, tmp_path):
     table.item(1, 2).setText("4")
     assert not dialog._packing_print_btn.isEnabled()
     assert table.currentRow() == 1
+
+
+def test_t15_review_from_history(qtbot, monkeypatch, tmp_path, qapp):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+    from tests.shipping_history import historical_case
+    from xw_office.ui.modules.rechnungen.article_review import ArticleReview
+
+    apply_app_theme(qapp, "dark_gold")
+    first = workspace(qtbot, monkeypatch, tmp_path, status="FULFILLED")
+    repo = first._container.resolve(PlcShipmentRepository)
+    qtbot.waitUntil(lambda: first._history._worker is None)
+    first.reject()
+    store, ordered = historical_case(tmp_path, repo, "42", "RE-DEMO-42")
+    dialog = workspace(qtbot, monkeypatch, tmp_path, status="FULFILLED", size=22,
+                       quantities=list(ordered.values()))
+    history = dialog._history
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert len(history._entries) == 6
+    assert len(history._files) == 4
+    assert not any(dialog._packing_open_quantities)
+    assert not dialog._step.isEnabled() and not dialog._packing_print_btn.isEnabled()
+    dialog._tabs.setCurrentIndex(1)
+    observed = []
+    observed_source = []
+
+    def inspect_review():
+        review = QApplication.activeModalWidget()
+        if not isinstance(review, ArticleReview):
+            return
+        if not review.table.rowCount():
+            QTimer.singleShot(20, inspect_review)
+            return
+        observed.extend([[int(review.table.item(row, col).text()) for col in range(1, 5)]
+                         for row in range(review.table.rowCount())])
+        observed_source.append(review.source.currentText())
+        review.grab().save(".tmp/shipping/altfall.png")
+        review.reject()
+
+    Path(".tmp/shipping").mkdir(parents=True, exist_ok=True)
+    timeout = QTimer(dialog)
+    timeout.setSingleShot(True)
+    timeout.timeout.connect(lambda: QApplication.activeModalWidget().reject()
+                            if QApplication.activeModalWidget() else None)
+    timeout.start(5000)
+    QTimer.singleShot(20, inspect_review)
+    history._review.click()
+    timeout.stop()
+    assert "Packlisten" in observed_source[0]
+    assert len(observed) == 22
+    assert [sum(col) for col in zip(*observed)] == [590, 280, 28, 310]
+    assert sum(row[-1] > 0 for row in observed) == 7
+    before = store.read()
+    path = next(dialog._label_archive.packing_lists_dir.glob("*.pdf"))
+    copy = path.with_name(path.stem + "-Kopie.pdf")
+    copy.write_bytes(path.read_bytes())
+    history._reload()
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert len(history._files) == 5
+    assert store.read() == before
+    assert not repo.ledger.jobs(repo.scope("demo"))
+    assert not dialog._release_id

@@ -162,7 +162,7 @@ class PlcShipmentRepository:
             query = self._selection(invoice_id, "LIVE").where(PlcShipment.status != "failed")
             return int(session.scalar(select(func.count()).select_from(query.subquery())) or 0)
 
-    def progress(self, invoice_id: str) -> tuple[Counter[str], int]:
+    def progress(self, invoice_id: str, expected: dict[str, tuple[str, str, int]] | None = None) -> tuple[Counter[str], int]:
         from xw_office.services.plc.allocation import progress
 
         with self._scope() as session:
@@ -172,7 +172,7 @@ class PlcShipmentRepository:
                 .where(PlcShipment.tenant == self.tenant, PlcShipment.invoice_id == invoice_id, PlcShipment.mode == "LIVE",
                        PlcShipment.status != "failed")
             )
-            return progress([(status, json.loads(raw or "[]")) for status, raw in rows])
+            return progress([(status, json.loads(raw or "[]")) for status, raw in rows], expected)
 
     def _reserve_lines(self, session: Session, invoice_id: str, request_key: str,
                        snapshots: tuple[dict[str, object], ...]) -> None:

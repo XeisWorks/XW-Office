@@ -700,3 +700,27 @@ und shipping_workspace sowie test_shipping_workspace und test_shipping_evidence.
 Nach Auslagerung von Scannerwahl, Summen, Abgleichverlauf und Antwortverarbeitung
 bestand der Safeguard ohne neue Verschlechterung. Bestehende Komplexität
 bleibt insbesondere in plc_label_dialog (1,93) und plc_evidence_dialog (6,61).
+
+
+### Pakete & Versand · Auftragsidentität und Altfall
+
+133 Fachtests und 227 Qt-Tests bestanden. Der anschließend ergänzte Test
+test_t13_switch_invoice_during_archive_lookup bestand separat. Nach Anpassung
+des gemeinsamen Testaufbaus liefen 16 Prüfungen für T02, T10, T13 und T15
+erneut erfolgreich. Ruff für die neun Python-Dateien und mypy für die fünf
+Produktivmodule mit --follow-imports=silent bestanden. CodeScene erfasste
+alle neun Dateien einschließlich tests/shipping_history.py. Der Safeguard
+bestand nach Auslagerung der Paketaufteilung im Testaufbau.
+
+| Fall | Beobachtung | Stand |
+| --- | --- | --- |
+| T02 | Geänderte Auftrags-ID oder Bestellmenge sperrt die Vorbelegung. Eine Folgelieferung mit anderer Zeile bleibt möglich | Teilprüfung bestanden |
+| T10 | Widersprüchliche lokale 90 Stück bei 40 bestellten sperren den Entwurf. Keine Freigabe und keine Änderung am Fortschritt | Teilprüfung bestanden, DEMO-91 mit allen Varianten gemeinsam offen |
+| T11 | Stückgewicht über Artikeldetails angepasst, anschließend Verteilung bestätigt | Teilprüfung bestanden |
+| T13 | Rechnungswechsel während blockierter Archivabfrage. Keine alten Dateien, Prüfsummen oder Nachdrucke | Wechsel bestanden, kombinierter Verlaufstest offen |
+| T15 | Verlauf mit sechs Vorgängen und vier Dateien. Artikelabgleich zeigt 590 bestellt, 280 Basis, 28 Gratis und 310 ohne Zuordnung in sieben Zeilen. Kopie nachgeladen, Abgleich unverändert, keine Freigabe und kein Druckjob | Dialogprüfung bestanden, direkte Cache-Anbindung und manuelle Erfassung im selben Ablauf offen |
+
+Lokale Sichtprüfung von .tmp/shipping/altfall.png mit Dark Gold bei 125 %.
+Die Auswahl zeigt eine Packliste und die Summen sind vollständig lesbar.
+Die Oberfläche verwendet die geladene Bestellnummer auch für kurze Referenzen.
+Die übrigen offenen Kriterien der vorstehenden Tabelle gelten weiterhin.

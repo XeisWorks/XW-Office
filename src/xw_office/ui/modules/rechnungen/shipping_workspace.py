@@ -180,6 +180,13 @@ def focus_search(dialog: PlcLabelPrintDialog) -> None:
 
 
 def show_context(dialog: PlcLabelPrintDialog) -> None:
+    history = dialog._history
+    if dialog._context.order_number and history._reference != dialog._context.order_number:
+        history._reference = dialog._context.order_number
+        history._reload_pending = True
+        if history._worker is None:
+            history._reload_pending = False
+            history._reload()
     dialog._retry.setVisible(dialog._context.source == "none")
     dialog._step.setEnabled(dialog._packing_print_btn.isEnabled())
     dialog._packing_table.setEnabled(not dialog._context.blocked)

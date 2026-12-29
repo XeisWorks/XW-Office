@@ -27,7 +27,8 @@ class ArticleReview(QDialog):
         self.resize(1060, 620)
         self.items = [item for item in owner._packing_items if not item.is_digital]
         self.ordered = {item.line_item_id: item.qty for item in self.items}
-        self.files = owner._history._files
+        root = owner._label_archive.packing_lists_dir
+        self.files = [(path, digest) for path, digest in owner._history._files if path.parent == root]
         self.store: Review | None = None
         self.entries: list[Match] = []
         self._layout()
@@ -58,6 +59,8 @@ class ArticleReview(QDialog):
         self.source.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         for path, _ in self.files:
             self.source.addItem(path.name)
+        if self.files:
+            self.source.setCurrentIndex(0)
         layout.addWidget(self.source)
         actions = QHBoxLayout()
         self.match = ActionButton("Dokumentstelle erfassen", "check")
@@ -104,12 +107,17 @@ class ArticleReview(QDialog):
                 self.table.setItem(index, column, cell)
         self._show_history()
         self.table.selectRow(0)
-        remaining = sum(row[2] for row in counts.values())
-        self.status.setText(f"Historie lückenhaft · {remaining} Basisstücke ohne Zuordnung · Frühere Lieferungen sind möglich. "
-                            "Der Abgleich ändert keine Liefermengen.")
+        self._show_totals(counts)
         valid = len(self.items) == len(self.ordered) and all(self.ordered)
         self.match.setEnabled(valid and bool(self.files))
         self.release.setEnabled(valid and bool(self.owner._context.order_id))
+
+    def _show_totals(self, counts: dict[str, tuple[int, int, int]]) -> None:
+        base, bonus, remaining = map(sum, zip(*counts.values())) if counts else (0, 0, 0)
+        self.status.setText(
+            f"{sum(self.ordered.values())} bestellt · {base} Basis und {bonus} Gratis auf Listen · "
+            f"{remaining} ohne Zuordnung\nFrühere Lieferungen sind möglich. Der Abgleich ändert keine Liefermengen."
+        )
 
     def _show_history(self) -> None:
         for row, item in enumerate(self.items):

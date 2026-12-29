@@ -71,3 +71,9 @@ unter .pending im Archiv ab. Das Dateisystem muss Hardlinks unterstützen.
 Beim Fortsetzen prüft die Anwendung die Prüfsummen vor der weiteren Ausgabe.
 Bei einem fehlenden Original muss die Datei auf dem bearbeitenden PC verfügbar
 gemacht werden. Die Nachbereitung verwendet die bestehende Antwort.
+
+
+**Verlauf → Belege prüfen** zeigt bestellte, dokumentierte und ungeklärte
+Mengen. Die Dokumentauswahl enthält Packlisten. Bei geänderter Auftrags-ID
+oder Bestellmenge hält die Vorbelegung an. Für eine lokale Gewichtskorrektur
+im Packbereich den Artikel doppelt anklicken und Stückgewicht ändern wählen.
