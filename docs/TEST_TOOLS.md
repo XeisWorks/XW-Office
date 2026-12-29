@@ -2120,3 +2120,26 @@ blieb der Aufruf aus. Ein neuer Klick öffnete das richtige Original.
 plc_evidence_dialog (9.05) und test_plc_evidence_dialog (10) vor und nach
 der Änderung. Safeguard 2/2 bestanden. Die Beobachtung durch eine
 Testperson bleibt offen.
+
+### T10 · Korrektur während einer Freigabe
+
+test_t10_correction_invalidates_other_workstation_approval reproduzierte
+eine noch verwendbare Freigabe nach einer Korrektur am zweiten PC.
+Zwei unabhängige SQLite-Verbindungen nutzten dieselbe Testdatenbank.
+Nach der Korrektur von vier auf drei Stück verwirft die Reservierung
+die alte Freigabe. Die alte Ansicht kann keine weitere Freigabe erteilen.
+Erst nach erneutem Lesen und neuer Begründung gelang die Reservierung.
+Bis dahin keine Sendung, Anrechnung oder Druckaufträge. Die ursprüngliche
+Zuordnung bleibt im Protokoll. test_t10_conflicting_state_blocks_release
+prüft die veraltete Ansicht zusätzlich am Qt-Dialog.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/unit/test_shipping_releases.py tests/unit/test_shipping_postgres.py tests/unit/test_shipping_evidence.py tests/ui/test_shipping_review.py --tb=short -x
+```
+
+97 bestanden einschließlich PostgreSQL 16 im lokalen Testcontainer mit
+XW_SHIPPING_TEST_PORT. Container entfernt. Ruff und gezieltes mypy
+bestanden. CodeScene erfasste reconciliation (8.4), release_guard (10),
+test_shipping_releases (10) und test_shipping_review (10). Nach Rücknahme
+des zusätzlichen Methodenarguments wieder Ausgangswerte. Safeguard 4/4
+bestanden. Die Beobachtung durch eine Testperson bleibt offen.

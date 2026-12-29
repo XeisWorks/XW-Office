@@ -349,3 +349,10 @@ Wiederfinden. Die Suche erfasst alle Codes des Vorgangs. Die Details zeigen
 die Codes der Sendung und das Sammellabel bei geprüftem Original. Die
 Paketzuordnung bleibt offen. Über „Belege prüfen“ lassen sich die
 unabhängigen Packlisten abgleichen.
+
+Eine neue Zuordnung oder Korrektur im Artikelabgleich macht eine bereits
+erteilte Freigabe ungültig. Das gilt auch bei Änderungen auf einem anderen
+PC. Bei „Artikelabgleich geändert“ den Dialog schließen, **Belege prüfen**
+erneut öffnen und die geänderten Mengen kontrollieren. Für eine weiterhin
+erforderliche Lieferung die Freigabe neu erteilen. Frühere Freigaben ohne
+Prüfsumme des Abgleichs müssen ebenfalls erneut erteilt werden.

@@ -154,3 +154,28 @@ def test_t10_reissue_is_not_another_delivery(tmp_path):
     with pytest.raises(ValueError, match="Dokumentabschnitt"):
         store.append(reissue, replace(match, document=documents.digest(reissue)), {"line": 10})
     assert len(store.read()) == 1
+
+
+
+def test_t10_correction_invalidates_other_workstation_approval(tmp_path):
+    first, second = repository(tmp_path), repository(tmp_path)
+    scope = first.scope("demo")
+    review = Review(tmp_path, "demo", ledger=second.ledger, scope=scope)
+    approval = Review(tmp_path, "demo", ledger=first.ledger, scope=scope)
+    pdf = PackingListService().generate_pdf((context(item()),), output_dir=tmp_path)
+    match = Match(documents.digest(pdf), 1, 1, 1, "line", 4, 0)
+    ordered = {"line": 10}
+    review.append(pdf, match, ordered)
+    assert approval.read()[0].base == 4
+    old = approval.approve("demo", {"line": 4}, ordered, "Ersatz")
+    review.append(pdf, replace(match, base=3, reason="Korrektur"), ordered)
+    assert not first.progress("demo")[0]
+    with pytest.raises(ValueError, match="Versandstand geändert"):
+        reserve(first, "old", replace(item(), release_id=old))
+    assert not first.shipment_count("demo")
+    assert not first.ledger.jobs(scope)
+    with pytest.raises(ValueError, match="Artikelabgleich geändert"):
+        approval.approve("demo", {"line": 4}, ordered, "Alte Ansicht")
+    assert totals(approval.read(), ordered) == {"line": (3, 0, 7)}
+    new = approval.approve("demo", {"line": 4}, ordered, "Neu geprüft")
+    assert reserve(first, "new", replace(item(), release_id=new)).state == "reserved"

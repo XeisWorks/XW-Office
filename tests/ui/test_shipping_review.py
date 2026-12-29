@@ -237,7 +237,7 @@ def test_t14_review_confirmation_escape(qtbot, tmp_path, qapp):
     assert not dialog.result()
 
 
-@pytest.mark.parametrize("conflict", ["local", "shared", "archive", "sending", "unknown", "pending"])
+@pytest.mark.parametrize("conflict", ["local", "shared", "archive", "sending", "unknown", "pending", "review"])
 def test_t10_conflicting_state_blocks_release(qtbot, monkeypatch, tmp_path, conflict):
     from PySide6.QtWidgets import QInputDialog, QMessageBox
     from xw_office.ui.modules.rechnungen.article_review import ArticleReview
@@ -269,6 +269,16 @@ def _add_conflict(dialog, repo, monkeypatch, conflict):
         _progress_conflict(store, monkeypatch, conflict, raw)
     elif conflict in {"order", "title"}:
         _change_source(dialog, conflict)
+    elif conflict == "review":
+        from tests.unit.test_shipping_evidence import context, item
+        from xw_office.services.plc import documents
+        from xw_office.services.plc.packing_list import PackingListService
+        from xw_office.services.plc.reconciliation import Match, Review
+
+        root = dialog._label_archive.packing_lists_dir
+        path = PackingListService().generate_pdf((context(item()),), output_dir=root)
+        review = Review(root, "demo", ledger=repo.ledger, scope=repo.scope("demo"))
+        review.append(path, Match(documents.digest(path), 1, 1, 1, "line-0", 4, 0), {"line-0": 10})
     elif conflict == "archive":
         (dialog._label_archive.packing_lists_dir.parent / "42 - RE-DEMO-42.pdf").write_bytes(b"%PDF-1.7 old")
     else:

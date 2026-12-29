@@ -67,13 +67,15 @@ def _document_section(path: Path, match: Match, ordered: dict[str, int]) -> Matc
 class Review:
     def __init__(self, root: Path, invoice_id: str, *, ledger: ShippingLedger | None = None,
                  scope: Scope | None = None) -> None:
+        self._seen: list[dict[str, object]] | None = None
         self.ledger = ledger
         self.scope = scope
         self.directory = root / ".review" / sha256(invoice_id.encode()).hexdigest()
 
     def read(self) -> list[Match]:
         if self.ledger and self.scope:
-            return [Match(**data) for data in self.ledger.changes(self.scope, "match")]  # type: ignore[arg-type]
+            self._seen = self.ledger.changes(self.scope, "match")
+            return [Match(**data) for data in self._seen]  # type: ignore[arg-type]
         entries = []
         for path in sorted(self.directory.glob("*.json")):
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -83,7 +85,7 @@ class Review:
     def append(self, path: Path, match: Match, ordered: dict[str, int]) -> None:
         match = _document_section(path, match, ordered)
         if self.ledger and self.scope:
-            with self.ledger.transaction(self.scope.key) as session:
+            with self.ledger.transaction(release_guard.invoice_lock(self.scope)) as session:
                 records = session.scalars(select(ShippingChange.payload).where(
                     ShippingChange.scope == self.scope.key, ShippingChange.kind == "match"
                 ).order_by(ShippingChange.id))
@@ -124,7 +126,8 @@ class Review:
                 raise ValueError("Freigabemenge ungültig")
         approval = fingerprint(self.scope.key, order_id, selected, reason, str(uuid4()))
         release_guard.record(self.ledger, self.scope, {
-            "id": approval, "order_id": order_id, "selected": selected, "ordered": ordered, "reason": reason.strip()
+            "id": approval, "order_id": order_id, "selected": selected, "ordered": ordered, "reason": reason.strip(),
+            "seen": self._seen,
         })
         return approval
 
