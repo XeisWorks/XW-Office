@@ -1,0 +1,193 @@
+version: 1
+stand: "2026-12-29"
+basis_commit: f6e48b54
+status: vorgeschlagen
+zielmodell: "GPT-6.2 Medium"
+bereich: "XW-Office / RECHNUNGEN / Windows / PySide6"
+ziel: >-
+  Aus einer Rechnung mit sicheren offenen Positionen direkt eine vollständige
+  Packliste drucken und den Inhalt jeder Sendung mit belastbaren Zeiten wiederfinden.
+  Lücken in Altaufträgen ohne automatische Nachlieferung sichtbar machen.
+referenzen:
+  entwurf: README.md
+  befunde: Analyse.md
+  bilder: [packen.png, verlauf.png, altfall.png]
+  figma: "https://www.figma.com/design/TgtMml4UAgu8oFstZKbAYo?node-id=23-403"
+  regeln: [AGENTS.md, docs/TEST_TOOLS.md, docs/RECHNUNGEN_DESIGN.md, docs/PLC_PAKETNACHWEIS.md]
+grenzen:
+  - "Keine Änderung an START, Lagerbuchungen, Notendruck, Rechnungsbeträgen oder Wix-Fulfillment durch Packlisten."
+  - "Kein Live-Auftrag, kein realer Druck, keine Produktionsmigration und kein automatisches Wiederholen einer unklaren PLC-Anfrage im Test."
+  - "Die vorhandene manuelle Labelerfassung ohne Rechnungspositionen und den reinen CN23-Weg getrennt erhalten."
+  - "Kein OCR-Zwang, keine automatischen Historienbuchungen aus PDFs oder Logs, keine Pflicht zu einem Post-API-Vertrag."
+  - "Keine Personen-, Tracking- oder Originaldokumentdaten in Git, Figma, BrowserStack oder Testfixtures."
+
+fachregeln:
+  identitaet:
+    - "Rechnung über stabile ID und vorhandenen Mandantenkontext binden. TEST und LIVE trennen, auch bei Ereignissen und Fortschritt."
+    - "Bei fehlender Alt-ID nur konfliktfreie exakte Referenzen als Kandidaten anbieten. Keine fremden Daten bei Nummernkollision."
+    - "Eine Sendung hat 1 bis 20 Pakete. Paketnummer nur zusammen mit Sendungs-ID eindeutig. Weitere Lieferung erhält neue Sendungs-ID."
+    - "Pro Position Quellsystem, Auftrags-ID, stabile Zeilen-ID, volle SKU, Titel, Basismenge, Bonus und physische Menge sichern."
+    - "Historische Felder weiterhin lesen. Unbekannte Aufteilung explizit unbekannt lassen. Fehlende Zeilen-ID nie allein aus verkürzter SKU ableiten."
+  mengen:
+    offen_vor_entwurf: "bestellt minus bereits eindeutig angerechnete Basisstücke je Quellzeile"
+    rest: "offen_vor_entwurf minus Summe der Basisstücke im Entwurf"
+    physisch: "Basis plus Bonus"
+    bonus: "Nur B2B. Bestandsregel für maximalen Bonus aus offenen Mengen beibehalten, bisherige Vergabe bei Folgelieferungen prüfen."
+    sperren: [negative_menge, uebermenge, leeres_paket, ungueltiger_bonus, doppelte_zeilenanrechnung]
+    teillieferung: "Rest größer null verlangt bewusste Bestätigung je Entwurfsstand. Keine Bestätigung allein durch Enter."
+    unklar: "Keine freie Menge aus historischer Differenz ableiten. Vorbelegung pausieren und Quellen anzeigen."
+  belege:
+    - "Vorschau ohne Archiv. Drucken und Speichern verwenden dieselbe unveränderliche Version für denselben Stand."
+    - "Dokument-ID, Bezug auf Rechnung, optionale Sendungs-ID, enthaltene Pakete und Seiten, Art, Version, Erstellzeit, relativen Archivschlüssel und Hash festhalten."
+    - "Beleg vor Label nur bei identischem bestätigtem Stand verknüpfen. Geänderte Bezugsdaten, Mengen, Gewichte oder Paketfolge erzeugen eine neue Fassung."
+    - "PDF-Hash als Integritätsmerkmal behandeln. Zugriff auf konkrete Datei und Übereinstimmung vor Originalöffnung oder Nachdruck prüfen."
+    - "Keine Originale überschreiben. Fehlende Datei als nicht verfügbar zeigen. Rekonstruktion aus gesichertem Stand eindeutig als Neuausgabe kennzeichnen."
+  fortschritt:
+    - "Vor LIVE-Einreichung aktuellen Stand im gemeinsamen Speicher prüfen und Mengen atomar reservieren. Gleichzeitige Überbuchung auch bei verschiedenen Request-Keys verhindern."
+    - "Nach eindeutig erfolgreicher LIVE-Antwort die Reservierung genau einmal je Sendung und Zeile in angerechnete Menge überführen, unabhängig vom Druck. Dies belegt keine Übergabe."
+    - "Bei Ablehnung freigeben, bei Timeout oder unklarem Speicherausgang sperren und abgleichen. Keine automatische neue Sendung."
+    - "Vorhandene Request-Sperren erhalten. Pausierte Nachbereitung pro Dokument und Druckjob fortsetzbar machen. Bei unbekanntem Druckausgang zuerst abgleichen."
+    - "Bestehendes SettingsKV und lokalen Fallback lesen. Keinen additiven Doppelimport bei überlappenden Manifesten. Bei Offline-Konflikt nur Entwurf, Quelle und Klärung anbieten."
+    - "Korrektur oder Storno mit Herkunft und Gegenbuchung je betroffener Zuordnung dokumentieren. Keine Freigabe durch bloßes Löschen einer PDF."
+  zeitpunkte:
+    plan: "Pro Rechnung. Getrennt vom manuell erfassten tatsächlichen Versanddatum."
+    reservierung: "created_at ist die Anlage des lokalen Datensatzes. Für alte Zeilen als solche benennen."
+    label: "Erfolgreiche PLC-Antwort separat mit Zeitzone speichern. Bekannte UTC-Zeit für Europe/Vienna umrechnen."
+    druck: "Eingereiht und bestätigt getrennt je Dokument und Druckauftrag."
+    post: "Quellzeit der XML erhalten. Keine Umdeutung naiver Zeitwerte. Fremde Zeitzonen nicht für Laufzeiten verrechnen."
+    ereignisse:
+      AVI: "Elektronisch angekündigt"
+      ANA: "Erste dokumentierte Post-Annahme"
+      ANI: "Annahme im Ausland separat"
+      ZUS: "Zustellung laut Ereignis"
+    konflikte: "Reihenfolge nach Ereigniszeit im selben Zeitbezug. Spätere Ausnahmen und unbekannte Codes sichtbar lassen, keine frühere Annahme aus Zustellung ableiten."
+
+arbeitspakete:
+  - id: A
+    prioritaet: P0
+    titel: "Bestand und Fehler mit synthetischen Beispielen sichern"
+    nach: []
+    arbeit:
+      - "Aktuellen main prüfen, einschlägige Regeln lesen, CodeScene-Baseline vor Quelländerungen erheben."
+      - "Renderer, Archiv, Fortschritt, Auswahl und Reservierung isoliert testen. Fehlerfälle erst reproduzieren."
+      - "Bestehende Tests für versteckte Einzelpaket-Steuerung gezielt an neuen Einstieg anpassen. Schutz gegen automatischen Einzelpaketdruck erhalten."
+  - id: B
+    prioritaet: P0
+    titel: "Vollständige Dokumente und eindeutige Herkunft"
+    nach: [A]
+    arbeit:
+      - "PackingListService für Umbruch und Fortsetzungen erweitern. Archivsuche für Sekunden, Mikrosekunden, Legacy und echte Suffixpaare absichern."
+      - "Dokumentversionen mit eindeutiger Referenz umsetzen. Alte Dateien nur lesen. Öffnen und Nachdruck im Hintergrund."
+  - id: C
+    prioritaet: P0
+    titel: "Mengen und Belege unabhängig von den Widgets modellieren"
+    nach: [A]
+    arbeit:
+      - "Gemeinsame Berechnung für ein und mehrere Pakete extrahieren. Keine zweite Mengenberechnung aus UI-Texten."
+      - "Betriebsmodi, Quellzeilen, Reservierung, Anrechnung und Wiederanlauf in Service und Repository kapseln."
+      - "Neue Felder oder Tabellen nur additiv migrieren. Upgrade, Altlesbarkeit, Rollback in Testdatenbank prüfen. Bestehende Migration 037 unverändert lassen."
+  - id: D
+    prioritaet: P1
+    titel: "Packen und Verlauf als einen Rechnungseinstieg ausliefern"
+    nach: [B, C]
+    arbeit:
+      - "Schlanke Integration in RechnungenView. Bestehende Worker, Abbruchschutz, Caches und Druckwarteschlange verwenden."
+      - "Packtabelle ab einem Paket, Vorschau, PDF, Druck, direkter Labelweg, Verlauf, Suche und paketbezogener Scan."
+      - "Altbelege sichtbar, ungeklärte Mengen gesperrt. Kein automatischer Versandstatus aus einem Dokument."
+  - id: E
+    prioritaet: P1
+    titel: "Manuellen Artikelabgleich und Abnahme abschließen"
+    nach: [D]
+    arbeit:
+      - "Geprüfte historische Zuordnungen mit Dokumentstelle und Korrekturverlauf hinterlegen. Abgleich ausdrücklich von Anrechnung trennen."
+      - "Native Abnahme, Regression und aktualisierte Bedien- und Testdokumentation einschließlich neuer Menüpfade."
+
+# Ausschließlich synthetische Beispiele. Alle Fälle sind Ziele für die spätere Implementierung.
+abnahme:
+  - id: T01
+    paket: D
+    gegeben: "Neue Rechnung, eine physische Zeile mit 3 Stück, ein Download, Druckziel vorhanden."
+    wenn: "Pakete & Versand öffnen und Packliste drucken."
+    dann: "Zwei Klicks ab Auswahl, 3 Stück, 1 Abschnitt auf A5, genau ein Listenjob. Keine PLC-Anfrage, Mengenänderung oder zweite Ausgabe durch Doppelklick."
+  - id: T02
+    paket: D
+    gegeben: "Ein Paket mit 10 offenen Stück, davon 4 jetzt."
+    wenn: "Teillieferung bestätigen und zunächst nur PDF speichern, dann im simulierten LIVE-Pfad Label erfolgreich anlegen."
+    dann: "Vor Label 10 offen, danach 6. Später eigene Folgesendung ohne leeres zweites Paket. Kein zusätzlicher Listenjob bei unverändert bereits gedruckter Version."
+  - id: T03
+    paket: C
+    gegeben: "B2B, 10 offen. Eingabe 10+1."
+    wenn: "Plan, Ausdruck, Manifest und Anrechnung vergleichen."
+    dann: "11 physisch, 10 angerechnet, 1 Bonus. B2C und Überschreitung der erlaubten Zugabe blockiert. Bonus bei Gewicht und manueller Aufteilung berücksichtigt."
+  - id: T04
+    paket: B
+    gegeben: "1, 2, 3 und 20 Pakete sowie 16, 17, 18 und 40 Zeilen pro Paket, lange Titel, Umlaute und sehr lange SKUs."
+    wenn: "PDF erzeugen, Seiteninhalt je Hälfte extrahieren und gerenderte Seiten kontrollieren."
+    dann: "Jede Zeile vollständig und genau einmal, kein Überlauf, vollständige SKU, Paket- und Blattnummer stimmen. Fehlplatzierung verhindert Druck."
+  - id: T05
+    paket: B
+    gegeben: "Altname, Zeitstempel mit und ohne Mikrosekunden, Folgesendung mit Doppelsuffix, natürliche Nummer mit -2, gleicher Dateiname an zwei PCs."
+    wenn: "Grundrechnung öffnen, Original wählen und nachdrucken."
+    dann: "Alle zugehörigen Versionen mit richtiger Zeit, keine fremden Belege. Hashabweichung oder fehlende Datei sperrt Originaldruck. Kein Stat im GUI-Thread."
+  - id: T06
+    paket: C
+    gegeben: "Zwei Arbeitsplätze mit demselben Rest, zwei verschiedene Labelanfragen. Wiederholung nach Timeout, Druckfehler oder Neustart."
+    wenn: "Gleichzeitig reservieren und jede Fehlerstelle separat simulieren."
+    dann: "Keine Überbuchung. Nach Erfolg genau eine Anrechnung, Wiederanlauf nur fehlender Schritte. Unklar bleibt gesperrt. Keine automatische erneute PLC-Anfrage."
+  - id: T07
+    paket: D
+    gegeben: "Zwei Pakete mit zwei Codes in umgekehrter Reihenfolge. P1 bestätigt, P2 offen."
+    wenn: "Verlauf erneut öffnen, zuerst fremden und schon belegten Code, dann richtigen Code scannen."
+    dann: "P2 vorausgewählt, keine automatische Zuordnung nach Reihenfolge. Ungültige Eingaben verändern nichts. Erneuter identischer Scan bleibt idempotent. Korrektur separat protokolliert."
+  - id: T08
+    paket: C
+    gegeben: "Eine Sendung mit genau einem Paket und einem Code. TEST und LIVE mit kollidierenden Nummern und fremder Rechnungs-ID."
+    wenn: "Nachweis abrufen und XML zweimal importieren."
+    dann: "Nur eindeutiger 1:1-Bezug automatisch. Kein fremder oder modusübergreifender Treffer. Zweiter Import hat null neue Ereignisse."
+  - id: T09
+    paket: D
+    gegeben: "Plan, manuelles Rechnungsdatum, Label, AVI, ANI, ANA, ZUS, unbekannter Code, fehlende Zeitzone und Zustellung ohne ANA."
+    wenn: "Ereignisse ungeordnet importieren und zwischen Paketen wechseln."
+    dann: "Jeder Zeitpunkt mit eindeutiger Quelle. AVI allein bleibt Ankündigung. ANI eigenständig. Kein erfundener Annahmetermin. Ereignisse nur am richtigen Paket."
+  - id: T10
+    paket: E
+    gegeben: "Altauftrag DEMO-91, 100 bestellt, 50 Basis und 5 gratis auf zwei geprüften Listen, 1 frühes Label ohne Inhalt, Wix erfüllt."
+    wenn: "Jeweils ohne Manifest, mit doppelter PDF-Version und mit widersprüchlichem Fortschritt öffnen."
+    dann: "50 ohne Zuordnung bei eindeutigen Belegen. Keine zusätzliche Anrechnung der Kopie. Unklare Historie stoppt Vorbelegung. Abgleich ohne Buchung oder Versand."
+  - id: T11
+    paket: D
+    gegeben: "20 Pakete, 100 Positionen, lange Namen, doppelte SKU mit verschiedenen Zeilen-IDs, fehlende Gewichte."
+    wenn: "Verteilen, manuell verschieben, Paket entfernen, rückgängig machen, Anzahl auf eins reduzieren."
+    dann: "Keine stillen Mengenverluste. Fehlende Gewichte lokal korrigierbar. Übermenge, leere Pakete und ungültige Bruttowerte blockiert. Bestehende Mehrpaketgrenzen bleiben wirksam."
+  - id: T12
+    paket: D
+    gegeben: "Rechnung ohne Wix, reine Downloads, Dienstleistung mit SKU, manuelles Label ohne Rechnung, Polling, Zoll und NON_EU."
+    wenn: "Die Varianten getrennt öffnen und mit Attrappen ausführen."
+    dann: "Physische sevDesk-Zeilen korrekt. Keine Digital- oder Dienstleistungszeilen auf Listen. Polling ergibt nur Importdatei. Kein Mehrpaket-PLC für NON_EU. CN23 und Zollprüfung unverändert, Teilmengen nur bei konsistenten Zollpositionen."
+  - id: T13
+    paket: D
+    gegeben: "DEMO-42 aus den Entwürfen, zwei Sendungen und drei Pakete."
+    wenn: "Pakete & Versand öffnen, nach Bergklang suchen, dann zum anderen Auftrag wechseln, während alte Daten nachladen."
+    dann: "Ein Klick zum Verlauf, zwei passende Pakete, pro Treffer Code, Menge und Zeitquellen ohne PDF sichtbar. Kein veraltetes Ergebnis oder falscher Nachdruck."
+  - id: T14
+    paket: E
+    gegeben: "Windows, Dark Gold und Light Gold, 100/125/150 Prozent DPI, 960 × 600 und 1180 × 680 logische Pixel."
+    wenn: "Längste Texte, nur Tastatur, Scanner-Enter, Fokus, Scrollen und Wechsel zwischen 1, 2, 6 und 20 Paketen prüfen."
+    dann: "Aktionen erreichbar, zwei Pakete bei Zielgröße gleichzeitig sichtbar, keine abgeschnittenen Pflichttexte, keine unbeabsichtigte Ausgabe. Native Screenshots visuell kontrolliert."
+  - id: T15
+    paket: E
+    gegeben: "Anonymes Mengenmodell mit 22 fiktiven Zeilen. Zwei Cache-Einträge für dieselbe ID. Sechs Labelvorgänge, eine sichtbare Labeldatei, drei Listen mit 2, 2 und 4 Paketabschnitten."
+    basis_je_zeile: [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 30, 40, 40, 60, 10, 50, 50, 60, 60, 60, 20]
+    listen:
+      - {basis_je_paket: [40, 40], bonus_je_paket: [4, 4]}
+      - {basis_je_paket: [30, 40], bonus_je_paket: [3, 4]}
+      - {basis_je_paket: [30, 40, 30, 30], bonus_je_paket: [3, 4, 3, 3]}
+    wenn: "Nur die ersten 15 Quellzeilen sind vollständig dokumentiert. Die ersten drei Labelvorgänge haben keinen Inhalt. Cache und PDF-Kopien erneut laden."
+    dann: "590 bestellt, 280 Basis und 28 Bonus auf Listen, 310 in 7 Zeilen ohne Zuordnung. Kein Versandvorschlag aus der Differenz, keine elf behaupteten Übergaben und kein automatisches Zusammenführen nach Dateipfad."
+
+abschluss:
+  - "pytest und pytest-qt für betroffene Pfade einschließlich Rechnungen, PLC, Archiv, XML, Migration, Bestand und START ausführen. Ruff und gezieltes mypy."
+  - "CodeScene-Review betroffener Quelltexte und Safeguard vor Commit. Geprüfte Dateien und Lücken nennen."
+  - "Ergebnisse einschließlich DPI, Größen, Bildern, Druckattrappen und offenen Punkten in docs/TEST_TOOLS.md dokumentieren."
+  - "Für reines Qt keine BrowserStack-Ersatzabnahme. Bei neuem Webumfang Vitest und Playwright, BrowserStack nur Windows und Android mit synthetischen Daten."
+  - "Getestete Änderungen gemäß AGENTS.md auf main integrieren und zu origin/main pushen. Keine Produktivaktionen."
