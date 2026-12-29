@@ -7,7 +7,7 @@ from xw_office.repositories.plc_shipment import PlcParcelEvidence, PlcShipmentRe
 from xw_office.repositories.shipping_ledger import Scope
 from xw_office.services.plc import documents
 from xw_office.services.plc.label_archive import PlcLabelArchive
-from xw_office.ui.modules.rechnungen.parcel_details import local_time
+from xw_office.ui.modules.rechnungen.print_review import print_notes
 
 
 @dataclass(frozen=True)
@@ -17,11 +17,13 @@ class EvidenceArchive:
     invoice: str
 
     def load(self, repo: PlcShipmentRepository, scope: Scope, entries: list[PlcParcelEvidence]
-             ) -> tuple[list[tuple[Path, str]], dict[str, str], set[Path]]:
+             ) -> tuple[list[tuple[Path, str]], dict[str, str], set[Path], dict[Path, tuple[str, str]]]:
         paths = self._candidates(repo, scope)
         originals = repo.ledger.originals(scope)
         jobs = repo.ledger.jobs(scope)
-        history = {row.sha256: _print_notes(row, jobs.get(row.id, [])) for row in originals}
+        reviews = {str(row["claim"]): row for row in repo.ledger.changes(scope, "print_review")}
+        history = {row.sha256: print_notes(row, jobs.get(row.id, []), reviews) for row in originals}
+        pending = self._pending(originals, jobs)
         versions = {self._path(row): row.sha256 for row in originals}
         known = {value for entry in entries for value in (entry.label_sha256, entry.packing_pdf_sha256)}
         files = []
@@ -31,7 +33,12 @@ class EvidenceArchive:
                 missing.add(path)
             checksum = "" if path in missing else documents.digest(path)
             files.append((path, versions.get(path, checksum if checksum in known else "")))
-        return files, history, missing
+        return files, history, missing, pending
+
+    def _pending(self, originals: list[ShippingDocument], jobs: dict[str, list[ShippingPrint]]
+                 ) -> dict[Path, tuple[str, str]]:
+        return {self._path(row): (row.id, job.claim) for row in originals
+                for job in jobs.get(row.id, []) if not job.job_id}
 
     def _candidates(self, repo: PlcShipmentRepository, scope: Scope) -> list[Path]:
         try:
@@ -55,18 +62,6 @@ class EvidenceArchive:
         if not path.resolve().is_relative_to(base.resolve()):
             raise ValueError("Ungültiger Archivschlüssel")
         return path
-
-
-def _print_notes(row: ShippingDocument, jobs: list[ShippingPrint]) -> str:
-    kind = {"label": "Label", "packing_list": "Packliste", "customs_print": "Zoll"}.get(row.kind, "Dokument")
-    notes = []
-    for job in jobs:
-        note = f"{kind} · V{row.version} · "
-        note += f"eingereiht {local_time(job.queued)}" if job.queued else "Druckausgang unklar"
-        if job.confirmed:
-            note += f" · bestätigt {local_time(job.confirmed)}"
-        notes.append(note)
-    return "<br>".join(notes)
 
 
 def original_index(files: list[tuple[Path, str]], entry: PlcParcelEvidence) -> int:

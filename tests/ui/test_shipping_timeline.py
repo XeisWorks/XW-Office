@@ -287,3 +287,27 @@ def test_reverse_allocation_from_history(qtbot, monkeypatch, tmp_path):
     assert "Bergklang" in history._details.toPlainText()
     assert not dialog._tabs.isTabEnabled(0)
     assert sum(map(len, repo.ledger.jobs(repo.scope("demo")).values())) == 4
+
+
+def test_t06_reconcile_print_from_history(qtbot, monkeypatch, tmp_path):
+    dialog, repo = timeline(qtbot, monkeypatch, tmp_path)
+    history = dialog._history
+    entry = history._current_entry()
+    scope = repo.scope("demo")
+    path = next(path for path, digest in history._files if digest == entry.packing_pdf_sha256)
+    original = shipment_documents.original_for_print(repo.ledger, scope, path)
+    with pytest.raises(TimeoutError):
+        repo.ledger.queue(original, lambda _: (_ for _ in ()).throw(TimeoutError()), reprint=True)
+    history._reload()
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert history._print_review.isVisible()
+    answers = iter(("job-17", "Spooler-Beleg 17"))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *args: (next(answers), True))
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    history._print_review.click()
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert history._print_review.isHidden()
+    assert "Spooler-Beleg 17" in history._details.toPlainText()
+    jobs = repo.ledger.jobs(scope)[original.id]
+    assert len(jobs) == 2
+    assert jobs[-1].job_id == "job-17" and jobs[-1].confirmed is None

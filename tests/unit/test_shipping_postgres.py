@@ -169,3 +169,56 @@ def test_concurrent_reversal(workstations):
     assert len(second.ledger.changes(second.scope("demo"), KIND)) == 1
     assert second.progress("demo") == ({"line": 0}, 0)
     assert reserve(second, "new", item(10, 1)).state == "reserved"
+
+
+def test_t06_early_print_confirmation(workstations, tmp_path):
+    from xw_office.repositories.shipping_print import print_job_id
+
+    first, second = workstations
+    reserve(first, "one", item())
+    first.mark_created("one", tracking_codes=("A",), label_sha256="hash")
+    scope = first.scope("demo")
+    path = tmp_path / "label.pdf"
+    path.write_bytes(b"%PDF-1.7 synthetic")
+    original = shipment_documents.archive(first.ledger, scope, "label", "one", path)
+    service = PlcShipmentService(SimpleNamespace(), second)
+
+    def send(_path):
+        job = print_job_id()
+        assert service.mark_printed_by_job_id(job)
+        return job
+
+    job = first.ledger.queue(original, send)
+    first.mark_print_queued("one", job)
+    receipt, = second.ledger.jobs(scope)[original.id]
+    assert receipt.confirmed and receipt.queued is None and receipt.job_id == job
+    evidence, = second.list_parcel_evidence(invoice_id="demo")
+    assert evidence.status == "printed"
+    assert evidence.printed_at == receipt.confirmed
+    assert first.ledger.queue(original, lambda _: pytest.fail("duplicate")) == job
+    assert print_job_id() != job
+
+
+def test_t06_reconcile_ambiguous_job(workstations, tmp_path):
+    from xw_office.repositories.shipping_print import PrintEvidence
+
+    first, second = workstations
+    scope = first.scope("demo")
+    original = shipment_documents.packing(first.ledger, scope, tmp_path, (context(item()),))
+    with pytest.raises(TimeoutError):
+        first.ledger.queue(original, lambda _: (_ for _ in ()).throw(TimeoutError()))
+    pending, = second.ledger.jobs(scope)[original.id]
+    proof = PrintEvidence(pending.claim, original.id, original.sha256, "job", "Warteschlange 17")
+    with pytest.raises(ValueError):
+        second.ledger.reconcile_print(second.scope("demo", "TEST"), proof)
+    with pytest.raises(ValueError):
+        second.ledger.reconcile_print(scope, replace(proof, checksum="wrong"))
+    with pytest.raises(ValueError):
+        second.ledger.reconcile_print(scope, replace(proof, source=""))
+    second.ledger.reconcile_print(scope, proof)
+    with pytest.raises(ValueError):
+        first.ledger.reconcile_print(scope, proof)
+    assert first.ledger.queue(original, lambda _: pytest.fail("duplicate")) == "job"
+    job, = first.ledger.jobs(scope)[original.id]
+    assert job.queued is None and job.confirmed is None
+    assert first.ledger.changes(scope, "print_review")[0]["source"] == "Warteschlange 17"

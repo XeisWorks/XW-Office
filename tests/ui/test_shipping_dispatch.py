@@ -439,3 +439,63 @@ def test_t02_multiple_label_print_policy(qtbot, monkeypatch, tmp_path):
     assert [job[0] for job in jobs] == ["label", "list"]
     assert repo.progress("demo")[0]["line-0"] == 10
     assert len(repo.list_parcel_evidence(invoice_id="demo")) == 2
+
+
+@pytest.mark.parametrize("theme", ["dark_gold", "light_gold"])
+def test_t06_reopen_reconcile_and_resume(qtbot, monkeypatch, tmp_path, theme):
+    from xw_office.ui.theme import apply_app_theme
+
+    from PySide6.QtWidgets import QApplication
+    apply_app_theme(QApplication.instance(), theme)
+    from PySide6.QtWidgets import QInputDialog, QMessageBox
+
+    calls, jobs = [], []
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
+    repo = simulated_dispatch(dialog, monkeypatch, (calls, jobs))
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+
+    def ambiguous(path, reference):
+        jobs.append(("label", path, reference))
+        raise TimeoutError("Druckantwort verloren")
+
+    monkeypatch.setattr(dialog, "_queue_webservice_label", ambiguous)
+    dialog._package_count.setValue(2)
+    for column in (2, 3):
+        dialog._packing_table.item(1, column).setText("5")
+    for edit in dialog._parcel_weight_edits:
+        edit.setText("0,6")
+    dialog._step.click()
+    dialog._send_btn.click()
+    qtbot.waitUntil(lambda: not dialog._has_active_write_worker())
+    assert len(calls) == len(jobs) == len(warnings) == 1
+    assert repo.progress("demo")[0]["line-0"] == 10
+    assert len(repo.pending("demo")) == 1
+    dialog.reject()
+
+    reopened = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
+    simulated_dispatch(reopened, monkeypatch, (calls, jobs))
+    history = reopened._history
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert history._resume.isVisible()
+    history._documents.setCurrentIndex(next(i for i, (path, _) in enumerate(history._files) if path == jobs[0][1]))
+    assert history._print_review.isVisible()
+    reopened.resize(960, 600)
+    qtbot.waitUntil(lambda: reopened.width() == 960 and reopened.height() == 600)
+    for button in (history._print_review, history._resume):
+        assert button.width() >= button.sizeHint().width()
+    screenshots = Path(".tmp/shipping")
+    screenshots.mkdir(parents=True, exist_ok=True)
+    reopened.grab().save(str(screenshots / f"print-review-{theme}-{reopened.devicePixelRatioF()}.png"))
+    answers = iter(("job-1", "Spooler-Beleg"))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *args: (next(answers), True))
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    history._print_review.click()
+    qtbot.waitUntil(lambda: history._worker is None)
+    history._resume.click()
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert len(calls) == 1
+    assert [job[0] for job in jobs] == ["label", "list"]
+    assert not repo.pending("demo")
+    assert repo.progress("demo")[0]["line-0"] == 10
+    assert not history._resume.isVisible()

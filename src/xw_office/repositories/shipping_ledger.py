@@ -12,6 +12,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
+from xw_office.repositories import shipping_print
 from xw_office.models.shipping_ledger import ShippingDocument, ShippingPrint, ShippingChange
 from xw_office.services.shipping.integrity import digest, verify
 
@@ -146,16 +147,10 @@ class ShippingLedger:
             if session.get(ShippingDocument, document.id) is None:
                 raise ValueError("Dokument fehlt im gemeinsamen Speicher")
             session.add(ShippingPrint(claim=claim, document_id=document.id))
-        job = submit(verify(document.path, document.sha256))
-        if not job:
-            raise ValueError("Druckausgang unklar · Warteschlange prüfen")
-        with self.transaction(document.id) as session:
-            row = session.get(ShippingPrint, claim)
-            if row is None:
-                raise ValueError("Drucksperre fehlt")
-            row.job_id = job
-            row.queued = datetime.now(timezone.utc)
-        return job
+        return shipping_print.submit_claim(self, document, claim, submit)
+
+    def reconcile_print(self, scope: Scope, evidence: shipping_print.PrintEvidence) -> None:
+        shipping_print.reconcile(self, scope, evidence)
 
     def jobs(self, scope: Scope) -> dict[str, list[ShippingPrint]]:
         if isinstance(self.factory, Session):
@@ -173,6 +168,12 @@ class ShippingLedger:
     def confirm(self, job: str) -> bool:
         with self.transaction(job) as session:
             row = session.scalar(select(ShippingPrint).where(ShippingPrint.job_id == job))
+            if row is None:
+                row = session.scalar(select(ShippingPrint).where(
+                    ShippingPrint.claim == job, ShippingPrint.job_id.is_(None)
+                ).with_for_update())
+                if row is not None:
+                    row.job_id = job
             if row is None:
                 return False
             if row.confirmed is None:

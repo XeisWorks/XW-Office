@@ -52,6 +52,7 @@ from PySide6.QtWidgets import (
 )
 
 from xw_office.core.worker import BackgroundWorker
+from xw_office.repositories.shipping_print import print_job_id
 from xw_office.services.plc.polling import (
     DEFAULT_PLC_IMPORT_DIR,
     DEFAULT_TEST_PLC_IMPORT_DIR,
@@ -152,6 +153,7 @@ def queue_archived_plc_label(
     queue: PrintQueueService = container.resolve(PrintQueueService)
     return queue.enqueue(
         PdfPrintJob(
+            id=print_job_id(),
             pdf_path=os.fspath(pdf_path),
             printer_name=printer,
             copies=1,
@@ -186,6 +188,7 @@ def queue_archived_plc_customs(
     queue: PrintQueueService = container.resolve(PrintQueueService)
     return queue.enqueue(
         PdfPrintJob(
+            id=print_job_id(),
             pdf_path=os.fspath(print_path),
             printer_name=printer,
             copies=1,
@@ -222,6 +225,7 @@ def queue_packing_lists(
     queue: PrintQueueService = container.resolve(PrintQueueService)
     return queue.enqueue(
         PdfPrintJob(
+            id=print_job_id(),
             pdf_path=os.fspath(pdf_path),
             printer_name=printer,
             copies=1,

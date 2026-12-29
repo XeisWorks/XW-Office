@@ -143,8 +143,9 @@ class PlcShipmentService:
     def mark_printed_by_job_id(self, print_job_id: str) -> bool:
         if self._audit_repository is None:
             return False
+        confirmed = self._audit_repository.ledger.confirm(print_job_id)
         recorded = self._audit_repository.mark_printed_by_job_id(print_job_id) is not None
-        return self._audit_repository.ledger.confirm(print_job_id) or recorded
+        return confirmed or recorded
 
     @staticmethod
     def _parcel_snapshots(shipment: PlcShipmentDraft, packing_contexts: tuple[PackingListContext, ...]

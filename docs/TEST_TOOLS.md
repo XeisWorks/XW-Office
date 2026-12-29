@@ -1014,3 +1014,38 @@ allocation_correction, parcel_heading, plc_evidence_dialog, shipping_workspace,
 test_shipping_timeline, test_shipping_adjustments und test_shipping_postgres.
 Nach Auslagerung der Verlaufsüberschrift und Vereinfachung der Berechnung
 bestand der Safeguard. Die bestehenden Komplexitätsbefunde bleiben sichtbar.
+
+
+### T06 · Druckabgleich und Wiederanlauf
+
+test_t06_reopen_reconcile_and_resume in tests/ui/test_shipping_dispatch.py
+prüfte zwei Pakete mit je fünf Stück. Nach erfolgreicher PLC-Antwort
+ging die Rückmeldung des Labeldrucks verloren. Rechnung geschlossen,
+erneut geöffnet, vorhandene Job-ID mit Beleg abgeglichen und Nachbereitung
+fortgesetzt. Insgesamt eine PLC-Anfrage, ein Labeljob, ein Listenjob,
+zehn Basisstücke angerechnet, keine offene Nachbereitung.
+test_t06_reconcile_print_from_history prüfte den Abgleich eines Nachdrucks.
+Keine erfundene Einreihzeit oder Bestätigung. Bei fehlendem Nachweis bleibt
+der Auftrag gesperrt.
+
+Die PostgreSQL-Tests test_t06_early_print_confirmation und
+test_t06_reconcile_ambiguous_job prüften zwei Arbeitsplätze, eine vor der
+Rückgabe der Job-ID eintreffende Bestätigung, fremden Modus, falschen Hash,
+fehlende Quelle und doppelte Zuordnung. Der lokale Testcontainer wurde
+entfernt. 156 Fachtests einschließlich sieben PostgreSQL-Tests sowie 275
+Qt-Tests bestanden. Nach der letzten Auslagerung 13 gezielte T05/T06/T14
+erneut bestanden. Ruff und gezieltes mypy bestanden.
+
+Sechs Durchläufe mit QT_SCALE_FACTOR 0.8, 1 und 1.2 bei Windows-Basisskalierung
+125 Prozent. Dark Gold und Light Gold, 960 × 600. Die erste Sichtprüfung
+zeigte eine abgeschnittene Beschriftung der Nachbereitung. Nach dem Wechsel
+in eine eigene Zeile sind beide Aktionen vollständig lesbar. Aufnahmen
+.tmp/shipping/print-review-dark_gold-1.5.png und
+.tmp/shipping/print-review-light_gold-1.5.png.
+
+CodeScene-Review und Safeguard erfassten alle elf Dateien plc_shipment,
+shipping_ledger, shipping_print, service, evidence_archive, plc_evidence_dialog,
+plc_label_dialog, print_review, test_shipping_dispatch, test_shipping_timeline
+und test_shipping_postgres. Nach Auslagerung der Druckprüfung und der
+Dokumentaktionen bestand der Safeguard. Die bestehenden Komplexitätsbefunde
+in den großen Dialogen und im PLC-Service bleiben sichtbar.

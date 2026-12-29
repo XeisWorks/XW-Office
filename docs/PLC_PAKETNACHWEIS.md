@@ -173,3 +173,12 @@ die Versandmengen in XW-Office. Sie löst weder PLC-Storno noch Druck,
 Lagerbuchung oder Wix-Änderung aus. Danach die Rechnung neu öffnen.
 Der alte Packentwurf ist gesperrt. Unbekannte Inhalte, ausstehende
 Nachbereitung und doppelte Gegenbuchungen bleiben gesperrt.
+
+
+**Verlauf → Dokument auswählen → Druck abgleichen** erscheint bei
+unklarem Druckausgang. Die Auftrags-ID und die Quelle aus einem belegten
+Druckauftrag eingeben. Dateiname und Prüfsumme vor der Bestätigung prüfen.
+Der Abgleich ordnet den vorhandenen Auftrag zu und protokolliert den
+Zeitpunkt der Prüfung. Ohne Nachweis bleibt die Sperre bestehen. Der
+Abgleich erzeugt keinen weiteren Job und behauptet keine Druckbestätigung.
+Anschließend kann **Nachbereitung fortsetzen** fehlende Schritte erledigen.

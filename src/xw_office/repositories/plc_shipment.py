@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
 from xw_office.repositories.shipping_ledger import ShippingLedger, Scope, lock
-from xw_office.repositories import shipping_adjustments
+from xw_office.repositories import shipping_adjustments, shipping_print
 from xw_office.models.shipping_ledger import ShippingChange
 from xw_office.models.plc_shipment import PlcParcelManifest, PlcShipment, PlcTrackingEvent
 from xw_office.services.post_tracking import PostTrackingEvent, parse_post_tracking_xml
@@ -540,7 +540,8 @@ class PlcShipmentRepository:
                 return None
             if values.get("status") in {"failed", "unknown"} and row.status not in {"sending", "unknown"}:
                 raise ValueError("Bereits erstellte Sendung kann nicht freigegeben werden")
-            if row.status == "printed" and values.get("status") == "print_queued":
+            if values.get("status") == "print_queued":
+                shipping_print.record_queue(session, row, values["print_job_id"])
                 return row
             for key, value in values.items():
                 setattr(row, key, value)
