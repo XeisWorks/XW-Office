@@ -439,19 +439,6 @@ def test_t02_service_live_recovery(tmp_path, monkeypatch, interrupt):
     assert repo.shipment_count("demo") == 1
 
 
-def test_t10_approval_is_single_use(tmp_path):
-    repo = repository(tmp_path)
-    store = Review(tmp_path, "demo", ledger=repo.ledger, scope=repo.scope("demo"))
-    key = store.approve("demo", {"line": 4}, {"line": 10}, "Nachlieferung")
-    assert not repo.progress("demo")[0]
-    with pytest.raises(ValueError):
-        reserve(repo, "invalid", replace(item(5), release_id=key))
-    reserve(repo, "one", replace(item(), release_id=key))
-    repo.mark_created("one", tracking_codes=("A",), label_sha256="hash")
-    with pytest.raises(ValueError):
-        reserve(repo, "two", replace(item(), release_id=key))
-
-
 def test_t15_three_lists_and_six_labels(tmp_path):
     from tests.shipping_history import historical_case
 

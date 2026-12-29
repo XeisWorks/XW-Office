@@ -186,15 +186,16 @@ class PlcShipmentRepository:
 
         lock(session, f"plc-invoice:{self.tenant}:{invoice_id}")
         previous = session.execute(
-            select(PlcShipment.status, PlcParcelManifest.contents_json)
+            select(PlcShipment.status, PlcParcelManifest.contents_json, PlcShipment.recovery_json)
             .outerjoin(PlcParcelManifest, PlcParcelManifest.shipment_id == PlcShipment.id)
             .where(PlcShipment.tenant == self.tenant, PlcShipment.invoice_id == invoice_id, PlcShipment.mode == "LIVE",
                    PlcShipment.status != "failed", PlcShipment.request_key != request_key)
         )
         packages: list[Any] = [snapshot["contents"] for snapshot in snapshots]
-        history = [(status, json.loads(raw or "[]")) for status, raw in previous]
+        history = [("pending" if pending else status, json.loads(raw or "[]"))
+                   for status, raw, pending in previous]
         from xw_office.services.plc.reconciliation import check_release
-        check_release(session, self.scope(invoice_id), packages, history)
+        history = check_release(session, self.scope(invoice_id), packages, history)
         previous_orders = {(item.get("source"), item.get("order_id")) for _, items in history for item in items}
         request_orders = {(item.get("source"), item.get("order_id")) for items in packages for item in items}
         if len(previous_orders | request_orders) != 1:

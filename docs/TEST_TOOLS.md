@@ -892,3 +892,21 @@ Ruff, gezieltes mypy und CodeScene-Safeguard bestanden. Erfasst wurden
 packing_list, packing_pdf, shipment_documents, evidence_archive,
 plc_evidence_dialog, test_shipping_timeline, test_packing_list und
 test_shipping_evidence. Die PostgreSQL-Prüfungen wurden diesmal ausgelassen.
+
+
+### Pakete & Versand · begründete weitere Lieferung
+
+T10 mit drei abgeschlossenen Altlabels ohne Inhalt und erfüllter Bestellung.
+Der Artikelabgleich gab vier Basisstücke frei. Bis zum separaten Labelklick
+blieben die drei alten Vorgänge und die leere Druckwarteschlange unverändert.
+Die simulierte Einreichung erzeugte genau ein Label unter Referenz 42-4.
+Nach Wiederöffnung war die Vorbelegung weiterhin gesperrt. Die Fachtests
+prüften zusätzlich Bonus, geänderte Bestellmenge, Wiederholung, offene
+Anfrage, Timeout und ausstehende Nachbereitung.
+
+146 Fachtests und 260 Qt-Tests bestanden. Die Auswahl enthält tests/unit/test_shipping_releases.py
+und die vier PostgreSQL-Tests aus tests/unit/test_shipping_postgres.py.
+Der lokale PostgreSQL-16-Testcontainer wurde entfernt. Ruff, gezieltes mypy
+und der CodeScene-Safeguard bestanden. Erfasst wurden plc_shipment, allocation,
+reconciliation, article_review, test_shipping_dispatch, test_shipping_evidence
+und test_shipping_releases.

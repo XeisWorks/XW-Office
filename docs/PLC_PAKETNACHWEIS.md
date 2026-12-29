@@ -125,3 +125,12 @@ stehen Adressdaten und Paketinhalt untereinander. Die Ansicht ist scrollbar.
 mit gesichertem Stand verfügbar. Nach Bestätigung entsteht ein eigenes PDF
 mit dem Hinweis NEUAUSGABE auf jeder Hälfte. Die Sendung behält den Bezug
 zum Original. Die Neuausgabe löst weder Druck noch Anrechnung aus.
+
+
+Bei **Belege prüfen → Weitere Lieferung freigeben** gilt die Freigabe
+einmalig für die ausgewählten Basisstücke und die erfassten Bestellmengen.
+Ein abgeschlossenes Altlabel ohne Inhalt bleibt im Verlauf ungeklärt.
+Die begründete Ersatzlieferung kann separat eingereicht werden. Offene
+Anfragen, unklare Antworten und ausstehende Nachbereitung sperren die
+Einreichung weiterhin. Bei geänderten Mengen oder Gratisstücken ist die
+Freigabe ungültig. Nach erneutem Öffnen bleibt die Restverteilung gesperrt.

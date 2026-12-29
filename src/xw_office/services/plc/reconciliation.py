@@ -114,17 +114,17 @@ class Review:
                 raise ValueError("Freigabemenge ungültig")
         approval = fingerprint(self.scope.key, order_id, selected, reason, str(uuid4()))
         self.ledger.append(self.scope, "release", {
-            "id": approval, "order_id": order_id, "selected": selected, "reason": reason.strip()
+            "id": approval, "order_id": order_id, "selected": selected, "ordered": ordered, "reason": reason.strip()
         })
         return approval
 
 
 def check_release(session: Session, scope: Scope, packages: list[Any],
-                  history: list[tuple[str, list[dict[str, Any]]]]) -> None:
+                  history: list[tuple[str, list[dict[str, Any]]]]) -> list[tuple[str, list[dict[str, Any]]]]:
     items = [item for package in packages for item in package]
     ids = {item.get("release_id", "") for item in items}
     if ids == {""}:
-        return
+        return history
     if len(ids) != 1 or "" in ids:
         raise ValueError("Gemischte Freigaben")
     release = ids.pop()
@@ -136,8 +136,17 @@ def check_release(session: Session, scope: Scope, packages: list[Any],
     approval = next((row for row in map(json.loads, data) if row["id"] == release), None)
     if not approval or any(item["order_id"] != approval["order_id"] for item in items):
         raise ValueError("Freigabe fehlt oder gehört zu einem anderen Auftrag")
+    _validate_approval(items, approval)
+    # A confirmed historical label without a manifest stays unknown in progress.
+    # Only the explicitly approved replacement may omit it from the reservation check.
+    return [(status, rows) for status, rows in history if rows or status not in {"created", "print_queued", "printed"}]
+
+
+def _validate_approval(items: list[dict[str, Any]], approval: dict[str, Any]) -> None:
     requested: Counter[str] = Counter()
     for item in items:
+        if item.get("bonus") or approval.get("ordered", {}).get(item["line_id"]) != item["ordered"]:
+            raise ValueError("Freigabe gilt nur für bestätigte Basisstücke und Bestellmengen")
         requested[item["line_id"]] += item["base"]
     if requested != approval["selected"]:
         raise ValueError("Aufteilung weicht von freigegebenen Mengen ab")

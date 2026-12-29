@@ -194,16 +194,23 @@ class ArticleReview(QDialog):
             return
         store = self.store
 
-        def job() -> str:
-            return store.approve(self.owner._context.order_id, selected, self.ordered, reason)
+        def job() -> tuple[str, int]:
+            repo = self.owner._container.resolve(PlcShipmentRepository)
+            context = self.owner._context
+            repo.check_identity(self.owner._summary.id, self.owner._summary.invoice_number, context.order_number)
+            count = repo.shipment_count(self.owner._summary.id)
+            approval = store.approve(context.order_id, selected, self.ordered, reason)
+            return approval, max(2, count + 1)
 
         def activate(result: object) -> None:
-            self.owner._release_id = str(result)
+            if not isinstance(result, tuple):
+                return
+            self.owner._release_id, delivery_index = result
             self.owner._tab_selected = True
             context = self.owner._context
             quantities = [selected.get(item.line_item_id, 0) for item in context.items]
             self.owner._on_context_loaded(replace(context, blocked="", open_quantities=quantities,
-                                                  delivery_index=max(2, context.delivery_index)))
+                                                  delivery_index=delivery_index, bonus_limit=0))
             self.owner._tabs.setCurrentIndex(0)
             self.accept()
 

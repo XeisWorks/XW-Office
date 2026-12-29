@@ -310,3 +310,46 @@ def test_t12_manual_label_without_invoice(qtbot, monkeypatch, tmp_path):
     assert not repo.progress("demo")[0]
     assert not repo.ledger.originals(repo.scope("demo"))
     assert not list(tmp_path.rglob("*Packlisten*.pdf"))
+
+
+def test_t10_authorized_followup_from_historical_label(qtbot, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QInputDialog
+    from xw_office.ui.modules.rechnungen.article_review import ArticleReview
+
+    first = workspace(qtbot, monkeypatch, tmp_path, status="FULFILLED", size=2, quantity=10)
+    qtbot.waitUntil(lambda: first._history._worker is None)
+    repo = first._container.resolve(PlcShipmentRepository)
+    for index in range(3):
+        key = f"old-{index}"
+        repo.reserve(request_key=key, invoice_id="demo", invoice_number="RE-DEMO-42",
+                     reference="42", mode="LIVE", transport="webservice", product_code="10", country_iso2="AT",
+                     parcel_snapshots=({"contents": []},))
+        repo.mark_created(key, tracking_codes=(key,), label_sha256="hash")
+    first.reject()
+    dialog = workspace(qtbot, monkeypatch, tmp_path, status="FULFILLED", size=2, quantity=10)
+    qtbot.waitUntil(lambda: dialog._history._worker is None)
+    review = ArticleReview(dialog)
+    qtbot.addWidget(review)
+    review.show()
+    qtbot.waitUntil(lambda: review.release.isEnabled())
+    monkeypatch.setattr(QInputDialog, "getInt", lambda *_: (4, True))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_: ("Belegter Ersatz", True))
+    review.release.click()
+    qtbot.waitUntil(lambda: bool(dialog._release_id))
+    assert dialog._packing_open_quantities == [4, 0]
+    assert dialog._build_reference() == "42-4"
+    assert not repo.ledger.jobs(repo.scope("demo"))
+    assert repo.shipment_count("demo") == 3
+    calls, jobs = [], []
+    simulated_dispatch(dialog, monkeypatch, (calls, jobs))
+    send_label(qtbot, dialog)
+    assert [job[0] for job in jobs] == ["label"]
+    assert calls[0].reference == "42-4"
+    assert repo.shipment_count("demo") == 4
+    entry = repo.list_parcel_evidence(invoice_id="demo")[-1]
+    assert entry.contents[0]["base"] == 4
+    assert entry.contents[0]["release_id"] == dialog._release_id
+    dialog.reject()
+    reopened = workspace(qtbot, monkeypatch, tmp_path, status="FULFILLED", size=2, quantity=10)
+    assert not any(reopened._packing_open_quantities)
+    assert not reopened._step.isEnabled()

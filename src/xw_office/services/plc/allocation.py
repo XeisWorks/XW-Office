@@ -75,7 +75,7 @@ def progress(previous: list[tuple[str, list[dict[str, Any]]]],
     sent: Counter[str] = Counter()
     bonus = 0
     for status, items in previous:
-        if status in {"sending", "unknown"} or not items:
+        if status in {"sending", "unknown", "pending"} or not items:
             raise ValueError("Historie lückenhaft · Versandstand prüfen")
         _check_history(items, expected)
         for item in items:
