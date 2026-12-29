@@ -58,6 +58,11 @@ def choose(parent: QWidget, entry: PlcParcelEvidence) -> Reversal | None:
     return Reversal(entry.shipment_id, entry.package_number, lines, proof, reason)
 
 
+def swap_target(entries: list[PlcParcelEvidence], entry: PlcParcelEvidence, code: str) -> PlcParcelEvidence | None:
+    return next((e for e in entries if e.shipment_id == entry.shipment_id
+                 and e.tracking_code == code and e.package_number != entry.package_number), None)
+
+
 def confirm_swap(parent: QWidget, entry: PlcParcelEvidence, other: PlcParcelEvidence) -> bool:
     return QMessageBox.question(
         parent, "Codes tauschen",

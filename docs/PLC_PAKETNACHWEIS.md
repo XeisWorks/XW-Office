@@ -35,7 +35,11 @@ die Eingaben und der Reiterwechsel gesperrt. Der Status unter dem
 Packbereich zeigt den laufenden Vorgang.
 
 **Verlauf** zeigt Paketinhalt und Tracking. Strg+F führt zur Suche. Die
-Auswahl der offenen Pakete dient der Codezuordnung. Ein XML-Ereignis belegt
+Auswahl der offenen Pakete dient der Codezuordnung. Die Auswahl folgt
+der Suche und dem Filter. Nach einem ungültigen Code ersetzt der nächste
+Scan die markierte Eingabe. Enter bestätigt den Code für das ausgewählte
+Paket und führt zum nächsten sichtbaren offenen Paket derselben Sendung.
+Ein XML-Ereignis belegt
 nur den gemeldeten Vorgang. Eine elektronische Ankündigung ist keine Annahme.
 Bei lückenhafter Historie bleibt die automatische Zuordnung gesperrt.
 **Belege prüfen** dokumentiert die ausgewählte Auftragszeile und die Stelle

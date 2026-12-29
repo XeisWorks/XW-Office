@@ -223,36 +223,73 @@ def test_t14_keyboard_edit(qtbot, monkeypatch, tmp_path):
     assert dialog.isVisible()
 
 
-def test_t14_scanner_reopen(qtbot, monkeypatch, tmp_path):
+def scan_first_package(qtbot, history, shipment):
+    history._search.setText("BK-01")
+    assert history._current_entry().package_number == 1
+    assert history._package.count() == 1
+    assert history._package.currentData() == (shipment, 1)
+    history._search.setText("XYZ")
+    history._reload()
+    qtbot.waitUntil(lambda: history._worker is None)
+    history._search.clear()
+    assert history._package.count() == 2
+    assert history._confirm.isEnabled()
+    history._code.setFocus()
+    qtbot.keyClicks(history._code, "A")
+    qtbot.keyClick(history._code, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert history._current_entry().package_number == 2
+    assert history._code.hasFocus()
+
+
+def scan_remaining_codes(qtbot, history, repo):
+    for code in ("FOREIGN", "A", "B"):
+        assert history._code.hasFocus()
+        qtbot.keyClicks(history._code, code)
+        qtbot.keyClick(history._code, Qt.Key.Key_Return)
+        qtbot.waitUntil(lambda: history._worker is None)
+        if code != "B":
+            assert history._code.selectedText() == code
+            assigned = repo.list_parcel_evidence(invoice_id="demo", mode="LIVE")
+            assert [entry.tracking_code for entry in assigned] == ["A", ""]
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_t14_scanner_reopen(qtbot, monkeypatch, tmp_path, confirmed):
+    from dataclasses import asdict
     from PySide6.QtWidgets import QMessageBox
+    from xw_office.services.plc.packing_list import PackingListItem
     from xw_office.ui.modules.rechnungen.plc_evidence_dialog import PlcEvidenceDialog
 
     dialog = workspace(qtbot, monkeypatch, tmp_path)
     repo = dialog._container.resolve(PlcShipmentRepository)
+    items = [PackingListItem(1, name, sku, "1", "wix", "DEMO", f"line-{i}", 3, 1)
+             for i, (name, sku) in enumerate((("Bergklang", "BK-01"), ("Alpenmarsch", "AM-02")))]
     repo.reserve(request_key="demo", invoice_id="demo", invoice_number="RE-DEMO-42",
                  reference="42", mode="LIVE", transport="webservice", product_code="10", country_iso2="AT",
-                 parcel_snapshots=({"contents": []}, {"contents": []}))
+                 parcel_snapshots=tuple({"contents": [asdict(item)]} for item in items))
     repo.mark_created("demo", tracking_codes=("B", "A"), label_sha256="hash")
     initial = repo.list_parcel_evidence(invoice_id="demo", mode="LIVE")
     assert [entry.tracking_code for entry in initial] == ["", ""]
     shipment = initial[0].shipment_id
-    repo.confirm_parcel_code(shipment_id=shipment, package_number=1, tracking_code="A")
+    if confirmed:
+        repo.confirm_parcel_code(shipment_id=shipment, package_number=1, tracking_code="A")
     history = PlcEvidenceDialog(repo, invoice_id="demo", invoice_number="RE-DEMO-42",
                                 mode="LIVE", archive=dialog._label_archive, reference="42")
     qtbot.addWidget(history)
     history.show()
+    history.activateWindow()
+    qtbot.waitUntil(history.isActiveWindow)
     qtbot.waitUntil(lambda: history._worker is None)
-    assert history._current_entry().package_number == 2
-    assert history._package.count() == 1
+    assert history._current_entry().package_number == (2 if confirmed else 1)
+    assert history._package.count() == (1 if confirmed else 2)
     errors = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: errors.append(args))
-    for code in ("FOREIGN", "A", "B"):
-        history._code.setText(code)
-        qtbot.keyClick(history._code, Qt.Key.Key_Return)
-        qtbot.waitUntil(lambda: history._worker is None)
-        if code != "B":
-            assigned = repo.list_parcel_evidence(invoice_id="demo", mode="LIVE")
-            assert [entry.tracking_code for entry in assigned] == ["A", ""]
+    if not confirmed:
+        scan_first_package(qtbot, history, shipment)
+    else:
+        history._code.setFocus()
+    scan_remaining_codes(qtbot, history, repo)
     assert len(errors) == 2
     before = repo.list_parcel_evidence(invoice_id="demo", mode="LIVE")
     assert repo.confirm_parcel_code(shipment_id=shipment, package_number=2, tracking_code="B")

@@ -2023,3 +2023,34 @@ $env:XW_SHIPPING_TEST_PORT="$testPort"
 .venv/Scripts/python -m pytest -q (rg --files tests/unit | rg 'test_(plc|packing_list|repositories|inventory_start_workflow|start_run_history|shipping_evidence|post_tracking)') --tb=short tests/unit/test_shipping_releases.py tests/unit/test_shipping_postgres.py tests/unit/test_shipping_print.py tests/unit/test_shipping_adjustments.py tests/unit/test_shipping_plan.py tests/unit/test_shipping_countries.py
 .venv/Scripts/python -m pytest -q tests/ui/test_shipping_review.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_dispatch.py tests/ui/test_shipping_keyboard.py -k 't10 or t15 or t14_review' --tb=short -x
 ```
+
+
+### T07 und T14 · Scanner, Paketfilter und Fokus
+
+test_t14_scanner_reopen reproduzierte einen ausgeblendeten Scanner bei
+offenem Paket. Qt fand die neu gebildete Paketkennung im Auswahlfeld
+nicht. Die Zuordnung verwendet jetzt Sendungs-ID und Paketnummer direkt.
+Bei Suche nach BK-01 erscheint nur das passende Paket. Nach einer Suche
+ohne Treffer, Aktualisierung und Zurücksetzen sind beide Pakete wieder
+erreichbar. Der Fokus bleibt nach Fremdcode und Doppelbelegung im
+Eingabefeld. Der nächste Scan ersetzt die markierte Eingabe. Nach
+Bestätigung von A wechselt der Fokus zu Paket 2. B wird per Enter
+bestätigt. Ein erneuter identischer Scan ändert die Zuordnung nicht.
+
+340 Qt-Tests bestanden. Zusätzlich je acht Darstellungsprüfungen für
+100, 125 und 150 Prozent mit der lokalen Screenshot-Erweiterung
+.tmp/shipping/test_scanner_screen.py. Windows 125 Prozent Basisskalierung.
+Sichtprüfung unter .tmp/shipping für scanner-open-light_gold-960-1.0.png
+und scanner-done-dark_gold-1180-1.5.png. Scanner und Paketinhalt
+sichtbar. Nach Abschluss stehen die beiden bestätigten Codes im Verlauf.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/ui/test_rechnungen_view_smoke.py tests/ui/test_plc_label_dialog_feedback.py tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_workspace.py tests/ui/test_tagesgeschaeft_lieferkorrektur_badges.py tests/ui/test_shipping_dispatch.py --tb=short tests/ui/test_shipping_timeline.py tests/ui/test_shipping_keyboard.py tests/ui/test_packing_actions.py tests/ui/test_shipping_review.py -x
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_workspace.py -k t14_scanner_reopen --tb=short
+```
+
+Ruff und gezieltes mypy bestanden. CodeScene erfasste plc_evidence_dialog,
+test_shipping_workspace und allocation_correction. Nach Auslagerung der
+Testschritte und der Suche nach dem Tauschpartner wieder die Ausgangswerte
+9.05, 9.68 und 10. Safeguard für alle drei bestanden.
+Die Bedienbeobachtung durch eine Testperson bleibt offen.

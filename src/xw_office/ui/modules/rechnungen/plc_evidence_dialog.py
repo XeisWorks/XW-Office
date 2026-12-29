@@ -33,6 +33,7 @@ class PlcEvidenceDialog(QDialog):
     write_state_changed = Signal(bool)
     print_reconciled = Signal()
     _next_open = ""
+    _refocus_code = False
     def __init__(
         self, repository: PlcShipmentRepository | Container, *, invoice_id: str,
         invoice_number: str = "", parent: QWidget | None = None, mode: str = "",
@@ -47,6 +48,7 @@ class PlcEvidenceDialog(QDialog):
         self._base_archive = archive
         self._archive = archive.for_mode(mode) if archive and mode else archive
         self._entries: list[PlcParcelEvidence] = []
+        self._scanner_rows: dict[tuple[str, int], int] = {}
         self._pages: Pages = {}
         self._files: list[tuple[Path, str]] = []
         self._missing: set[Path] = set()
@@ -361,7 +363,6 @@ class PlcEvidenceDialog(QDialog):
         self._pages = result[7] if len(result) > 7 else {}
         self._pending_prints = result[6] if len(result) > 6 else {}
         self._render_documents(result[5] if len(result) > 5 else set())
-        self._render_scanner()
         self._filter_entries()
         if selection:
             self._restore_selection(selection, anchor, scroll)
@@ -377,20 +378,21 @@ class PlcEvidenceDialog(QDialog):
             if owner is not None and not getattr(owner, "_tab_selected", False):
                 owner._tabs.setCurrentIndex(1)
 
-    def _render_scanner(self) -> None:
+    def _render_scanner(self, entries: list[PlcParcelEvidence]) -> None:
         self._package.clear()
-        for entry in self._entries:
+        self._scanner_rows.clear()
+        for entry in entries:
             if not entry.package_number:
                 continue
             if entry.available_codes and not entry.tracking_code:
-                self._package.addItem(
-                    f"{entry.reference} · Paket {entry.package_number}",
-                    (entry.shipment_id, entry.package_number),
-                )
+                key = (entry.shipment_id, entry.package_number)
+                self._scanner_rows[key] = self._package.count()
+                self._package.addItem(f"{entry.reference} · Paket {entry.package_number}", key)
         enabled = self._package.count() > 0
         self._package.setVisible(enabled)
         self._code.setVisible(enabled)
         self._confirm.setVisible(enabled)
+        self._confirm.setEnabled(enabled and self._worker is None)
 
     def _render_documents(self, missing: set[Path]) -> None:
         self._missing = missing
@@ -412,7 +414,6 @@ class PlcEvidenceDialog(QDialog):
                 if self._package.itemData(index)[0] == self._next_open:
                     self._package.setCurrentIndex(index)
                     self._select_package(index)
-                    self._code.setFocus()
                     break
             self._next_open = ""
         elif initial and self._package.count():
@@ -457,7 +458,9 @@ class PlcEvidenceDialog(QDialog):
         self._copy.hide()
         self._label.hide()
         self._show_scanner(False)
-        for index, text, identity in evidence_search.matching_rows(self._entries, search, mode):
+        rows = list(evidence_search.matching_rows(self._entries, search, mode))
+        self._render_scanner([self._entries[index] for index, _, _ in rows if index >= 0])
+        for index, text, identity in rows:
             self._list.addItem(text)
             item = self._list.item(self._list.count() - 1)
             item.setData(Qt.ItemDataRole.UserRole, index)
@@ -513,7 +516,7 @@ class PlcEvidenceDialog(QDialog):
         self._details.setHtml(title + self._parcel_html(entry))
         if self._search.text():
             self._details.find(self._search.text())
-        selection = self._package.findData((entry.shipment_id, entry.package_number))
+        selection = self._scanner_rows.get((entry.shipment_id, entry.package_number), -1)
         if selection >= 0:
             self._package.setCurrentIndex(selection)
         self._show_scanner(selection >= 0)
@@ -552,6 +555,10 @@ class PlcEvidenceDialog(QDialog):
             return
         if not self._closing:
             self._set_busy(False)
+            if self._refocus_code and self._code.isVisible():
+                self._code.setFocus()
+                self._code.selectAll()
+            self._refocus_code = False
 
     def _start_worker(
         self,
@@ -638,7 +645,7 @@ class PlcEvidenceDialog(QDialog):
         if not ok or not reason.strip():
             return
 
-        other = self._swap_target(entry, code.strip())
+        other = allocation_correction.swap_target(self._entries, entry, code.strip())
         if other and not allocation_correction.confirm_swap(self, entry, other):
             return
 
@@ -651,16 +658,13 @@ class PlcEvidenceDialog(QDialog):
 
         self._start_worker(job, lambda _: setattr(self, "_reload_pending", True), blocks_close=True)
 
-    def _swap_target(self, entry: PlcParcelEvidence, code: str) -> PlcParcelEvidence | None:
-        return next((e for e in self._entries if e.shipment_id == entry.shipment_id
-                     and e.tracking_code == code and e.package_number != entry.package_number), None)
-
     def _confirm_code(self) -> None:
         selection = self._package.currentData()
         if not selection or self._write_worker is not None:
             return
         shipment_id, package_number = selection
         tracking_code = self._code.text().strip()
+        self._refocus_code = True
 
         def job() -> bool:
             return self._repository().confirm_parcel_code(
@@ -673,11 +677,10 @@ class PlcEvidenceDialog(QDialog):
             if self._closing:
                 return
             if result is not True:
-                self._code.setFocus()
                 QMessageBox.warning(
                     self,
                     "PLC-Code",
-                    "Der Code gehoert nicht zu dieser Sendung oder ist bereits einem anderen Paket zugeordnet.",
+                    "Der Code gehört nicht zu dieser Sendung oder ist bereits einem anderen Paket zugeordnet.",
                 )
                 return
             self._code.clear()
