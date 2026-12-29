@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
+from xw_office.services.plc import release_guard
 from xw_office.services.plc.review_section import check_parcel, content_lines, read_section
 from xw_office.repositories.shipping_ledger import Scope, ShippingLedger, fingerprint
 from xw_office.models.shipping_ledger import ShippingChange
@@ -121,7 +122,7 @@ class Review:
             if not 0 < count <= ordered.get(line, 0):
                 raise ValueError("Freigabemenge ungültig")
         approval = fingerprint(self.scope.key, order_id, selected, reason, str(uuid4()))
-        self.ledger.append(self.scope, "release", {
+        release_guard.record(self.ledger, self.scope, {
             "id": approval, "order_id": order_id, "selected": selected, "ordered": ordered, "reason": reason.strip()
         })
         return approval
@@ -144,10 +145,11 @@ def check_release(session: Session, scope: Scope, packages: list[Any],
     approval = next((row for row in map(json.loads, data) if row["id"] == release), None)
     if not approval or any(item["order_id"] != approval["order_id"] for item in items):
         raise ValueError("Freigabe fehlt oder gehört zu einem anderen Auftrag")
+    release_guard.verify(session, scope, approval, history)
     _validate_approval(items, approval)
     # A confirmed historical label without a manifest stays unknown in progress.
     # Only the explicitly approved replacement may omit it from the reservation check.
-    return [(status, rows) for status, rows in history if rows or status not in {"created", "print_queued", "printed"}]
+    return release_guard.known_history(history)
 
 
 def _validate_approval(items: list[dict[str, Any]], approval: dict[str, Any]) -> None:

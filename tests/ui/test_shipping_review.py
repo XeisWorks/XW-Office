@@ -164,3 +164,85 @@ def test_t14_review_confirmation_escape(qtbot, tmp_path, qapp):
     qtbot.keyClick(dialog, Qt.Key.Key_Escape)
     assert not dialog.isVisible()
     assert not dialog.result()
+
+
+@pytest.mark.parametrize("conflict", ["local", "shared", "archive", "sending", "unknown", "pending"])
+def test_t10_conflicting_state_blocks_release(qtbot, monkeypatch, tmp_path, conflict):
+    from PySide6.QtWidgets import QInputDialog, QMessageBox
+    from xw_office.ui.modules.rechnungen.article_review import ArticleReview
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path, status="FULFILLED", size=1, quantity=10)
+    history = dialog._history
+    qtbot.waitUntil(lambda: history._worker is None)
+    repo = dialog._container.resolve(PlcShipmentRepository)
+    review = ArticleReview(dialog)
+    qtbot.addWidget(review)
+    review.show()
+    qtbot.waitUntil(lambda: review.release.isEnabled())
+    _add_conflict(dialog, repo, monkeypatch, conflict)
+    errors = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: errors.append(args[2]))
+    monkeypatch.setattr(QInputDialog, "getInt", lambda *_: (4, True))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_: ("Belegter Ersatz", True))
+    review.release.click()
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert not dialog._release_id and not repo.ledger.changes(repo.scope("demo"), "release")
+    assert errors and not any(dialog._packing_open_quantities)
+    assert not dialog._packing_print_btn.isEnabled() and not dialog._send_btn.isEnabled()
+
+
+def _add_conflict(dialog, repo, monkeypatch, conflict):
+    store = dialog._partial_fulfillments
+    raw = '{"orders":{"42":{"line-0":4}}}'
+    if conflict in {"local", "shared"}:
+        _progress_conflict(store, monkeypatch, conflict, raw)
+    elif conflict == "archive":
+        (dialog._label_archive.packing_lists_dir.parent / "42 - RE-DEMO-42.pdf").write_bytes(b"%PDF-1.7 old")
+    else:
+        repo.reserve(request_key="old", invoice_id="demo", invoice_number="RE-DEMO-42", reference="42",
+                     mode="LIVE", transport="webservice", product_code="10", country_iso2="AT",
+                     parcel_snapshots=({"contents": []},))
+        if conflict == "unknown":
+            repo.mark_unknown("old", error_message="Timeout")
+        if conflict == "pending":
+            repo.mark_created("old", tracking_codes=("A",), label_sha256="hash", recovery_json="{}")
+
+
+def _progress_conflict(store, monkeypatch, conflict, raw):
+    if conflict == "local":
+        monkeypatch.setattr(store, "_read_local", lambda: raw)
+    else:
+        monkeypatch.setattr(store._settings_repo, "get_value_json", lambda _: raw)
+
+
+@pytest.mark.parametrize("conflict", ["local", "archive", "pending"])
+def test_t10_changed_after_release_blocks_print_and_label(qtbot, monkeypatch, tmp_path, conflict):
+    from PySide6.QtWidgets import QInputDialog, QMessageBox
+    from tests.ui.test_shipping_dispatch import simulated_dispatch
+    from xw_office.ui.modules.rechnungen.article_review import ArticleReview
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path, status="FULFILLED", size=1, quantity=10)
+    history = dialog._history
+    qtbot.waitUntil(lambda: history._worker is None)
+    review = ArticleReview(dialog)
+    qtbot.addWidget(review)
+    review.show()
+    qtbot.waitUntil(lambda: review.release.isEnabled())
+    monkeypatch.setattr(QInputDialog, "getInt", lambda *_: (4, True))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_: ("Belegter Ersatz", True))
+    review.release.click()
+    qtbot.waitUntil(lambda: bool(dialog._release_id))
+    calls, jobs, errors = [], [], []
+    repo = simulated_dispatch(dialog, monkeypatch, (calls, jobs))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: errors.append(args[2]))
+    monkeypatch.setattr(QMessageBox, "critical", lambda *args: errors.append(args[2]))
+    _add_conflict(dialog, repo, monkeypatch, conflict)
+    dialog._packing_print_btn.click()
+    qtbot.waitUntil(lambda: not dialog._has_active_write_worker())
+    assert errors and not jobs
+    errors.clear()
+    dialog._step.click()
+    dialog._send_btn.click()
+    qtbot.waitUntil(lambda: not dialog._has_active_write_worker())
+    assert errors and not calls and not jobs
+    assert not repo.ledger.originals(repo.scope("demo"))

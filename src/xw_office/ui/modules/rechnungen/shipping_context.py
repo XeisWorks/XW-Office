@@ -22,6 +22,7 @@ class DialogContext:
     source: str = "wix"
     open_quantities: list[int] | None = None
     blocked: str = ""
+    can_release: bool = False
     order_id: str = ""
     delivery_index: int = 1
     bonus_limit: int | None = None
@@ -75,14 +76,17 @@ def _wix_result(meta: dict[str, Any], shipping: dict[str, Any], items: list[WixO
     order_id = str(meta.get("wix_order_id") or "")
     status = str(meta.get("wix_fulfillment_status") or "").upper()
     blocked = ""
+    can_release = status in {"NOT_FULFILLED", "UNFULFILLED", "FULFILLED", "PARTIALLY_FULFILLED"}
     if status not in {"NOT_FULFILLED", "UNFULFILLED"} or not order_id:
         blocked = "Historie lückenhaft · Wix-Status prüfen · Belege prüfen"
     if number and shipping.get("order_number") and str(shipping["order_number"]) != number:
         blocked = "Widersprüchliche Bestellnummern"
+        can_release = False
     address = str(meta.get("wix_shipping_address") or "")
     return DialogContext(
         number, [line.strip() for line in address.splitlines() if line.strip()], 0, items,
         email=str(shipping.get("email") or "").strip(), source=source, blocked=blocked, order_id=order_id,
+        can_release=can_release and bool(number and order_id),
     )
 
 
@@ -107,4 +111,5 @@ def sevdesk_context(container: Container, summary: InvoiceSummary) -> DialogCont
             qty=position.quantity_int, note=position.description, unit_price_gross=float(position.unit_value or 0),
             currency=position.currency or "EUR", unit_weight_kg=float(position.unit_weight_kg or 0), is_digital=False,
         ))
+    result.can_release = not result.blocked
     return result

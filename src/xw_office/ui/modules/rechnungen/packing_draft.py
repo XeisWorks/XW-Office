@@ -12,6 +12,8 @@ def preserve_draft(dialog: PlcLabelPrintDialog, result: DialogContext) -> tuple[
     if not dialog._workspace:
         return None
     if not _same_order(dialog._context, result):
+        if result.blocked:
+            dialog._release_id = ""
         dialog._undo.clear()
         dialog._confirmed_split = None
         return None

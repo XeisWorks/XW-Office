@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QTabWidget
 from xw_office.ui.modules.rechnungen.plc_evidence_dialog import PlcEvidenceDialog
 from xw_office.services.plc.archived_reprint import verified_pair
 from xw_office.services.plc import allocation, documents, shipment_documents
-from xw_office.ui.modules.rechnungen import packing_distribution, packing_draft
+from xw_office.ui.modules.rechnungen import packing_distribution, packing_draft, shipping_release
 from xw_office.repositories.plc_shipment import PlcShipmentRepository
 
 from xw_office.ui.widgets.semantic_text import set_text_role
@@ -2029,6 +2029,7 @@ class PlcLabelPrintDialog(QDialog):
                 job_id = documents.version(output_dir, reference, packing_contexts).queue(submit)
             else:
                 repo = self._container.resolve(PlcShipmentRepository)
+                shipping_release.check_draft(self, packing_contexts)
                 document = shipment_documents.packing(repo.ledger, repo.scope(self._summary.id), output_dir, packing_contexts)
                 job_id = repo.ledger.queue(document, submit)
             return _PackingPrintResult(len(packing_contexts), job_id)
@@ -2220,7 +2221,10 @@ class PlcLabelPrintDialog(QDialog):
             self._pending_fulfillment_order, self._pending_fulfillment_quantities = self._capture_pending_fulfillment()
         self._start_send(shipment, transport)
 
-    def _verify_current_draft(self) -> None:
+    def _verify_current_draft(self, contexts: tuple[PackingListContext, ...]) -> None:
+        if self._release_id:
+            shipping_release.check_draft(self, contexts)
+            return
         store = self._partial_fulfillments
         if store is None:
             raise ValueError("Versandstand fehlt")
@@ -2241,8 +2245,8 @@ class PlcLabelPrintDialog(QDialog):
         self._status.setText("Sende an PLC-Webservice..." if transport == "webservice" else "Erzeuge PLC-Importdatei...")
 
         def job() -> _PlcSendResult:
-            if packing_contexts and not self._release_id:
-                self._verify_current_draft()
+            if packing_contexts:
+                self._verify_current_draft(packing_contexts)
             if transport == "webservice":
                 details = None
                 if shipment.country_group == "NON_EU":

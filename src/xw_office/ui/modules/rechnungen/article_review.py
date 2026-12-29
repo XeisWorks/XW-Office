@@ -15,6 +15,7 @@ from xw_office.repositories.plc_shipment import PlcShipmentRepository
 from xw_office.services.plc import documents
 from xw_office.services.plc.reconciliation import Match, Review, section_text, totals
 from xw_office.ui.modules.rechnungen.review_confirmation import ReviewConfirmation
+from xw_office.ui.modules.rechnungen import shipping_release
 from xw_office.ui.widgets.actions import ActionButton
 
 if TYPE_CHECKING:
@@ -123,7 +124,7 @@ class ArticleReview(QDialog):
         self._show_totals(counts)
         valid = len(self.items) == len(self.ordered) and all(self.ordered)
         self.match.setEnabled(valid and self._has_source())
-        self.release.setEnabled(valid and bool(self.owner._context.order_id))
+        self.release.setEnabled(valid and self.owner._context.can_release)
 
     def _has_source(self) -> bool:
         return any(digest for _, digest in self.files)
@@ -205,9 +206,8 @@ class ArticleReview(QDialog):
         store = self.store
 
         def job() -> tuple[str, int]:
-            repo = self.owner._container.resolve(PlcShipmentRepository)
+            repo = shipping_release.check_source(self.owner)
             context = self.owner._context
-            repo.check_identity(self.owner._summary.id, self.owner._summary.invoice_number, context.order_number)
             count = repo.shipment_count(self.owner._summary.id)
             approval = store.approve(context.order_id, selected, self.ordered, reason)
             return approval, max(2, count + 1)

@@ -61,19 +61,21 @@ def _adjusted_rows(shipment: PlcShipment, parcel: PlcParcelManifest | None,
     return rows
 
 
-def history(session: Session, scope: Scope, exclude_key: str = "") -> History:
+def history(session: Session, scope: Scope, exclude_key: str = "", *, include_pending: bool = False) -> History:
     query = select(PlcShipment, PlcParcelManifest).outerjoin(
         PlcParcelManifest, PlcParcelManifest.shipment_id == PlcShipment.id
     ).where(
         PlcShipment.tenant == scope.tenant, PlcShipment.invoice_id == scope.invoice_id,
         PlcShipment.mode == scope.mode, PlcShipment.status != "failed",
     )
+    query = query.order_by(PlcShipment.id, PlcParcelManifest.package_number)
     offsets = _records(session, scope)
     result: History = []
+    include_pending = include_pending | bool(exclude_key)
     for shipment, parcel in session.execute(query):
         rows = _adjusted_rows(shipment, parcel, offsets)
         if shipment.request_key != exclude_key:
-            status = "pending" if exclude_key and shipment.recovery_json else shipment.status
+            status = "pending" if include_pending and shipment.recovery_json else shipment.status
             result.append((status, rows))
     if offsets:
         raise ValueError("Gegenbuchung ohne ursprüngliche Zuordnung")

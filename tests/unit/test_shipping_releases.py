@@ -26,12 +26,13 @@ def test_t10_approved_historical_order(tmp_path, state):
         repo.progress("demo")
     with pytest.raises(ValueError):
         reserve(repo, "unsafe", item())
-    key = store.approve("demo", {"line": 4}, {"line": 10}, "Belegter Ersatz")
-    authorized = replace(item(), release_id=key)
     if state != "created":
         with pytest.raises(ValueError):
-            reserve(repo, "authorized", authorized)
+            store.approve("demo", {"line": 4}, {"line": 10}, "Belegter Ersatz")
+        assert not repo.ledger.changes(repo.scope("demo"), "release")
         return
+    key = store.approve("demo", {"line": 4}, {"line": 10}, "Belegter Ersatz")
+    authorized = replace(item(), release_id=key)
     with pytest.raises(ValueError):
         reserve(repo, "unexpected_bonus", replace(item(4, 1), release_id=key))
     with pytest.raises(ValueError):

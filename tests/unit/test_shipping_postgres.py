@@ -304,3 +304,20 @@ def test_t06_first_archive_print_before_recovery(workstations, tmp_path):
     second.ledger.queue(restored, lambda path: jobs.append(path) or "explicit", reprint=True)
     assert jobs == [document.path, document.path]
     assert first.ledger.queue(document, lambda _: "duplicate") == "archive-job"
+
+
+def test_t10_two_releases_on_same_history(workstations, tmp_path):
+    from xw_office.services.plc.reconciliation import Review
+
+    first, second = workstations
+    def approval(repo):
+        store = Review(tmp_path, "demo", ledger=repo.ledger, scope=repo.scope("demo"))
+        return store.approve("demo", {"line": 4}, {"line": 10}, "Belegter Ersatz")
+
+    keys = [approval(repo) for repo in workstations]
+    reserve(first, "one", replace(item(), release_id=keys[0]))
+    first.mark_created("one", tracking_codes=("A",), label_sha256="hash")
+    with pytest.raises(ValueError, match="Versandstand geändert"):
+        reserve(second, "two", replace(item(), release_id=keys[1]))
+    assert second.shipment_count("demo") == 1
+    assert second.progress("demo")[0]["line"] == 4

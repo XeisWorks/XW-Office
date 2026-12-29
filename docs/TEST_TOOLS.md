@@ -1315,3 +1315,65 @@ Safeguard erfassten alle sieben Dateien reconciliation, review_section,
 article_review, review_confirmation, test_shipping_workspace,
 test_shipping_review und test_shipping_releases. Neue Befunde zu
 Funktionskomplexität und Dateigröße durch Auslagerung behoben.
+
+
+### Abgleich A bis E · Freigabe und Regression
+
+T10. test_t10_conflicting_state_blocks_release reproduzierte eine
+Freigabe trotz widersprüchlichem lokalen Fortschritt. Nach der Korrektur
+blieben die Mengen bei lokalem oder gemeinsamem Konflikt, zusätzlicher
+Archivdatei, offener Anfrage, Timeout und ausstehender Nachbereitung
+gesperrt. Keine Freigabe gespeichert. test_t10_changed_after_release_blocks_print_and_label
+prüfte geänderten lokalen Stand, Archiv und offene Nachbereitung nach
+der Freigabe. Kein PDF, kein Druckauftrag und kein PLC-Aufruf.
+test_t10_two_releases_on_same_history bestätigte auf zwei PostgreSQL-
+Verbindungen die Sperre einer zweiten Freigabe nach der ersten Lieferung.
+Eine Sendung und vier angerechnete Basisstücke. Die begründete
+Ersatzlieferung nach drei leeren Altmanifesten bestand weiterhin.
+
+247 Fachtests einschließlich PostgreSQL 16, 304 Qt-Tests und 185 weitere
+Tests zu Rechnungsverarbeitung, Notendruck, Druckwarteschlange, Statistik,
+Downloads, Suche und schnellem Rechnungswechsel bestanden. Der lokale
+Testcontainer wurde entfernt. 27 Wiederholungen von T14 mit 100, 125
+und 150 Prozent. Sichtprüfung
+.tmp/shipping/review-keyboard-dark_gold-1180-1.5.png und
+.tmp/shipping/pack-two-light_gold-960-1.5.png. Tabellen, Aktionsflächen
+und Fokus sichtbar. Ausschließlich synthetische Daten und Attrappen.
+
+```powershell
+$env:XW_SHIPPING_TEST_PORT="$testPort"
+.venv/Scripts/python -m pytest -q (rg --files tests/unit | rg 'test_(plc|packing_list|repositories|inventory_start_workflow|start_run_history|shipping_evidence|post_tracking)') --tb=short tests/unit/test_shipping_releases.py tests/unit/test_shipping_postgres.py tests/unit/test_shipping_print.py tests/unit/test_shipping_adjustments.py tests/unit/test_shipping_plan.py tests/unit/test_shipping_countries.py
+.venv/Scripts/python -m pytest -q tests/ui/test_rechnungen_view_smoke.py tests/ui/test_plc_label_dialog_feedback.py tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_workspace.py tests/ui/test_tagesgeschaeft_lieferkorrektur_badges.py tests/ui/test_shipping_dispatch.py --tb=short tests/ui/test_shipping_timeline.py tests/ui/test_shipping_keyboard.py tests/ui/test_packing_actions.py tests/ui/test_shipping_review.py -x
+.venv/Scripts/python -m pytest -q tests/unit/test_invoice_processing_count.py tests/unit/test_invoice_processing_fullflow.py tests/unit/test_invoice_processing_service.py tests/unit/test_print_queue.py tests/unit/test_rechnungen_product_print.py tests/ui/test_plc_statistics_dialog.py tests/ui/test_rechnungen_download_links.py tests/ui/test_rechnungen_search.py tests/integration/test_rechnungen_rapid_switch.py --tb=short -x
+$env:QT_SCALE_FACTOR="0.8"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_review.py -k 't14_review or t14_native' --tb=short -x
+$env:QT_SCALE_FACTOR="1"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_review.py -k t14 --tb=short -x
+$env:QT_SCALE_FACTOR="1.2"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_review.py -k t14 --tb=short -x
+```
+
+| Paket | Nachweis im aktuellen Stand |
+| --- | --- |
+| A | Fehler vor Korrektur reproduziert. test_t01_shipping_from_selected_invoice und test_t02_partial_live_workflow prüfen den Rechnungseinstieg und den Schutz vor zusätzlichem Einzelpaketdruck. |
+| B | test_t04_full_pdf und die Platzierungsfehler prüfen den Renderer. test_t05_sort_versions_by_document_time, test_t05_original_menu_reprint, test_t05_same_filename_on_two_workstations und test_original_page_with_archive_copy prüfen Herkunft, Datum, Hash und Seitenbezug. |
+| C | test_t06_competing_plc_requests, test_t06_lost_commit_confirmation, test_t06_first_archive_print_before_recovery, test_t08_tenant_isolation und test_reversal_survives_restart_and_keeps_original prüfen Reservierung, Anrechnung, Wiederanlauf und Korrektur. test_shared_migration und test_shipping_migration_postgres prüfen Upgrade und Rückbau auf SQLite und PostgreSQL. Gegenüber b1b2a1e9 nur Migration 043 geändert. |
+| D | test_t11_full_edit_cycle, test_t12_live_customs_partial, test_t09_t13_combined_timeline, test_t13_switch_invoice_during_archive_lookup und test_t14_scanner_reopen prüfen Packen, Zoll, Verlauf, Rechnungswechsel und Scan. |
+| E | test_t15_review_from_history, test_t10_wrong_package_and_empty_half_are_rejected, test_t10_reissue_is_not_another_delivery und die Freigabeprüfungen prüfen Belege, Korrekturen und die getrennte Freigabe. |
+
+Die Einzelbefunde T01 bis T15 stehen in den drei Abschnitten zum
+YAML-Abgleich und den anschließenden Ergänzungen. Die Bedienhinweise
+stehen in PLC_PAKETNACHWEIS.md. Die Tastaturabläufe wurden automatisiert
+ausgeführt. Eine separate Beobachtung von Testpersonen ist offen.
+
+CodeScene Review und Safeguard erfassten alle zwölf geänderten Dateien
+shipping_adjustments, reconciliation, release_guard, article_review,
+packing_draft, plc_label_dialog, shipping_context, shipping_release,
+shipping_workspace, test_shipping_review, test_shipping_postgres und
+test_shipping_releases. Safeguard bestanden. Die neue Komplexität in
+der Freigabeprüfung wurde reduziert. Ruff und gezieltes mypy bestanden
+auch für alle 41 seit b1b2a1e9 geänderten Quelldateien unter src/xw_office.
+Der zusätzliche CodeScene-Review dieser 41 Dateien lieferte 39 Scores.
+models/plc_shipment.py und models/shipping_ledger.py ohne Score.
+Ersatzprüfung durch Ruff, mypy und die Datenbanktests. Die bestehenden
+Komplexitätsbefunde in view.py und plc_label_dialog.py bleiben sichtbar.

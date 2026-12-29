@@ -257,3 +257,15 @@ erneut geprüft. Der Tooltip der Spalte **Auf Listen** zeigt den Verlauf
 mit Dokumentstelle, Mengen und Gründen. Neue Einträge enthalten auch
 Dateiname und Erfassungszeit. Eine gekennzeichnete Neuausgabe desselben
 Abschnitts zählt für dieselbe Auftragszeile nur einmal.
+
+
+**Weitere Lieferung freigeben** prüft die Auftragsdaten vor der Freigabe
+und erneut vor Speichern, Druck und Versand. Offene Anfragen, ungeklärte
+Druckaufträge, ausstehende Nachbereitung sowie widersprüchliche lokale
+oder gemeinsame Fortschrittsdaten sperren die Freigabe. Zusätzliche oder
+abweichende Archivbelege müssen zuerst geklärt werden. Eine abgeschlossene
+Altsendung ohne Inhaltsdaten kann bei sonst eindeutigem Stand Anlass für
+eine begründete Ersatzlieferung sein. Die Freigabe gilt für den geprüften
+Versandstand. Bei zwischenzeitlichen Änderungen die Rechnung neu öffnen
+und die Belege prüfen. Frühere Freigaben ohne gesicherten Versandstand
+müssen vor der Verwendung erneut erteilt werden.

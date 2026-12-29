@@ -401,6 +401,8 @@ def output(dialog: PlcLabelPrintDialog, preview: bool) -> None:
             path.write_bytes(documents.preview(contexts))
             return path
         repo = dialog._container.resolve(PlcShipmentRepository)
+        from xw_office.ui.modules.rechnungen import shipping_release
+        shipping_release.check_draft(dialog, contexts)
         return shipment_documents.packing(
             repo.ledger, repo.scope(dialog._summary.id), dialog._label_archive.packing_lists_dir, contexts
         ).path
