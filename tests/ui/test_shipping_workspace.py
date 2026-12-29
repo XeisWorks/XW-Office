@@ -305,23 +305,76 @@ def test_t03_bonus_weight(qtbot, monkeypatch, tmp_path):
     assert not dialog._packing_print_btn.isEnabled()
 
 
-def test_t13_switch_while_loading(qtbot, monkeypatch, tmp_path):
+def pause_first_call(monkeypatch, target, name):
     from threading import Event
+
+    callback = getattr(target, name)
+    started, release = Event(), Event()
+
+    def delayed(*args, **kwargs):
+        result = callback(*args, **kwargs)
+        if not started.is_set():
+            started.set()
+            assert release.wait(5)
+        return result
+
+    monkeypatch.setattr(target, name, delayed)
+    return started, release
+
+
+@pytest.mark.parametrize("packages", [1, 2])
+def test_t05_changed_weight_while_checking_printed_list(qtbot, monkeypatch, tmp_path, packages):
+    from xw_office.services.plc import shipment_documents
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
+    jobs = []
+    monkeypatch.setattr(plc_label_dialog, "queue_packing_lists", lambda *args: jobs.append(args) or "job")
+    dialog._weight_edit.setText("1,2")
+    weight = dialog._weight_edit
+    if packages == 2:
+        dialog._package_count.setValue(2)
+        for column in (2, 3):
+            dialog._packing_table.item(1, column).setText("5")
+        for edit in dialog._parcel_weight_edits:
+            edit.setText("1,2")
+        weight = dialog._parcel_weight_edits[0]
+    dialog._packing_print_btn.click()
+    qtbot.waitUntil(lambda: dialog._packing_print_worker is None)
+    previous = dialog._status.text()
+    started, release = pause_first_call(monkeypatch, shipment_documents, "check_printed")
+    dialog._step.click()
+    qtbot.waitUntil(started.is_set)
+    weight.setText("1,5")
+    try:
+        assert "bereits eingereiht" not in dialog._status.text()
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: "veraltet" in dialog._status.text(), timeout=2000)
+    weight.setText("1,2")
+    qtbot.waitUntil(lambda: "bereits eingereiht" in dialog._status.text())
+    weight.setText("1,5")
+    assert "bereits eingereiht" not in dialog._status.text()
+    qtbot.waitUntil(lambda: "veraltet" in dialog._status.text())
+    weight.setText("1,2")
+    qtbot.waitUntil(lambda: "bereits eingereiht" in dialog._status.text())
+    dialog._primary_order_number.setText("DEMO-2")
+    assert "bereits eingereiht" not in dialog._status.text()
+    qtbot.waitUntil(lambda: "veraltet" in dialog._status.text())
+    weight.setText("1,2")
+    dialog._step.click()
+    assert dialog._status.text() == previous
+    assert len(jobs) == 1
+    repo = dialog._container.resolve(PlcShipmentRepository)
+    assert not repo.list_parcel_evidence(invoice_id="demo")
+
+
+def test_t13_switch_while_loading(qtbot, monkeypatch, tmp_path):
     from xw_office.ui.modules.rechnungen.plc_evidence_dialog import PlcEvidenceDialog
 
     first = workspace(qtbot, monkeypatch, tmp_path)
     qtbot.waitUntil(lambda: first._history._worker is None)
     repo = first._container.resolve(PlcShipmentRepository)
-    entered, release = Event(), Event()
-    load = repo.list_parcel_evidence
-
-    def delayed(**args):
-        if args["invoice_id"] == "demo":
-            entered.set()
-            assert release.wait(5)
-        return load(**args)
-
-    monkeypatch.setattr(repo, "list_parcel_evidence", delayed)
+    entered, release = pause_first_call(monkeypatch, repo, "list_parcel_evidence")
     first._history._reload()
     qtbot.waitUntil(entered.is_set)
     first.reject()

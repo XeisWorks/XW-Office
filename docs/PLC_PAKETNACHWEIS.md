@@ -141,7 +141,9 @@ Einreichung weiterhin. Bei geänderten Mengen oder Gratisstücken ist die
 Freigabe ungültig. Nach erneutem Öffnen bleibt die Restverteilung gesperrt.
 
 
-**Weiter zum PLC-Label** zeigt den Stand der Packliste. Bei einer
+**Weiter zum PLC-Label** zeigt den Stand der Packliste. Bei Änderungen
+an Gewichten, Mengen oder Referenzen prüft der Dialog die Fassung erneut.
+Währenddessen steht „Packliste wird geprüft …“ im Status. Bei einer
 veralteten Druckfassung nennt der Dialog die gedruckte und die aktuelle
 Version, soweit die aktuelle Fassung bereits gespeichert ist. Zum Packen
 zurückkehren, die geänderte Aufteilung prüfen und die neue Fassung drucken.

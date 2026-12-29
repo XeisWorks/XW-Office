@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import Qt
 
-from tests.ui.test_shipping_workspace import workspace
+from tests.ui.test_shipping_workspace import pause_first_call, workspace
 from xw_office.repositories.plc_shipment import PlcShipmentRepository
 from xw_office.ui.modules.rechnungen import plc_label_dialog
 
@@ -234,21 +234,11 @@ def test_t08_mode_switch_and_xml(qtbot, monkeypatch, tmp_path):
 
 
 def test_t08_mode_change_while_loading(qtbot, monkeypatch, tmp_path):
-    from threading import Event
-
     dialog = workspace(qtbot, monkeypatch, tmp_path)
     history = dialog._history
     qtbot.waitUntil(lambda: history._worker is None)
     repo = dialog._container.resolve(PlcShipmentRepository)
-    original = repo.list_parcel_evidence
-    started, release = Event(), Event()
-
-    def delayed(**args):
-        started.set()
-        assert release.wait(5)
-        return original(**args)
-
-    monkeypatch.setattr(repo, "list_parcel_evidence", delayed)
+    started, release = pause_first_call(monkeypatch, repo, "list_parcel_evidence")
     history._reload()
     qtbot.waitUntil(started.is_set)
     try:

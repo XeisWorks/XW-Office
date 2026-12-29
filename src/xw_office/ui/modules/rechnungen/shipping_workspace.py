@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QObject, Qt, QUrl
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QBoxLayout, QHBoxLayout, QInputDialog, QLabel, QMessageBox, QTabWidget, QVBoxLayout, QWidget,
@@ -89,6 +89,7 @@ def setup_workspace(dialog: PlcLabelPrintDialog) -> None:
     dialog._packing_print_btn.show()
     dialog._packing_print_btn.setEnabled(False)
     dialog._preview_dir = TemporaryDirectory()
+    dialog._print_status = PrintStatus(dialog)
     _configure_keyboard(dialog)
     dialog._customer_type_b2b.toggled.connect(lambda: update_totals(dialog))
     tabs.currentChanged.connect(lambda index: set_page(dialog, index))
@@ -227,35 +228,76 @@ def toggle_step(dialog: PlcLabelPrintDialog) -> None:
     dialog._packing_print_btn.setVisible(not active)
     dialog._step.setText("Zurück zum Packen" if active else "Weiter zum PLC-Label")
     dialog._update_customs_visibility()
-    if active:
-        show_print_status(dialog)
+    dialog._print_status.set_step(active)
 
 
-def show_print_status(dialog: PlcLabelPrintDialog) -> None:
-    try:
-        _, contexts = dialog._build_parcels_and_packing_lists(
-            reference=dialog._build_reference(), package_type="PC", allow_partial=True, list_only=True
-        )
-    except ValueError as exc:
-        dialog._status.setText(str(exc))
-        return
+class PrintStatus(QTimer):
+    """Only show a print check for the current label draft."""
 
-    def job() -> str:
-        repo = dialog._container.resolve(PlcShipmentRepository)
-        return shipment_documents.check_printed(repo.ledger, repo.scope(dialog._summary.id), contexts,
-                                                dialog._label_archive.packing_lists_dir)
+    def __init__(self, dialog: PlcLabelPrintDialog) -> None:
+        super().__init__(dialog)
+        self.dialog = dialog
+        self.worker: BackgroundWorker | None = None
+        self.previous = ""
+        self.setSingleShot(True)
+        self.setInterval(150)
+        self.timeout.connect(self.check)
+        dialog.finished.connect(self.cancel)
+        for edit in (dialog._weight_edit, dialog._primary_order_number, dialog._secondary_order_number):
+            edit.textChanged.connect(self.request)
+        dialog._packing_table.itemChanged.connect(self.request)
+        dialog._customer_type_b2b.toggled.connect(self.request)
 
-    default = _print_notice(len(contexts))
-    status = dialog._status.text()
+    def set_step(self, active: bool) -> None:
+        if active:
+            self.previous = self.dialog._status.text()
+            self.request()
+            return
+        self.cancel()
+        if not self.dialog._has_active_write_worker():
+            self.dialog._status.setText(self.previous)
 
-    def display(result: object) -> None:
-        if dialog._status.text() == status and not dialog._packing_only:
-            dialog._status.setText(str(result or default))
+    def cancel(self) -> None:
+        self.stop()
+        if self.worker:
+            self.worker.cancel()
+            self.worker = None
 
-    worker = BackgroundWorker(job)
-    worker.signals.result.connect(display)
-    worker.signals.error.connect(display)
-    worker.start()
+    def request(self) -> None:
+        self.cancel()
+        if self.dialog._packing_only or self.dialog._has_active_write_worker():
+            return
+        self.dialog._status.setText("Packliste wird geprüft …")
+        self.start()
+
+    def check(self) -> None:
+        dialog = self.dialog
+        if dialog._packing_only or dialog._has_active_write_worker():
+            return
+        try:
+            _, contexts = dialog._build_parcels_and_packing_lists(
+                reference=dialog._build_reference(), package_type="PC", allow_partial=True, list_only=True
+            )
+        except ValueError as exc:
+            dialog._status.setText(str(exc))
+            return
+
+        def job() -> str:
+            repo = dialog._container.resolve(PlcShipmentRepository)
+            return shipment_documents.check_printed(repo.ledger, repo.scope(dialog._summary.id), contexts,
+                                                    dialog._label_archive.packing_lists_dir)
+
+        default = _print_notice(len(contexts))
+        status = dialog._status.text()
+
+        def display(result: object) -> None:
+            if self.worker is worker and dialog._status.text() == status:
+                dialog._status.setText(str(result or default))
+
+        self.worker = worker = BackgroundWorker(job)
+        worker.signals.result.connect(display)
+        worker.signals.error.connect(display)
+        worker.start()
 
 
 def _print_notice(packages: int) -> str:

@@ -101,6 +101,7 @@ from xw_office.services.wix.client import WixOrderItem
 
 if TYPE_CHECKING:
     from xw_office.core.container import Container
+    from xw_office.ui.modules.rechnungen.shipping_workspace import PrintStatus
 
 logger = logging.getLogger(__name__)
 
@@ -290,6 +291,7 @@ class PlcLabelPrintDialog(QDialog):
     _retry: ActionButton
     _rest: ActionButton
     _packing_page: QWidget
+    _print_status: PrintStatus
     _step: ActionButton
     _preview_dir: TemporaryDirectory[str]
     _undo: list[tuple[list[list[str]], list[str]]]
@@ -1189,6 +1191,8 @@ class PlcLabelPrintDialog(QDialog):
             self._parcel_contents_labels.append(contents)
             self._parcel_weights_form.addRow(f"Paket {number} (kg):", row_widget)
             edit.textChanged.connect(self._on_parcel_weight_edit)
+            if self._workspace:
+                edit.textChanged.connect(self._print_status.request)
         self._parcel_rendered_package_count = package_count
         self._update_parcel_summaries()
         self._on_parcel_weight_edit("")

@@ -1759,3 +1759,40 @@ plc_shipment, parcel_details, test_shipping_evidence und
 test_shipping_timeline. Nach Aufteilung der Paketdetails stieg deren
 Bewertung von 9.66 auf 10. Übrige Werte unverändert. Safeguard für alle
 fünf bestanden. Die Beobachtung durch eine Testperson bleibt offen.
+
+
+### T05 · Druckhinweis während der Bearbeitung im Labelschritt
+
+test_t05_changed_weight_while_checking_printed_list reproduzierte
+einen veralteten Hinweis nach Änderung des Bruttogewichts während der
+Hintergrundabfrage. Für ein und zwei Pakete wurde die erste Antwort
+gezielt verzögert. Nach der Korrektur erscheint beim Ändern sofort
+„Packliste wird geprüft …“, anschließend „Packliste veraltet“. Beim
+Zurücksetzen erscheint wieder die eingereihte Version. Eine geänderte
+Referenz löst erneut die Prüfung aus. Zurück zum Packen beendet die
+Prüfung. Genau ein Listenjob und keine Sendung. T05 bestanden.
+
+142 Qt-Tests bestanden. Nach Anpassung des Rückwegs weitere 31 gezielte
+Prüfungen bestanden. 24 Wiederholungen mit zusätzlicher Screenshotaufnahme
+in .tmp/shipping/test_print_status.py, je acht bei 100, 125 und 150 Prozent.
+Windows mit 125 Prozent Basisskalierung. Sichtprüfung unter .tmp/shipping
+für outdated-2-light_gold-960-1.0.png und queued-1-dark_gold-1180-1.5.png.
+Druckhinweis und Aktionen sichtbar.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/ui/test_plc_label_dialog_feedback.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_dispatch.py tests/ui/test_shipping_keyboard.py tests/ui/test_packing_actions.py tests/ui/test_shipping_review.py tests/ui/test_shipping_timeline.py --tb=short -x
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_workspace.py tests/ui/test_shipping_dispatch.py tests/ui/test_shipping_keyboard.py -k 't05 or t02 or t08 or t13_switch or t14_dispatch or t03 or t06_reopen or t12 or t10_authorized' --tb=short -x
+$env:QT_SCALE_FACTOR="0.8"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_workspace.py -k t05_changed_weight --tb=short -x
+$env:QT_SCALE_FACTOR="1"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_workspace.py -k t05_changed_weight --tb=short -x
+$env:QT_SCALE_FACTOR="1.2"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_workspace.py -k t05_changed_weight --tb=short -x
+```
+
+Die letzte Befehlsgruppe wiederholt den Test ohne die lokale
+Screenshot-Erweiterung. Ruff und gezieltes mypy bestanden. CodeScene
+erfasste shipping_workspace, plc_label_dialog, test_shipping_dispatch
+und test_shipping_workspace. Nach Wiederverwendung des verzögerten
+Testaufrufs lagen alle vier Bewertungen wieder auf dem Ausgangswert.
+Safeguard bestanden. Die Bedienbeobachtung bleibt offen.
