@@ -7,6 +7,9 @@ from xw_office.repositories.plc_shipment import PlcParcelEvidence
 from xw_office.ui.modules.rechnungen.parcel_heading import status_text
 
 
+SearchRow = tuple[int, str, tuple[str, int | None]]
+
+
 def matches_filter(entry: PlcParcelEvidence, mode: int) -> bool:
     types = {event.event_type for event in entry.events}
     return (True, not entry.tracking_code, not types.intersection({"ANA", "ANI", "ZUS"}), "ZUS" in types, False)[mode]
@@ -32,25 +35,26 @@ def _unassigned(shipment: list[tuple[int, PlcParcelEvidence]], search: str) -> l
     return [code for code in shipment[0][1].available_codes if code not in confirmed and search in code.casefold()]
 
 
-def matching_rows(entries: list[PlcParcelEvidence], search: str, mode: int) -> Iterator[tuple[int, str]]:
+def matching_rows(entries: list[PlcParcelEvidence], search: str, mode: int) -> Iterator[SearchRow]:
     for _, group in groupby(enumerate(entries), key=lambda pair: pair[1].shipment_id):
         yield from _shipment_rows(list(group), search, mode)
 
 
 def _shipment_rows(shipment: list[tuple[int, PlcParcelEvidence]], search: str, mode: int
-                   ) -> Iterator[tuple[int, str]]:
+                   ) -> Iterator[SearchRow]:
     visible = [(index, entry) for index, entry in shipment if matches_filter(entry, mode)]
     if not visible:
         return
-    matches = [(index, _parcel_text(entry, search)) for index, entry in visible]
-    hits = [(index, text) for index, text in matches if text]
+    matches = [(index, _parcel_text(entry, search), (entry.shipment_id, entry.package_number))
+               for index, entry in visible]
+    hits = [row for row in matches if row[1]]
     if hits or mode not in (0, 1, 2):
         yield from hits
         return
     codes = _unassigned(shipment, search)
     if codes:
         index, entry = shipment[0]
-        yield -index - 1, f"{entry.reference} · Code ohne Paketzuordnung\n{', '.join(codes)}"
+        yield -index - 1, f"{entry.reference} · Code ohne Paketzuordnung\n{', '.join(codes)}", (entry.shipment_id, None)
 
 
 def label_index(files: list[tuple[Path, str]], entry: PlcParcelEvidence) -> int:

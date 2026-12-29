@@ -19,6 +19,13 @@ if TYPE_CHECKING:
     from xw_office.ui.modules.rechnungen.plc_label_dialog import PlcLabelPrintDialog
 
 
+def reserve_delivery(repo, key, invoice, contents):
+    reference, number = invoice
+    snapshots = tuple({"contents": [asdict(item)]} for item in contents)
+    repo.reserve(request_key=key, invoice_id="demo", invoice_number=number, reference=reference,
+                 mode="LIVE", transport="webservice", product_code="10", country_iso2="AT", parcel_snapshots=snapshots)
+
+
 def make_delivery(repo, archive, key, codes):
     suffix = "-2" if key == "two" else ""
     reference, number = "42" + suffix, "RE-DEMO-42" + suffix
@@ -29,9 +36,7 @@ def make_delivery(repo, archive, key, codes):
         contents[0] = replace(contents[0], ordered=10, base=4, quantity=4, display_quantity="4")
     if key == "long":
         contents[0] = replace(contents[0], name="Bergklang " * 150)
-    snapshots = tuple({"contents": [asdict(item)]} for item in contents)
-    repo.reserve(request_key=key, invoice_id="demo", invoice_number=number, reference=reference,
-                 mode="LIVE", transport="webservice", product_code="10", country_iso2="AT", parcel_snapshots=snapshots)
+    reserve_delivery(repo, key, (reference, number), contents)
     scope = repo.scope("demo")
     label = archive.packing_lists_dir.parent / f"{reference} - {number}.pdf"
     label.write_bytes(b"%PDF-1.7 " + key.encode())
@@ -609,3 +614,39 @@ def test_t07_unassigned_code_opens_only_collective_label(qtbot, monkeypatch, tmp
     history._search.setText("XYZ")
     assert not history._list.count()
     assert not history._code.isVisible() and not history._confirm.isVisible()
+
+
+@pytest.mark.parametrize("search", ["Bergklang", "DEMO-CODE"])
+def test_t13_refresh_preserves_list_position(qtbot, monkeypatch, tmp_path, search):
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=2, quantity=30)
+    dialog.resize(960, 600)
+    history = dialog._history
+    qtbot.waitUntil(lambda: history._worker is None)
+    repo = dialog._container.resolve(PlcShipmentRepository)
+
+    def add_shipment(number):
+        key = f"demo-{number}"
+        items = [PackingListItem(1, "Bergklang", "BK-01", "1", "wix", "DEMO", "line-0", 30, 1),
+                 PackingListItem(1, "Alpenmarsch", "AM-02", "1", "wix", "DEMO", "line-1", 30, 1)]
+        reserve_delivery(repo, key, (key, "RE-DEMO-42"), items)
+        repo.mark_created(key, tracking_codes=(f"DEMO-CODE-{number}", f"OTHER-{number}"), label_sha256=key)
+
+    for number in range(20):
+        add_shipment(number)
+    history._reload()
+    qtbot.waitUntil(lambda: history._worker is None)
+    history._search.setText(search)
+    rows = history._list
+    assert rows.count() == 20
+    rows.setCurrentRow(9)
+    rows.verticalScrollBar().setValue(7)
+    selected = rows.currentItem().text()
+    visible = rows.itemAt(1, 1).text()
+    add_shipment(20)
+    history._reload()
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert rows.count() == 21 and history._search.text() == search
+    assert rows.currentItem().text() == selected
+    assert rows.itemAt(1, 1).text() == visible
+    assert selected.split(" · ")[0] in history._details.toPlainText()
+    assert not repo.ledger.jobs(repo.scope("demo"))

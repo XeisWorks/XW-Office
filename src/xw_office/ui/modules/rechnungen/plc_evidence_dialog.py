@@ -351,7 +351,10 @@ class PlcEvidenceDialog(QDialog):
         self._resume.setVisible(len(result) > 2 and result[2])
         self._print_history = result[3] if len(result) > 3 else {}
         self._corrections = result[4] if len(result) > 4 else {}
-        previous = self._current_entry()
+        previous = self._list.currentItem()
+        top = self._list.itemAt(1, 1)
+        selection = previous.data(Qt.ItemDataRole.UserRole + 1) if previous else None
+        anchor = top.data(Qt.ItemDataRole.UserRole + 1) if top else None
         scroll = self._details.verticalScrollBar().value()
         self._entries = sorted(entries, key=lambda e: (e.created_at, e.shipment_id, -e.package_number), reverse=True)
         self._pages = result[7] if len(result) > 7 else {}
@@ -359,9 +362,9 @@ class PlcEvidenceDialog(QDialog):
         self._render_documents(result[5] if len(result) > 5 else set())
         self._render_scanner()
         self._filter_entries()
-        if previous:
-            self._restore_selection(previous, scroll)
-        self._focus_scanner(previous is None)
+        if selection:
+            self._restore_selection(selection, anchor, scroll)
+        self._focus_scanner(selection is None)
         if archive_path is not None:
             self._documents.setCurrentIndex(next((i for i, (path, _) in enumerate(self._files) if path == archive_path), -1))
             self._details.verticalScrollBar().setValue(scroll)
@@ -432,16 +435,15 @@ class PlcEvidenceDialog(QDialog):
         index = item.data(Qt.ItemDataRole.UserRole)
         return self._entries[index] if 0 <= index < len(self._entries) else None
 
-    def _restore_selection(self, previous: PlcParcelEvidence, scroll: int) -> None:
-        for index in range(self._list.count()):
-            value = self._list.item(index).data(Qt.ItemDataRole.UserRole)
-            if value < 0:
-                continue
-            entry = self._entries[value]
-            if (entry.shipment_id, entry.package_number) == (previous.shipment_id, previous.package_number):
-                self._list.setCurrentRow(index)
-                self._details.verticalScrollBar().setValue(scroll)
-                break
+    def _restore_selection(
+        self, previous: tuple[str, int | None], top: tuple[str, int | None] | None, scroll: int
+    ) -> None:
+        rows = {self._list.item(i).data(Qt.ItemDataRole.UserRole + 1): i for i in range(self._list.count())}
+        if previous in rows:
+            self._list.setCurrentRow(rows[previous])
+            self._details.verticalScrollBar().setValue(scroll)
+        if top in rows:
+            self._list.scrollToItem(self._list.item(rows[top]), QListWidget.ScrollHint.PositionAtTop)
 
     def _filter_entries(self) -> None:
         search = self._search.text().casefold().strip()
@@ -454,10 +456,11 @@ class PlcEvidenceDialog(QDialog):
         self._copy.hide()
         self._label.hide()
         self._show_scanner(False)
-        for index, text in evidence_search.matching_rows(self._entries, search, mode):
+        for index, text, identity in evidence_search.matching_rows(self._entries, search, mode):
             self._list.addItem(text)
             item = self._list.item(self._list.count() - 1)
             item.setData(Qt.ItemDataRole.UserRole, index)
+            item.setData(Qt.ItemDataRole.UserRole + 1, identity)
             if key == index:
                 self._list.setCurrentItem(item)
         if self._list.currentRow() < 0:

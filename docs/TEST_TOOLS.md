@@ -1688,3 +1688,36 @@ Ruff bestanden. CodeScene für test_shipping_review vor der Änderung 10.
 Nach Wiederverwendung der gemeinsamen Darstellungsfixture erneut 10,
 Review ohne Befunde und Safeguard für die geänderte Datei bestanden.
 Die Beobachtung durch eine Testperson bleibt offen.
+
+
+### T07, T13 und T14 · Auswahl und Scrollposition bei neuen Sendungen
+
+test_t13_refresh_preserves_list_position fügt bei 20 Treffern eine
+neuere Sendung ein. Vor der Korrektur sprang die oberste sichtbare
+Zeile bei der Artikelsuche von demo-12 auf demo-14. Bei der Suche nach
+unzugeordneten Codes wechselte die Auswahl von demo-10 zu demo-11.
+Der Verlauf stellt jetzt beide Zeilen anhand der Sendungs-ID und bei
+Pakettreffern zusätzlich anhand der Paketnummer wieder her. Beide
+Varianten bestanden mit unverändertem Suchbegriff, korrekten Details
+und ohne Druckjob.
+
+96 Qt-Tests und zusätzlich je acht Wiederholungen bei 100, 125 und
+150 Prozent bestanden. Windows mit 125 Prozent Basisskalierung.
+Sichtprüfung .tmp/shipping/timeline-light_gold-960-1.5.png und
+.tmp/shipping/timeline-dark_gold-1180-1.0.png. Beide Bergklang-Treffer,
+Auswahl, Quellen und Aktionen sichtbar.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_review.py tests/ui/test_shipping_dispatch.py --tb=short -x
+$env:QT_SCALE_FACTOR="0.8"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py -k 'refresh_preserves_list_position or t14_history_keyboard or t07_unassigned or t14_scanner_reopen' --tb=short -x
+$env:QT_SCALE_FACTOR="1"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py -k 'refresh_preserves_list_position or t14_history_keyboard or t07_unassigned or t14_scanner_reopen' --tb=short -x
+$env:QT_SCALE_FACTOR="1.2"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py -k 'refresh_preserves_list_position or t14_history_keyboard or t07_unassigned or t14_scanner_reopen' --tb=short -x
+```
+
+Ruff und gezieltes mypy bestanden. CodeScene erfasste evidence_search,
+plc_evidence_dialog und test_shipping_timeline. Nach Korrektur der neuen
+Komplexitätsbefunde wieder die Ausgangswerte 10, 9.05 und 10.
+Safeguard für alle drei bestanden. Die Bedienbeobachtung bleibt offen.
