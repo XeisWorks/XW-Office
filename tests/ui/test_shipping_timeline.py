@@ -1,5 +1,5 @@
 """Combined shipment, document and XML evidence for the synthetic DEMO-42 invoice."""
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
@@ -231,3 +231,38 @@ def test_t05_missing_original_reissue(qtbot, monkeypatch, tmp_path):
     with fitz.open(dialog._label_archive.packing_lists_dir / rows[0].archive_key) as pdf:
         assert "NEUAUSGABE" in pdf[0].get_text()
     assert repo.list_parcel_evidence(invoice_id="demo")[-1].packing_pdf_sha256 == original.sha256
+
+
+def test_legacy_candidate_keeps_live_lock(qtbot, monkeypatch, tmp_path):
+    dialog = workspace(qtbot, monkeypatch, tmp_path)
+    history = dialog._history
+    qtbot.waitUntil(lambda: history._worker is None)
+    repo = dialog._container.resolve(PlcShipmentRepository)
+    folder = dialog._label_archive.packing_lists_dir.parent
+    candidate = folder / "42 - RE-DEMO-42.pdf"
+    candidate.write_bytes(b"%PDF-1.7 old")
+    (folder / "42-2 - RE-DEMO-42-2.pdf").write_bytes(b"%PDF-1.7 other")
+    for key, invoice_id in (("legacy", ""), ("conflict", "other")):
+        repo.reserve(request_key=key, invoice_id=invoice_id, invoice_number="RE-DEMO-42",
+                     reference="42", mode="LIVE", transport="webservice", product_code="10",
+                     country_iso2="AT", parcel_snapshots=({"contents": []},))
+        repo.mark_created(key, tracking_codes=(key,), label_sha256="")
+        with pytest.raises(ValueError):
+            repo.check_identity("demo", "RE-DEMO-42", "42")
+        history._reload()
+        qtbot.waitUntil(lambda: history._worker is None)
+        assert history._files == ([(candidate, "")] if key == "legacy" else [])
+
+
+def test_switch_package_clears_foreign_document(qtbot, monkeypatch, tmp_path):
+    dialog, _ = timeline(qtbot, monkeypatch, tmp_path)
+    history = dialog._history
+    entries = list(history._entries)
+    entries[1] = replace(entries[1], packing_pdf_sha256="", label_sha256="")
+    history._render((entries, history._files))
+    history._list.setCurrentRow(0)
+    assert history._open.isEnabled()
+    history._list.setCurrentRow(1)
+    assert history._documents.currentIndex() == -1
+    assert not history._open.isEnabled()
+    assert history._label.isHidden()

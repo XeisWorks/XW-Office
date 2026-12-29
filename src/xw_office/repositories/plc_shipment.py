@@ -144,24 +144,39 @@ class PlcShipmentRepository:
             self._replace_parcel_snapshots(session, row, parcel_snapshots)
             return PlcShipmentReservation("reserved", row)
 
+    def _identity_rows(self, scope: Scope, number: str, reference: str) -> Select[tuple[PlcShipment]]:
+        return select(PlcShipment).where(
+            PlcShipment.mode == scope.mode, PlcShipment.status != "failed",
+            PlcShipment.tenant.in_((self.tenant, "")),
+            (PlcShipment.invoice_number == number) | (PlcShipment.reference == reference)
+            | (PlcShipment.invoice_id == scope.invoice_id),
+        )
+
     def _check_identity(self, session: Session, invoice_id: str, number: str, reference: str) -> None:
         if not invoice_id:
             raise ValueError("Rechnungs-ID fehlt")
         lock(session, f"plc-reference:{self.tenant}:{reference}")
         lock(session, f"plc-number:{self.tenant}:{number}")
-        conflicts = session.scalar(select(PlcShipment.id).where(
-            PlcShipment.mode == "LIVE", PlcShipment.status != "failed",
-            PlcShipment.tenant.in_((self.tenant, "")),
-            (PlcShipment.invoice_number == number) | (PlcShipment.reference == reference)
-            | (PlcShipment.invoice_id == invoice_id),
+        query = self._identity_rows(self.scope(invoice_id), number, reference).where(
             (PlcShipment.invoice_id != invoice_id) | (PlcShipment.tenant != self.tenant),
-        ).limit(1))
-        if conflicts is not None:
+        )
+        if session.scalar(query.with_only_columns(PlcShipment.id).limit(1)) is not None:
             raise ValueError("Rechnung oder Referenz kollidiert · Belege prüfen")
 
     def check_identity(self, invoice_id: str, number: str, reference: str) -> None:
         with self._scope() as session:
             self._check_identity(session, invoice_id, number, reference)
+
+    def legacy_archive_candidate(self, scope: Scope, number: str, reference: str) -> bool:
+        """Permit an exact filename hint only for one unambiguous legacy record."""
+        if not all((scope.invoice_id, number, reference)):
+            return False
+        query = self._identity_rows(scope, number, reference).limit(2)
+        with self._scope() as session:
+            rows = session.scalars(query).all()
+            return len(rows) == 1 and (
+                rows[0].tenant, rows[0].invoice_id, rows[0].invoice_number, rows[0].reference
+            ) == (scope.tenant, "", number, reference)
 
     def shipment_count(self, invoice_id: str) -> int:
         with self._scope() as session:

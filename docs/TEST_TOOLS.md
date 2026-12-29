@@ -931,3 +931,24 @@ service, shipment_documents, plc_label_dialog, shipping_workspace und
 test_shipping_dispatch.
 
 Im abschließenden Lauf bestanden 146 Fachtests und 266 Qt-Tests.
+
+
+### Verlauf · Altlabel und Dokumentwechsel
+
+T05/T13/T15 ergänzend mit `tests/ui/test_shipping_timeline.py` geprüft.
+`test_legacy_candidate_keeps_live_lock` zeigt nur das exakte Altlabel als
+Kandidat und unterdrückt es bei konkurrierender Rechnung. Die LIVE-Prüfung
+sperrt in beiden Fällen. `test_switch_package_clears_foreign_document`
+prüft den Wechsel von einer belegten Packliste zu einem Paket ohne Hash.
+Die Vorauswahl entfällt und Öffnen ist deaktiviert.
+
+142 Fachtests und 268 Qt-Tests bestanden. Zusätzlich je vier T14-Läufe
+mit `python -m pytest -q tests/ui/test_shipping_timeline.py -k t14` bei
+QT_SCALE_FACTOR 0.8, 1 und 1.2 auf Windows mit 125 Prozent. Beide Themen
+und 960 × 600 sowie 1180 × 680. Sichtprüfung
+`.tmp/shipping/timeline-light_gold-960-1.5.png` mit markiertem Artikel,
+Packliste und XML-Zeitangaben. Ruff und gezieltes mypy bestanden.
+CodeScene Baseline, Review und Safeguard für plc_shipment.py,
+evidence_archive.py, plc_evidence_dialog.py und test_shipping_timeline.py.
+Vier von vier geprüft. Neue komplexe Bedingung vereinfacht, Safeguard
+bestanden. Bestehende Komplexitätsbefunde in Repository und Dialog bleiben.

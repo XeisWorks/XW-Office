@@ -37,7 +37,11 @@ class EvidenceArchive:
         try:
             repo.check_identity(scope.invoice_id, self.invoice, self.reference)
         except ValueError:
-            return []
+            if not repo.legacy_archive_candidate(scope, self.invoice, self.reference):
+                return []
+            name = f"{self.reference} - {self.invoice}.pdf"
+            path = self.archive.packing_lists_dir.parent / name
+            return [path] if path.name == name and path.is_file() else []
         labels = self.archive.find_all_for_invoice(order_reference=self.reference, invoice_number=self.invoice)
         lists = self.archive.find_packing_lists_for_invoice(order_reference=self.reference, invoice_number=self.invoice)
         return labels + lists
@@ -63,3 +67,12 @@ def _print_notes(row: ShippingDocument, jobs: list[ShippingPrint]) -> str:
             note += f" · bestätigt {local_time(job.confirmed)}"
         notes.append(note)
     return "<br>".join(notes)
+
+
+def original_index(files: list[tuple[Path, str]], entry: PlcParcelEvidence) -> int:
+    for expected in (entry.packing_pdf_sha256, entry.label_sha256):
+        if expected:
+            matches = [i for i, (_, checksum) in enumerate(files) if checksum == expected]
+            if len(matches) == 1:
+                return matches[0]
+    return -1

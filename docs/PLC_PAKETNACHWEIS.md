@@ -144,3 +144,11 @@ Vor der Reservierung prüft der PLC-Service die vorhandene passende Version
 und ihre Prüfsumme. Fehlende oder veränderte Dateien sperren die Einreichung.
 Bei einem Paket bleibt der Listendruck optional. Bei mehreren Paketen weist
 die Aktion auf den Listendruck hin. Polling verwendet „Importdatei erstellen“.
+
+
+Im **Verlauf** erscheint bei genau einem historischen Datensatz ohne
+Rechnungs-ID das Label mit exakt passender Referenz und Rechnungsnummer
+als Archivkandidat. Bei konkurrierenden Treffern entfällt dieser Hinweis.
+Die LIVE-Sperre bleibt bestehen. Beim Paketwechsel wählt der Verlauf die
+eindeutig belegte Packliste oder das belegte Label. Fehlt beides, ist die
+Dokumentauswahl leer. Archivkandidaten lassen sich gezielt auswählen.

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from xw_office.ui.widgets.actions import ActionButton
-from xw_office.ui.modules.rechnungen.evidence_archive import EvidenceArchive
+from xw_office.ui.modules.rechnungen.evidence_archive import EvidenceArchive, original_index
 
 import html
 from collections.abc import Callable
@@ -125,7 +125,8 @@ class PlcEvidenceDialog(QDialog):
         self._open.setEnabled(not missing and self._documents.isEnabled())
         self._reissue.setVisible(missing and bool(checksum) and path.parent.name == "packlists"
                                  and " - Packlisten - " in path.name)
-        self._open.setText("Neuausgabe öffnen" if " - Neuausgabe - " in path.name else "Original öffnen")
+        self._open.setText("Archivkandidat öffnen" if not checksum else
+                           "Neuausgabe öffnen" if " - Neuausgabe - " in path.name else "Original öffnen")
 
     def _reissue_document(self) -> None:
         index = self._documents.currentIndex()
@@ -433,6 +434,7 @@ class PlcEvidenceDialog(QDialog):
 
     def _show_empty_result(self, mode: int) -> None:
         if not self._list.count():
+            self._documents.setCurrentIndex(-1)
             self._details.setPlainText("Keine passenden Pakete · Archivkandidaten unten prüfen")
             if mode == 4:
                 self._details.setPlainText("\n".join(path.name for path, _ in self._files))
@@ -465,6 +467,8 @@ class PlcEvidenceDialog(QDialog):
             return
         index = self._list.item(row).data(Qt.ItemDataRole.UserRole)
         if index < 0:
+            self._documents.setCurrentIndex(-1)
+            self._label.hide()
             self._details.setPlainText("Code ohne Paketzuordnung · Sammeldokument prüfen")
             return
         entry = self._entries[index]
@@ -483,10 +487,7 @@ class PlcEvidenceDialog(QDialog):
             self._package.setVisible(selection >= 0)
             self._confirm.setVisible(selection >= 0)
             self._code.setVisible(selection >= 0)
-        for index, (_, checksum) in enumerate(self._files):
-            if checksum and checksum == entry.packing_pdf_sha256:
-                self._documents.setCurrentIndex(index)
-                break
+        self._documents.setCurrentIndex(original_index(self._files, entry))
 
     def _heading(self, entry: PlcParcelEvidence) -> str:
         title = f"<h3>{html.escape(entry.reference)} · Paket {entry.package_number}</h3>"
