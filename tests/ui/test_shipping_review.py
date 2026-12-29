@@ -466,3 +466,31 @@ def test_t10_remote_review_without_local_pdf(qtbot, monkeypatch, tmp_path):
     assert len(store.read()) == 3
     assert not repo.progress("demo")[0] and not repo.ledger.jobs(repo.scope("demo"))
     assert not repo.shipment_count("demo")
+
+
+
+@pytest.mark.parametrize("conflict", ["status", "quantity", "order"])
+def test_t15_conflicting_wix_aliases(qtbot, monkeypatch, tmp_path, conflict):
+    import sqlite3
+    from xw_office.services.wix.order_cache import WixOrderCache
+
+    cache = WixOrderCache(tmp_path / "cache.sqlite")
+    order = {"id": "DEMO-15", "number": "42", "fulfillmentStatus": "NOT_FULFILLED",
+             "lineItems": [{"id": "line-0", "quantity": 10, "sku": "BK-01", "name": "Bergklang"}]}
+    cache.put_order(site_id="demo", account_id="demo", reference="42", order=order)
+    changes = {"status": ("fulfillmentStatus", "FULFILLED"), "quantity": ("quantity", 5),
+               "order": ("id", "OTHER")}
+    field, value = changes[conflict]
+    path = "$.lineItems[0].quantity" if conflict == "quantity" else "$." + field
+    with sqlite3.connect(cache.path) as con:
+        con.execute("UPDATE wix_order_cache SET order_json=json_set(order_json, ?, ?) WHERE reference=?",
+                    (path, value, "DEMO-15"))
+    client = WixOrdersClient(order_cache=cache)
+    monkeypatch.setattr(client, "has_credentials", lambda: True)
+    monkeypatch.setattr(client, "_cache_scope", lambda: ("demo", "demo"))
+    monkeypatch.setattr(client, "resolve_order_summary", lambda *_: pytest.fail("Unexpected network lookup"))
+    dialog = workspace(qtbot, monkeypatch, tmp_path, client=client)
+    assert not any(dialog._packing_open_quantities)
+    assert not dialog._packing_print_btn.isEnabled() and not dialog._send_btn.isEnabled()
+    assert not dialog._context.can_release and not dialog._release_id
+    assert not dialog._container.resolve(PlcShipmentRepository).shipment_count("demo")

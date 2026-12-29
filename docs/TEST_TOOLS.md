@@ -2218,3 +2218,23 @@ Acht bestanden bei 125 Prozent in beiden Themen und Dialoggrößen.
 Ruff und CodeScene bestanden. shipping_practice und test_shipping_timeline
 je 10 vor und nach der Änderung, Safeguard 2/2. Die mündliche Zuordnung
 durch eine Testperson bleibt offen.
+
+### T15 · Widersprüchliche Wix-Cache-Einträge
+
+test_t15_conflicting_wix_aliases zeigte zunächst zehn vorbefüllte Stück,
+obwohl derselbe Auftrag unter seiner ID als erfüllt gespeichert war.
+Die PLC-Abfrage vergleicht jetzt die vorhandenen Cache-Einträge für
+Bestellnummer und ID innerhalb desselben Site- und Kontokontexts.
+Abweichungen bei Status, Menge oder ID sperren Vorbelegung, Druck,
+Einreichung und Freigabe. Der Vergleich umfasst den gesamten gespeicherten
+Auftrag. Identische Einträge bleiben einmalig nutzbar. Keine Netzabfrage
+im Konfliktfall.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_review.py tests/unit/test_wix_order_cache.py tests/unit/test_wix_orders_client.py --tb=short -x
+```
+
+85 bestanden. Ruff und gezieltes mypy bestanden. CodeScene erfasste
+order_cache (7.86), client (1.95) und test_shipping_review (10).
+Ausgangswerte erhalten, bestehende Komplexitätsbefunde in den Wix-Modulen.
+Safeguard 3/3 bestanden. Die Bedienbeobachtung bleibt offen.

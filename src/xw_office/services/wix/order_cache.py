@@ -102,6 +102,18 @@ class WixOrderCache:
         order = payload if isinstance(payload, dict) else {}
         return CachedWixOrder(found=True, order=order, age_seconds=age)
 
+    def shipping_aliases_agree(self, site: str, account: str, reference: str, order: dict[str, Any]) -> bool:
+        """Check the order number and ID together, including stale aliases."""
+        refs = self._order_references(reference, order)
+        placeholders = ", ".join("?" for _ in refs)
+        with self._lock, self._connect() as con:
+            rows = con.execute(
+                f"""SELECT found, order_json FROM wix_order_cache
+                    WHERE site_id = ? AND account_id = ? AND reference IN ({placeholders})""",
+                (site, account, *refs),
+            ).fetchall()
+        return bool(rows) and all(row["found"] and json.loads(row["order_json"]) == order for row in rows)
+
     def put_order(
         self,
         *,
