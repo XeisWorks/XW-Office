@@ -542,3 +542,33 @@ def test_changed_history_cannot_submit_stale_draft(qtbot, monkeypatch, tmp_path,
     assert warnings and not calls and not jobs
     assert not repo.progress("demo")[0] and not repo.pending("demo")
     assert not repo.shipment_count("demo")
+
+
+def test_direct_invoice_label_checks_gross_weight(qtbot, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QMessageBox
+
+    owner = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
+    dialog = plc_label_dialog.PlcLabelPrintDialog(owner._container, owner._summary, archive=owner._label_archive)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitUntil(lambda: dialog._context.source == "cache")
+    calls, jobs, warnings = [], [], []
+    simulated_dispatch(dialog, monkeypatch, (calls, jobs))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    from xw_office.ui.modules.rechnungen import shipping_workspace
+
+    monkeypatch.setattr(shipping_workspace, "confirm_distribution", lambda *_: True)
+    dialog._auto_distribute_by_weight()
+    assert not dialog._weight_edit.text()
+    dialog._send_btn.click()
+    assert not calls and not jobs
+    warnings.clear()
+    dialog._weight_edit.setText("0,5")
+    dialog._send_btn.click()
+    assert "Warengewicht" in warnings[0]
+    assert not calls and not jobs
+    dialog._weight_edit.setText("1,2")
+    dialog._send_btn.click()
+    qtbot.waitUntil(lambda: not dialog._has_active_write_worker())
+    assert len(calls) == 1
+    assert [job[0] for job in jobs] == ["label"]

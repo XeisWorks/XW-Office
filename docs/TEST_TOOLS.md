@@ -1186,3 +1186,38 @@ Safeguard erfassten acht von acht Dateien allocation, packing_actions,
 packing_draft, plc_evidence_dialog, plc_label_dialog, shipping_workspace,
 test_packing_actions und test_shipping_timeline. Bestehende
 Komplexitätsbefunde bleiben sichtbar.
+
+
+### Direkter Labelweg und Seitenbezug im Verlauf
+
+T03, T05, T11 und T13 zusätzlich über die Dialoge geprüft.
+test_direct_invoice_label_checks_gross_weight sperrte die Einreichung
+nach der Verteilung ohne Wiegung sowie bei 0,5 kg für 1 kg Ware.
+Mit 1,2 kg genau ein simulierter Labelauftrag ohne Packlistendruck.
+Der Bestandstest zur Tarifvorschau deckte den zwischenzeitlichen
+Preisausfall auf. Nach der Korrektur wieder 7,21 Euro bei 4,01 kg.
+test_original_page_with_archive_copy öffnete das registrierte Original
+trotz identischer Kopie. Paket 2 erhielt den URL-Fragmentwert page=2.
+Der Test erfasst den Aufruf an Qt. Die Seitennavigation hängt vom
+lokalen PDF-Programm ab.
+
+Windows mit isoliertem PLC_LABEL_ARCHIVE_DIR und Attrappen.
+293 Qt-Tests und 156 Fachtests bestanden. Für die Wiederholung im
+Verlauf je vier T14-Tests mit QT_SCALE_FACTOR 0.8, 1 und 1.2 bei
+125 Prozent Basisskalierung. Alle zwölf bestanden. Sichtprüfung
+.tmp/shipping/timeline-light_gold-960-1.5.png und
+.tmp/shipping/timeline-dark_gold-1180-1.5.png mit sichtbarer
+Dokumentauswahl, Artikeltreffer, Paketinhalt und Ereignisquellen.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/ui/test_rechnungen_view_smoke.py tests/ui/test_plc_label_dialog_feedback.py tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_workspace.py tests/ui/test_tagesgeschaeft_lieferkorrektur_badges.py tests/ui/test_shipping_dispatch.py --tb=short tests/ui/test_shipping_timeline.py tests/ui/test_shipping_keyboard.py tests/ui/test_packing_actions.py -x
+.venv/Scripts/python -m pytest -q (rg --files tests/unit | rg 'test_(plc|packing_list|repositories|inventory_start_workflow|start_run_history|shipping_evidence|post_tracking)') --tb=short tests/unit/test_shipping_releases.py tests/unit/test_shipping_adjustments.py
+$env:QT_SCALE_FACTOR="0.8"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py -k t14 --tb=short -x
+```
+
+Ruff und gezieltes mypy bestanden. CodeScene erfasste sechs von sechs
+Dateien in Review und Safeguard. evidence_archive, packing_distribution,
+plc_evidence_dialog, plc_label_dialog, test_shipping_dispatch und
+test_shipping_timeline. Neue Komplexitätsbefunde im Archiv behoben.
+Safeguard bestanden. Bestehende Befunde in den beiden Dialogen bleiben.

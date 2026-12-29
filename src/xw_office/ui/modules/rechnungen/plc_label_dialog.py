@@ -339,7 +339,6 @@ class PlcLabelPrintDialog(QDialog):
         self._product_user_set = False
         self._address_edited = bool(address_override_lines)
         self._order_numbers_edited = False
-        self._weight_user_set = False
         self._success_overlay: QFrame | None = None
 
         self.setWindowTitle("Zollerklärung erstellen" if customs_only else "PLC Label Print")
@@ -724,8 +723,8 @@ class PlcLabelPrintDialog(QDialog):
             self._address_edit.blockSignals(True)
             self._address_edit.setPlainText("\n".join(result.address_lines))
             self._address_edit.blockSignals(False)
-        if result.weight_kg > 0 and not self._weight_user_set and not self._workspace:
-            self._weight_edit.setText(f"{result.weight_kg:.2f}".replace(".", ","))
+        if result.weight_kg > 0 and not self._workspace:
+            self._weight_edit.setToolTip(f"Warengewicht laut Auftrag: {result.weight_kg:.2f} kg · Bruttogewicht wiegen")
         if result.email and not self._recipient_email.text().strip():
             self._recipient_email.setText(result.email)
         if result.order_number and not self._order_numbers_edited:
@@ -795,7 +794,6 @@ class PlcLabelPrintDialog(QDialog):
         self._update_price()
 
     def _on_weight_edit(self, _value: str) -> None:
-        self._weight_user_set = True
         self._update_price()
         self._update_customs_summary()
 
@@ -841,6 +839,7 @@ class PlcLabelPrintDialog(QDialog):
     def _on_package_count_changed(self, _value: int) -> None:
         state = self._snapshot_parcel_state()
         self._rebuild_parcel_controls(state=self._resize_parcel_state(state, self._package_count.value()))
+        self._update_customs_visibility()
 
     def _set_multi_parcel_tools_visible(self, visible: bool) -> None:
         """Keep multi-parcel controls out of the single-parcel workflow."""
@@ -1346,8 +1345,9 @@ class PlcLabelPrintDialog(QDialog):
         self._package_count.setValue(len(bins))
         self._package_count.blockSignals(False)
         self._rebuild_parcel_controls()
+        self._update_customs_visibility()
 
-        if len(bins) == 1 and not self._workspace:
+        if len(bins) == 1 and self._manual_entry:
             estimated_gross = bin_weights[0] + _PACKING_WEIGHT_RESERVE_KG
             self._weight_edit.setText(f"{estimated_gross:.2f}".replace(".", ","))
             self._status.setText(
@@ -1370,7 +1370,7 @@ class PlcLabelPrintDialog(QDialog):
                         cell.setText(str(quantities[row]))
         self._packing_table.blockSignals(False)
         self._update_parcel_summaries()
-        if self._workspace:
+        if not self._manual_entry:
             packing_distribution.show_estimates(self, bin_weights, _PACKING_WEIGHT_RESERVE_KG)
             return
         estimated_gross_weights = [weight + _PACKING_WEIGHT_RESERVE_KG for weight in bin_weights]
@@ -1465,6 +1465,7 @@ class PlcLabelPrintDialog(QDialog):
             weights = [edit.text() for edit in self._parcel_weight_edits]
         else:
             weights = [self._weight_edit.text()]
+        estimated = self._estimate_price_weight(weights)
         try:
             if not all(math.isfinite(float(weight.replace(",", "."))) for weight in weights):
                 raise ValueError
@@ -1490,7 +1491,7 @@ class PlcLabelPrintDialog(QDialog):
         price = f"{total:.2f}".replace(".", ",")
         suffix = f" ({package_count} Pakete)" if package_count > 1 else ""
         self._price_label.setText(f"Preis: {price} €{suffix}")
-        details = []
+        details = ["Tarifvorschau laut Auftragsgewicht · Bruttogewicht wiegen"] if estimated else []
         for index, (weight, quote) in enumerate(zip(weights, parcel_quotes), start=1):
             max_weight = f"{quote.max_weight_kg:f}".replace(".", ",")
             details.append(
@@ -1498,6 +1499,14 @@ class PlcLabelPrintDialog(QDialog):
                 f"({quote.tariff_name}, bis {max_weight} kg)"
             )
         self._price_label.setToolTip("\n".join(details))
+
+    def _estimate_price_weight(self, weights: list[str]) -> bool:
+        if self._workspace or self._context.weight_kg <= 0:
+            return False
+        if weights != [""] or self._package_count.value() != 1:
+            return False
+        weights[0] = str(self._context.weight_kg)
+        return True
 
     def _sync_product_options(self) -> None:
         group = self._current_country_group()
@@ -1537,7 +1546,7 @@ class PlcLabelPrintDialog(QDialog):
             return "Importdatei erstellen"
         if needs_customs:
             return "PLC-Marke + Zollformular drucken"
-        if self._workspace and self._package_count.value() > 1:
+        if not self._manual_entry and self._package_count.value() > 1:
             return "PLC-Marke + Packlisten drucken"
         return "PLC-Marke drucken"
 
@@ -1891,8 +1900,7 @@ class PlcLabelPrintDialog(QDialog):
 
         assignments = self._assignments(package_count, allow_partial)
         weights = self._packing_weights(package_count, list_only)
-        if self._workspace:
-            self._check_goods_weight(assignments, weights)
+        self._check_goods_weight(assignments, weights)
         parcels: list[PlcParcel] = []
         contexts: list[PackingListContext] = []
         for package_index, (parcel_items, weight) in enumerate(zip(assignments, weights), start=1):

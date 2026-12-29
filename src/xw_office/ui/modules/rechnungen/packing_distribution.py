@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 
 
 def draft(dialog: PlcLabelPrintDialog) -> list[allocation.Allocation]:
-    if not dialog._workspace:
+    if dialog._manual_entry:
         return [allocation.Allocation(dialog._open_quantity_for_item(row, item), 0)
                 for row, item in enumerate(item for item in dialog._packing_items if not item.is_digital)]
     try:
@@ -23,7 +23,7 @@ def draft(dialog: PlcLabelPrintDialog) -> list[allocation.Allocation]:
 def confirm(dialog: PlcLabelPrintDialog, weights: list[float]) -> bool:
     from xw_office.ui.modules.rechnungen.shipping_workspace import confirm_distribution
 
-    return not dialog._workspace or confirm_distribution(dialog, weights)
+    return dialog._manual_entry or confirm_distribution(dialog, weights)
 
 
 def _combined(dialog: PlcLabelPrintDialog) -> list[allocation.Allocation]:

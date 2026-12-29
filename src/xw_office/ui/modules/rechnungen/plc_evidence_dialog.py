@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from xw_office.ui.widgets.actions import ActionButton
 from xw_office.ui.modules.rechnungen import allocation_correction, print_review
-from xw_office.ui.modules.rechnungen.evidence_archive import EvidenceArchive, original_index
+from xw_office.ui.modules.rechnungen.evidence_archive import EvidenceArchive, Pages, document_url, original_index
 
 import html
 from collections.abc import Callable
@@ -15,7 +15,7 @@ from typing import Any
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtCore import QUrl
-from xw_office.services.plc import documents, shipment_documents
+from xw_office.services.plc import shipment_documents
 from xw_office.services.plc.label_archive import PlcLabelArchive
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFileDialog, QHBoxLayout, QLineEdit, QMessageBox,
@@ -45,6 +45,7 @@ class PlcEvidenceDialog(QDialog):
         self._base_archive = archive
         self._archive = archive.for_mode(mode) if archive and mode else archive
         self._entries: list[PlcParcelEvidence] = []
+        self._pages: Pages = {}
         self._files: list[tuple[Path, str]] = []
         self._missing: set[Path] = set()
         self._pending_prints: dict[Path, tuple[str, str]] = {}
@@ -233,6 +234,7 @@ class PlcEvidenceDialog(QDialog):
         self._mode = mode
         self._archive = self._base_archive.for_mode(mode)
         self._entries.clear()
+        self._pages.clear()
         self._files.clear()
         self._pending_prints.clear()
         self._missing.clear()
@@ -293,7 +295,7 @@ class PlcEvidenceDialog(QDialog):
         self._set_busy(True)
         self._start_worker(self._load, self._render)
 
-    def _load(self) -> tuple[list[PlcParcelEvidence], list[tuple[Path, str]], bool, dict[str, str], dict[tuple[str, int], str], set[Path], dict[Path, tuple[str, str]]]:
+    def _load(self) -> tuple[list[PlcParcelEvidence], list[tuple[Path, str]], bool, dict[str, str], dict[tuple[str, int], str], set[Path], dict[Path, tuple[str, str]], Pages]:
         args = {"invoice_id": self._invoice_id, "invoice_number": self._invoice_number}
         if self._mode:
             args["mode"] = self._mode
@@ -302,32 +304,29 @@ class PlcEvidenceDialog(QDialog):
         files: list[tuple[Path, str]] = []
         print_history: dict[str, str] = {}
         missing: set[Path] = set()
+        pages: Pages = {}
         pending_prints: dict[Path, tuple[str, str]] = {}
         if self._archive and self._reference:
             archive = EvidenceArchive(self._archive, self._reference, self._invoice_number)
-            files, print_history, missing, pending_prints = archive.load(repo, repo.scope(self._invoice_id, self._mode), entries)
+            files, print_history, missing, pending_prints, pages = archive.load(repo, repo.scope(self._invoice_id, self._mode), entries)
         pending = bool(repo.pending(self._invoice_id, self._mode)) if self._archive and self._mode == "LIVE" else False
         corrections = correction_notes(repo.ledger.changes(repo.scope(self._invoice_id, self._mode), "code_correction")) if self._archive else {}
         if self._archive and self._mode == "LIVE":
             for key, text in allocation_correction.notes(repo, self._invoice_id).items():
                 corrections[key] = corrections.get(key, "") + text
-        return entries, files, pending, print_history, corrections, missing, pending_prints
+        return entries, files, pending, print_history, corrections, missing, pending_prints, pages
 
     def _open_document(self) -> None:
         index = self._documents.currentIndex()
         if index < 0:
             return
         path, checksum = self._files[index]
-        def job() -> Path:
-            if checksum:
-                return documents.verify(path, checksum)
-            if not path.is_file():
-                raise ValueError("Original nicht verfügbar")
-            return path
+        entry, pages = self._current_entry(), self._pages
         def display(result: object) -> None:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(result)))
+            if isinstance(result, QUrl):
+                QDesktopServices.openUrl(result)
 
-        self._start_worker(job, display)
+        self._start_worker(lambda: document_url(path, checksum, pages, entry), display)
 
     def _repository(self) -> PlcShipmentRepository:
         source = self._repository_source
@@ -345,6 +344,7 @@ class PlcEvidenceDialog(QDialog):
         previous = self._current_entry()
         scroll = self._details.verticalScrollBar().value()
         self._entries = sorted(entries, key=lambda e: (e.created_at, e.shipment_id, -e.package_number), reverse=True)
+        self._pages = result[7] if len(result) > 7 else {}
         self._pending_prints = result[6] if len(result) > 6 else {}
         self._render_documents(result[5] if len(result) > 5 else set())
         self._package.clear()

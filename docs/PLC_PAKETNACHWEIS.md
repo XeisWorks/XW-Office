@@ -228,3 +228,15 @@ Bei gleicher Auftragsgrundlage bleibt ein bearbeiteter Entwurf beim
 erneuten Laden erhalten. Bei geänderten Mengen oder unklarer Herkunft
 wird die Rückgängig-Liste zurückgesetzt. Unter **Verlauf → Nur Archiv**
 ist das gewählte Original direkt erreichbar.
+
+
+**RECHNUNGEN → Drucken → PLC-Label** zeigt für ein ungewogenes Einzelpaket
+die Tarifvorschau zum Auftragsgewicht. Die Grundlage steht im Tooltip.
+Für die Einreichung das gemessene Bruttogewicht eintragen. Nach einer
+Gewichtsverteilung bleiben Vorschläge als Platzhalter sichtbar.
+Die Vorschau übernimmt erst nach Bestätigung die eingegebenen Mengen.
+
+**Pakete & Versand → Verlauf** wählt bei einer identischen Archivkopie das
+registrierte Original. Nach der Hashprüfung erhält die PDF-Anwendung den
+Seitenhinweis zur ersten Seite des gewählten Pakets. Ob sie direkt dorthin
+springt, hängt vom installierten PDF-Programm ab.

@@ -14,11 +14,13 @@ from xw_office.ui.theme import apply_app_theme
 
 
 def make_delivery(repo, archive, key, codes):
-    suffix = "" if key == "one" else "-2"
+    suffix = "-2" if key == "two" else ""
     reference, number = "42" + suffix, "RE-DEMO-42" + suffix
     contents = [PackingListItem(3, "Bergklang", "BK-01", "3", "wix", "DEMO", "line-0", 4, 3), PackingListItem(2, "Alpenmarsch", "AM-02", "2", "wix", "DEMO", "line-1", 2, 2)]
     if suffix:
         contents = [PackingListItem(1, "Bergklang", "BK-01", "1", "wix", "DEMO", "line-0", 4, 1)]
+    if key == "long":
+        contents[0] = replace(contents[0], name="Bergklang " * 150)
     snapshots = tuple({"contents": [asdict(item)]} for item in contents)
     repo.reserve(request_key=key, invoice_id="demo", invoice_number=number, reference=reference,
                  mode="LIVE", transport="webservice", product_code="10", country_iso2="AT", parcel_snapshots=snapshots)
@@ -409,3 +411,27 @@ def test_archive_filter_opens_selected_original(qtbot, monkeypatch, tmp_path):
     history._open.click()
     qtbot.waitUntil(lambda: history._worker is None)
     assert opened == [str(selected).replace("\\", "/")]
+
+
+def test_original_page_with_archive_copy(qtbot, monkeypatch, tmp_path):
+    from xw_office.ui.modules.rechnungen import plc_evidence_dialog
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=2, quantities=[4, 2])
+    history = dialog._history
+    qtbot.waitUntil(lambda: history._worker is None)
+    repo = dialog._container.resolve(PlcShipmentRepository)
+    archive = dialog._label_archive
+    make_delivery(repo, archive, "long", ("B", "A"))
+    original = next(archive.packing_lists_dir.glob("*.pdf"))
+    copy = original.with_name("42 - RE-DEMO-42.pdf")
+    copy.write_bytes(original.read_bytes())
+    history._reload()
+    qtbot.waitUntil(lambda: history._worker is None)
+    history._list.setCurrentRow(1)
+    assert history._current_entry().package_number == 2
+    opened = []
+    monkeypatch.setattr(plc_evidence_dialog.QDesktopServices, "openUrl", opened.append)
+    history._open.click()
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert Path(opened[0].toLocalFile()) == original
+    assert opened[0].fragment() == "page=2"
