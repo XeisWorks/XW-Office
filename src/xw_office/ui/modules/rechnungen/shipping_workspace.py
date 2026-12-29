@@ -43,6 +43,9 @@ def setup_workspace(dialog: PlcLabelPrintDialog) -> None:
     history._resume.clicked.connect(dialog._resume_pending)
     rest = ActionButton("Rest packen", "draft")
     rest.clicked.connect(lambda: tabs.setCurrentIndex(0))
+    history.allocation_changed.connect(lambda: tabs.setTabEnabled(0, False))
+    history.allocation_changed.connect(lambda: rest.setText("Rechnung neu öffnen · Versandmengen geändert"))
+    history.allocation_changed.connect(lambda: rest.setEnabled(False))
     history_layout = history.layout()
     assert history_layout is not None
     history_layout.addWidget(rest)

@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 from xw_office.ui.widgets.actions import ActionButton
+from xw_office.ui.modules.rechnungen import allocation_correction
 from xw_office.ui.modules.rechnungen.evidence_archive import EvidenceArchive, original_index
 
 import html
 from collections.abc import Callable
 from pathlib import Path
-from xw_office.ui.modules.rechnungen.parcel_details import parcel_html, local_time, correction_notes
+from xw_office.ui.modules.rechnungen.parcel_details import parcel_html, correction_notes
+from xw_office.ui.modules.rechnungen.parcel_heading import heading, status_text
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtCore import QUrl
 from xw_office.services.plc import documents, shipment_documents
@@ -27,6 +29,7 @@ from xw_office.core.worker import BackgroundWorker
 
 
 class PlcEvidenceDialog(QDialog):
+    allocation_changed = Signal()
     _next_open = ""
     def __init__(
         self, repository: PlcShipmentRepository | Container, *, invoice_id: str,
@@ -166,6 +169,11 @@ class PlcEvidenceDialog(QDialog):
         self._correct = ActionButton("Code korrigieren", "draft")
         self._correct.clicked.connect(self._correct_code)
         self._correct.hide()
+        self._reverse = ActionButton("Zuordnung korrigieren", "draft")
+        self._reverse.setAutoDefault(False)
+        self._reverse.clicked.connect(self._reverse_allocation)
+        self._reverse.hide()
+        row.addWidget(self._reverse)
         row.addWidget(self._correct)
         row.addWidget(self._package)
         row.addWidget(self._code, 1)
@@ -174,7 +182,7 @@ class PlcEvidenceDialog(QDialog):
 
     def _keyboard_order(self) -> None:
         controls = [self._search, self._filter, self._mode_picker, self._list, self._details,
-                    self._package, self._code, self._confirm, self._correct, self._import_button,
+                    self._package, self._code, self._confirm, self._reverse, self._correct, self._import_button,
                     self._documents, self._copy, self._label, self._resume, self._review, self._reissue, self._open]
         for first, second in zip(controls, controls[1:]):
             QWidget.setTabOrder(first, second)
@@ -280,6 +288,9 @@ class PlcEvidenceDialog(QDialog):
             files, print_history, missing = archive.load(repo, repo.scope(self._invoice_id, self._mode), entries)
         pending = bool(repo.pending(self._invoice_id, self._mode)) if self._archive and self._mode == "LIVE" else False
         corrections = correction_notes(repo.ledger.changes(repo.scope(self._invoice_id, self._mode), "code_correction")) if self._archive else {}
+        if self._archive and self._mode == "LIVE":
+            for key, text in allocation_correction.notes(repo, self._invoice_id).items():
+                corrections[key] = corrections.get(key, "") + text
         return entries, files, pending, print_history, corrections, missing
 
     def _open_document(self) -> None:
@@ -410,6 +421,7 @@ class PlcEvidenceDialog(QDialog):
         key = selected.data(Qt.ItemDataRole.UserRole) if selected else None
         self._list.clear()
         self._correct.hide()
+        self._reverse.hide()
         self._copy.hide()
         self._label.hide()
         for index, entry in enumerate(self._entries):
@@ -419,7 +431,7 @@ class PlcEvidenceDialog(QDialog):
             if not self._matches_text(entry, search, contents):
                 self._unassigned_result(entry, search)
                 continue
-            status = self._status_text(entry).split(" · ")[0]
+            status = status_text(entry).split(" · ")[0]
             self._list.addItem(
                 f"{entry.reference} · {entry.created_at:%d.%m.%Y} · Paket {entry.package_number}/{entry.package_count}"
                 f"\n{contents or 'Inhalt unbekannt'}\n{entry.tracking_code or 'Zuordnung offen'} · {status}"
@@ -469,14 +481,18 @@ class PlcEvidenceDialog(QDialog):
         if index < 0:
             self._documents.setCurrentIndex(-1)
             self._label.hide()
+            self._reverse.hide()
+            self._correct.hide()
+            self._copy.hide()
             self._details.setPlainText("Code ohne Paketzuordnung · Sammeldokument prüfen")
             return
         entry = self._entries[index]
+        self._reverse.setVisible(allocation_correction.available(entry, self._mode, self._archive is not None))
         self._correct.setVisible(bool(entry.tracking_code and entry.package_count > 1))
         self._copy.setVisible(bool(entry.tracking_code))
         self._label.setVisible(bool(entry.label_sha256 and any(h == entry.label_sha256 for _, h in self._files)))
         self._label.setText("Sammellabel" if not entry.tracking_code else "Label ansehen")
-        title = self._heading(entry)
+        title = heading(entry, self._print_history, self._corrections)
         self._details.setHtml(title + self._parcel_html(entry))
         if self._search.text():
             self._details.find(self._search.text())
@@ -489,31 +505,6 @@ class PlcEvidenceDialog(QDialog):
             self._code.setVisible(selection >= 0)
         self._documents.setCurrentIndex(original_index(self._files, entry))
 
-    def _heading(self, entry: PlcParcelEvidence) -> str:
-        title = f"<h3>{html.escape(entry.reference)} · Paket {entry.package_number}</h3>"
-        title += f"<b>{self._status_text(entry)}</b><br>Reservierung · {local_time(entry.created_at)}"
-        if entry.responded_at:
-            title += f"<br>PLC-Antwort · {local_time(entry.responded_at)}"
-        if entry.printed_at:
-            title += f"<br>Druck bestätigt · {local_time(entry.printed_at)}"
-        for key in (entry.label_sha256, entry.packing_pdf_sha256):
-            if key and self._print_history.get(key):
-                title += "<br>" + self._print_history[key]
-        return title + self._corrections.get((entry.shipment_id, entry.package_number), "")
-
-    @staticmethod
-    def _status_text(entry: PlcParcelEvidence) -> str:
-        types = {event.event_type for event in entry.events}
-        if "ZUS" in types:
-            return "Zugestellt · XML" if "ANA" in types else "Zugestellt · XML · Annahmezeit unbekannt"
-        if "ANA" in types:
-            return "Post-Annahme · XML"
-        if "ANI" in types:
-            return "Annahme im Ausland · XML"
-        if "AVI" in types:
-            return "Angekündigt · Übergabe nicht belegt"
-        return "Keine Postdaten · Annahme offen"
-
     def _set_busy(self, busy: bool) -> None:
         self._mode_picker.setEnabled(not busy)
         self._import_button.setEnabled(not busy)
@@ -524,6 +515,7 @@ class PlcEvidenceDialog(QDialog):
         self._label.setEnabled(not busy)
         self._review.setEnabled(not busy and self._archive is not None and self._mode == "LIVE")
         self._confirm.setEnabled(not busy and self._package.count() > 0)
+        self._reverse.setEnabled(not busy)
         self._correct.setEnabled(not busy)
         self._package.setEnabled(not busy)
         self._code.setEnabled(not busy)
@@ -601,6 +593,21 @@ class PlcEvidenceDialog(QDialog):
             self._reload_pending = True
 
         self._start_worker(job, on_imported, blocks_close=True)
+
+    def _reverse_allocation(self) -> None:
+        entry = self._current_entry()
+        if entry is None or self._mode != "LIVE":
+            return
+        change = allocation_correction.choose(self, entry)
+        if change is not None:
+            self._start_worker(
+                lambda: self._repository().reverse_allocation(self._invoice_id, change),
+                self._allocation_saved, blocks_close=True,
+            )
+
+    def _allocation_saved(self, _: object) -> None:
+        self._reload_pending = True
+        self.allocation_changed.emit()
 
     def _correct_code(self) -> None:
         entry = self._current_entry()

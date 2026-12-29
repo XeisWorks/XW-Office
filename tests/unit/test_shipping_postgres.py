@@ -147,3 +147,25 @@ def test_shipping_migration_postgres(postgres, monkeypatch):
         migration.downgrade()
         assert "shipping_document" not in inspect(conn).get_table_names()
         assert conn.scalar(text("SELECT response_collo_codes_json FROM plc_shipment")) == "[]"
+
+
+def test_concurrent_reversal(workstations):
+    from xw_office.repositories.shipping_adjustments import KIND, Reversal
+
+    first, second = workstations
+    shipment = reserve(first, "one", item(10, 1)).shipment
+    first.mark_created("one", tracking_codes=("A",), label_sha256="hash")
+    change = Reversal(str(shipment.id), 1, ("line",), "Storno", "Korrektur")
+
+    def compensate(repo):
+        try:
+            repo.reverse_allocation("demo", change)
+        except ValueError:
+            return False
+        return True
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sum(pool.map(compensate, workstations)) == 1
+    assert len(second.ledger.changes(second.scope("demo"), KIND)) == 1
+    assert second.progress("demo") == ({"line": 0}, 0)
+    assert reserve(second, "new", item(10, 1)).state == "reserved"

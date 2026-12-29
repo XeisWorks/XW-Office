@@ -982,3 +982,35 @@ die DPI-Matrix wurden in diesem Durchlauf nicht wiederholt.
 Offen bleibt die Gegenbuchung je betroffener Zuordnung für Korrektur oder
 Storno gemäß Umsetzung.yaml. Die protokollierte Codekorrektur allein
 deckt diese Mengenregel nicht ab.
+
+
+### Gegenbuchung je Versandposition
+
+Die zuvor offene Mengenregel ist umgesetzt. tests/unit/test_shipping_adjustments.py
+prüft die Korrektur von 10 Basisstücken und einem Gratisstück, unveränderte
+Originale, Wiederöffnung, Sperre bei doppelter und gemischter Korrektur,
+fremde Rechnung, TEST, fehlenden Beleg, Timeout, offene Anfrage und
+Nachbereitung. Die übrige Position bleibt angerechnet. In
+test_concurrent_reversal in tests/unit/test_shipping_postgres.py erzielten
+zwei unabhängige Arbeitsplätze genau eine Gegenbuchung. Die anschließende
+Reservierung berücksichtigte die korrigierte Menge. PostgreSQL 16 lokal
+mit temporärem Schema, Container anschließend entfernt.
+
+test_reverse_allocation_from_history in tests/ui/test_shipping_timeline.py
+prüfte Abbruch und ausdrückliche Bestätigung. Der Verlauf zeigte Beleg,
+Gegenbuchung und ursprünglichen Artikel. Die vier vorhandenen Druckjobs
+blieben erhalten. Der alte Entwurf war gesperrt. Die Aktion korrigiert
+jeweils eine vollständige Zuordnung oder alle Positionen eines Pakets.
+Ein externes Storno wird nur dokumentiert.
+
+154 Fachtests einschließlich fünf PostgreSQL-Tests und 272 Qt-Tests bestanden.
+Zusätzlich zwölf T14-Verlaufstests mit QT_SCALE_FACTOR 0.8, 1 und 1.2
+unter Windows bei 125 Prozent Basisskalierung. Dark Gold und Light Gold
+bei 960 × 600 und 1180 × 680. In .tmp/shipping/timeline-light_gold-960-1.5.png
+sind Zuordnung korrigieren und Code korrigieren getrennt sichtbar.
+Ruff und gezieltes mypy bestanden. CodeScene erfasste neun von neun
+Python-Dateien. Review und Safeguard für plc_shipment, shipping_adjustments,
+allocation_correction, parcel_heading, plc_evidence_dialog, shipping_workspace,
+test_shipping_timeline, test_shipping_adjustments und test_shipping_postgres.
+Nach Auslagerung der Verlaufsüberschrift und Vereinfachung der Berechnung
+bestand der Safeguard. Die bestehenden Komplexitätsbefunde bleiben sichtbar.

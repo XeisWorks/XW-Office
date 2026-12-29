@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
 from xw_office.repositories.shipping_ledger import ShippingLedger, Scope, lock
+from xw_office.repositories import shipping_adjustments
 from xw_office.models.shipping_ledger import ShippingChange
 from xw_office.models.plc_shipment import PlcParcelManifest, PlcShipment, PlcTrackingEvent
 from xw_office.services.post_tracking import PostTrackingEvent, parse_post_tracking_xml
@@ -187,28 +188,19 @@ class PlcShipmentRepository:
         from xw_office.services.plc.allocation import progress
 
         with self._scope() as session:
-            rows = session.execute(
-                select(PlcShipment.status, PlcParcelManifest.contents_json)
-                .outerjoin(PlcParcelManifest, PlcParcelManifest.shipment_id == PlcShipment.id)
-                .where(PlcShipment.tenant == self.tenant, PlcShipment.invoice_id == invoice_id, PlcShipment.mode == "LIVE",
-                       PlcShipment.status != "failed")
-            )
-            return progress([(status, json.loads(raw or "[]")) for status, raw in rows], expected)
+            return progress(shipping_adjustments.history(session, self.scope(invoice_id)), expected)
+
+    def reverse_allocation(self, invoice_id: str, change: shipping_adjustments.Reversal) -> None:
+        with self._scope() as session:
+            shipping_adjustments.reverse(session, self.scope(invoice_id), change)
 
     def _reserve_lines(self, session: Session, invoice_id: str, request_key: str,
                        snapshots: tuple[dict[str, object], ...]) -> None:
         from xw_office.services.plc.allocation import check_reservation
 
         lock(session, f"plc-invoice:{self.tenant}:{invoice_id}")
-        previous = session.execute(
-            select(PlcShipment.status, PlcParcelManifest.contents_json, PlcShipment.recovery_json)
-            .outerjoin(PlcParcelManifest, PlcParcelManifest.shipment_id == PlcShipment.id)
-            .where(PlcShipment.tenant == self.tenant, PlcShipment.invoice_id == invoice_id, PlcShipment.mode == "LIVE",
-                   PlcShipment.status != "failed", PlcShipment.request_key != request_key)
-        )
         packages: list[Any] = [snapshot["contents"] for snapshot in snapshots]
-        history = [("pending" if pending else status, json.loads(raw or "[]"))
-                   for status, raw, pending in previous]
+        history = shipping_adjustments.history(session, self.scope(invoice_id), request_key)
         from xw_office.services.plc.reconciliation import check_release
         history = check_release(session, self.scope(invoice_id), packages, history)
         previous_orders = {(item.get("source"), item.get("order_id")) for _, items in history for item in items}

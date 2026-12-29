@@ -160,3 +160,16 @@ Zollformular prüft XW-Office die Originale und die A5-Druckfassung vor
 dem ersten Druckjob. Die Dokumente müssen zur selben Sendung gehören.
 Im Rückfragedialog ist Abbrechen vorausgewählt. TEST-Dateien liegen im
 Unterordner TEST. Auch die Suche bei einer doppelten Anfrage bleibt dort.
+
+
+**RECHNUNGEN → Pakete & Versand → Verlauf → Zuordnung korrigieren**
+steht bei belegten LIVE-Paketinhalten zur Verfügung. Die betroffene
+Position oder das ganze Paket wählen, den Korrektur- oder Stornobeleg
+und die Begründung angeben und die negativen Mengen prüfen. Abbrechen
+ist vorausgewählt. Nach Bestätigung erscheint je Position eine Gegenbuchung
+mit Zeit, Zeilen-ID, Basis, Gratisstücken, Beleg und Begründung im Verlauf.
+Das ursprüngliche Manifest bleibt erhalten. Die Korrektur betrifft nur
+die Versandmengen in XW-Office. Sie löst weder PLC-Storno noch Druck,
+Lagerbuchung oder Wix-Änderung aus. Danach die Rechnung neu öffnen.
+Der alte Packentwurf ist gesperrt. Unbekannte Inhalte, ausstehende
+Nachbereitung und doppelte Gegenbuchungen bleiben gesperrt.
