@@ -2,6 +2,7 @@
 from PySide6.QtCore import Qt
 
 from tests.ui.test_shipping_workspace import workspace
+from tests.ui.test_shipping_keyboard import display as display
 
 
 def test_pack_accessible_text_tracks_changed_cells(qtbot, monkeypatch, tmp_path):
@@ -61,3 +62,46 @@ def test_new_source_clears_undo_history(qtbot, monkeypatch, tmp_path):
     assert table.item(1, 2).text() == "0"
     assert not dialog._packing_print_btn.isEnabled()
     assert not dialog._bonus_proposal.isEnabled()
+
+
+def test_t14_article_details(qtbot, monkeypatch, tmp_path, display):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QLabel, QPlainTextEdit
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
+    dialog.resize(*display[1])
+    dialog.activateWindow()
+    qtbot.waitUntil(dialog.isActiveWindow)
+    item = dialog._packing_items[0]
+    item.name = "Bergklang · ÄÖÜ · Langer Titel " * 120 + "Schluss"
+    dialog._rebuild_parcel_controls()
+    table = dialog._packing_table
+    table.setCurrentCell(1, 2)
+    table.setFocus()
+    findings = []
+
+    def inspect():
+        details = QApplication.activeModalWidget()
+        if details is None:
+            return
+        try:
+            text = details.findChild(QPlainTextEdit)
+            if text is None:
+                return
+            bar = text.verticalScrollBar()
+            for _ in range(5):
+                qtbot.keyClick(text, Qt.Key.Key_PageDown)
+            findings.append((text.toPlainText(), details.findChild(QLabel).text(), bar.value(), bar.maximum()))
+            details.grab().save(f".tmp/shipping/article-{display[0]}-{display[1][0]}-{details.devicePixelRatioF()}.png")
+            qtbot.keyClick(details, Qt.Key.Key_Escape)
+        finally:
+            details.reject()
+
+    QTimer.singleShot(100, inspect)
+    qtbot.keyClick(table, Qt.Key.Key_I, Qt.KeyboardModifier.ControlModifier)
+    description, summary, scroll, maximum = findings[0]
+    assert description == table.item(1, 0).toolTip()
+    assert "Schluss" in description and "Wix-Cache" in summary
+    assert scroll == maximum and scroll > 0
+    assert item.unit_weight_kg == 0.1
+    assert dialog.isVisible() and not list(tmp_path.rglob("*.pdf"))

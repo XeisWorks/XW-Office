@@ -230,7 +230,9 @@ archivierte Aufträge gesperrt. Eine Folgesendung erhält ein eigenes Paar.
 Basismenge, vorhandene Gratisstücke und die verbleibende B2B-Grenze.
 Die Änderungen je Paket und Artikel erscheinen vor der Bestätigung.
 Abbrechen ist vorausgewählt. Mit Strg+I oder Doppelklick auf den Artikel
-lassen sich die vollständigen Angaben und das Stückgewicht prüfen.
+öffnet sich die Detailansicht. Mit Bild ab lässt sich der Titel bis zur
+Zeilen-ID durchblättern. Bestellmenge, zugeteilte Menge und Quelle bleiben
+sichtbar. „Stückgewicht ändern“ öffnet die lokale Gewichtskorrektur.
 Bei gleicher Auftragsgrundlage bleibt ein bearbeiteter Entwurf beim
 erneuten Laden erhalten. Bei geänderten Mengen oder unklarer Herkunft
 wird die Rückgängig-Liste zurückgesetzt. Unter **Verlauf → Nur Archiv**

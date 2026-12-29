@@ -491,9 +491,8 @@ def test_t11_long_names_and_missing_weight(qtbot, monkeypatch, tmp_path):
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
     dialog._auto_distribute_by_weight()
     assert item.name.strip() in warnings[-1]
-    from PySide6.QtWidgets import QInputDialog
-    monkeypatch.setattr(QMessageBox, "exec", lambda *_: 0)
-    monkeypatch.setattr(QMessageBox, "clickedButton", lambda box: next(btn for btn in box.buttons() if box.buttonRole(btn) == QMessageBox.ButtonRole.ActionRole))
+    from PySide6.QtWidgets import QDialog, QInputDialog
+    monkeypatch.setattr(QDialog, "exec", lambda *_: QDialog.DialogCode.Accepted)
     monkeypatch.setattr(QInputDialog, "getDouble", lambda *_: (0.1, True))
     shipping_workspace.article(dialog, 1, 0)
     assert item.unit_weight_kg == 0.1

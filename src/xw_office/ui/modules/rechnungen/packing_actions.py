@@ -4,9 +4,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMessageBox, QInputDialog, QTableWidget
+from PySide6.QtWidgets import (
+    QDialog, QHBoxLayout, QInputDialog, QLabel, QMessageBox, QPlainTextEdit, QTableWidget, QVBoxLayout,
+)
 
 from xw_office.services.plc import allocation
+from xw_office.ui.widgets.actions import ActionButton
 
 if TYPE_CHECKING:
     from xw_office.ui.modules.rechnungen.plc_label_dialog import PlcLabelPrintDialog
@@ -69,15 +72,36 @@ def article(dialog: PlcLabelPrintDialog, row: int, column: int) -> None:
     assert cell is not None
     item = cell.data(Qt.ItemDataRole.UserRole)
     available = dialog._packing_open_quantities[row - 1]
-    text = f"{cell.toolTip()}\nBestellt {item.qty} · bisher zugeteilt {item.qty - available} · {dialog._context.source}"
-    box = QMessageBox(dialog)
-    box.setTextFormat(Qt.TextFormat.PlainText)
-    box.setText(text)
-    change = box.addButton("Stückgewicht ändern", QMessageBox.ButtonRole.ActionRole)
-    box.addButton(QMessageBox.StandardButton.Close)
-    box.exec()
-    if box.clickedButton() is change:
+    source = {"cache": "Wix-Cache", "wix": "Wix", "sevdesk": "sevDesk"}.get(dialog._context.source, "Quelle unbekannt")
+    summary = f"Bestellt {item.qty} · bisher zugeteilt {item.qty - available} · {source}"
+    if _article_details(dialog, cell.toolTip(), summary):
         value, ok = QInputDialog.getDouble(dialog, "Stückgewicht", "kg", item.unit_weight_kg or 0, 0.001, 50, 3)
         if ok:
             item.unit_weight_kg = value
             dialog._update_parcel_summaries()
+
+
+def _article_details(dialog: PlcLabelPrintDialog, description: str, summary: str) -> bool:
+    details = QDialog(dialog)
+    details.setWindowTitle("Pakete & Versand · Artikeldetails")
+    details.resize(680, 420)
+    layout = QVBoxLayout(details)
+    text = QPlainTextEdit(description)
+    text.setReadOnly(True)
+    text.setAccessibleName("Artikel, SKU und Zeilen-ID")
+    layout.addWidget(text, 1)
+    layout.addWidget(QLabel(summary))
+    actions = QHBoxLayout()
+    close = ActionButton("Schließen", "close")
+    change = ActionButton("Stückgewicht ändern", "check")
+    close.clicked.connect(details.reject)
+    change.clicked.connect(details.accept)
+    for button in (close, change):
+        button.setAutoDefault(False)
+        button.setDefault(False)
+        actions.addWidget(button)
+    layout.addLayout(actions)
+    text.setFocus()
+    result = details.exec()
+    details.deleteLater()
+    return result == QDialog.DialogCode.Accepted

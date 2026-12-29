@@ -1796,3 +1796,35 @@ erfasste shipping_workspace, plc_label_dialog, test_shipping_dispatch
 und test_shipping_workspace. Nach Wiederverwendung des verzögerten
 Testaufrufs lagen alle vier Bewertungen wieder auf dem Ausgangswert.
 Safeguard bestanden. Die Bedienbeobachtung bleibt offen.
+
+
+### T11 und T14 · Lange Artikeltitel im Packdialog
+
+Die frühere Meldungsbox erreichte mit dem synthetischen Titel bei
+150 Prozent 500 × 789 logische Pixel ohne Scrollbereich. Die neue
+Detailansicht ist 680 × 420 groß. test_t14_article_details öffnet sie
+mit Strg+I aus der Mengenzelle, blättert bis zum Titelende und prüft
+den vollständigen Text samt Zeilen-ID und Quelle. Escape lässt Gewicht
+und Entwurf unverändert. test_t11_long_names_and_missing_weight prüft
+die separate Gewichtskorrektur mit Eingabeattrappe.
+
+97 Qt-Tests und je neun Wiederholungen bei 100, 125 und 150 Prozent
+bestanden. Windows mit 125 Prozent Basisskalierung. Sichtprüfung unter
+.tmp/shipping für article-light_gold-960-1.5.png und
+article-dark_gold-1180-1.0.png. Titelende, Mengen, Quelle und Aktionen
+sichtbar. Kein Druckauftrag.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/ui/test_packing_actions.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_dispatch.py tests/ui/test_plc_label_dialog_feedback.py --tb=short -x
+$env:QT_SCALE_FACTOR="0.8"
+.venv/Scripts/python -m pytest -q tests/ui/test_packing_actions.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_workspace.py -k 't14_article_details or t14_pack_keyboard or t11_long_names' --tb=short -x
+$env:QT_SCALE_FACTOR="1"
+.venv/Scripts/python -m pytest -q tests/ui/test_packing_actions.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_workspace.py -k 't14_article_details or t14_pack_keyboard or t11_long_names' --tb=short -x
+$env:QT_SCALE_FACTOR="1.2"
+.venv/Scripts/python -m pytest -q tests/ui/test_packing_actions.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_workspace.py -k 't14_article_details or t14_pack_keyboard or t11_long_names' --tb=short -x
+```
+
+Ruff und gezieltes mypy bestanden. CodeScene erfasste packing_actions,
+test_shipping_workspace und test_packing_actions. Ausgangswerte 10,
+9.68 und 10 im Review bestätigt. Safeguard für alle drei bestanden.
+Die Bedienbeobachtung durch eine Testperson bleibt offen.
