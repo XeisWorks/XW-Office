@@ -24,6 +24,7 @@ class PackingListItem:
     ordered: int = 0
     base: int = 0
     bonus: int = 0
+    release_id: str = ""
 
 
 @dataclass(frozen=True)

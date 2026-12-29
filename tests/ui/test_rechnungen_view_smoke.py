@@ -1401,6 +1401,18 @@ def test_archived_packing_lists_appear_in_view_and_print_menus(
     packlists_dir.mkdir()
     packlist = packlists_dir / "20844 - RE-DRAFT - Packlisten - 20261013_090000.pdf"
     packlist.write_bytes(b"%PDF-1.7\npacking list")
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from xw_office.models.base import Base
+    from xw_office.repositories.plc_shipment import PlcShipmentRepository
+    from xw_office.repositories.shipping_ledger import Original
+
+    engine = create_engine(f"sqlite:///{tmp_path}/archive.sqlite")
+    Base.metadata.create_all(engine)
+    repository = PlcShipmentRepository(sessionmaker(engine))
+    container.register(PlcShipmentRepository, lambda _: repository)
+    repository.ledger.store(repository.scope(summary.id), Original("packing_list", "demo", "{}"),
+                            packlists_dir, lambda: packlist)
     archive.refresh_index()
     view._plc_label_archive = archive  # noqa: SLF001
     view._plc_archive_index_ready = True  # noqa: SLF001
@@ -1612,7 +1624,7 @@ def test_multi_shipment_button_visible_for_single_and_multiple_labels(
     view._update_plc_controls()  # noqa: SLF001
 
     qtbot.waitUntil(
-        lambda: ("20844", "RE-DRAFT") in view._plc_archive_lookup_cache,  # noqa: SLF001
+        lambda: ("20844", "RE-DRAFT", summary.id) in view._plc_archive_lookup_cache,  # noqa: SLF001
         timeout=2000,
     )
 
@@ -5737,3 +5749,72 @@ def test_start_stop_during_product_dialog_prevents_execution(qtbot: QtBot, monke
     assert view._pending_start_preflight is None
     assert view._btn_start.isEnabled()
     assert not view._btn_stop.isEnabled()
+
+
+def test_t01_shipping_from_selected_invoice(qtbot, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from PySide6.QtWidgets import QApplication
+    from xw_office.models.base import Base
+    from xw_office.repositories.plc_shipment import PlcShipmentRepository
+    from xw_office.repositories.settings_kv import SettingKvRepository
+    from xw_office.services.wix.client import WixOrderItem
+    from xw_office.ui.modules.rechnungen import plc_label_dialog
+
+    monkeypatch.setenv("PLC_LABEL_ARCHIVE_DIR", str(tmp_path))
+    monkeypatch.setattr(RechnungenView, "_prime_plc_archive_index", lambda *_: None)
+    container, service = _build_rechnungen_test_container()
+    engine = create_engine(f"sqlite:///{tmp_path}/demo.sqlite")
+    Base.metadata.create_all(engine)
+    repository = PlcShipmentRepository(sessionmaker(engine))
+    container.register(PlcShipmentRepository, lambda _: repository)
+    container.register(SettingKvRepository, lambda _: SimpleNamespace(get_value_json=lambda _: None))
+    summary = service._open
+    cache = {"meta": {"wix_order_id": "DEMO", "wix_order_number": summary.order_reference,
+                      "wix_fulfillment_status": "NOT_FULFILLED"},
+             "items": [WixOrderItem(sku="A-01", line_item_id="one", name="Bergklang", qty=3),
+                       WixOrderItem(sku="DIG", name="Download", qty=1, is_digital=True)]}
+    container.register(WixOrdersClient, lambda _: SimpleNamespace(
+        has_credentials=lambda: True, get_cached_plc_order_context=lambda _: cache))
+    jobs = []
+    monkeypatch.setattr(plc_label_dialog, "queue_packing_lists", lambda *args: jobs.append(args) or "demo-job")
+    view = RechnungenView(container)
+    qtbot.addWidget(view)
+    view._summaries = [summary]
+    view._table.set_data([summary.as_table_row()])
+    view._table.select_source_row(0)
+    view._update_plc_controls()
+    observed = []
+
+    def print_list():
+        dialog = QApplication.activeModalWidget()
+        if not isinstance(dialog, PlcLabelPrintDialog):
+            return
+        if not dialog._packing_print_btn.isEnabled():
+            QTimer.singleShot(20, print_list)
+            return
+        observed.append(dialog._packing_table.item(1, 2).text())
+        dialog._packing_print_btn.click()
+        dialog._packing_print_btn.click()
+        QTimer.singleShot(20, finish)
+
+    def finish():
+        dialog = QApplication.activeModalWidget()
+        if isinstance(dialog, PlcLabelPrintDialog):
+            if dialog._packing_print_worker:
+                QTimer.singleShot(20, finish)
+            else:
+                dialog.reject()
+
+    QTimer.singleShot(10, print_list)
+    timeout = QTimer(view)
+    timeout.setSingleShot(True)
+    timeout.timeout.connect(lambda: QApplication.activeModalWidget().reject()
+                            if QApplication.activeModalWidget() else None)
+    timeout.start(5000)
+    view._btn_multi_shipments.click()
+    timeout.stop()
+    assert observed == ["3"]
+    assert len(jobs) == 1
+    assert not repository.progress(summary.id)[0]

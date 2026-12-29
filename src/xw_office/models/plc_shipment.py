@@ -18,6 +18,7 @@ class PlcShipment(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     request_key: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    tenant: Mapped[str] = mapped_column(String(128), default="")
     invoice_id: Mapped[str] = mapped_column(String(128), default="", nullable=False)
     reference: Mapped[str] = mapped_column(String(100), default="", nullable=False)
     invoice_number: Mapped[str] = mapped_column(String(100), default="", nullable=False)
@@ -40,6 +41,7 @@ class PlcShipment(Base):
     updated_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+    recovery_json: Mapped[str] = mapped_column(Text, default="")
     responded_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
     printed_at: Mapped[datetime.datetime | None] = mapped_column(
         DateTime(timezone=True), index=True, nullable=True
@@ -68,11 +70,12 @@ class PlcTrackingEvent(Base):
     """Event copied from an original Austrian Post tracking XML feed."""
 
     __tablename__ = "plc_tracking_event"
-    __table_args__ = (UniqueConstraint("mode", "tracking_code", "event_id", name="uq_plc_tracking_code_event"),)
+    __table_args__ = (UniqueConstraint("tenant", "mode", "tracking_code", "event_id", name="uq_plc_tracking_code_event"),)
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     tracking_code: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     mode: Mapped[str] = mapped_column(String(8), default="LIVE")
+    tenant: Mapped[str] = mapped_column(String(128), default="")
     source_time: Mapped[str] = mapped_column(String(64), default="")
     event_id: Mapped[str] = mapped_column(String(100), nullable=False)
     occurred_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=False), nullable=False)

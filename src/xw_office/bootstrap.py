@@ -716,7 +716,12 @@ def register_default_services(container: Container) -> None:
             ),
         )
         container.register(PcRegistryRepository, lambda c: PcRegistryRepository(c.resolve(SessionMaker)))
-        container.register(PlcShipmentRepository, lambda c: PlcShipmentRepository(c.resolve(SessionMaker)))
+        container.register(
+            PlcShipmentRepository,
+            lambda c: PlcShipmentRepository(
+                c.resolve(SessionMaker), tenant=":".join(filter(None, (c.config.wix.account_id, c.config.wix.site_id)))
+            ),
+        )
         container.register(
             SettingKvRepository,
             lambda c: SettingKvRepository(c.resolve(SessionMaker)),

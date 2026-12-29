@@ -9,6 +9,8 @@ from pathlib import Path
 
 from xw_office.repositories.plc_shipment import PlcShipmentRepository
 from xw_office.services.plc.models import PlcShipmentDraft
+from xw_office.services.plc.label_archive import PlcLabelArchive
+from xw_office.services.plc.recovery import Recovery
 from xw_office.services.plc.packing_list import PackingListContext
 from xw_office.services.plc.pricing import quote_plc_price
 from xw_office.services.plc.webservice import (
@@ -48,8 +50,11 @@ class PlcShipmentService:
         shipment: PlcShipmentDraft,
         *,
         packing_contexts: tuple[PackingListContext, ...] = (),
+        archive: PlcLabelArchive | None = None,
     ) -> PlcWebserviceResult:
         request_key = shipment.request_fingerprint()
+        if settings.mode != shipment.mode:
+            raise ValueError("Betriebsmodus von Auftrag und PLC-Zugang stimmt nicht überein")
         if shipment.mode == "LIVE" and packing_contexts and self._audit_repository is None:
             raise PlcSubmissionBlockedError("Gemeinsamer Versandstand fehlt")
         self._reserve(request_key, shipment, packing_contexts)
@@ -63,17 +68,25 @@ class PlcShipmentService:
             self._mark_unknown(request_key, str(exc))
             raise
         except PlcWebserviceError as exc:
-            self._mark_failed(request_key, "CLIENT_ERROR", str(exc))
+            self._mark_unknown(request_key, str(exc))
             raise
 
         label_sha256 = hashlib.sha256(result.pdf_bytes).hexdigest()
         if self._audit_repository is not None:
-            self._audit_repository.mark_created(
+            plan = Recovery.from_response(archive, shipment, result, packing_contexts) if archive else None
+            recorded = self._audit_repository.mark_created(
                 request_key,
                 tracking_codes=result.tracking_codes,
                 label_sha256=label_sha256,
-                collo_codes=result.collo_codes,
+                collo_codes=result.collo_codes, recovery_json=plan.encode() if plan else "",
             )
+            if recorded is None:
+                raise PlcSubmissionBlockedError("PLC-Antwort konnte nicht gesichert werden · Abgleich erforderlich")
+            if archive:
+                target = archive.for_mode(shipment.mode)
+                target.save(shipment, result.pdf_bytes)
+                if result.shipment_documents:
+                    target.save_customs_document(shipment, result.shipment_documents)
         else:
             with self._memory_lock:
                 self._memory_states[request_key] = "created"
@@ -96,7 +109,8 @@ class PlcShipmentService:
     def mark_printed_by_job_id(self, print_job_id: str) -> bool:
         if self._audit_repository is None:
             return False
-        return self._audit_repository.mark_printed_by_job_id(print_job_id) is not None
+        recorded = self._audit_repository.mark_printed_by_job_id(print_job_id) is not None
+        return self._audit_repository.ledger.confirm(print_job_id) or recorded
 
     def _reserve(
         self, request_key: str, shipment: PlcShipmentDraft,
@@ -110,6 +124,12 @@ class PlcShipmentService:
             ):
                 raise ValueError("Packlisten und PLC-Pakete stimmen nicht überein")
             by_number = {context.package_number: context for context in packing_contexts}
+            for number, context in by_number.items():
+                parcel = shipment.parcels[number - 1]
+                if (context.reference, context.invoice_number, context.package_count, context.weight_kg) != (
+                    shipment.reference, shipment.invoice_number, len(shipment.parcels), parcel.weight_kg
+                ):
+                    raise ValueError("Packliste stimmt nicht mit dem bestätigten Auftrag überein")
             parcel_snapshots: tuple[dict[str, object], ...] = tuple(
                 {
                     "reference": parcel.reference,

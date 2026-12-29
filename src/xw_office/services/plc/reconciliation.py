@@ -7,6 +7,12 @@ from pathlib import Path
 from uuid import uuid4
 
 from xw_office.services.plc.documents import verify
+from xw_office.repositories.shipping_ledger import Scope, ShippingLedger, fingerprint
+from xw_office.models.shipping_ledger import ShippingChange
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from typing import Any
+from collections import Counter
 
 
 @dataclass(frozen=True)
@@ -19,10 +25,11 @@ class Match:
     base: int
     bonus: int
     reason: str = ""
+    delivery: str = ""
 
     @property
     def location(self) -> tuple[str, int, int, str]:
-        return self.document, self.page, self.half, self.line_id
+        return self.delivery or self.document, self.page, self.half, self.line_id
 
 
 def totals(entries: list[Match], ordered: dict[str, int]) -> dict[str, tuple[int, int, int]]:
@@ -37,10 +44,15 @@ def totals(entries: list[Match], ordered: dict[str, int]) -> dict[str, tuple[int
 
 
 class Review:
-    def __init__(self, root: Path, invoice_id: str) -> None:
+    def __init__(self, root: Path, invoice_id: str, *, ledger: ShippingLedger | None = None,
+                 scope: Scope | None = None) -> None:
+        self.ledger = ledger
+        self.scope = scope
         self.directory = root / ".review" / sha256(invoice_id.encode()).hexdigest()
 
     def read(self) -> list[Match]:
+        if self.ledger and self.scope:
+            return [Match(**data) for data in self.ledger.changes(self.scope, "match")]  # type: ignore[arg-type]
         entries = []
         for path in sorted(self.directory.glob("*.json")):
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -58,17 +70,65 @@ class Review:
             raise ValueError("Dokumentstelle oder Position ungültig")
         if min(match.base, match.bonus) < 0:
             raise ValueError("Ungültige Menge")
+        if self.ledger and self.scope:
+            with self.ledger.transaction(self.scope.key) as session:
+                records = session.scalars(select(ShippingChange.payload).where(
+                    ShippingChange.scope == self.scope.key, ShippingChange.kind == "match"
+                ).order_by(ShippingChange.id))
+                self._validate([Match(**json.loads(data)) for data in records], match, ordered)
+                session.add(ShippingChange(scope=self.scope.key, kind="match", payload=json.dumps(asdict(match))))
+            return
         self.directory.mkdir(parents=True, exist_ok=True)
         lock = self.directory / "writing"
         lock.touch(exist_ok=False)
         try:
             entries = self.read()
-            if any(previous.location == match.location for previous in entries) and not match.reason.strip():
-                raise ValueError("Korrektur begründen")
-            if totals([*entries, match], ordered)[match.line_id][2] < 0:
-                raise ValueError("Mehrfachzuordnung prüfen")
+            self._validate(entries, match, ordered)
             data = {"match": asdict(match), "file": path.name, "created": datetime.now(timezone.utc).isoformat()}
             with (self.directory / f"{len(entries):08}-{uuid4()}.json").open("x", encoding="utf-8") as handle:
                 json.dump(data, handle, ensure_ascii=False)
         finally:
             lock.unlink()
+
+    @staticmethod
+    def _validate(entries: list[Match], match: Match, ordered: dict[str, int]) -> None:
+        if any(previous.location == match.location for previous in entries) and not match.reason.strip():
+            raise ValueError("Korrektur begründen")
+        if totals([*entries, match], ordered)[match.line_id][2] < 0:
+            raise ValueError("Mehrfachzuordnung prüfen")
+
+    def approve(self, order_id: str, selected: dict[str, int], ordered: dict[str, int], reason: str) -> str:
+        if not self.ledger or not self.scope or not reason.strip() or not order_id or not selected:
+            raise ValueError("Freigabe benötigt Auftrags-ID, Mengen und Begründung")
+        for line, count in selected.items():
+            if not 0 < count <= ordered.get(line, 0):
+                raise ValueError("Freigabemenge ungültig")
+        approval = fingerprint(self.scope.key, order_id, selected, reason, str(uuid4()))
+        self.ledger.append(self.scope, "release", {
+            "id": approval, "order_id": order_id, "selected": selected, "reason": reason.strip()
+        })
+        return approval
+
+
+def check_release(session: Session, scope: Scope, packages: list[Any],
+                  history: list[tuple[str, list[dict[str, Any]]]]) -> None:
+    items = [item for package in packages for item in package]
+    ids = {item.get("release_id", "") for item in items}
+    if ids == {""}:
+        return
+    if len(ids) != 1 or "" in ids:
+        raise ValueError("Gemischte Freigaben")
+    release = ids.pop()
+    if any(item.get("release_id") == release for _, rows in history for item in rows):
+        raise ValueError("Freigabe bereits verwendet")
+    data = session.scalars(select(ShippingChange.payload).where(
+        ShippingChange.scope == scope.key, ShippingChange.kind == "release"
+    ))
+    approval = next((row for row in map(json.loads, data) if row["id"] == release), None)
+    if not approval or any(item["order_id"] != approval["order_id"] for item in items):
+        raise ValueError("Freigabe fehlt oder gehört zu einem anderen Auftrag")
+    requested: Counter[str] = Counter()
+    for item in items:
+        requested[item["line_id"]] += item["base"]
+    if requested != approval["selected"]:
+        raise ValueError("Aufteilung weicht von freigegebenen Mengen ab")

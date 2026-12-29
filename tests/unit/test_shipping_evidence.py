@@ -127,7 +127,14 @@ def test_t06_concurrent(tmp_path):
 def test_t08_modes(tmp_path):
     repo = repository(tmp_path)
     for key, mode, invoice in [("a", "LIVE", "demo"), ("b", "TEST", "demo"), ("c", "LIVE", "foreign")]:
-        reserve(repo, key, item(), mode, invoice)
+        if invoice == "foreign":
+            with pytest.raises(ValueError, match="kollidiert"):
+                reserve(repo, key, item(), mode, invoice)
+            repo.reserve(request_key=key, invoice_id=invoice, invoice_number="RE", reference="DEMO",
+                         mode="LIVE", transport="webservice", country_iso2="AT", product_code="10",
+                         parcel_snapshots=({"contents": []},))
+        else:
+            reserve(repo, key, item(), mode, invoice)
         repo.mark_created(key, tracking_codes=(key,), label_sha256="hash")
     assert repo.list_parcel_evidence(invoice_id="demo", invoice_number="RE", mode="LIVE")[0].tracking_code == "a"
     assert repo.list_parcel_evidence(invoice_id="demo", mode="TEST")[0].tracking_code == "b"
@@ -182,7 +189,10 @@ def test_t07_assignment(tmp_path):
         return repo.confirm_parcel_code(shipment_id=shipment, package_number=n, tracking_code=code)
     assert confirm(1, "A") and confirm(1, "A")
     assert not confirm(2, "A") and not confirm(2, "C") and not confirm(1, "B")
-    assert confirm(2, "B")
+    repo.correct_code(invoice_id="demo", mode="TEST", shipment_id=shipment, package_number=1,
+                      code="B", reason="Scan geprüft")
+    assert repo.ledger.changes(repo.scope("demo", "TEST"), "code_correction")[0]["before"] == "A"
+    assert confirm(2, "A")
 
 
 def test_t09_times(tmp_path):
@@ -202,3 +212,236 @@ def test_t09_times(tmp_path):
     assert [event.event_type for event in entry.events] == ["XYZ", "AVI", "ANI", "ZUS"]
     assert entry.events[0].source_time == "2026-11-02T12:00:00"
     assert entry.responded_at is not None
+
+
+def test_t06_shared_claim_and_restart(tmp_path):
+    from xw_office.services.plc import shipment_documents
+    from xw_office.services.plc.recovery import Recovery, resume
+    import json
+
+    first = repository(tmp_path)
+    second = repository(tmp_path)
+    scope = first.scope("demo")
+    archive = PlcLabelArchive(tmp_path / "archive")
+    contexts = (context(item()),)
+    document = shipment_documents.packing(first.ledger, scope, archive.packing_lists_dir, contexts)
+    jobs = []
+    def queue(path):
+        jobs.append(path)
+        return "packing-job"
+
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(lambda repo: repo.ledger.queue(document, queue), [first, second])) == ["packing-job"] * 2
+    assert len(jobs) == 1
+    assert second.ledger.confirm("packing-job")
+    assert first.ledger.jobs(scope)[document.id][0].confirmed
+    with pytest.raises(FileNotFoundError):
+        shipment_documents.packing(second.ledger, scope, tmp_path / "other", contexts)
+
+    reserve(first, "one", item())
+    label = tmp_path / "archive" / "label.pdf"
+    label.write_bytes(b"%PDF-1.7 synthetic")
+    plan = Recovery("one", "demo", "LIVE", "DEMO", label.name, documents.digest(label),
+                    shipment_documents.snapshot(contexts))
+    first.mark_created("one", tracking_codes=("A",), label_sha256=plan.checksum, recovery_json=plan.encode())
+    restored = Recovery(**json.loads(second.pending("demo")[0]))
+    resume(second, archive, restored, lambda *args: jobs.append(args) or "label-job")
+    assert len(jobs) == 2 and not first.pending("demo")
+    assert first.progress("demo")[0]["line"] == 4
+    with pytest.raises(ValueError):
+        resume(first, archive, restored, lambda *args: jobs.append(args) or "duplicate")
+    assert len(jobs) == 2
+
+
+def test_t06_unknown_job_blocks_both_workstations(tmp_path):
+    from xw_office.services.plc import shipment_documents
+
+    first = repository(tmp_path)
+    second = repository(tmp_path)
+    document = shipment_documents.packing(first.ledger, first.scope("demo"), tmp_path, (context(item()),))
+    def unknown(_path):
+        raise TimeoutError
+
+    with pytest.raises(TimeoutError):
+        first.ledger.queue(document, unknown)
+    with pytest.raises(ValueError, match="Druckausgang"):
+        second.ledger.queue(document, lambda _: "duplicate")
+    with pytest.raises(ValueError, match="Druckausgang"):
+        second.ledger.queue(document, lambda _: "duplicate", reprint=True)
+
+
+def test_t08_tenant_isolation(tmp_path):
+    first = repository(tmp_path)
+    second = repository(tmp_path)
+    second.tenant = "other"
+    reserve(first, "first", item())
+    first.mark_created("first", tracking_codes=("A",), label_sha256="hash")
+    assert not second.list_parcel_evidence(invoice_id="demo", mode="LIVE")
+    assert not second.progress("demo")[0]
+    assert not second.ledger.originals(second.scope("demo"))
+
+
+def test_shared_migration():
+    db = create_engine("sqlite:///:memory:")
+    with db.begin() as conn:
+        conn.execute(text("CREATE TABLE plc_shipment (id CHAR(32) PRIMARY KEY)"))
+        for revision in ["037_plc_parcel_evidence", "042_shipping_evidence", "043_shipping_ledger"]:
+            migration = importlib.import_module("xw_office.migrations.versions." + revision)
+            migration.op = Operations(MigrationContext.configure(conn))
+            migration.upgrade()
+        assert "shipping_document" in inspect(conn).get_table_names()
+        migration.downgrade()
+        assert "shipping_document" not in inspect(conn).get_table_names()
+        assert "responded_at" in {col["name"] for col in inspect(conn).get_columns("plc_shipment")}
+
+
+def test_t02_service_live_recovery(tmp_path):
+    from types import SimpleNamespace
+    from xw_office.services.plc.models import PlcParcel, PlcShipmentDraft
+    from xw_office.services.plc.polling import ShipmentAddress
+    from xw_office.services.plc.service import PlcShipmentService, PlcDuplicateShipmentError
+    from xw_office.services.plc.webservice import PlcWebserviceResult
+    from xw_office.services.plc import shipment_documents
+    from xw_office.services.plc.recovery import Recovery, resume
+    import json
+
+    repo = repository(tmp_path)
+    archive = PlcLabelArchive(tmp_path / "archive")
+    draft = PlcShipmentDraft("DEMO", "demo", "RE", "LIVE", "10",
+                             ShipmentAddress(name1="Demo", country_iso2="AT", street="Test",
+                                             house_no="1", zip="1010", city="Wien"),
+                             (PlcParcel(weight_kg=0.5, reference="DEMO"),))
+    contexts = (replace(context(item()), weight_kg=0.5),)
+    saved = shipment_documents.packing(repo.ledger, repo.scope("demo"), archive.packing_lists_dir, contexts)
+    calls = []
+    def submit(*args):
+        calls.append(args)
+        return PlcWebserviceResult(b"%PDF-1.7 synthetic", ("CODE-1",))
+    service = PlcShipmentService(SimpleNamespace(submit=submit), repo)
+    settings = SimpleNamespace(mode="LIVE")
+    assert not repo.progress("demo")[0]
+    service.submit_webservice(settings, draft, packing_contexts=contexts, archive=archive)
+    assert repo.progress("demo")[0]["line"] == 4
+    with pytest.raises(PlcDuplicateShipmentError):
+        service.submit_webservice(settings, draft, packing_contexts=contexts, archive=archive)
+    assert len(calls) == 1
+    plan = Recovery(**json.loads(repo.pending("demo")[0]))
+    jobs = []
+    resume(repository(tmp_path), archive, plan, lambda *args: jobs.append(args) or "label-job")
+    assert len(jobs) == 1 and jobs[0][2] == "label"
+    assert repo.list_parcel_evidence(invoice_id="demo")[0].packing_pdf_sha256 == saved.sha256
+    assert repo.shipment_count("demo") == 1
+
+
+def test_t10_approval_is_single_use(tmp_path):
+    repo = repository(tmp_path)
+    store = Review(tmp_path, "demo", ledger=repo.ledger, scope=repo.scope("demo"))
+    key = store.approve("demo", {"line": 4}, {"line": 10}, "Nachlieferung")
+    assert not repo.progress("demo")[0]
+    with pytest.raises(ValueError):
+        reserve(repo, "invalid", replace(item(5), release_id=key))
+    reserve(repo, "one", replace(item(), release_id=key))
+    repo.mark_created("one", tracking_codes=("A",), label_sha256="hash")
+    with pytest.raises(ValueError):
+        reserve(repo, "two", replace(item(), release_id=key))
+
+
+def test_t15_three_lists_and_six_labels(tmp_path):
+    data = yaml.safe_load(Path("markdowns/rechnungen-packlisten-2026-12-29/Umsetzung.yaml").read_text(encoding="utf-8"))
+    case = next(test for test in data["abnahme"] if test["id"] == "T15")
+    ordered = {str(n): qty for n, qty in enumerate(case["basis_je_zeile"])}
+    repo = repository(tmp_path)
+    archive = PlcLabelArchive(tmp_path)
+    review = Review(archive.packing_lists_dir, "demo", ledger=repo.ledger, scope=repo.scope("demo"))
+    for number in range(6):
+        repo.reserve(request_key=f"old-{number}", invoice_id="demo", invoice_number="RE", reference="DEMO",
+                     mode="LIVE", transport="webservice", country_iso2="AT", product_code="10",
+                     parcel_snapshots=({"contents": []},))
+        repo.mark_created(f"old-{number}", tracking_codes=(f"TEST-{number}",), label_sha256="hash")
+    (tmp_path / "DEMO - RE.pdf").write_bytes(b"%PDF-1.7 synthetic")
+    assert len(archive.find_all_for_invoice(order_reference="DEMO", invoice_number="RE")) == 1
+    assert len(repo.list_parcel_evidence(invoice_id="demo", mode="LIVE")) == 6
+    with pytest.raises(ValueError):
+        repo.progress("demo")
+    outstanding = list(ordered.items())[:15]
+    for listing in case["listen"]:
+        contexts = []
+        matches = []
+        for number, base in enumerate(listing["basis_je_paket"], 1):
+            contents = []
+            remaining = base
+            while remaining:
+                line, quantity = outstanding.pop(0)
+                amount = min(quantity, remaining)
+                contents.append(PackingListItem(amount + amount // 10, f"Artikel {line}", f"SKU-{line}"))
+                matches.append((number, line, amount))
+                remaining -= amount
+                if amount < quantity:
+                    outstanding.insert(0, (line, quantity - amount))
+            contexts.append(replace(context(item()), items=tuple(contents), package_number=number,
+                                    package_count=len(listing["basis_je_paket"])))
+        path = PackingListService().generate_pdf(tuple(contexts), output_dir=archive.packing_lists_dir)
+        for number, line, amount in matches:
+            review.append(path, Match(documents.digest(path), (number + 1) // 2, (number - 1) % 2 + 1,
+                                      number, line, amount, amount // 10), ordered)
+    assert not outstanding
+    assert len(archive.find_packing_lists_for_invoice(order_reference="DEMO", invoice_number="RE")) == 3
+    result = totals(review.read() * 2, ordered)
+    assert [sum(group) for group in zip(*result.values())] == [280, 28, 310]
+    assert sum(unknown > 0 for _, _, unknown in result.values()) == 7
+    with pytest.raises(ValueError):
+        repo.progress("demo")
+
+
+def test_t05_shared_hash_and_stale_version(tmp_path):
+    from xw_office.services.plc import shipment_documents
+
+    repo = repository(tmp_path)
+    scope = repo.scope("demo")
+    contexts = (context(item()),)
+    document = shipment_documents.packing(repo.ledger, scope, tmp_path, contexts)
+    repo.ledger.queue(document, lambda path: "job")
+    assert "bereits eingereiht" in shipment_documents.check_printed(repo.ledger, scope, contexts)
+    with pytest.raises(ValueError, match="veraltet"):
+        shipment_documents.check_printed(repo.ledger, scope, (context(item(3)),))
+    other = tmp_path / "other"
+    other.mkdir()
+    copy = other / document.path.name
+    copy.write_bytes(b"unrelated")
+    with pytest.raises(ValueError):
+        shipment_documents.original_for_print(repo.ledger, scope, copy)
+    assert not repo.ledger.originals(repo.scope("demo", "TEST"))
+
+
+def test_t06_accepted_timeout_and_rejection(tmp_path):
+    from types import SimpleNamespace
+    from xw_office.services.plc.models import PlcParcel, PlcShipmentDraft
+    from xw_office.services.plc.polling import ShipmentAddress
+    from xw_office.services.plc.service import PlcShipmentService, PlcSubmissionBlockedError
+    from xw_office.services.plc.webservice import PlcWebserviceTransportError, PlcWebserviceRejectedError
+
+    repo = repository(tmp_path)
+    draft = PlcShipmentDraft("DEMO", "demo", "RE", "LIVE", "10",
+                             ShipmentAddress(name1="Demo", country_iso2="AT", street="Test",
+                                             house_no="1", zip="1010", city="Wien"),
+                             (PlcParcel(weight_kg=0.5, reference="DEMO"),))
+    contexts = (replace(context(item()), weight_kg=0.5),)
+    calls = []
+    def submit(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            raise PlcWebserviceRejectedError("1", "abgelehnt")
+        raise PlcWebserviceTransportError("Timeout")
+
+    service = PlcShipmentService(SimpleNamespace(submit=submit), repo)
+    settings = SimpleNamespace(mode="LIVE")
+    with pytest.raises(PlcWebserviceRejectedError):
+        service.submit_webservice(settings, draft, packing_contexts=contexts)
+    assert not repo.progress("demo")[0]
+    with pytest.raises(PlcWebserviceTransportError):
+        service.submit_webservice(settings, draft, packing_contexts=contexts)
+    with pytest.raises(PlcSubmissionBlockedError):
+        service.submit_webservice(settings, draft, packing_contexts=contexts)
+    with pytest.raises(ValueError):
+        service.submit_webservice(settings, replace(draft, product_id="11"), packing_contexts=contexts)
+    assert len(calls) == 2

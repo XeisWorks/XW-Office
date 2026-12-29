@@ -3,7 +3,7 @@
 ## Ablauf in RECHNUNGEN
 
 1. Beim Erstellen eines PLC-Labels erfasst XW-Office die zum Zeitpunkt des Aufrufs zugeordneten physischen Artikel je Paket. Digitale Artikel werden ausgeschlossen. Die Daten werden vor dem Webservice-Aufruf dauerhaft gespeichert und erst nach erfolgreicher PLC-Antwort als erstellte Sendung angezeigt.
-2. Zu jeder Sendung werden das Label-PDF, die PLC-Codes und das erzeugte Packlisten-PDF archiviert. Im Menü **Ansehen → Paketinhalt & Tracking** stehen Paketinhalt, Label-Erstellzeit und Trackingcode. Für Bestellungen mit mehreren archivierten Sendungen bleibt zusätzlich der Button **Sendungen & Packlisten** sichtbar.
+2. **Pakete & Versand** und **PDF ▾ → Paketinhalt & Tracking** öffnen den Versandarbeitsplatz. Packlisten sind ab einem Paket verfügbar. Bei einem Paket bleibt der automatische Listendruck aus.
 3. Bei genau einem Paket und genau einem PLC-Code ist die Zuordnung eindeutig. Bei mehreren Paketen bleibt sie offen, bis der Code vom tatsächlichen Paketlabel im Nachweisdialog gescannt oder eingegeben und bestätigt wurde. Die Reihenfolge der PLC-Antwort ist kein Zuordnungsbeleg.
 4. Liegt eine originale TrackingData-v2-XML-Datei der Österreichischen Post vor, kann sie im Nachweisdialog importiert werden. Der Import speichert nur Ereignisse zu PLC-Codes der ausgewählten Rechnung, ist anhand von Ereignis-ID und Code wiederholbar und hält den SHA-256-Fingerabdruck der Quelldatei fest.
 
@@ -40,10 +40,22 @@ Bei lückenhafter Historie bleibt die automatische Zuordnung gesperrt.
 im Original. Die Differenz ist eine fehlende Zuordnung. Der Abgleich
 verändert keine Liefermengen.
 
-Die lokale Ablage enthält Versionsdaten und Druckauftragskennungen unter
-packlists/.versions und den manuellen Abgleich unter packlists/.review.
-Bei unklarem Druckausgang die Warteschlange prüfen. Eine erneute Einreichung
-an PLC kann einen zusätzlichen Auftrag erzeugen. Die Nachbereitung im
-geöffneten Dialog verwendet die vorhandene Antwort. Die Datenbank benötigt
-Migration 042. Alte XML-Einträge ohne Betriebsmodus bleiben als LEGACY
-erhalten und sind im modusspezifischen Verlauf ausgeblendet.
+Ab Migration 043 führt die gemeinsame Datenbank die Dokumentversionen,
+Prüfsummen, Drucksperren, Auftragskennungen und Änderungen. Die PDFs bleiben
+im jeweiligen Archiv. Bei einem anderen Arbeitsplatz muss das Original am
+gleichen relativen Archivpfad verfügbar sein. Altdateien ohne verbindlichen
+Hash sind Kandidaten für den Abgleich. Der Nachdruck aus dem Rechnungsmenü
+verlangt eine hinterlegte Prüfsumme. Ein unklarer Druckstatus sperrt weitere
+Aufträge bis zur Klärung.
+
+**Verlauf → Nachbereitung fortsetzen** verwendet die gespeicherte PLC-Antwort
+und die geprüften Originale. Bei fehlendem Original oder unklarem Druckausgang
+bleibt der Schritt gesperrt. Der Codewechsel benötigt eine Begründung.
+**Belege prüfen → Weitere Lieferung freigeben** erfordert explizite Mengen
+und eine Begründung. Eine Freigabe ist nur einmal für die angegebenen
+Basisstücke verwendbar. Die Freigabe selbst erzeugt keinen Auftrag.
+
+Migration 043 ergänzt den Mandantenkontext anhand von Wix-Konto und Website.
+Für bisher ungebundene Datensätze bleibt eine manuelle Prüfung erforderlich.
+Alte XML-Einträge ohne Betriebsmodus bleiben als LEGACY erhalten und sind
+im modusspezifischen Verlauf ausgeblendet.

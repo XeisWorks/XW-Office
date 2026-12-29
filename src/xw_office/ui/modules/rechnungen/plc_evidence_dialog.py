@@ -5,9 +5,10 @@ from xw_office.ui.widgets.actions import ActionButton
 
 import html
 from collections.abc import Callable
-from datetime import timezone
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
-from urllib.parse import quote
+from xw_office.ui.modules.rechnungen.parcel_details import parcel_html
 from typing import Any
 
 from PySide6.QtCore import Qt
@@ -17,7 +18,7 @@ from xw_office.services.plc import documents
 from xw_office.services.plc.label_archive import PlcLabelArchive
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFileDialog, QHBoxLayout, QLineEdit, QMessageBox,
-    QTextBrowser, QVBoxLayout, QListWidget,
+    QTextBrowser, QVBoxLayout, QListWidget, QInputDialog, QLabel, QApplication,
     QWidget,
 )
 
@@ -41,13 +42,18 @@ class PlcEvidenceDialog(QDialog):
         self._archive = archive
         self._entries: list[PlcParcelEvidence] = []
         self._files: list[tuple[Path, str]] = []
+        self._print_history: dict[str, str] = {}
         self._worker: BackgroundWorker | None = None
         self._write_worker: BackgroundWorker | None = None
         self._closing = False
         self._reload_pending = False
+        self._next_open = ""
         self.setWindowTitle("PLC: Paketinhalt und Sendungsnachweis")
         self.resize(780, 610)
         layout = QVBoxLayout(self)
+        self._dates = QLabel()
+        self._dates.hide()
+        layout.addWidget(self._dates)
         self._search = QLineEdit()
         self._search.setPlaceholderText("Artikel, SKU, Referenz oder Code suchen")
         self._filter = QComboBox()
@@ -76,6 +82,10 @@ class PlcEvidenceDialog(QDialog):
         self._confirm.clicked.connect(self._confirm_code)
         self._code.returnPressed.connect(self._confirm_code)
         self._confirm.setAutoDefault(False)
+        self._correct = ActionButton("Code korrigieren", "draft")
+        self._correct.clicked.connect(self._correct_code)
+        self._correct.hide()
+        row.addWidget(self._correct)
         row.addWidget(self._package)
         row.addWidget(self._code, 1)
         row.addWidget(self._confirm)
@@ -89,7 +99,18 @@ class PlcEvidenceDialog(QDialog):
         self._documents.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         actions.addWidget(self._documents, 1)
         self._open = ActionButton("Original öffnen", "eye")
+        self._copy = ActionButton("Code kopieren", "file")
+        self._copy.clicked.connect(self._copy_code)
+        self._copy.hide()
+        actions.addWidget(self._copy)
+        self._label = ActionButton("Label ansehen", "eye")
+        self._label.clicked.connect(self._open_label)
+        self._label.hide()
+        actions.addWidget(self._label)
         self._review = ActionButton("Belege prüfen", "check")
+        self._resume = ActionButton("Nachbereitung fortsetzen", "refresh")
+        self._resume.hide()
+        actions.addWidget(self._resume)
         self._review.setVisible(archive is not None)
         actions.addWidget(self._review)
         self._open.clicked.connect(self._open_document)
@@ -100,6 +121,25 @@ class PlcEvidenceDialog(QDialog):
         actions.addWidget(close)
         close.setVisible(archive is None)
         self._reload()
+
+    def set_invoice_dates(self, planned: str, shipped: str) -> None:
+        self._dates.setText(
+            f"Planung · {planned or 'offen'}    /    Versanddatum laut Rechnung · {shipped or 'nicht erfasst'}"
+        )
+        self._dates.show()
+
+    def _copy_code(self) -> None:
+        entry = self._current_entry()
+        if entry and entry.tracking_code:
+            QApplication.clipboard().setText(entry.tracking_code)
+
+    def _open_label(self) -> None:
+        entry = self._current_entry()
+        if entry and entry.label_sha256:
+            matches = [index for index, (_, checksum) in enumerate(self._files) if checksum == entry.label_sha256]
+            if len(matches) == 1:
+                self._documents.setCurrentIndex(matches[0])
+                self._open_document()
 
     def accept(self) -> None:
         if self._write_worker is not None:
@@ -126,22 +166,48 @@ class PlcEvidenceDialog(QDialog):
         self._set_busy(True)
         self._start_worker(self._load, self._render)
 
-    def _load(self) -> tuple[list[PlcParcelEvidence], list[tuple[Path, str]]]:
+    def _load(self) -> tuple[list[PlcParcelEvidence], list[tuple[Path, str]], bool, dict[str, str]]:
         args = {"invoice_id": self._invoice_id, "invoice_number": self._invoice_number}
         if self._mode:
             args["mode"] = self._mode
-        entries = self._repository().list_parcel_evidence(**args)
+        repo = self._repository()
+        entries = repo.list_parcel_evidence(**args)
         files = []
+        print_history: dict[str, str] = {}
         if self._archive and self._reference:
             paths = self._archive.find_all_for_invoice(order_reference=self._reference, invoice_number=self._invoice_number)
             paths += self._archive.find_packing_lists_for_invoice(order_reference=self._reference, invoice_number=self._invoice_number)
             known = {value for entry in entries for value in (entry.label_sha256, entry.packing_pdf_sha256)}
-            versions = documents.checksums(self._archive.packing_lists_dir, self._invoice_id)
+            scope = repo.scope(self._invoice_id, self._mode)
+            try:
+                repo.check_identity(self._invoice_id, self._invoice_number, self._reference)
+            except ValueError:
+                paths = []
+            originals = repo.ledger.originals(scope)
+            jobs = repo.ledger.jobs(scope)
+            for original in originals:
+                notes = []
+                for job in jobs.get(original.id, []):
+                    kind = {"label": "Label", "packing_list": "Packliste", "customs_print": "Zoll"}.get(original.kind, "Dokument")
+                    note = f"{kind} · V{original.version} · "
+                    note += f"eingereiht {self._time(job.queued)}" if job.queued else "Druckausgang unklar"
+                    if job.confirmed:
+                        note += f" · bestätigt {self._time(job.confirmed)}"
+                    notes.append(note)
+                print_history[original.sha256] = "<br>".join(notes)
+            versions = {row.archive_key: row.sha256 for row in originals}
+            for row in originals:
+                base = self._archive.packing_lists_dir if row.kind == "packing_list" else self._archive.packing_lists_dir.parent
+                if row.kind == "customs_print":
+                    base = base / "customs" / "print_ready"
+                path = base / row.archive_key
+                if path not in paths:
+                    paths.append(path)
             for path in paths:
-                checksum = documents.digest(path)
+                checksum = documents.digest(path) if path.is_file() else ""
                 expected = versions.get(path.name, checksum if checksum in known else "")
                 files.append((path, expected))
-        return entries, files
+        return entries, files, bool(repo.pending(self._invoice_id, self._mode)) if self._archive else False, print_history
 
     def _open_document(self) -> None:
         index = self._documents.currentIndex()
@@ -168,11 +234,15 @@ class PlcEvidenceDialog(QDialog):
             return
         if not isinstance(result, tuple):
             return
-        entries, self._files = result
+        entries, self._files = result[:2]
+        self._resume.setVisible(len(result) > 2 and result[2])
+        self._print_history = result[3] if len(result) > 3 else {}
+        previous = self._current_entry()
+        scroll = self._details.verticalScrollBar().value()
         self._entries = sorted(entries, key=lambda e: (e.created_at, e.shipment_id, -e.package_number), reverse=True)
         self._documents.clear()
         for path, checksum in self._files:
-            self._documents.addItem(f"{path.name} · {'geprüft' if checksum else 'Archivkandidat'}")
+            self._documents.addItem(f"{path.name} · {'Prüfsumme hinterlegt' if checksum else 'Archivkandidat'}")
         self._open.setEnabled(bool(self._files))
         self._package.clear()
         for entry in self._entries:
@@ -186,6 +256,15 @@ class PlcEvidenceDialog(QDialog):
         self._code.setVisible(enabled)
         self._confirm.setVisible(enabled)
         self._filter_entries()
+        if previous:
+            self._restore_selection(previous, scroll)
+        if self._next_open:
+            for index in range(self._package.count()):
+                if self._package.itemData(index)[0] == self._next_open:
+                    self._package.setCurrentIndex(index)
+                    self._code.setFocus()
+                    break
+            self._next_open = ""
         if self._archive is not None and (self._entries or self._files):
             owner = self.parentWidget()
             while owner is not None and not hasattr(owner, "_tabs"):
@@ -193,12 +272,33 @@ class PlcEvidenceDialog(QDialog):
             if owner is not None and not getattr(owner, "_tab_selected", False):
                 owner._tabs.setCurrentIndex(1)
 
+    def _current_entry(self) -> PlcParcelEvidence | None:
+        item = self._list.currentItem()
+        if item is None:
+            return None
+        index = item.data(Qt.ItemDataRole.UserRole)
+        return self._entries[index] if 0 <= index < len(self._entries) else None
+
+    def _restore_selection(self, previous: PlcParcelEvidence, scroll: int) -> None:
+        for index in range(self._list.count()):
+            value = self._list.item(index).data(Qt.ItemDataRole.UserRole)
+            if value < 0:
+                continue
+            entry = self._entries[value]
+            if (entry.shipment_id, entry.package_number) == (previous.shipment_id, previous.package_number):
+                self._list.setCurrentRow(index)
+                self._details.verticalScrollBar().setValue(scroll)
+                break
+
     def _filter_entries(self) -> None:
         search = self._search.text().casefold().strip()
         mode = self._filter.currentIndex()
         selected = self._list.currentItem()
         key = selected.data(Qt.ItemDataRole.UserRole) if selected else None
         self._list.clear()
+        self._correct.hide()
+        self._copy.hide()
+        self._label.hide()
         for index, entry in enumerate(self._entries):
             if not self._matches_filter(entry, mode):
                 continue
@@ -220,6 +320,8 @@ class PlcEvidenceDialog(QDialog):
             self._list.setCurrentRow(0)
         if not self._list.count():
             self._details.setPlainText("Keine passenden Pakete · Archivkandidaten unten prüfen")
+            if mode == 4:
+                self._details.setPlainText("\n".join(path.name for path, _ in self._files))
         if self._archive is None:
             self._details.setHtml("".join(
                 f"<h3>{html.escape(entry.reference)}</h3>" + self._parcel_html(entry)
@@ -252,12 +354,19 @@ class PlcEvidenceDialog(QDialog):
             self._details.setPlainText("Code ohne Paketzuordnung · Sammeldokument prüfen")
             return
         entry = self._entries[index]
+        self._correct.setVisible(bool(entry.tracking_code and entry.package_count > 1))
+        self._copy.setVisible(bool(entry.tracking_code))
+        self._label.setVisible(bool(entry.label_sha256 and any(h == entry.label_sha256 for _, h in self._files)))
+        self._label.setText("Sammellabel" if not entry.tracking_code else "Label ansehen")
         title = f"<h3>{html.escape(entry.reference)} · Paket {entry.package_number}</h3>"
-        title += f"Anlage im System · {entry.created_at:%d.%m.%Y %H:%M}"
+        title += f"<b>{self._status_text(entry)}</b><br>Reservierung · {self._time(entry.created_at)}"
         if entry.responded_at:
-            title += f"<br>PLC-Antwort · {entry.responded_at.isoformat()}"
+            title += f"<br>PLC-Antwort · {self._time(entry.responded_at)}"
         if entry.printed_at:
-            title += f"<br>Druck bestätigt · {entry.printed_at.isoformat()}"
+            title += f"<br>Druck bestätigt · {self._time(entry.printed_at)}"
+        for key in (entry.label_sha256, entry.packing_pdf_sha256):
+            if key and self._print_history.get(key):
+                title += "<br>" + self._print_history[key]
         self._details.setHtml(title + self._parcel_html(entry))
         if self._search.text():
             self._details.find(self._search.text())
@@ -269,11 +378,33 @@ class PlcEvidenceDialog(QDialog):
                 self._documents.setCurrentIndex(index)
                 break
 
+    @staticmethod
+    def _time(value: datetime) -> str:
+        if value.tzinfo is None:
+            return value.strftime("%d.%m.%Y %H:%M") + " · ohne Zeitzone"
+        return value.astimezone(ZoneInfo("Europe/Vienna")).strftime("%d.%m.%Y %H:%M · Wien")
+
+    @staticmethod
+    def _status_text(entry: PlcParcelEvidence) -> str:
+        types = {event.event_type for event in entry.events}
+        if "ZUS" in types:
+            return "Zugestellt · XML" if "ANA" in types else "Zugestellt · XML · Annahmezeit unbekannt"
+        if "ANA" in types:
+            return "Post-Annahme · XML"
+        if "ANI" in types:
+            return "Annahme im Ausland · XML"
+        if "AVI" in types:
+            return "Angekündigt · Übergabe nicht belegt"
+        return "Keine Postdaten · Annahme offen"
+
     def _set_busy(self, busy: bool) -> None:
         self._import_button.setEnabled(not busy)
+        self._resume.setEnabled(not busy)
         self._open.setEnabled(not busy and bool(self._files))
-        self._review.setEnabled(not busy and bool(self._files))
+        self._label.setEnabled(not busy)
+        self._review.setEnabled(not busy and self._archive is not None)
         self._confirm.setEnabled(not busy and self._package.count() > 0)
+        self._correct.setEnabled(not busy)
         self._package.setEnabled(not busy)
         self._code.setEnabled(not busy)
 
@@ -314,74 +445,7 @@ class PlcEvidenceDialog(QDialog):
         worker.signals.finished.connect(lambda current=worker: self._worker_finished(current))
         worker.start()
 
-    @staticmethod
-    def _parcel_html(entry: PlcParcelEvidence) -> str:
-        title = f"Paket {entry.package_number}/{entry.package_count}"
-        if entry.weight_kg is not None:
-            title += f" · {entry.weight_kg} kg"
-        contents = "".join(
-            "<li>" + html.escape(str(item.get("display_quantity") or item.get("quantity") or "?"))
-            + " × " + html.escape(str(item.get("name") or "Unbekannt"))
-            + (f" ({html.escape(str(item.get('sku')))})" if item.get("sku") else "")
-            + "</li>"
-            for item in entry.contents
-        ) or "<li>Kein Produktinhalt erfasst</li>"
-        if entry.tracking_code:
-            code = html.escape(entry.tracking_code)
-            url = "https://www.post.at/v2/tnt/sendungssuche?snr=" + quote(entry.tracking_code)
-            confirmed_at = entry.confirmed_at
-            if confirmed_at is not None and confirmed_at.tzinfo is not None:
-                confirmed_at = confirmed_at.astimezone(timezone.utc)
-            assignment = (
-                " (vom Bediener bestätigt am "
-                + html.escape(confirmed_at.strftime("%d.%m.%Y %H:%M UTC")) + ")"
-                if confirmed_at else " (eindeutig: ein Paket)" if entry.code_assignment == "single_parcel" else " (bestätigt)"
-            )
-            tracking = f'<a href="{html.escape(url, quote=True)}">{code}</a>{assignment}'
-        else:
-            tracking = "Noch nicht zugeordnet"
-            if entry.available_codes:
-                tracking += "; PLC-Codes dieser Sendung: " + ", ".join(
-                    html.escape(code) for code in entry.available_codes
-                )
-        pdf_note = "Packlisten-Prüfsumme hinterlegt" if entry.packing_pdf_sha256 else "Kein Packlisten-PDF nachgewiesen"
-        accepted = min((event.occurred_at for event in entry.events if event.event_type == "ANA"), default=None)
-        accepted_abroad = min((event.occurred_at for event in entry.events if event.event_type == "ANI"), default=None)
-        delivered = max((event.occurred_at for event in entry.events if event.event_type == "ZUS"), default=None)
-        acceptance_note = (
-            "Post-Annahme: " + accepted.strftime("%d.%m.%Y %H:%M")
-            if accepted else "Post-Annahme: nicht aus importierten Ereignissen belegt"
-        )
-        if accepted_abroad:
-            acceptance_note += "; Annahme im Ausland: " + accepted_abroad.strftime("%d.%m.%Y %H:%M")
-        delivery_note = (
-            "Zustellung: " + delivered.strftime("%d.%m.%Y %H:%M")
-            if delivered else "Zustellung: nicht aus importierten Ereignissen belegt"
-        )
-        events = "".join(
-            "<li>" + html.escape(event.source_time or event.occurred_at.isoformat())
-            + " · " + html.escape(
-                "Elektronisch angekündigt (AVI)" if event.event_type == "AVI"
-                else "Post-Annahme (ANA)" if event.event_type == "ANA"
-                else "Annahme im Ausland (ANI)" if event.event_type == "ANI"
-                else "Zustellung (ZUS)" if event.event_type == "ZUS"
-                else event.event_type
-            )
-            + (" / " + html.escape(event.event_reason) if event.event_reason else "")
-            + (" · " + html.escape(event.event_city or event.event_postal_code)
-               if event.event_city or event.event_postal_code else "")
-            + " · XML-SHA-256 " + html.escape(event.source_sha256[:12]) + "…</li>"
-            for event in entry.events
-        )
-        event_note = (
-            "<p>Post-Ereignisse (Zeit laut Originaldatei):</p><ul>" + events + "</ul>"
-            if events else "<p>Keine Post-Ereignisse importiert</p>"
-        )
-        return (
-            f"<h4>{html.escape(title)}</h4><ul>{contents}</ul>"
-            f"<p>Tracking: {tracking}<br>{pdf_note}<br>{acceptance_note}<br>{delivery_note}<br>"
-            "Offizielle Details über den Tracking-Link prüfen.</p>" + event_note
-        )
+    _parcel_html = staticmethod(parcel_html)
 
     def _import_tracking(self) -> None:
         filename, _filter = QFileDialog.getOpenFileName(
@@ -390,7 +454,11 @@ class PlcEvidenceDialog(QDialog):
         if not filename:
             return
 
-        def job() -> int:
+        def job() -> int | tuple[int, int, int]:
+            if self._mode:
+                return self._repository().import_tracking_counts(
+                    Path(filename).read_bytes(), invoice_id=self._invoice_id, mode=self._mode
+                )
             return self._repository().import_post_tracking_xml(
                 Path(filename).read_bytes(),
                 invoice_id=self._invoice_id,
@@ -402,14 +470,36 @@ class PlcEvidenceDialog(QDialog):
             if self._closing:
                 return
             count = result if isinstance(result, int) else 0
+            message = f"{count} neue Post-Ereignisse"
+            if isinstance(result, tuple):
+                message = f"{result[0]} neu · {result[1]} bereits bekannt · {result[2]} nicht zugehörig"
             QMessageBox.information(
                 self,
                 "Post-Tracking",
-                f"{count} neue Post-Ereignisse fuer diese Rechnung importiert.",
+                message,
             )
             self._reload_pending = True
 
         self._start_worker(job, on_imported, blocks_close=True)
+
+    def _correct_code(self) -> None:
+        entry = self._current_entry()
+        if not entry or not entry.tracking_code:
+            return
+        code, ok = QInputDialog.getText(self, "Code korrigieren", "Neuen Labelcode scannen")
+        if not ok or not code.strip():
+            return
+        reason, ok = QInputDialog.getText(self, "Code korrigieren", "Begründung")
+        if not ok or not reason.strip():
+            return
+
+        def job() -> None:
+            self._repository().correct_code(
+                invoice_id=self._invoice_id, mode=entry.mode, shipment_id=entry.shipment_id,
+                package_number=entry.package_number, code=code.strip(), reason=reason,
+            )
+
+        self._start_worker(job, lambda _: setattr(self, "_reload_pending", True), blocks_close=True)
 
     def _confirm_code(self) -> None:
         selection = self._package.currentData()
@@ -438,5 +528,6 @@ class PlcEvidenceDialog(QDialog):
                 return
             self._code.clear()
             self._reload_pending = True
+            self._next_open = shipment_id
 
         self._start_worker(job, on_confirmed, blocks_close=True)

@@ -12,7 +12,8 @@ from PySide6.QtWidgets import (
 )
 
 from xw_office.core.worker import BackgroundWorker
-from xw_office.services.plc import allocation, documents
+from xw_office.services.plc import allocation, documents, shipment_documents
+from xw_office.repositories.plc_shipment import PlcShipmentRepository
 from xw_office.ui.modules.rechnungen.plc_evidence_dialog import PlcEvidenceDialog
 from xw_office.ui.widgets.actions import ActionButton
 
@@ -39,11 +40,18 @@ def setup_workspace(dialog: PlcLabelPrintDialog) -> None:
     )
     history.setWindowFlags(Qt.WindowType.Widget)
     history._review.clicked.connect(lambda: review(dialog))
+    history._resume.clicked.connect(dialog._resume_pending)
+    rest = ActionButton("Rest packen", "draft")
+    rest.clicked.connect(lambda: tabs.setCurrentIndex(0))
+    history_layout = history.layout()
+    assert history_layout is not None
+    history_layout.addWidget(rest)
     tabs.addTab(history, "Verlauf")
     dialog._tab_selected = False
     tabs.tabBarClicked.connect(lambda _: setattr(dialog, "_tab_selected", True))
     for widget in (dialog._form_scroll, dialog._customs_print_options):
         layout.addWidget(widget)
+    root.removeItem(dialog._print_actions)
     layout.addLayout(dialog._print_actions)
     toolbar = QHBoxLayout()
     layout.insertLayout(0, toolbar)
@@ -190,6 +198,31 @@ def toggle_step(dialog: PlcLabelPrintDialog) -> None:
     dialog._packing_print_btn.setVisible(not active)
     dialog._step.setText("Zurück zum Packen" if active else "Weiter zum PLC-Label")
     dialog._update_customs_visibility()
+    if active:
+        show_print_status(dialog)
+
+
+def show_print_status(dialog: PlcLabelPrintDialog) -> None:
+    try:
+        _, contexts = dialog._build_parcels_and_packing_lists(
+            reference=dialog._build_reference(), package_type="PC", allow_partial=True, list_only=True
+        )
+    except ValueError as exc:
+        dialog._status.setText(str(exc))
+        return
+
+    def job() -> str:
+        repo = dialog._container.resolve(PlcShipmentRepository)
+        return shipment_documents.check_printed(repo.ledger, repo.scope(dialog._summary.id), contexts)
+
+    def display(result: object) -> None:
+        if result:
+            dialog._status.setText(str(result))
+
+    worker = BackgroundWorker(job)
+    worker.signals.result.connect(display)
+    worker.signals.error.connect(lambda exc: dialog._status.setText(str(exc)))
+    worker.start()
 
 
 def update_totals(dialog: PlcLabelPrintDialog) -> None:
@@ -309,7 +342,10 @@ def output(dialog: PlcLabelPrintDialog, preview: bool) -> None:
             path = Path(dialog._preview_dir.name) / "Vorschau.pdf"
             path.write_bytes(documents.preview(contexts))
             return path
-        return documents.version(dialog._label_archive.packing_lists_dir, dialog._summary.id, contexts).path
+        repo = dialog._container.resolve(PlcShipmentRepository)
+        return shipment_documents.packing(
+            repo.ledger, repo.scope(dialog._summary.id), dialog._label_archive.packing_lists_dir, contexts
+        ).path
 
     def display(path: Path) -> None:
         dialog._status.setText("Vorschau" if preview else f"Gespeichert · {path.name}")
@@ -323,56 +359,6 @@ def output(dialog: PlcLabelPrintDialog, preview: bool) -> None:
     worker.start()
 
 def review(dialog: PlcLabelPrintDialog) -> None:
-    from xw_office.services.plc.reconciliation import Match, Review, totals
+    from xw_office.ui.modules.rechnungen.article_review import ArticleReview
 
-    history = dialog._history
-    index = history._documents.currentIndex()
-    if index < 0:
-        return
-    path = history._files[index][0]
-    items = [item for item in dialog._packing_items if not item.is_digital]
-    ordered = {item.line_item_id: item.qty for item in items}
-    if len(ordered) != len(items) or not all(ordered):
-        dialog._status.setText("Eindeutige Zeilen-IDs fehlen")
-        return
-    store = Review(dialog._label_archive.packing_lists_dir, dialog._summary.id)
-
-    def load() -> tuple[str, list[Match]]:
-        return documents.digest(path), store.read()
-
-    def show(result: object) -> None:
-        if not isinstance(result, tuple):
-            return
-        checksum, entries = result
-        counts = totals(entries, ordered)
-        labels = []
-        for item in items:
-            base, bonus, unknown = counts[item.line_item_id]
-            labels.append(f"{item.sku} · {item.name} · {item.line_item_id} · bestellt {item.qty} · "
-                          f"auf Listen {base} · gratis {bonus} · ohne Zuordnung {unknown}")
-        choice, ok = QInputDialog.getItem(dialog, "Artikelabgleich", "Nur Dokumentation · keine Anrechnung",
-                                          labels, 0, False)
-        if not ok:
-            return
-        line = items[labels.index(choice)].line_item_id
-        text, ok = QInputDialog.getText(dialog, path.name, "Seite, Hälfte, Paket, Basis, Gratis, Korrekturgrund")
-        if not ok:
-            return
-        fields = text.split(",", 5)
-        try:
-            if len(fields) < 5:
-                raise ValueError("Fünf Zahlen erforderlich")
-            page, half, parcel, base, bonus = map(int, fields[:5])
-            match = Match(checksum, page, half, parcel, line, base, bonus, fields[5] if len(fields) > 5 else "")
-        except ValueError as exc:
-            QMessageBox.warning(dialog, "Artikelabgleich", str(exc))
-            return
-        if QMessageBox.question(dialog, "Dokumentstelle bestätigen", f"{choice}\n{text}",
-                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                                QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
-            return
-        history._reload_pending = False
-        history._worker = None
-        history._start_worker(lambda: store.append(path, match, ordered), lambda _: None, blocks_close=True)
-
-    history._start_worker(load, show)
+    ArticleReview(dialog).exec()

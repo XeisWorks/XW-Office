@@ -1,0 +1,177 @@
+"""Review historical evidence independently of delivery approval."""
+from __future__ import annotations
+
+from dataclasses import replace
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
+    QMessageBox, QTableWidget, QTableWidgetItem, QVBoxLayout,
+)
+
+from xw_office.repositories.plc_shipment import PlcShipmentRepository
+from xw_office.services.plc import documents
+from xw_office.services.plc.reconciliation import Match, Review, totals
+from xw_office.ui.widgets.actions import ActionButton
+
+if TYPE_CHECKING:
+    from xw_office.ui.modules.rechnungen.plc_label_dialog import PlcLabelPrintDialog
+
+
+class ArticleReview(QDialog):
+    def __init__(self, owner: PlcLabelPrintDialog) -> None:
+        super().__init__(owner)
+        self.owner = owner
+        self.setWindowTitle("Pakete & Versand · Artikelabgleich")
+        self.resize(1060, 620)
+        self.items = [item for item in owner._packing_items if not item.is_digital]
+        self.ordered = {item.line_item_id: item.qty for item in self.items}
+        self.files = owner._history._files
+        self.store: Review | None = None
+        self.entries: list[Match] = []
+        self._layout()
+        self.reload()
+
+    def _layout(self) -> None:
+        layout = QVBoxLayout(self)
+        heading = QLabel(f"Rechnung {self.owner._summary.invoice_number} · Welche Artikel sind dokumentiert?")
+        heading.setStyleSheet("font-weight: 700; font-size: 17px")
+        layout.addWidget(heading)
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["Artikel", "Bestellt", "Auf Listen", "Gratis", "Ohne Zuordnung"])
+        self.table.verticalHeader().hide()
+        self.table.verticalHeader().setDefaultSectionSize(28)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setFixedHeight(34)
+        self.table.setColumnWidth(4, 176)
+        self.table.setColumnWidth(2, 114)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        layout.addWidget(self.table, 1)
+        self.status = QLabel("Belege werden geladen …")
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        self.source = QComboBox()
+        self.source.setPlaceholderText("Keine Archivdatei verfügbar")
+        self.source.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        for path, _ in self.files:
+            self.source.addItem(path.name)
+        layout.addWidget(self.source)
+        actions = QHBoxLayout()
+        self.match = ActionButton("Dokumentstelle erfassen", "check")
+        self.match.clicked.connect(self.assign)
+        self.release = ActionButton("Weitere Lieferung freigeben", "ship")
+        self.release.clicked.connect(self.approve)
+        self.release.setVisible(bool(self.owner._context.blocked))
+        close = ActionButton("Schließen", "close")
+        close.clicked.connect(self.reject)
+        actions.addWidget(close)
+        actions.addStretch()
+        actions.addWidget(self.release)
+        actions.addWidget(self.match)
+        layout.addLayout(actions)
+        self.match.setEnabled(False)
+        self.release.setEnabled(False)
+        for button in self.findChildren(ActionButton):
+            button.setAutoDefault(False)
+
+    def reload(self) -> None:
+        def load() -> list[Match]:
+            repo = self.owner._container.resolve(PlcShipmentRepository)
+            scope = repo.scope(self.owner._summary.id)
+            self.store = Review(self.owner._label_archive.packing_lists_dir, scope.invoice_id,
+                                ledger=repo.ledger, scope=scope)
+            return self.store.read()
+
+        self.owner._history._start_worker(load, self.show_entries)
+
+    def show_entries(self, result: object) -> None:
+        if not isinstance(result, list):
+            return
+        self.entries = result
+        counts = totals(self.entries, self.ordered)
+        self.table.setRowCount(len(self.items))
+        for index, item in enumerate(self.items):
+            base, bonus, unknown = counts[item.line_item_id]
+            values = [f"{item.sku}    {item.name}", str(item.qty), str(base), str(bonus), str(unknown)]
+            for column, value in enumerate(values):
+                cell = QTableWidgetItem(value)
+                cell.setToolTip(f"{item.line_item_id} · {item.name}")
+                if column:
+                    cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                self.table.setItem(index, column, cell)
+        self.table.selectRow(0)
+        remaining = sum(row[2] for row in counts.values())
+        self.status.setText(f"Historie lückenhaft · {remaining} Basisstücke ohne Zuordnung · Frühere Lieferungen sind möglich. "
+                            "Der Abgleich ändert keine Liefermengen.")
+        valid = len(self.items) == len(self.ordered) and all(self.ordered)
+        self.match.setEnabled(valid and bool(self.files))
+        self.release.setEnabled(valid and bool(self.owner._context.order_id))
+
+    def assign(self) -> None:
+        index = self.source.currentIndex()
+        row = self.table.currentRow()
+        if index < 0 or row < 0 or self.store is None:
+            return
+        path, expected = self.files[index]
+        item = self.items[row]
+        text, ok = QInputDialog.getText(self, item.name, "Seite, Hälfte, Paket, Basis, Gratis, Korrekturgrund")
+        if not ok:
+            return
+        fields = text.split(",", 5)
+        try:
+            page, half, parcel, base, bonus = map(int, fields[:5])
+        except ValueError:
+            self.status.setText("Bitte fünf Zahlen eingeben")
+            return
+        reason = fields[5] if len(fields) > 5 else ""
+        if QMessageBox.question(self, "Dokumentstelle bestätigen", f"{path.name}\n{item.sku} · {text}",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                                QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+            return
+        store = self.store
+
+        def job() -> list[Match]:
+            match = Match(expected or documents.digest(path), page, half, parcel, item.line_item_id, base, bonus, reason)
+            store.append(path, match, self.ordered)
+            return store.read()
+
+        self.owner._history._start_worker(job, self.show_entries, blocks_close=True)
+
+    def approve(self) -> None:
+        if self.store is None:
+            return
+        selected = {}
+        for row in self.table.selectionModel().selectedRows():
+            item = self.items[row.row()]
+            count, ok = QInputDialog.getInt(self, "Weitere Lieferung", item.name, 0, 0, item.qty)
+            if not ok:
+                return
+            if count:
+                selected[item.line_item_id] = count
+        if not selected:
+            return
+        reason, ok = QInputDialog.getText(self, "Weitere Lieferung", "Begründung für die ausgewählten Mengen")
+        if not ok or not reason.strip():
+            return
+        store = self.store
+
+        def job() -> str:
+            return store.approve(self.owner._context.order_id, selected, self.ordered, reason)
+
+        def activate(result: object) -> None:
+            self.owner._release_id = str(result)
+            self.owner._tab_selected = True
+            context = self.owner._context
+            quantities = [selected.get(item.line_item_id, 0) for item in context.items]
+            self.owner._on_context_loaded(replace(context, blocked="", open_quantities=quantities,
+                                                  delivery_index=max(2, context.delivery_index)))
+            self.owner._tabs.setCurrentIndex(0)
+            self.accept()
+
+        self.owner._history._start_worker(job, activate, blocks_close=True)
+
+    def reject(self) -> None:
+        if self.owner._history._write_worker is None:
+            super().reject()

@@ -616,3 +616,47 @@ Codewechsel, die manuelle Versandfreigabe bei Altaufträgen, die Anzeige von
 Plan- und Rechnungsdatum, vollständige Zeit- und Quellenangaben, die
 Tastaturführung sowie die feste Positionierung von Artikel und Rest beim
 horizontalen Scrollen. Kein Nachweis für die Produktivumgebung.
+
+
+## RECHNUNGEN · Versandarbeitsplatz, zweite Prüfung
+
+Der Stand ergänzt die Teilumsetzung b1b2a1e9. Windows, pytest-qt, synthetische
+Daten und temporäre SQLite-Datenbanken. 126 Fachtests und 218 Qt-Tests in
+getrennten Läufen. Nach der letzten Änderung an der Originalprüfung und dem
+Verlauf 27 gezielte Qt-Tests erneut bestanden. Ruff und mypy für geänderte
+Anwendungsdateien bestanden. Keine produktive Migration, Buchung, PLC-Anfrage
+oder Druckausgabe. Die Figma-Referenz 23:403 und alle drei Entwürfe wurden geprüft.
+
+| Fall | Beobachtung | Abnahme |
+|---|---|---|
+| T01 | Ausgewählte Rechnung, zwei Klicks, drei Stück, Download ausgeschlossen, ein Job trotz Doppelklick, kein Fortschritt | bestanden |
+| T02 | Simulierte LIVE-Antwort, 4 von 10 angerechnet, Wiederaufnahme mit gespeicherter Liste, ein Labeljob | Folgesendung über den Dialog noch prüfen |
+| T03 | 10+1 ergibt 11 physisch, 10 Basis, 1 Bonus. B2C und Überbonus gesperrt | Wiegeprüfung mit Bonus offen |
+| T04 | 16 Kombinationen aus Paket- und Zeilenzahl, vollständige SKUs und Umlaute je A6-Hälfte, gerenderte Fortsetzung | Fehler bei Textplatzierung noch gezielt simulieren |
+| T05 | Doppelsuffix, natürliche Endung, fehlende und veränderte Dateien, gleichnamige Kopie mit anderem Inhalt | Altformat und Nachdruck gemeinsam noch prüfen |
+| T06 | Zwei unabhängige Verbindungen, nur eine Reservierung, Drucksperre, Ablehnung, Timeout und Wiederanlauf nach neuem Repository | Fehler zwischen PLC-Antwort und lokaler Archivierung, PostgreSQL und CN23-Wiederanlauf offen |
+| T07 | Fremdcode und Doppelbelegung abgewiesen, idempotenter Scan und begründeter Codewechsel | Scannerablauf mit P2 nach erneutem Öffnen offen |
+| T08 | TEST und LIVE getrennt, fremde ID und Mandant getrennt, XML-Wiederholung ohne neue Ereignisse | XML-Kollision mit identischem Code in beiden Modi offen |
+| T09 | Ungeordnete XML-Ereignisse, Quellzeit, unbekannter Code, Zustellung ohne ANA, separate PLC-Antwort | vollständige Zeitachse mit Datumswechsel offen |
+| T10 | Korrekturverlauf, getrennte Freigabe, unveränderter Fortschritt, Einmalverwendung | vollständiger DEMO-91 mit widersprüchlichem Fortschritt offen |
+| T11 | 100 Zeilen, 20 Pakete, Zusammenführen mit Bonus, ungültiges Gewicht abgefangen | vollständiger Ablauf für Verschieben und Rückgängig offen |
+| T12 | sevDesk, Dienstleistung, Download, manuelle Labels, Polling und Zoll in Einzeltests | konsistente Teilmengen im Zollweg offen |
+| T13 | Zwei Treffer für Bergklang mit getrenntem Code, Wechsel im Verlauf | Wechsel der Rechnung bei laufender Abfrage offen |
+| T14 | 960 × 600 und 1180 × 680, Dark Gold und Light Gold, Faktoren 1,0, 1,25 und 1,5, 1/2/6/20 Pakete, feste Spalten, Strg+F, Escape und Enter | vollständige Tastatur- und Scannerprüfung offen |
+| T15 | 22 Zeilen, sechs Vorgänge, eine Labeldatei, drei Listen mit 2/2/4 Abschnitten. 590 bestellt, 280 Basis und 28 Gratis belegt, 310 in sieben Zeilen ohne Zuordnung. Fortschritt gesperrt | Cache-Deduplizierung im kombinierten Test offen |
+
+Prüfungen mit .venv/Scripts/python -m pytest -q und den Dateien
+tests/unit/test_shipping_evidence.py, test_plc*, test_packing_list.py,
+test_repositories.py, test_inventory_start_workflow.py, test_start_run_history*
+sowie tests/ui/test_rechnungen_view_smoke.py, test_plc_label_dialog_feedback.py,
+test_plc_evidence_dialog.py, test_shipping_workspace.py und
+test_tagesgeschaeft_lieferkorrektur_badges.py. Für die native Prüfung
+QT_SCALE_FACTOR auf 0.8, 1 und 1.2 bei Windows-Basisskalierung 125 % gesetzt.
+Aufnahmen in .tmp/shipping, darunter review.png, history.png und packlist.png.
+Die abgeschnittene Überschrift im Abgleich wurde korrigiert und erneut geprüft.
+
+Migration 043 wurde in SQLite mit 037 und 042 installiert und zurückgenommen.
+CodeScene meldete bei beiden ORM-Modellen keinen Score. Die Auslagerung von
+Kontext und Paketdetails verbesserte die Dialogwerte gegenüber der ersten
+Messung in diesem Durchlauf. Der Nachweisdialog und das Repository bleiben
+komplex. Der Safeguard ist kein bestandener Freigabenachweis.

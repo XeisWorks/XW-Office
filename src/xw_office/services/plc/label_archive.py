@@ -45,6 +45,13 @@ class PlcLabelArchive:
     def packing_lists_dir(self) -> Path:
         return self._root / "packlists"
 
+    def for_mode(self, mode: str) -> PlcLabelArchive:
+        if mode == "LIVE":
+            return self
+        if mode == "TEST":
+            return PlcLabelArchive(self._root / "TEST")
+        raise ValueError("Ungültiger Betriebsmodus")
+
     def path_for(self, shipment: PlcShipmentDraft) -> Path:
         order = _safe_filename_part(shipment.reference, fallback="unbekannte-bestellung")
         invoice = _safe_filename_part(shipment.invoice_number, fallback="unbekannte-rechnung")

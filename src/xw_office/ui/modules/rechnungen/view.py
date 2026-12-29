@@ -116,7 +116,8 @@ from xw_office.services.inventory import InventoryService
 from xw_office.services.product_hub.inventory import InventoryV2Service
 from xw_office.services.mailing.outlook_compose import open_classic_outlook_draft
 from xw_office.services.plc.label_archive import PlcLabelArchive
-from xw_office.services.plc import documents
+from xw_office.services.plc import documents, shipment_documents
+from xw_office.repositories.plc_shipment import PlcShipmentRepository
 from xw_office.services.printer_status.service import PrinterStatusService
 from xw_office.services.products.catalog import (
     ProductCatalogService,
@@ -219,7 +220,7 @@ def _list_payload(value: object) -> list[object]:
 
 @dataclass(frozen=True)
 class _PlcArchiveLookup:
-    key: tuple[str, str]
+    key: tuple[str, str, str]
     generation: int
     label_path: str
     label_paths: tuple[str, ...]
@@ -1490,7 +1491,7 @@ class RechnungenView(QWidget):
         self._plc_label_archive = PlcLabelArchive()
         self._plc_archive_index_handle: JobHandle | None = None
         self._plc_archive_lookup_handle: JobHandle | None = None
-        self._plc_archive_lookup_pending_key: tuple[str, str] | None = None
+        self._plc_archive_lookup_pending_key: tuple[str, str, str] | None = None
         self._plc_archive_generation = 0
         self._plc_archive_index_ready = False
         self._pending_plc_archive_popup: InvoiceSummary | None = None
@@ -1499,7 +1500,7 @@ class RechnungenView(QWidget):
         self._selected_plc_customs_path = ""
         self._selected_packing_list_paths: list[str] = []
         self._packing_hashes: dict[str, str] = {}
-        self._plc_archive_lookup_cache: dict[tuple[str, str], _PlcArchiveLookup] = {}
+        self._plc_archive_lookup_cache: dict[tuple[str, str, str], _PlcArchiveLookup] = {}
         self._invoice_preview_tempdir = TemporaryDirectory(prefix="xw-office-invoice-preview-")
         self._printer_status_initialized = False
         self._post_load_prefetch_seq = 0
@@ -6171,7 +6172,7 @@ class RechnungenView(QWidget):
         archive_lookup = (
             self._plc_archive_lookup_cache.get(archive_key)
             if archive_key is not None
-            else _PlcArchiveLookup(("", ""), -1, "", (), "", ())
+            else _PlcArchiveLookup(("", "", ""), -1, "", (), "", ())
         )
         if archive_lookup is None:
             self._pending_plc_archive_popup = summary
@@ -6916,20 +6917,18 @@ class RechnungenView(QWidget):
             self._overlay.hide()
 
     @staticmethod
-    def _plc_archive_key(summary: InvoiceSummary) -> tuple[str, str] | None:
+    def _plc_archive_key(summary: InvoiceSummary) -> tuple[str, str, str] | None:
         invoice_no = str(summary.invoice_number or summary.id or "").strip()
         order_ref = str(summary.order_reference or invoice_no).strip()
-        return (order_ref, invoice_no) if order_ref and invoice_no else None
+        return (order_ref, invoice_no, summary.id) if order_ref and invoice_no and summary.id else None
 
-    def _start_plc_archive_lookup(self, key: tuple[str, str]) -> None:
+    def _start_plc_archive_lookup(self, key: tuple[str, str, str]) -> None:
         if self._plc_archive_lookup_pending_key == key:
             existing_handle = self._plc_archive_lookup_handle
             if existing_handle is not None and existing_handle.running:
                 return
-        order_ref, invoice_no = key
+        order_ref, invoice_no, invoice_id = key
         generation = self._plc_archive_generation
-        summary = self._selected_summary()
-        invoice_id = summary.id if summary is not None else ""
 
         def job(token: CancelToken) -> _PlcArchiveLookup:
             token.raise_if_cancelled()
@@ -6956,8 +6955,15 @@ class RechnungenView(QWidget):
                 invoice_number=invoice_no,
             )
             token.raise_if_cancelled()
-            versions = documents.checksums(self._plc_label_archive.packing_lists_dir, invoice_id)
-            hashes = tuple((os.fspath(path), versions.get(path.name) or documents.digest(path)) for path in packing_lists)
+            try:
+                repo = self._container.resolve(PlcShipmentRepository)
+            except KeyError:
+                versions = documents.checksums(self._plc_label_archive.packing_lists_dir, invoice_id)
+            else:
+                repo.check_identity(invoice_id, invoice_no, order_ref)
+                versions = {row.archive_key: row.sha256 for row in repo.ledger.originals(repo.scope(invoice_id))
+                            if row.kind == "packing_list"}
+            hashes = tuple((os.fspath(path), versions.get(path.name, "")) for path in packing_lists)
             return _PlcArchiveLookup(
                 key=key, packing_hashes=hashes,
                 generation=generation,
@@ -7061,6 +7067,9 @@ class RechnungenView(QWidget):
             menu.clear()
             for position, path in enumerate(paths, start=1):
                 action = menu.addAction(self._packing_list_menu_label(path, position))
+                if menu is self._print_packing_lists_menu and not self._packing_hashes.get(path):
+                    action.setEnabled(False)
+                    action.setToolTip("Original ohne Prüfsumme · Belege prüfen")
                 action.triggered.connect(
                     lambda _checked=False, selected_path=path, selected_reference=reference, handler=callback:
                     handler(selected_path, selected_reference)
@@ -7092,6 +7101,8 @@ class RechnungenView(QWidget):
         try:
             dialog = PlcLabelPrintDialog(self._container, summary, parent=self, workspace=True)
             dialog._label_archive = self._plc_label_archive
+            dates = self._shipping_dates_cache.get(summary.id, {})
+            dialog._history.set_invoice_dates(dates.get("planned_date", ""), dates.get("shipped_date", ""))
             if self.sender() is self._view_plc_evidence_action:
                 dialog._tabs.setCurrentIndex(1)
             elif self._selected_plc_label_paths or self._selected_packing_list_paths:
@@ -7104,18 +7115,41 @@ class RechnungenView(QWidget):
             QMessageBox.warning(self, "PLC-Nachweis", f"Der Paketnachweis konnte nicht geladen werden: {exc}")
 
     def _open_archived_packing_list(self, path: str, _reference: str = "") -> None:
-        if not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
-            QMessageBox.warning(self, "Packliste öffnen", "Die archivierte Packliste konnte nicht geöffnet werden.")
+        expected = self._packing_hashes.get(path)
+        if expected is None:
+            return
+
+        def job() -> Path:
+            if expected:
+                return documents.verify(Path(path), expected)
+            if not Path(path).is_file():
+                raise FileNotFoundError("Archivkandidat fehlt")
+            return Path(path)
+
+        def display(result: object) -> None:
+            if path in self._packing_hashes and self._packing_hashes[path] == expected:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(result)))
+
+        worker = BackgroundWorker(job)
+        worker.signals.result.connect(display)
+        worker.signals.error.connect(self._on_archived_packing_list_reprint_error)
+        worker.start()
 
     def _reprint_archived_packing_list(self, path: str, reference: str) -> None:
         if self._archived_packing_list_worker is not None:
             return
 
         expected = self._packing_hashes.get(path, "")
+        summary = self._selected_summary()
+        if summary is None or not expected:
+            return
+        invoice_id = summary.id
 
         def job() -> str:
             documents.verify(Path(path), expected)
-            return queue_packing_lists(self._container, path, reference)
+            repo = self._container.resolve(PlcShipmentRepository)
+            original = shipment_documents.original_for_print(repo.ledger, repo.scope(invoice_id), Path(path))
+            return repo.ledger.queue(original, lambda _: queue_packing_lists(self._container, path, reference), reprint=True)
 
         worker = BackgroundWorker(job)
         worker.signals.result.connect(self._on_archived_packing_list_reprinted)
@@ -7132,7 +7166,23 @@ class RechnungenView(QWidget):
         if self._shutting_down or self._archived_plc_reprint_worker is not None:
             return
 
+        summary = self._selected_summary()
+
         def job() -> _ArchivedPlcReprintResult:
+            if summary is not None:
+                repo = self._container.resolve(PlcShipmentRepository)
+                scope = repo.scope(summary.id)
+                label = shipment_documents.original_for_print(repo.ledger, scope, Path(label_path), "label")
+                customs = None
+                if customs_path:
+                    customs = shipment_documents.original_for_print(repo.ledger, scope, Path(customs_path), "customs_print")
+                label_id = repo.ledger.queue(
+                    label, lambda _: queue_archived_plc_label(self._container, label_path, reference), reprint=True
+                )
+                customs_id = repo.ledger.queue(
+                    customs, lambda _: queue_archived_plc_customs(self._container, customs_path, reference), reprint=True
+                ) if customs else ""
+                return _ArchivedPlcReprintResult(label_id, customs_id)
             label_job_id = queue_archived_plc_label(self._container, label_path, reference)
             customs_job_id = (
                 queue_archived_plc_customs(self._container, customs_path, reference)
@@ -7269,8 +7319,23 @@ class RechnungenView(QWidget):
         self._open_archived_plc_label(path)
 
     def _open_archived_plc_label(self, path: str) -> None:
-        if not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
-            QMessageBox.warning(self, "PLC-PDF öffnen", "Das PLC-Label konnte nicht geöffnet werden.")
+        summary = self._selected_summary()
+        if summary is None:
+            return
+
+        def job() -> Path:
+            repo = self._container.resolve(PlcShipmentRepository)
+            return shipment_documents.original_for_print(repo.ledger, repo.scope(summary.id), Path(path), "label").path
+
+        def display(result: object) -> None:
+            current = self._selected_summary()
+            if current is not None and current.id == summary.id:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(result)))
+
+        worker = BackgroundWorker(job)
+        worker.signals.result.connect(display)
+        worker.signals.error.connect(self._on_archived_packing_list_reprint_error)
+        worker.start()
 
     def _on_open_plc_customs_clicked(self) -> None:
         path = str(self._selected_plc_customs_path or "").strip()

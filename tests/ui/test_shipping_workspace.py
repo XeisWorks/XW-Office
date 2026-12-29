@@ -76,6 +76,12 @@ def test_t14_native(qtbot, tmp_path, monkeypatch, qapp, theme, size):
         assert table.columnCount() == count + 4
         assert all(not table.isColumnHidden(column) for column in range(2, count + 2))
         assert table.verticalScrollBar().maximum() > 0
+        if count == 20:
+            table.horizontalScrollBar().setValue(table.horizontalScrollBar().maximum())
+            assert table.left.isVisible() and table.right.isVisible()
+            assert table.left.columnViewportPosition(0) == 0
+            assert table.right.columnViewportPosition(table.columnCount() - 1) == 0
+            assert table.right.geometry().right() == table.viewport().geometry().right()
         if count == 2:
             assert table.columnViewportPosition(3) + table.columnWidth(3) <= table.viewport().width()
             screenshots = Path(".tmp/shipping")
@@ -156,3 +162,50 @@ def test_t12_sevdesk(qtbot, tmp_path, monkeypatch):
     assert contexts[0].weight_kg is None
     with pytest.raises(ValueError):
         dialog._build_parcels_and_packing_lists(reference="RE-DEMO", package_type="PC")
+
+
+def test_t10_review_separate_approval(qtbot, monkeypatch, tmp_path, qapp):
+    from xw_office.ui.modules.rechnungen.article_review import ArticleReview
+    from PySide6.QtWidgets import QInputDialog
+
+    apply_app_theme(qapp, "dark_gold")
+    dialog = workspace(qtbot, monkeypatch, tmp_path, status="FULFILLED", size=4)
+    qtbot.waitUntil(lambda: dialog._history._worker is None)
+    review = ArticleReview(dialog)
+    qtbot.addWidget(review)
+    review.show()
+    qtbot.waitUntil(lambda: review.release.isEnabled())
+    assert review.table.item(0, 4).text() == "3"
+    assert not dialog._packing_print_btn.isEnabled()
+    review.grab().save(".tmp/shipping/review.png")
+    monkeypatch.setattr(QInputDialog, "getInt", lambda *args: (2, True))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *args: ("Nachlieferung bestätigt", True))
+    review.release.click()
+    qtbot.waitUntil(lambda: bool(dialog._release_id))
+    assert dialog._packing_open_quantities == [2, 0, 0, 0]
+    assert dialog._packing_print_btn.isEnabled()
+    assert not dialog._container.resolve(PlcShipmentRepository).progress("demo")[0]
+
+
+def test_t14_keyboard_edit(qtbot, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QLineEdit
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=1)
+    table = dialog._packing_table
+    table.setCurrentCell(1, 2)
+    table.setFocus()
+    qtbot.keyClick(table, Qt.Key.Key_F2)
+    editor = table.findChild(QLineEdit)
+    assert editor is not None
+    editor.setText("2")
+    qtbot.keyClick(editor, Qt.Key.Key_Escape)
+    qtbot.wait(30)
+    assert table.item(1, 2).text() == "3"
+    qtbot.keyClick(table, Qt.Key.Key_F2)
+    editor = table.findChild(QLineEdit)
+    editor.setText("2")
+    qtbot.keyClick(editor, Qt.Key.Key_Return)
+    qtbot.wait(30)
+    assert table.item(1, 2).text() == "2"
+    assert not list(tmp_path.rglob("*.pdf"))
+    assert dialog.isVisible()
