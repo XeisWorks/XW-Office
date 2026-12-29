@@ -2054,3 +2054,24 @@ test_shipping_workspace und allocation_correction. Nach Auslagerung der
 Testschritte und der Suche nach dem Tauschpartner wieder die Ausgangswerte
 9.05, 9.68 und 10. Safeguard für alle drei bestanden.
 Die Bedienbeobachtung durch eine Testperson bleibt offen.
+
+### T14 · Scanner bei Paketwechsel und Schließen des Verlaufs
+
+Ein unbestätigter Barcode blieb beim Paketwechsel stehen. Der Scanner
+leert die Eingabe jetzt bei geänderter Sendungs- oder Paket-ID. Der
+Tastaturtest wechselt per Pfeiltaste von Paket 1 zu Paket 2 und über
+die SKU-Suche zurück. Beide Wechsel leeren den Code vor der Bestätigung.
+Ein verspätetes Worker-Signal griff im ersten Lauf nach 29 bestandenen
+Tests auf eine bereits gelöschte Qt-Auswahl zu. Der Abschluss prüft
+jetzt die Gültigkeit des Dialogs vor dem Zugriff.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_workspace.py tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_timeline.py --tb=short -x
+```
+
+63 bestanden. Ruff und gezieltes mypy bestanden. CodeScene meldete
+zunächst Größen- und Komplexitätsgrenzen. Nach Auslagerung der
+Scannerauswahl und Testschritte erreichten plc_evidence_dialog,
+test_shipping_workspace und test_plc_evidence_dialog wieder 9.05,
+9.68 und 10. Das neue parcel_scanner erreichte 10. Safeguard 4/4
+bestanden. Die Bedienbeobachtung durch eine Testperson bleibt offen.

@@ -223,39 +223,9 @@ def test_t14_keyboard_edit(qtbot, monkeypatch, tmp_path):
     assert dialog.isVisible()
 
 
-def scan_first_package(qtbot, history, shipment):
-    history._search.setText("BK-01")
-    assert history._current_entry().package_number == 1
-    assert history._package.count() == 1
-    assert history._package.currentData() == (shipment, 1)
-    history._search.setText("XYZ")
-    history._reload()
-    qtbot.waitUntil(lambda: history._worker is None)
-    history._search.clear()
-    assert history._package.count() == 2
-    assert history._confirm.isEnabled()
-    history._code.setFocus()
-    qtbot.keyClicks(history._code, "A")
-    qtbot.keyClick(history._code, Qt.Key.Key_Return)
-    qtbot.waitUntil(lambda: history._worker is None)
-    assert history._current_entry().package_number == 2
-    assert history._code.hasFocus()
-
-
-def scan_remaining_codes(qtbot, history, repo):
-    for code in ("FOREIGN", "A", "B"):
-        assert history._code.hasFocus()
-        qtbot.keyClicks(history._code, code)
-        qtbot.keyClick(history._code, Qt.Key.Key_Return)
-        qtbot.waitUntil(lambda: history._worker is None)
-        if code != "B":
-            assert history._code.selectedText() == code
-            assigned = repo.list_parcel_evidence(invoice_id="demo", mode="LIVE")
-            assert [entry.tracking_code for entry in assigned] == ["A", ""]
-
-
 @pytest.mark.parametrize("confirmed", [True, False])
 def test_t14_scanner_reopen(qtbot, monkeypatch, tmp_path, confirmed):
+    from tests.ui.test_plc_evidence_dialog import scan_first_package, scan_remaining_codes
     from dataclasses import asdict
     from PySide6.QtWidgets import QMessageBox
     from xw_office.services.plc.packing_list import PackingListItem

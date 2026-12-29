@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from threading import Event
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QTimer, Qt
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -178,3 +178,41 @@ def test_evidence_repository_resolution_does_not_block_dialog_creation(qtbot) ->
     repository.release.set()
     qtbot.waitUntil(lambda: dialog._worker is None, timeout=2000)  # noqa: SLF001
     assert "PLC-1" in dialog._details.toPlainText()  # noqa: SLF001
+
+
+def scan_first_package(qtbot, history, shipment):
+    history._search.setText("BK-01")
+    assert history._current_entry().package_number == 1
+    assert history._package.currentData() == (shipment, 1)
+    history._search.setText("XYZ")
+    history._reload()
+    qtbot.waitUntil(lambda: history._worker is None)
+    history._search.clear()
+    assert history._confirm.isEnabled()
+    history._code.setFocus()
+    qtbot.keyClicks(history._code, "A")
+    qtbot.keyClick(history._package, Qt.Key.Key_Down)
+    assert history._current_entry().package_number == 2
+    assert not history._code.text()
+    qtbot.keyClicks(history._code, "B")
+    history._search.setText("BK-01")
+    assert not history._code.text()
+    history._search.clear()
+    history._code.setFocus()
+    qtbot.keyClicks(history._code, "A")
+    qtbot.keyClick(history._code, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert history._current_entry().package_number == 2
+    assert history._code.hasFocus()
+
+
+def scan_remaining_codes(qtbot, history, repo):
+    for code in ("FOREIGN", "A", "B"):
+        assert history._code.hasFocus()
+        qtbot.keyClicks(history._code, code)
+        qtbot.keyClick(history._code, Qt.Key.Key_Return)
+        qtbot.waitUntil(lambda: history._worker is None)
+        if code != "B":
+            assert history._code.selectedText() == code
+            assigned = repo.list_parcel_evidence(invoice_id="demo", mode="LIVE")
+            assert [entry.tracking_code for entry in assigned] == ["A", ""]

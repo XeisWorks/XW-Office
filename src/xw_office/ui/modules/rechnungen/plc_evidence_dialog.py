@@ -10,9 +10,11 @@ from collections.abc import Callable
 from pathlib import Path
 from xw_office.ui.modules.rechnungen.parcel_details import parcel_html, correction_notes
 from xw_office.ui.modules.rechnungen.parcel_heading import heading
+from xw_office.ui.modules.rechnungen.parcel_scanner import scanner_choices
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
+from shiboken6 import isValid
 from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtCore import QUrl
 from xw_office.services.plc import shipment_documents
@@ -33,6 +35,7 @@ class PlcEvidenceDialog(QDialog):
     write_state_changed = Signal(bool)
     print_reconciled = Signal()
     _next_open = ""
+    _scan_target: tuple[str, int | None] | None = None
     _refocus_code = False
     def __init__(
         self, repository: PlcShipmentRepository | Container, *, invoice_id: str,
@@ -381,13 +384,9 @@ class PlcEvidenceDialog(QDialog):
     def _render_scanner(self, entries: list[PlcParcelEvidence]) -> None:
         self._package.clear()
         self._scanner_rows.clear()
-        for entry in entries:
-            if not entry.package_number:
-                continue
-            if entry.available_codes and not entry.tracking_code:
-                key = (entry.shipment_id, entry.package_number)
-                self._scanner_rows[key] = self._package.count()
-                self._package.addItem(f"{entry.reference} · Paket {entry.package_number}", key)
+        for key, title in scanner_choices(entries):
+            self._scanner_rows[key] = self._package.count()
+            self._package.addItem(title, key)
         enabled = self._package.count() > 0
         self._package.setVisible(enabled)
         self._code.setVisible(enabled)
@@ -422,11 +421,7 @@ class PlcEvidenceDialog(QDialog):
     def _select_package(self, index: int) -> None:
         key = self._package.itemData(index)
         for row in range(self._list.count()):
-            value = self._list.item(row).data(Qt.ItemDataRole.UserRole)
-            if value < 0:
-                continue
-            entry = self._entries[value]
-            if (entry.shipment_id, entry.package_number) == key:
+            if self._list.item(row).data(Qt.ItemDataRole.UserRole + 1) == key:
                 self._list.setCurrentRow(row)
                 return
 
@@ -516,9 +511,13 @@ class PlcEvidenceDialog(QDialog):
         self._details.setHtml(title + self._parcel_html(entry))
         if self._search.text():
             self._details.find(self._search.text())
-        selection = self._scanner_rows.get((entry.shipment_id, entry.package_number), -1)
+        target = (entry.shipment_id, entry.package_number)
+        selection = self._scanner_rows.get(target, -1)
         if selection >= 0:
             self._package.setCurrentIndex(selection)
+        if target != self._scan_target:
+            self._code.clear()
+            self._scan_target = target
         self._show_scanner(selection >= 0)
         self._documents.setCurrentIndex(original_index(self._files, entry))
 
@@ -544,21 +543,24 @@ class PlcEvidenceDialog(QDialog):
             QMessageBox.warning(self, "PLC-Paketnachweis", str(exc))
 
     def _worker_finished(self, worker: BackgroundWorker) -> None:
+        if not isValid(self):
+            return
         if self._worker is worker:
             self._worker = None
         if self._write_worker is worker:
             self._write_worker = None
             self.write_state_changed.emit(False)
-        if self._reload_pending and not self._closing:
+        if self._closing:
+            return
+        if self._reload_pending:
             self._reload_pending = False
             self._reload()
             return
-        if not self._closing:
-            self._set_busy(False)
-            if self._refocus_code and self._code.isVisible():
-                self._code.setFocus()
-                self._code.selectAll()
-            self._refocus_code = False
+        self._set_busy(False)
+        if self._refocus_code and self._code.isVisible():
+            self._code.setFocus()
+            self._code.selectAll()
+        self._refocus_code = False
 
     def _start_worker(
         self,
