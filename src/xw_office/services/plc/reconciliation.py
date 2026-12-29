@@ -137,6 +137,7 @@ def check_release(session: Session, scope: Scope, packages: list[Any],
     items = [item for package in packages for item in package]
     ids = {item.get("release_id", "") for item in items}
     if ids == {""}:
+        release_guard.check_automatic(session, scope)
         return history
     if len(ids) != 1 or "" in ids:
         raise ValueError("Gemischte Freigaben")

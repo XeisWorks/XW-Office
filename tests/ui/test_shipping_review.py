@@ -441,3 +441,28 @@ def _resolve_print(qtbot, monkeypatch, dialog, path):
     assert dialog._packing_open_quantities == [6]
     assert dialog._packing_table.item(1, 2).text() == "6"
     assert not history._print_review.isVisible()
+
+
+
+def test_t10_remote_review_without_local_pdf(qtbot, monkeypatch, tmp_path):
+    from tests.shipping_history import demo_91
+    from xw_office.ui.modules.rechnungen.article_review import ArticleReview
+
+    first = workspace(qtbot, monkeypatch, tmp_path)
+    qtbot.waitUntil(lambda: first._history._worker is None)
+    repo = first._container.resolve(PlcShipmentRepository)
+    first.reject()
+    store, ordered = demo_91(tmp_path / "remote", repo, "42", "RE-DEMO-42")
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=4, quantities=list(ordered.values()))
+    qtbot.waitUntil(lambda: dialog._history._worker is None)
+    assert not dialog._history._files
+    assert not any(dialog._packing_open_quantities)
+    assert not dialog._packing_print_btn.isEnabled() and not dialog._send_btn.isEnabled()
+    review = ArticleReview(dialog)
+    qtbot.addWidget(review)
+    review.show()
+    qtbot.waitUntil(lambda: review.table.rowCount() == 4)
+    assert "50 ohne Zuordnung" in review.status.text()
+    assert len(store.read()) == 3
+    assert not repo.progress("demo")[0] and not repo.ledger.jobs(repo.scope("demo"))
+    assert not repo.shipment_count("demo")

@@ -224,10 +224,12 @@ class PlcShipmentRepository:
     def packing_progress(self, invoice_id: str, expected: dict[str, tuple[str, str, int]]
                          ) -> tuple[Counter[str], int]:
         from xw_office.services.plc.allocation import progress
+        from xw_office.services.plc.release_guard import check_automatic
 
         scope = self.scope(invoice_id)
         with self._scope() as session:
             shipping_print.check_print_state(session, scope.key)
+            check_automatic(session, scope)
             rows = shipping_adjustments.history(session, scope, include_pending=True)
             return progress(rows, expected)
 

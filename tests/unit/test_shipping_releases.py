@@ -167,6 +167,9 @@ def test_t10_correction_invalidates_other_workstation_approval(tmp_path):
     ordered = {"line": 10}
     review.append(pdf, match, ordered)
     assert approval.read()[0].base == 4
+    with pytest.raises(ValueError, match="Artikelabgleich"):
+        reserve(first, "unverified", item())
+    assert not first.shipment_count("demo")
     old = approval.approve("demo", {"line": 4}, ordered, "Ersatz")
     review.append(pdf, replace(match, base=3, reason="Korrektur"), ordered)
     assert not first.progress("demo")[0]
@@ -179,3 +182,27 @@ def test_t10_correction_invalidates_other_workstation_approval(tmp_path):
     assert totals(approval.read(), ordered) == {"line": (3, 0, 7)}
     new = approval.approve("demo", {"line": 4}, ordered, "Neu geprüft")
     assert reserve(first, "new", replace(item(), release_id=new)).state == "reserved"
+
+
+
+def test_t10_confirmed_manifest_allows_only_the_actual_remainder(tmp_path):
+    repo = repository(tmp_path)
+    scope = repo.scope("demo")
+    review = Review(tmp_path, "demo", ledger=repo.ledger, scope=scope)
+    pdf = PackingListService().generate_pdf((context(item()),), output_dir=tmp_path)
+    match = Match(documents.digest(pdf), 1, 1, 1, "line", 4, 0)
+    reserve(repo, "first", item())
+    repo.mark_created("first", tracking_codes=("A",), label_sha256="hash")
+    repo.set_packing_pdf_sha256("first", match.document)
+    review.append(pdf, match, {"line": 10})
+    expected = {"line": ("wix", "demo", 10)}
+    assert repo.packing_progress("demo", expected)[0] == {"line": 4}
+    with pytest.raises(ValueError):
+        reserve(repo, "excess", item(7))
+    review.append(pdf, replace(match, base=3, reason="Korrektur"), {"line": 10})
+    with pytest.raises(ValueError, match="Artikelabgleich"):
+        repo.packing_progress("demo", expected)
+    with pytest.raises(ValueError, match="Artikelabgleich"):
+        reserve(repo, "conflict", item(6))
+    review.append(pdf, replace(match, reason="Bestätigt"), {"line": 10})
+    assert reserve(repo, "rest", item(6)).state == "reserved"

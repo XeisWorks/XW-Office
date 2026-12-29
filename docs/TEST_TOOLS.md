@@ -2143,3 +2143,30 @@ bestanden. CodeScene erfasste reconciliation (8.4), release_guard (10),
 test_shipping_releases (10) und test_shipping_review (10). Nach Rücknahme
 des zusätzlichen Methodenarguments wieder Ausgangswerte. Safeguard 4/4
 bestanden. Die Beobachtung durch eine Testperson bleibt offen.
+
+### T10 · Gemeinsamer Abgleich ohne lokale Packliste
+
+test_t10_remote_review_without_local_pdf zeigte bei DEMO-91 zunächst
+100 vorbefüllte Stück trotz gespeichertem Abgleich mit 50 Basis und
+5 Gratis. Die direkte Reservierung war ebenfalls möglich. Jetzt bleiben
+Vorbelegung und Reservierung gesperrt. Der Abgleich zeigt weiterhin 50
+ohne Zuordnung. Kein Versand, Druck oder Fortschritt. Bei übereinstimmendem
+Manifest erlaubt test_t10_confirmed_manifest_allows_only_the_actual_remainder
+nach vier Stück genau sechs weitere. Eine widersprüchliche Korrektur sperrt
+beide Wege bis zur Klärung.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/unit/test_shipping_releases.py tests/unit/test_shipping_postgres.py tests/unit/test_shipping_evidence.py --tb=short -x
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_review.py tests/ui/test_shipping_dispatch.py --tb=short -x
+.venv/Scripts/python -m pytest -q tests/unit/test_shipping_releases.py tests/ui/test_shipping_review.py tests/ui/test_shipping_dispatch.py tests/unit/test_shipping_evidence.py --tb=short -x
+```
+
+Der erste kombinierte Lauf brach bei der Speicherbereinigung in einem
+BackgroundWorker mit einem Windows-Zugriffsfehler ab. Ursache ungeklärt.
+Die getrennten Läufe bestanden mit 72 Fachtests einschließlich PostgreSQL
+16 und 47 Qt-Tests. Der identische kombinierte Wiederholungslauf bestand
+mit 102 Tests. Lokaler PostgreSQL-Testcontainer entfernt. Ruff und gezieltes
+mypy bestanden. CodeScene erfasste plc_shipment (8.84), reconciliation
+(8.4), release_guard (10), test_shipping_review (10) und
+test_shipping_releases (10). Safeguard 5/5 bestanden. Die Beobachtung
+durch eine Testperson bleibt offen.

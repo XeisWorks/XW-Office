@@ -356,3 +356,11 @@ PC. Bei „Artikelabgleich geändert“ den Dialog schließen, **Belege prüfen*
 erneut öffnen und die geänderten Mengen kontrollieren. Für eine weiterhin
 erforderliche Lieferung die Freigabe neu erteilen. Frühere Freigaben ohne
 Prüfsumme des Abgleichs müssen ebenfalls erneut erteilt werden.
+
+Ein gemeinsamer Artikelabgleich bleibt auch sichtbar, wenn die betreffende
+Packliste nur auf einem anderen PC liegt. Die automatische Vorbelegung und
+Reservierung setzen voraus, dass die Zuordnung mit genau einem gespeicherten
+Paket übereinstimmt. Geprüft werden PDF-Prüfsumme, Paketnummer, Zeilen-ID,
+Basis und Gratisstücke. Bei Abweichungen **Belege prüfen** und eine tatsächlich
+erforderliche Lieferung separat freigeben. Die Zuordnung verändert den
+Versandstand allein durch das Erfassen nicht.
