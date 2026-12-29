@@ -496,13 +496,18 @@ def build_copilot_case_router(
 
         for product in found:
             resolved = provider_links(products, product.id, site_id=site_id, read_storefront=storefront)
+            catalog_price = None
             if not payload.selected_id and resolved["wix_editor_url"]:
                 parent_id = resolved["wix_editor_url"].rsplit("/", 1)[-1]
                 variants = wix_variant_links(raw_cache.get(parent_id), parent_id, site_id=site_id, query=query)
                 if variants:
                     links.extend(variants)
                     continue
+                live = wix_product_link(raw_cache.get(parent_id), parent_id, site_id=site_id, query=query)
+                if live and live["url"] == resolved["shop_url"]:
+                    catalog_price = live["catalog_price"]
             links.append({"id": str(product.id), "title": product.name, "sku": product.sku,
+                          "catalog_price": catalog_price,
                           "url": resolved["shop_url"] or "", "editor_url": resolved["wix_editor_url"],
                           "shop_status": resolved["shop_status"], "price": None,
                           "currency": "EUR", "imageUrl": "", "source": "wix"})

@@ -107,6 +107,21 @@ def _price(raw: dict[str, Any], external_id: str) -> float | None:
     return None
 
 
+def _single_print_price(raw: dict[str, Any], variants: list[Any]) -> float | None:
+    """Only a standalone print edition has an unambiguous product-level price."""
+    if len(variants) != 1 or raw.get("options") or raw.get("modifiers"):
+        return None
+    row = variants[0]
+    if not isinstance(row, dict) or row.get("choices"):
+        return None
+    variant_id = _guid(row.get("id"))
+    sku = str(row.get("sku") or "").strip()
+    if not variant_id or not sku or _purchase_status(raw, variant_id, sku, "print") != "confirmed_purchasable":
+        return None
+    price = _price(raw, variant_id)
+    return price if price is not None and round(price, 2) == price else None
+
+
 def wix_product_link(raw: dict[str, Any] | None, product_id: str, *, site_id: str,
                      query: str = "") -> dict[str, Any] | None:
     """A current Wix parent page, including products awaiting Hub reconciliation."""
@@ -131,6 +146,7 @@ def wix_product_link(raw: dict[str, Any] | None, product_id: str, *, site_id: st
     return {"id": f"wix:{product_id}", "title": title, "sku": sku, "url": url,
             "editor_url": f"https://manage.wix.com/dashboard/{site}/wix-stores/products/product/{product_id}",
             "shop_status": "confirmed_visible" if url else "invalid_url" if raw["visible"] else "hidden",
+            "catalog_price": _single_print_price(raw, variants) if url else None,
             "price": None, "currency": "EUR", "imageUrl": "", "source": "wix"}
 
 

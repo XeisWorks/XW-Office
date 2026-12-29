@@ -166,6 +166,26 @@ def test_invoice_link_only_uses_exact_invoice_and_linked_order():
         assert result["invoice"]["url"] == f"https://my.sevdesk.de/fi/{action}/type/RE/id/123"
 
 
+def test_standalone_print_price_requires_a_verified_wix_variant():
+    from xw_office.services.product_hub.copilot_search import wix_product_link
+
+    product_id, site_id, variant_id = (str(uuid.uuid4()) for _ in range(3))
+    row = {"id": variant_id, "sku": "DEMO-1", "inventoryStatus": {"inStock": True},
+           "price": {"actualPrice": {"amount": "42.90"}}}
+    raw = {"id": product_id, "name": "Testmarsch", "visible": True, "currency": "EUR",
+           "productType": "PHYSICAL", "url": {"url": "https://shop.example.test/test", "relativePath": "/test"},
+           "variantsInfo": {"variants": [row]}}
+    link = wix_product_link(raw, product_id, site_id=site_id)
+    assert link and link["catalog_price"] == 42.90 and link["price"] is None
+    for changes in ({"visible": False}, {"currency": "USD"}, {"productType": "DIGITAL"},
+                    {"options": [{"name": "Ausgabe"}]}, {"variantsInfo": {"variants": [row, row]}}):
+        link = wix_product_link({**raw, **changes}, product_id, site_id=site_id)
+        assert link and link["catalog_price"] is None
+    row["inventoryStatus"]["inStock"] = False
+    link = wix_product_link(raw, product_id, site_id=site_id)
+    assert link and link["catalog_price"] is None
+
+
 def test_unmapped_wix_product_is_found_and_revalidated_without_variant_claims():
     products = Mock()
     products.list_products.return_value = []
