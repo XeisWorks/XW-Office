@@ -321,3 +321,33 @@ def test_t10_two_releases_on_same_history(workstations, tmp_path):
         reserve(second, "two", replace(item(), release_id=keys[1]))
     assert second.shipment_count("demo") == 1
     assert second.progress("demo")[0]["line"] == 4
+
+
+def test_t06_unknown_print_blocks_other_documents_and_reservations(workstations, tmp_path):
+    from xw_office.repositories.shipping_print import PrintEvidence
+
+    first, second = workstations
+    scope = first.scope("demo")
+    original = shipment_documents.packing(first.ledger, scope, tmp_path, (context(item()),))
+    revised = shipment_documents.packing(second.ledger, scope, tmp_path, (context(item(3)),))
+    with pytest.raises(TimeoutError):
+        first.ledger.queue(original, lambda _: (_ for _ in ()).throw(TimeoutError()))
+    calls = []
+    with pytest.raises(ValueError, match="Druckausgang"):
+        second.ledger.queue(revised, lambda path: calls.append(path) or "unexpected")
+    with pytest.raises(ValueError, match="Druckausgang"):
+        reserve(second, "one", item())
+    assert not calls and not first.shipment_count("demo")
+    other_scope = second.scope("demo", "TEST")
+    other = shipment_documents.packing(second.ledger, other_scope, tmp_path / "test", (context(item()),))
+    assert second.ledger.queue(other, lambda _: "test-job") == "test-job"
+    other_invoice = second.reserve(request_key="other", invoice_id="other", invoice_number="RE-OTHER",
+                                   reference="OTHER", mode="LIVE", transport="webservice",
+                                   product_code="10", country_iso2="AT", parcel_snapshots=({"contents": []},))
+    assert other_invoice.state == "reserved"
+    pending, = first.ledger.jobs(scope)[original.id]
+    proof = PrintEvidence(pending.claim, original.id, original.sha256, "job", "Warteschlange 17")
+    second.ledger.reconcile_print(scope, proof)
+    assert first.ledger.queue(revised, lambda path: calls.append(path) or "job2") == "job2"
+    assert calls == [revised.path]
+    assert reserve(first, "one", item()).state == "reserved"

@@ -38,6 +38,17 @@ class PrintEvidence:
     source: str
 
 
+def check_print_state(session: Session, scope_key: str) -> None:
+    from xw_office.repositories.shipping_ledger import lock
+
+    lock(session, scope_key)
+    pending = select(ShippingPrint.claim).join(ShippingDocument).where(
+        ShippingDocument.scope == scope_key, ShippingPrint.job_id.is_(None)
+    )
+    if session.scalar(pending.limit(1)) is not None:
+        raise ValueError("Druckausgang unklar · Warteschlange prüfen")
+
+
 def _enqueue(document: Stored, claim: str, submit: Callable[[Path], str]) -> str:
     token = _active_claim.set(claim)
     try:

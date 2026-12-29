@@ -270,3 +270,52 @@ def verify_conflict(qtbot, dialog, monkeypatch, conflict):
     assert errors and not calls and not jobs
     assert not repo.ledger.originals(repo.scope("demo"))
     return repo
+
+
+@pytest.mark.parametrize("reason", ["pending", "print"])
+def test_t06_undecided_first_delivery_blocks_remainder(qtbot, monkeypatch, tmp_path, reason):
+    from dataclasses import asdict
+    from xw_office.services.plc import shipment_documents
+    from xw_office.services.plc.packing_list import PackingListContext, PackingListItem
+
+    owner = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
+    qtbot.waitUntil(lambda: owner._history._worker is None)
+    repo = owner._container.resolve(PlcShipmentRepository)
+    item = PackingListItem(4, "Bergklang", "A-01", "4", "wix", "DEMO", "line-0", 10, 4)
+    repo.reserve(request_key="first", invoice_id="demo", invoice_number="RE-DEMO-42",
+                 reference="42", mode="LIVE", transport="webservice", product_code="10", country_iso2="AT",
+                 parcel_snapshots=({"contents": [asdict(item)]},))
+    repo.mark_created("first", tracking_codes=("A",), label_sha256="hash",
+                      recovery_json="{}" if reason == "pending" else "")
+    if reason == "print":
+        context = PackingListContext("42", "RE-DEMO-42", "", 1, 1, None, (item,))
+        document = shipment_documents.packing(repo.ledger, repo.scope("demo"),
+                                              owner._label_archive.packing_lists_dir, (context,), "first")
+        with pytest.raises(TimeoutError):
+            repo.ledger.queue(document, lambda _: (_ for _ in ()).throw(TimeoutError()))
+    owner.reject()
+    reopened = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
+    qtbot.waitUntil(lambda: reopened._history._worker is None)
+    assert repo.progress("demo")[0]["line-0"] == 4
+    assert not any(reopened._packing_open_quantities)
+    assert not reopened._rest.isEnabled()
+    assert not reopened._packing_print_btn.isEnabled() and not reopened._step.isEnabled()
+    assert reopened._history._resume.isVisible() == (reason == "pending")
+    if reason == "print":
+        _resolve_print(qtbot, monkeypatch, reopened, document.path)
+
+
+def _resolve_print(qtbot, monkeypatch, dialog, path):
+    from PySide6.QtWidgets import QInputDialog, QMessageBox
+
+    history = dialog._history
+    history._documents.setCurrentIndex(next(i for i, (file, _) in enumerate(history._files) if file == path))
+    assert history._print_review.isVisible()
+    answers = iter(("job-17", "Spooler-Beleg 17"))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_: (next(answers), True))
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
+    history._print_review.click()
+    qtbot.waitUntil(lambda: history._worker is None and dialog._rest.isEnabled())
+    assert dialog._packing_open_quantities == [6]
+    assert dialog._packing_table.item(1, 2).text() == "6"
+    assert not history._print_review.isVisible()

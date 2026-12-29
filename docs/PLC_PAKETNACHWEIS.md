@@ -286,3 +286,13 @@ bearbeitete Teilmenge erhalten. Vor **PDF speichern**, **Packliste
 drucken** und der PLC-Einreichung prüft die Anwendung erneut die
 Auftrags-ID, Zeilen und Mengen, den Versandstand und die Archivbelege.
 Bei einer Änderung die Rechnung neu öffnen und die Belege prüfen.
+
+
+Nach einer erfolgreichen PLC-Antwort sind die Basisstücke angerechnet.
+Solange die Nachbereitung offen ist, bleibt **Rest packen** gesperrt.
+Ein ungeklärter Druckauftrag sperrt weitere Druckaufträge und neue
+Reservierungen derselben Rechnung im selben Betriebsmodus und Mandanten.
+Im Verlauf das betreffende Dokument wählen und den Druckauftrag anhand
+des Warteschlangenbelegs abgleichen. Nach dem Abgleich und gegebenenfalls
+**Nachbereitung fortsetzen** prüft XW-Office die noch verfügbaren Mengen
+erneut. Die Prüfung erzeugt keinen weiteren Auftrag.

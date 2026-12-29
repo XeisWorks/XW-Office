@@ -210,6 +210,16 @@ class PlcShipmentRepository:
         with self._scope() as session:
             return progress(shipping_adjustments.history(session, self.scope(invoice_id)), expected)
 
+    def packing_progress(self, invoice_id: str, expected: dict[str, tuple[str, str, int]]
+                         ) -> tuple[Counter[str], int]:
+        from xw_office.services.plc.allocation import progress
+
+        scope = self.scope(invoice_id)
+        with self._scope() as session:
+            shipping_print.check_print_state(session, scope.key)
+            rows = shipping_adjustments.history(session, scope, include_pending=True)
+            return progress(rows, expected)
+
     def reverse_allocation(self, invoice_id: str, change: shipping_adjustments.Reversal) -> None:
         with self._scope() as session:
             shipping_adjustments.reverse(session, self.scope(invoice_id), change)
@@ -220,9 +230,11 @@ class PlcShipmentRepository:
 
         lock(session, f"plc-invoice:{self.tenant}:{invoice_id}")
         packages: list[Any] = [snapshot["contents"] for snapshot in snapshots]
-        history = shipping_adjustments.history(session, self.scope(invoice_id), request_key)
+        scope = self.scope(invoice_id)
+        shipping_print.check_print_state(session, scope.key)
+        history = shipping_adjustments.history(session, scope, request_key)
         from xw_office.services.plc.reconciliation import check_release
-        history = check_release(session, self.scope(invoice_id), packages, history)
+        history = check_release(session, scope, packages, history)
         previous_orders = {(item.get("source"), item.get("order_id")) for _, items in history for item in items}
         request_orders = {(item.get("source"), item.get("order_id")) for items in packages for item in items}
         if len(previous_orders | request_orders) != 1:

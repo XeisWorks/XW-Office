@@ -30,6 +30,7 @@ from xw_office.core.worker import BackgroundWorker
 
 class PlcEvidenceDialog(QDialog):
     allocation_changed = Signal()
+    print_reconciled = Signal()
     _next_open = ""
     def __init__(
         self, repository: PlcShipmentRepository | Container, *, invoice_id: str,
@@ -147,8 +148,12 @@ class PlcEvidenceDialog(QDialog):
         scope = repo.scope(self._invoice_id, self._mode)
         self._start_worker(
             lambda: print_review.save(repo.ledger, scope, path, evidence),
-            lambda _: setattr(self, "_reload_pending", True), blocks_close=True,
+            self._print_reconciled, blocks_close=True,
         )
+
+    def _print_reconciled(self, _: object) -> None:
+        self._reload_pending = True
+        self.print_reconciled.emit()
 
     def _reissue_document(self) -> None:
         index = self._documents.currentIndex()

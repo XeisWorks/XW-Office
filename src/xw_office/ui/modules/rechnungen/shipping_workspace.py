@@ -44,6 +44,7 @@ def setup_workspace(dialog: PlcLabelPrintDialog) -> None:
     history.setWindowFlags(Qt.WindowType.Widget)
     history._review.clicked.connect(lambda: review(dialog))
     history._resume.clicked.connect(dialog._resume_pending)
+    history.print_reconciled.connect(dialog._load_context)
     dialog._rest = shipping_remainder.action(dialog)
     history.allocation_changed.connect(lambda: tabs.setTabEnabled(0, False))
     history_layout = history.layout()

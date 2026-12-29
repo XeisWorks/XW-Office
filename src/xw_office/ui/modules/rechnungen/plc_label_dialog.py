@@ -709,7 +709,7 @@ class PlcLabelPrintDialog(QDialog):
         repo.check_identity(self._summary.id, self._summary.invoice_number, order)
         source = "sevdesk" if context.source == "sevdesk" else "wix"
         expected = {item.line_item_id: (source, context.order_id, item.qty) for item in items if not item.is_digital}
-        sent, used_bonus = repo.progress(self._summary.id, expected)
+        sent, used_bonus = repo.packing_progress(self._summary.id, expected)
         shipment_documents.check_archive(
             repo.ledger, repo.scope(self._summary.id), self._label_archive, order, self._summary.invoice_number
         )
@@ -2486,6 +2486,7 @@ class PlcLabelPrintDialog(QDialog):
         def finished(message: object) -> None:
             self._status.setText(str(message))
             self._history._reload_pending = True
+            self._load_context()
 
         self._history._start_worker(job, finished, blocks_close=True)
 
