@@ -2101,3 +2101,22 @@ XML-Zeit sichtbar. Ruff und gezieltes mypy bestanden. CodeScene erfasste
 plc_evidence_dialog (9.05), test_shipping_keyboard (10) und das neue
 parcel_highlights (10). Safeguard 3/3 bestanden. Die Beobachtung durch
 eine Testperson bleibt offen.
+
+### T05 und T13 · Paketwechsel während der Originalprüfung
+
+test_t13_stale_original_after_parcel_switch hielt die PDF-Prüfung an.
+Beim Wechsel per Suche auf AM-02 öffnete die alte Antwort zunächst das
+PDF der vorherigen Sendung. Der Verlauf prüft vor der Übergabe an den
+PDF-Betrachter jetzt Sichtbarkeit, Dokumentauswahl und Paket. Bei Wechsel
+der Sendung, Wechsel innerhalb desselben PDF und Schließen des Dialogs
+blieb der Aufruf aus. Ein neuer Klick öffnete das richtige Original.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_timeline.py --tb=short -x
+.venv/Scripts/python -m pytest -q tests/ui/test_rechnungen_view_smoke.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py -k 't01 or t05 or t13 or t14' --tb=short -x
+```
+
+33 und 32 bestanden. Ruff und gezieltes mypy bestanden. CodeScene erfasste
+plc_evidence_dialog (9.05) und test_plc_evidence_dialog (10) vor und nach
+der Änderung. Safeguard 2/2 bestanden. Die Beobachtung durch eine
+Testperson bleibt offen.

@@ -338,6 +338,10 @@ class PlcEvidenceDialog(QDialog):
         path, checksum = self._files[index]
         entry, pages = self._current_entry(), self._pages
         def display(result: object) -> None:
+            if not isValid(self) or not self.isVisible():
+                return
+            if self._documents.currentIndex() != index or self._current_entry() is not entry:
+                return
             if isinstance(result, QUrl):
                 QDesktopServices.openUrl(result)
 

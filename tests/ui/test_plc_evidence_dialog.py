@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from threading import Event
 
+import pytest
+
 from PySide6.QtCore import QTimer, Qt
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -216,3 +218,42 @@ def scan_remaining_codes(qtbot, history, repo):
             assert history._code.selectedText() == code
             assigned = repo.list_parcel_evidence(invoice_id="demo", mode="LIVE")
             assert [entry.tracking_code for entry in assigned] == ["A", ""]
+
+
+
+@pytest.mark.parametrize("change", ["search", "same_pdf", "close"])
+def test_t13_stale_original_after_parcel_switch(qtbot, monkeypatch, tmp_path, change):
+    from tests.ui.test_shipping_timeline import timeline
+    from xw_office.ui.modules.rechnungen import plc_evidence_dialog
+
+    dialog, _ = timeline(qtbot, monkeypatch, tmp_path)
+    history = dialog._history
+    opened = []
+    entered, release = Event(), Event()
+    verify = plc_evidence_dialog.document_url
+
+    def delayed(*args):
+        entered.set()
+        assert release.wait(5)
+        return verify(*args)
+
+    monkeypatch.setattr(plc_evidence_dialog, "document_url", delayed)
+    monkeypatch.setattr(plc_evidence_dialog.QDesktopServices, "openUrl", opened.append)
+    if change == "same_pdf":
+        history._list.setCurrentRow(1)
+    history._open.click()
+    _assert_event_loop_responds(qtbot, entered)
+    if change == "close":
+        dialog.close()
+    else:
+        history._search.setText("AM-02")
+        assert history._current_entry().tracking_code == "B"
+    release.set()
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert not opened
+    if change == "close":
+        return
+    history._open.click()
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert len(opened) == 1
+    assert "RE-DEMO-42 - Packlisten" in opened[0].toLocalFile()
