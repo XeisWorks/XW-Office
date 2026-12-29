@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from dataclasses import asdict
 from decimal import Decimal
 import threading
 from pathlib import Path
@@ -49,6 +50,8 @@ class PlcShipmentService:
         packing_contexts: tuple[PackingListContext, ...] = (),
     ) -> PlcWebserviceResult:
         request_key = shipment.request_fingerprint()
+        if shipment.mode == "LIVE" and packing_contexts and self._audit_repository is None:
+            raise PlcSubmissionBlockedError("Gemeinsamer Versandstand fehlt")
         self._reserve(request_key, shipment, packing_contexts)
         try:
             result = self._webservice_client.submit(settings, shipment)
@@ -112,11 +115,9 @@ class PlcShipmentService:
                     "reference": parcel.reference,
                     "weight_kg": str(parcel.weight_kg),
                     "contents": [
-                        {
-                            "quantity": item.quantity,
-                            "display_quantity": item.display_quantity,
-                            "name": item.name,
-                            "sku": item.sku,
+                        asdict(item) if item.line_id else {
+                            "quantity": item.quantity, "display_quantity": item.display_quantity,
+                            "name": item.name, "sku": item.sku,
                         }
                         for item in by_number[index].items
                     ] if index in by_number else [],

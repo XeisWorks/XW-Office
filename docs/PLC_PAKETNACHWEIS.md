@@ -20,3 +20,30 @@ Artikel in `ColloArticleList` werden im aktuellen Webservice nur dort übertrage
 Vor dem Einsatz auf einer vorhandenen Datenbank `alembic upgrade head` ausführen. Die Migration `037_plc_parcel_evidence` legt die Paket- und Trackingtabellen an und erweitert `plc_shipment`. Frühere Labels haben keinen rückwirkend erzeugbaren strukturierten Paketinhalt; ihre archivierten PDFs bleiben einsehbar. Für automatische Trackingdaten ist ein Trackingdaten-Vertrag bzw. Zugang der Post erforderlich. Der Dateiimport funktioniert ohne direkte Schnittstellenfreischaltung, sobald eine originale XML-Datei vorliegt.
 
 Quellen: [PLC How-tos](https://www.post.at/-/media/dokumente/de/geschaeftlich/versenden/paket/howtos_plc_de.pdf), [Trackingdaten v2](https://assets.post.at/-/media/Dokumente/De/Geschaeftlich/Versenden/Paket/Trackingdaten_Kundeninfo_V2.pdf), [Event-/Reason-Liste](https://secure.post.at/downloads/EventReasonList.xlsx?modal=0), [Sendungsstatus](https://www.post.at/p/c/hilfe-sendungsstatus), [Post-API](https://customerservices.post.at/).
+
+
+## Pakete & Versand
+
+In RECHNUNGEN die Rechnung auswählen und **Pakete & Versand** öffnen.
+Der Reiter **Packen** zeigt die aktuelle Aufteilung. **Vorschau** erstellt
+eine temporäre Datei. **PDF speichern** archiviert die Fassung. **Packliste
+drucken** reiht die Liste ein. Das Erstellen eines Labels ist ein eigener
+Schritt über **Weiter zum PLC-Label**. Bei einem Paket bleibt der automatische
+Listendruck aus. Bei mehreren Paketen wird die identische, bereits eingereihte
+Version wiederverwendet.
+
+**Verlauf** zeigt Paketinhalt und Tracking. Strg+F führt zur Suche. Die
+Auswahl der offenen Pakete dient der Codezuordnung. Ein XML-Ereignis belegt
+nur den gemeldeten Vorgang. Eine elektronische Ankündigung ist keine Annahme.
+Bei lückenhafter Historie bleibt die automatische Zuordnung gesperrt.
+**Belege prüfen** dokumentiert die ausgewählte Auftragszeile und die Stelle
+im Original. Die Differenz ist eine fehlende Zuordnung. Der Abgleich
+verändert keine Liefermengen.
+
+Die lokale Ablage enthält Versionsdaten und Druckauftragskennungen unter
+packlists/.versions und den manuellen Abgleich unter packlists/.review.
+Bei unklarem Druckausgang die Warteschlange prüfen. Eine erneute Einreichung
+an PLC kann einen zusätzlichen Auftrag erzeugen. Die Nachbereitung im
+geöffneten Dialog verwendet die vorhandene Antwort. Die Datenbank benötigt
+Migration 042. Alte XML-Einträge ohne Betriebsmodus bleiben als LEGACY
+erhalten und sind im modusspezifischen Verlauf ausgeblendet.

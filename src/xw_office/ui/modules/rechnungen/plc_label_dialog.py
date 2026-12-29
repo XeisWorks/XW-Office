@@ -1,6 +1,13 @@
 """PLC label export dialog (ported from legacy Tkinter flow)."""
 from __future__ import annotations
 
+import math
+from tempfile import TemporaryDirectory
+from PySide6.QtWidgets import QTabWidget
+from xw_office.ui.modules.rechnungen.plc_evidence_dialog import PlcEvidenceDialog
+from xw_office.services.plc import allocation, documents
+from xw_office.repositories.plc_shipment import PlcShipmentRepository
+
 from xw_office.ui.widgets.semantic_text import set_text_role
 from xw_office.ui.widgets.actions import ActionButton
 
@@ -69,7 +76,7 @@ from xw_office.services.plc.customs_document import (
     load_customs_signature,
 )
 from xw_office.services.plc.label_archive import PlcLabelArchive
-from xw_office.services.plc.packing_list import PackingListContext, PackingListItem, PackingListService
+from xw_office.services.plc.packing_list import PackingListContext, PackingListItem
 from xw_office.services.plc.partial_fulfillment import PartialFulfillmentStore
 from xw_office.services.plc.service import PlcDuplicateShipmentError, PlcShipmentService
 from xw_office.services.plc.webservice import PlcWebserviceResult, webservice_settings_from_secrets
@@ -242,6 +249,8 @@ class _PlcDialogContext:
     email: str = ""
     source: str = "wix"
     open_quantities: list[int] | None = None
+    blocked: str = ""
+    order_id: str = ""
     partial_fulfillment_store: PartialFulfillmentStore | None = None
 
 
@@ -283,6 +292,15 @@ class _ArchivedReprintOutcome:
 
 
 class PlcLabelPrintDialog(QDialog):
+    _tab_selected: bool
+    _tabs: QTabWidget
+    _history: PlcEvidenceDialog
+    _totals: QLabel
+    _retry: ActionButton
+    _step: ActionButton
+    _preview_dir: TemporaryDirectory[str]
+    _undo: list[tuple[list[list[str]], list[str]]]
+
     _mail_ref_counters: dict[str, int] = {}
 
     def __init__(
@@ -294,10 +312,16 @@ class PlcLabelPrintDialog(QDialog):
         address_override_lines: list[str] | None = None,
         recipient_email: str = "",
         customs_only: bool = False,
+        workspace: bool = False,
     ) -> None:
         super().__init__(parent)
         self._container = container
         self._customs_only = customs_only
+        self._workspace = workspace
+        self._packing_only = workspace
+        self._warning_rows: list[tuple[str, str, str]] = []
+        self._confirmed_split = None
+        self._resume: tuple[PlcShipmentDraft, _PlcSendResult] | None = None
         self._manual_entry = summary is None
         self._summary = summary or InvoiceSummary(id="")
         self._load_worker: BackgroundWorker | None = None
@@ -328,6 +352,9 @@ class PlcLabelPrintDialog(QDialog):
         self.setMinimumWidth(960)
         self.resize(1180, 680)
         self._build_ui()
+        if workspace:
+            from xw_office.ui.modules.rechnungen.shipping_workspace import setup_workspace
+            setup_workspace(self)
         if self._customs_only:
             # PLC returns the official CN23 only from the direct webservice
             # response.  The import path cannot return that document.
@@ -363,7 +390,9 @@ class PlcLabelPrintDialog(QDialog):
             self._update_customs_visibility()
             self._status.setText("Adresse und Paketgewicht eingeben")
         else:
-            self._status.setText("Fenster bereit – Wix-Cache wird im Hintergrund gelesen …")
+            self._status.setText("Pakete werden geladen …" if workspace else "Fenster bereit – Wix-Cache wird im Hintergrund gelesen …")
+            self._send_btn.setEnabled(False)
+            self._packing_print_btn.setEnabled(False)
             # Let the dialog paint before cache I/O or a possible Wix request
             # starts. This keeps opening the popup independent of network speed.
             QTimer.singleShot(0, self._load_context)
@@ -524,6 +553,7 @@ class PlcLabelPrintDialog(QDialog):
         parcel_layout.addWidget(parcel_hint)
         self._packing_table = QTableWidget(0, 0, self._parcel_group)
         self._packing_table.setMinimumHeight(170)
+        self._packing_table.verticalHeader().setDefaultSectionSize(28)
         self._packing_table.verticalHeader().setVisible(False)
         self._packing_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
         self._packing_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -622,8 +652,8 @@ class PlcLabelPrintDialog(QDialog):
 
         self._print_actions = QHBoxLayout()
         self._print_actions.addStretch()
-        self._send_btn = ActionButton("Senden an PLC", "send", role="primary")
-        self._packing_print_btn = ActionButton("Packliste drucken", "print")
+        self._send_btn = ActionButton("Senden an PLC", "send", role="secondary" if self._workspace else "primary")
+        self._packing_print_btn = ActionButton("Packliste drucken", "print", role="primary" if self._workspace else "secondary")
         cancel_button = ActionButton("Abbrechen", "close")
         self._print_actions.addWidget(self._send_btn)
         self._print_actions.addWidget(self._packing_print_btn)
@@ -649,6 +679,9 @@ class PlcLabelPrintDialog(QDialog):
                 settings_repo,
             )
             order_number = summary.wix_order_number()
+            order_id = summary.id
+            blocked = ""
+            source = "none"
             address_lines: list[str] = []
             items: list[WixOrderItem] = []
             weight = 0.0
@@ -679,6 +712,10 @@ class PlcLabelPrintDialog(QDialog):
                     plc_context = plc_context if isinstance(plc_context, dict) else {}
                     order_number = str(meta.get("wix_order_number") or order_number or "").strip()
                     order_number = str(plc_context.get("order_number") or order_number).strip()
+                    order_id = str(meta.get("wix_order_id") or "")
+                    status = str(meta.get("wix_fulfillment_status") or "").upper()
+                    if status not in {"NOT_FULFILLED", "UNFULFILLED"} or not order_id:
+                        blocked = "Historie lückenhaft · Wix-Status prüfen · Belege prüfen"
                     email = str(plc_context.get("email") or "").strip()
                     shipping = str(meta.get("wix_shipping_address") or "").strip()
                     if shipping:
@@ -711,7 +748,11 @@ class PlcLabelPrintDialog(QDialog):
                         )
                         address_lines = list(work_context.shipping_address_lines)
                         email = work_context.customer_email.strip()
+                        if work_context.positions_error:
+                            blocked = "Rechnungspositionen konnten nicht geladen werden"
                         for position in work_context.positions:
+                            if position.kind == "product" and (position.synthetic_source_id or not position.quantity_is_integer):
+                                blocked = "Rechnungsposition prüfen · Zeilen-ID oder Stückzahl unklar"
                             if position.kind != "product" or position.quantity <= 0:
                                 continue
                             items.append(
@@ -731,26 +772,56 @@ class PlcLabelPrintDialog(QDialog):
                             max(1, int(item.qty or 1)) * float(item.unit_weight_kg or 0)
                             for item in items
                         )
-            open_quantities = self._open_quantities_for_items(
-                items,
-                order_number=order_number or summary.order_reference,
-                store=partial_fulfillments,
-            )
-            return _PlcDialogContext(
-                order_number=order_number,
-                address_lines=address_lines,
-                weight_kg=weight,
-                items=items,
-                email=email,
-                source=source,
-                open_quantities=open_quantities,
-                partial_fulfillment_store=partial_fulfillments,
+            return self._finish_context(
+                _PlcDialogContext(order_number, address_lines, weight, items, email, source,
+                                  blocked=blocked, order_id=order_id, partial_fulfillment_store=partial_fulfillments)
             )
 
         self._load_worker = BackgroundWorker(job)
         self._load_worker.signals.result.connect(self._on_context_loaded)
         self._load_worker.signals.error.connect(self._on_context_error)
         self._load_worker.start()
+
+    def _finish_context(self, context: _PlcDialogContext) -> _PlcDialogContext:
+        items = context.items
+        blocked = context.blocked
+        source = context.source
+        order_number = context.order_number
+        partial_fulfillments = context.partial_fulfillment_store
+        assert partial_fulfillments is not None
+        open_quantities = [0] * len(items)
+        if not blocked and items and not self._customs_only:
+            try:
+                open_quantities = self._safe_quantities(items, order_number, partial_fulfillments)
+            except (KeyError, ValueError) as exc:
+                blocked = f"Belege prüfen · {exc}"
+        if source == "none":
+            blocked = "Bestelldaten fehlen · Erneut laden"
+        weight = sum(qty * float(item.unit_weight_kg or 0)
+                     for qty, item in zip(open_quantities, items) if not item.is_digital)
+        if any(not item.unit_weight_kg for item in items if not item.is_digital):
+            weight = 0.0
+        return replace(context, weight_kg=weight, open_quantities=open_quantities, blocked=blocked)
+
+    def _safe_quantities(self, items: list[WixOrderItem], order: str,
+                         store: PartialFulfillmentStore) -> list[int]:
+        lines = [item.line_item_id for item in items if not item.is_digital]
+        if not all(lines) or len(set(lines)) != len(lines):
+            raise ValueError("Zeilen-ID fehlt oder ist doppelt")
+        if store.fulfilled_quantities(order) or store._decode(store._read_local()).get(order):
+            raise ValueError("Historischer Fortschritt muss abgeglichen werden")
+        repo = self._container.resolve(PlcShipmentRepository)
+        sent, _ = repo.progress(self._summary.id)
+        if set(sent) - set(lines):
+            raise ValueError("Auftragspositionen geändert")
+        if not sent and self._label_archive.find_all_for_invoice(
+            order_reference=order, invoice_number=self._summary.invoice_number
+        ):
+            raise ValueError("Label ohne Paketnachweis")
+        remaining = [item.qty - sent[item.line_item_id] for item in items]
+        if min(remaining) < 0:
+            raise ValueError("Widersprüchliche Mengen")
+        return remaining
 
     def _on_context_loaded(self, result: object) -> None:
         if not isinstance(result, _PlcDialogContext):
@@ -762,7 +833,7 @@ class PlcLabelPrintDialog(QDialog):
             self._address_edit.blockSignals(True)
             self._address_edit.setPlainText("\n".join(result.address_lines))
             self._address_edit.blockSignals(False)
-        if result.weight_kg > 0 and not self._weight_user_set:
+        if result.weight_kg > 0 and not self._weight_user_set and not self._workspace:
             self._weight_edit.setText(f"{result.weight_kg:.2f}".replace(".", ","))
         if result.email and not self._recipient_email.text().strip():
             self._recipient_email.setText(result.email)
@@ -796,11 +867,26 @@ class PlcLabelPrintDialog(QDialog):
             else f"Bereit ({source_label}) – keine physischen Wix-Positionen gefunden"
         )
 
+        if result.blocked:
+            self._status.setText(result.blocked)
+        elif not physical_count:
+            self._status.setText("Keine versandfähigen Artikel")
+        self._send_btn.setEnabled(self._customs_only or bool(physical_count and not result.blocked and any(self._packing_open_quantities)))
+        self._packing_print_btn.setEnabled(bool(physical_count and not result.blocked and any(self._packing_open_quantities)))
+        if self._workspace:
+            self._workspace_loaded()
+
+    def _workspace_loaded(self) -> None:
+        from xw_office.ui.modules.rechnungen.shipping_workspace import show_context
+        show_context(self)
+
     def _on_context_error(self, exc: Exception) -> None:
         logger.warning("PLC context load failed: %s", exc)
         self._sync_product_options()
         self._update_customs_visibility()
-        self._status.setText(f"Analyse konnte nicht vollständig geladen werden: {exc}")
+        self._status.setText(f"Laden fehlgeschlagen · {exc}")
+        if self._workspace:
+            self._retry.show()
 
     def _on_product_selected(self, _value: str) -> None:
         self._product_user_set = True
@@ -864,16 +950,16 @@ class PlcLabelPrintDialog(QDialog):
 
     def _set_multi_parcel_tools_visible(self, visible: bool) -> None:
         """Keep multi-parcel controls out of the single-parcel workflow."""
-        self._parcel_group.setVisible(visible)
+        self._parcel_group.setVisible(visible or self._workspace)
         self._auto_distribute_btn.setVisible(visible)
         label = self._plc_form.labelForField(self._auto_distribute_btn)
         if label is not None:
             label.setVisible(visible)
-        self._packing_print_btn.setVisible(visible)
+        self._packing_print_btn.setVisible(visible or self._workspace)
 
     def _snapshot_parcel_state(self) -> tuple[list[list[str]], list[str]] | None:
         """Return current parcel quantities/weights without the controls row."""
-        if self._parcel_rendered_package_count <= 1:
+        if self._packing_table.rowCount() == 0:
             return None
         physical_items = [item for item in self._packing_items if not item.is_digital]
         if self._packing_table.rowCount() != len(physical_items) + 1:
@@ -916,7 +1002,10 @@ class PlcLabelPrintDialog(QDialog):
                     source = self._split_package_quantity(row[column])
                     target = self._split_package_quantity(row[0]) if row else None
                     if source is None or target is None:
-                        continue
+                        self._package_count.blockSignals(True)
+                        self._package_count.setValue(old_count)
+                        self._package_count.blockSignals(False)
+                        return self._snapshot_parcel_state()
                     row[0] = self._format_package_quantity(target[0] + source[0], target[1] + source[1])
                 del row[package_count:]
             del weights[package_count:]
@@ -1058,15 +1147,17 @@ class PlcLabelPrintDialog(QDialog):
     def _rebuild_parcel_controls(self, *, state: tuple[list[list[str]], list[str]] | None = None) -> None:
         package_count = int(self._package_count.value())
         is_multiple = package_count > 1
-        self._set_multi_parcel_tools_visible(is_multiple)
-        self._weight_label.setText("Gesamtgewicht (kg):" if is_multiple else "Gewicht (kg):")
+        self._set_multi_parcel_tools_visible(is_multiple or bool(self._packing_items) or self._workspace)
+        self._weight_label.setText("Brutto kg" if self._workspace else "Gesamtgewicht (kg):" if is_multiple else "Gewicht (kg):")
         self._weight_edit.setReadOnly(is_multiple)
+        if self._workspace and package_count != self._parcel_rendered_package_count:
+            self._weight_edit.clear()
         self._weight_edit.setToolTip(
             "Wird aus den einzelnen Paketgewichten berechnet."
             if is_multiple
             else "Bruttogewicht der Sendung in Kilogramm."
         )
-        if not is_multiple:
+        if not is_multiple and not self._packing_items:
             self._packing_table.clear()
             self._packing_table.setRowCount(0)
             self._packing_table.setColumnCount(0)
@@ -1080,12 +1171,15 @@ class PlcLabelPrintDialog(QDialog):
         self._packing_table.blockSignals(True)
         self._packing_table.clear()
         add_column = 2 + package_count
-        self._packing_table.setColumnCount(add_column + 1)
+        self._packing_table.setColumnCount(add_column + 1 + int(self._workspace))
         self._packing_table.setHorizontalHeaderLabels(
             ["Produkt", "Bestellt / offen", *[f"Paket {number}" for number in range(1, package_count + 1)], "+"]
         )
+        if self._workspace:
+            self._packing_table.setHorizontalHeaderItem(add_column + 1, QTableWidgetItem("Rest"))
         self._packing_table.setRowCount(len(physical_items) + 1)
         self._packing_table.setRowHeight(0, 32)
+        self._packing_table.setRowHidden(0, self._workspace)
         for column in range(add_column + 1):
             controls_cell = QTableWidgetItem("")
             controls_cell.setFlags(controls_cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
@@ -1098,7 +1192,8 @@ class PlcLabelPrintDialog(QDialog):
             item_name = str(item.name or "Produkt").strip()
             if item.custom_piece_titles:
                 item_name = f"{item_name} – {', '.join(item.custom_piece_titles)}"
-            product_cell = QTableWidgetItem(item_name)
+            product_cell = QTableWidgetItem(f"{item.sku}    {item_name}" if self._workspace else item_name)
+            product_cell.setToolTip(f"{item.sku} · {item_name} · {item.line_item_id}")
             product_cell.setData(Qt.ItemDataRole.UserRole, item)
             product_cell.setFlags(product_cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self._packing_table.setItem(row, 0, product_cell)
@@ -1108,14 +1203,25 @@ class PlcLabelPrintDialog(QDialog):
             ordered_cell.setData(Qt.ItemDataRole.UserRole, {"ordered": ordered, "open": open_quantity})
             ordered_cell.setFlags(ordered_cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self._packing_table.setItem(row, 1, ordered_cell)
-            self._packing_table.setCellWidget(row, 1, self._ordered_open_widget(ordered, open_quantity))
+            if self._workspace:
+                ordered_cell.setText(str(open_quantity))
+                ordered_cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                ordered_cell.setToolTip(f"Bestellt {ordered} · zugeteilt {ordered - open_quantity}")
+                rest = QTableWidgetItem()
+                rest.setFlags(rest.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self._packing_table.setItem(row, add_column + 1, rest)
+            else:
+                self._packing_table.setCellWidget(row, 1, self._ordered_open_widget(ordered, open_quantity))
             for package_column in range(package_count):
                 previous = (
                     saved_quantities[item_index][package_column]
                     if item_index < len(saved_quantities) and package_column < len(saved_quantities[item_index])
                     else str(open_quantity if package_column == 0 else 0)
                 )
-                self._packing_table.setItem(row, 2 + package_column, QTableWidgetItem(previous))
+                cell = QTableWidgetItem(previous)
+                cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                cell.setData(Qt.ItemDataRole.AccessibleTextRole, f"{item_name} Paket {package_column + 1} {previous}")
+                self._packing_table.setItem(row, 2 + package_column, cell)
         header = self._packing_table.horizontalHeader()
         header.setStretchLastSection(False)
         for column in range(add_column):
@@ -1129,10 +1235,24 @@ class PlcLabelPrintDialog(QDialog):
             self._packing_table.resizeColumnToContents(column)
             self._packing_table.setColumnWidth(column, max(self._packing_table.columnWidth(column) + 16, 118))
         self._packing_table.setColumnWidth(add_column, 52)
-        self._refresh_parcel_header_delete_buttons(package_count)
+        if self._workspace:
+            self._packing_table.setHorizontalHeaderItem(1, QTableWidgetItem("Offen"))
+            self._packing_table.setColumnWidth(1, 80)
+            self._packing_table.setColumnWidth(add_column + 1, 70)
+            self._packing_table.setColumnWidth(0, 265)
+            for column in range(2, add_column):
+                self._packing_table.setColumnHidden(column, False)
+            self._packing_table.setColumnHidden(add_column, True)
+            self._packing_table.setColumnHidden(add_column + 1, False)
+        self._refresh_parcel_header_delete_buttons(0 if self._workspace else package_count)
         self._packing_table.blockSignals(False)
 
         self._clear_parcel_weight_inputs()
+        if not is_multiple:
+            self._parcel_rendered_package_count = 1
+            if self._workspace:
+                self._update_parcel_summaries()
+            return
         for number in range(1, package_count + 1):
             row_widget = QWidget(self._parcel_group)
             row_layout = QHBoxLayout(row_widget)
@@ -1169,6 +1289,9 @@ class PlcLabelPrintDialog(QDialog):
     def _update_parcel_summaries(self, _item: QTableWidgetItem | None = None) -> None:
         """Show the actual contents beside each parcel's narrow weight field."""
         package_count = int(self._package_count.value())
+        if self._workspace and hasattr(self, "_totals"):
+            from xw_office.ui.modules.rechnungen.shipping_workspace import update_totals
+            update_totals(self)
         if package_count <= 1 or len(self._parcel_contents_labels) != package_count:
             return
         for package_index, label in enumerate(self._parcel_contents_labels):
@@ -1183,6 +1306,10 @@ class PlcLabelPrintDialog(QDialog):
                     continue
                 lines.append(f"{quantity_cell.text().strip()} × {product_cell.text().strip()}")
             text = "\n".join(lines) if lines else "Keine Produkte zugeordnet"
+            if self._workspace:
+                label.setToolTip(text)
+                label.setText(f"{len(lines)} Positionen")
+                continue
             label.setText(text)
             label.setToolTip(text)
 
@@ -1299,6 +1426,14 @@ class PlcLabelPrintDialog(QDialog):
             )
             return
 
+        if self._workspace:
+            state = self._snapshot_parcel_state()
+            if state and any("+" in value for row in state[0] for value in row):
+                self._status.setText("Gratisstücke manuell verschieben")
+                return
+            from xw_office.ui.modules.rechnungen.shipping_workspace import confirm_distribution
+            if not confirm_distribution(self, bin_weights):
+                return
         self._package_count.blockSignals(True)
         self._package_count.setValue(len(bins))
         self._package_count.blockSignals(False)
@@ -1420,6 +1555,12 @@ class PlcLabelPrintDialog(QDialog):
             weights = [edit.text() for edit in self._parcel_weight_edits]
         else:
             weights = [self._weight_edit.text()]
+        try:
+            if not all(math.isfinite(float(weight.replace(",", "."))) for weight in weights):
+                raise ValueError
+        except ValueError:
+            self._price_label.setText("Preis: —")
+            return
         quotes = [
             quote_plc_price(
                 product_id=product.get("product_id"),
@@ -1467,6 +1608,7 @@ class PlcLabelPrintDialog(QDialog):
 
     def _update_customs_visibility(self) -> None:
         needs_customs = self._current_country_group() == "NON_EU"
+        needs_customs = needs_customs and not self._packing_only
         self._customs_group.setVisible(needs_customs)
         self._customs_print_options.setVisible(needs_customs and self._transport_combo.currentData() == "webservice")
         if self._customs_only:
@@ -1675,19 +1817,13 @@ class PlcLabelPrintDialog(QDialog):
         return self._customer_type_b2b.isChecked()
 
     def _allocation_warning_rows(self) -> list[tuple[str, str, str]]:
-        """Turn validation messages into compact, operator-readable table rows."""
-        rows: list[tuple[str, str, str]] = []
-        pattern = re.compile(r"^'(?P<name>.+?)': aufgeteilt (?P<assigned>\d+), offen (?P<open>\d+)")
-        for warning in self._last_allocation_warnings:
-            match = pattern.match(warning)
-            if match:
-                rows.append((match["name"], match["assigned"], match["open"]))
-            else:
-                rows.append((warning.rstrip("."), "–", "leer"))
-        return rows
+        return self._warning_rows
 
     def _confirm_allocation_warnings(self, *, action: str) -> bool:
         if not self._last_allocation_warnings:
+            return True
+        split = self._snapshot_parcel_state()
+        if split == self._confirmed_split:
             return True
         rows = self._allocation_warning_rows()
         assigned_total = sum(int(assigned) for _name, assigned, _open in rows if assigned.isdigit())
@@ -1750,17 +1886,21 @@ class PlcLabelPrintDialog(QDialog):
         buttons.addStretch()
         cancel = ActionButton("Zurück und prüfen", "close")
         cancel.clicked.connect(dialog.reject)
-        proceed = ActionButton(f"{action} trotzdem", "alert", role="warning")
-        proceed.setDefault(True)
+        proceed = ActionButton("Teillieferung bestätigen", "alert", role="warning")
+        proceed.setAutoDefault(False)
+        cancel.setDefault(True)
         proceed.clicked.connect(dialog.accept)
         buttons.addWidget(cancel)
         buttons.addWidget(proceed)
         layout.addLayout(buttons)
-        return dialog.exec() == QDialog.DialogCode.Accepted
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self._confirmed_split = split
+            return True
+        return False
 
     def _capture_pending_fulfillment(self) -> tuple[str, dict[str, int]]:
         quantities: dict[str, int] = {}
-        if self._package_count.value() == 1:
+        if self._package_count.value() == 1 and not self._packing_table.rowCount():
             physical_items = [item for item in self._packing_items if not item.is_digital]
             for index, item in enumerate(physical_items):
                 dispatched = self._open_quantity_for_item(index, item)
@@ -1790,11 +1930,12 @@ class PlcLabelPrintDialog(QDialog):
         reference: str,
         package_type: str,
         allow_partial: bool = False,
+        list_only: bool = False,
     ) -> tuple[tuple[PlcParcel, ...], tuple[PackingListContext, ...]]:
         """Validate the visible parcel split and retain its exact print content."""
         self._last_allocation_warnings = ()
         package_count = int(self._package_count.value())
-        if package_count == 1:
+        if package_count == 1 and not self._packing_table.rowCount():
             weight = self._gross_weight_kg()
             if weight is None:
                 raise ValueError("Bitte Gewicht angeben.")
@@ -1826,102 +1967,15 @@ class PlcLabelPrintDialog(QDialog):
 
         if self._packing_table.rowCount() <= 1:
             raise ValueError("Für mehrere Pakete wurden keine physischen Artikel gefunden.")
-        if len(self._parcel_weight_edits) != package_count:
+        if package_count > 1 and len(self._parcel_weight_edits) != package_count:
             raise ValueError("Paketgewichte bitte erneut eingeben.")
 
-        assignments: list[list[PackingListItem]] = [[] for _ in range(package_count)]
-        allocation_warnings: list[str] = []
-        ordered_total = 0
-        bonus_total = 0
-        position_number = 0
-        for row in range(self._packing_table.rowCount()):
-            product_cell = self._packing_table.item(row, 0)
-            ordered_cell = self._packing_table.item(row, 1)
-            item = product_cell.data(Qt.ItemDataRole.UserRole) if product_cell is not None else None
-            if not isinstance(item, WixOrderItem):
-                # First row holds the clear/delete/add controls.
-                continue
-            position_number += 1
-            quantity_state = ordered_cell.data(Qt.ItemDataRole.UserRole) if ordered_cell is not None else None
-            if isinstance(quantity_state, dict):
-                ordered = int(quantity_state.get("ordered", 0))
-                open_quantity = int(quantity_state.get("open", ordered))
-            else:
-                try:
-                    ordered = int(str(ordered_cell.text() if ordered_cell is not None else ""))
-                except ValueError as exc:
-                    raise ValueError(f"Position {position_number}: Bestellmenge ist ungültig.") from exc
-                open_quantity = ordered
-            quantities: list[int] = []
-            bonus_quantities: list[int] = []
-            for package_index in range(package_count):
-                cell = self._packing_table.item(row, 2 + package_index)
-                parsed = self._split_package_quantity(str(cell.text() if cell is not None else ""))
-                if parsed is None:
-                    raise ValueError(
-                        f"Position {position_number}, Paket {package_index + 1}: Bitte eine ganze Stückzahl "
-                        "oder das B2B-Format 10+1 eintragen."
-                    )
-                quantity, bonus_quantity = parsed
-                quantities.append(quantity)
-                bonus_quantities.append(bonus_quantity)
-            if sum(quantities) != open_quantity:
-                name = str(product_cell.text() if product_cell is not None else f"Position {position_number}")
-                warning = f"'{name}': aufgeteilt {sum(quantities)}, offen {open_quantity} (bestellt {ordered})."
-                if not allow_partial:
-                    raise ValueError(warning)
-                allocation_warnings.append(warning)
-            ordered_total += open_quantity
-            bonus_total += sum(bonus_quantities)
-            name = str(getattr(item, "name", "") or (product_cell.text() if product_cell is not None else "Produkt")).strip()
-            if getattr(item, "custom_piece_titles", None):
-                name = f"{name} – {', '.join(item.custom_piece_titles)}"
-            sku = str(getattr(item, "sku", "") or "").strip()
-            for package_index, (quantity, bonus_quantity) in enumerate(zip(quantities, bonus_quantities)):
-                physical_quantity = quantity + bonus_quantity
-                if physical_quantity:
-                    assignments[package_index].append(
-                        PackingListItem(
-                            quantity=physical_quantity,
-                            display_quantity=self._format_package_quantity(quantity, bonus_quantity),
-                            name=name,
-                            sku=sku,
-                        )
-                    )
-
-        if bonus_total:
-            if not self._is_b2b_packing_order():
-                raise ValueError("Das Format 10+1 ist nur für B2B-Bestellungen erlaubt.")
-            maximum_bonus = ordered_total // 10
-            if bonus_total > maximum_bonus:
-                raise ValueError(
-                    f"B2B-Gratisstücke: maximal {maximum_bonus} bei {ordered_total} bestellten Produkten erlaubt; "
-                    f"eingetragen sind {bonus_total}."
-                )
-
-        weights: list[float] = []
-        for package_index, edit in enumerate(self._parcel_weight_edits):
-            try:
-                weight = float(edit.text().strip().replace(",", "."))
-            except ValueError as exc:
-                raise ValueError(f"Paket {package_index + 1}: Gewicht ist ungültig.") from exc
-            if weight <= 0:
-                raise ValueError(f"Paket {package_index + 1}: Gewicht muss größer als 0 sein.")
-            if weight > _MAX_PARCEL_GROSS_WEIGHT_KG + 0.0001:
-                raise ValueError(
-                    f"Paket {package_index + 1}: Gewicht {weight:.2f} kg überschreitet die 12-kg-Grenze."
-                )
-            weights.append(weight)
-        self._weight_edit.setText(f"{sum(weights):.2f}".replace(".", ","))
-
+        assignments = self._assignments(package_count, allow_partial)
+        weights = self._packing_weights(package_count, list_only)
         parcels: list[PlcParcel] = []
         contexts: list[PackingListContext] = []
         for package_index, (parcel_items, weight) in enumerate(zip(assignments, weights), start=1):
-            if not parcel_items:
-                if not allow_partial:
-                    raise ValueError(f"Paket {package_index} enthält keine Artikel.")
-                allocation_warnings.append(f"Paket {package_index} enthält keine zugeordneten Artikel.")
-            parcel_reference = clean_reference(f"{reference}-P{package_index}")
+            parcel_reference = reference if package_count == 1 else clean_reference(f"{reference}-P{package_index}")
             parcels.append(PlcParcel(weight_kg=weight, package_type=package_type, reference=parcel_reference))
             contexts.append(
                 PackingListContext(
@@ -1930,23 +1984,80 @@ class PlcLabelPrintDialog(QDialog):
                     customer_name=self._summary.contact_name,
                     package_number=package_index,
                     package_count=package_count,
-                    weight_kg=weight,
+                    weight_kg=weight or None,
                     items=tuple(parcel_items),
                 )
             )
-        self._last_allocation_warnings = tuple(allocation_warnings)
         return tuple(parcels), tuple(contexts)
+
+    def _assignments(self, package_count: int, allow_partial: bool) -> list[list[PackingListItem]]:
+        assignments: list[list[PackingListItem]] = [[] for _ in range(package_count)]
+        rows = []
+        available = []
+        physical_items = [item for item in self._packing_items if not item.is_digital]
+        for index, item in enumerate(physical_items):
+            row = []
+            for column in range(package_count):
+                field = self._packing_table.item(index + 1, column + 2)
+                if field is None:
+                    raise ValueError("Paketmenge fehlt")
+                try:
+                    row.append(allocation.parse(field.text()))
+                except ValueError:
+                    self._packing_table.setCurrentCell(index + 1, column + 2)
+                    raise
+            rows.append(row)
+            available.append(self._open_quantity_for_item(index, item))
+        rest = allocation.validate(rows, available, self._is_b2b_packing_order())
+        self._warning_rows = []
+        for index, (item, row) in enumerate(zip(physical_items, rows)):
+            name = item.name or "Produkt"
+            if item.custom_piece_titles:
+                name += " – " + ", ".join(item.custom_piece_titles)
+            if rest[index]:
+                self._warning_rows.append((name, str(available[index] - rest[index]), str(available[index])))
+            for column, cell in enumerate(row):
+                if cell.physical:
+                    assignments[column].append(PackingListItem(
+                        quantity=cell.physical, base=cell.base, bonus=cell.bonus, ordered=item.qty,
+                        line_id=item.line_item_id or "", order_id=self._context.order_id,
+                        source="sevdesk" if self._context.source == "sevdesk" else "wix",
+                        display_quantity=str(cell), name=name, sku=str(item.sku or ""),
+                    ))
+        if self._warning_rows and not allow_partial:
+            raise ValueError("Teillieferung bestätigen")
+        self._last_allocation_warnings = tuple(
+            f"'{name}': aufgeteilt {assigned}, offen {limit}." for name, assigned, limit in self._warning_rows
+        )
+        return assignments
+
+    def _packing_weights(self, package_count: int, list_only: bool) -> list[float]:
+        weights: list[float] = []
+        for package_index, edit in enumerate(self._parcel_weight_edits if package_count > 1 else [self._weight_edit]):
+            if list_only and not edit.text().strip():
+                weights.append(0.0)
+                continue
+            try:
+                weight = float(edit.text().strip().replace(",", "."))
+            except ValueError as exc:
+                raise ValueError(f"Paket {package_index + 1}: Gewicht ist ungültig.") from exc
+            if weight <= 0 or not math.isfinite(weight):
+                raise ValueError(f"Paket {package_index + 1}: Gewicht muss größer als 0 sein.")
+            if package_count > 1 and weight > _MAX_PARCEL_GROSS_WEIGHT_KG + 0.0001:
+                raise ValueError(
+                    f"Paket {package_index + 1}: Gewicht {weight:.2f} kg überschreitet die 12-kg-Grenze."
+                )
+            weights.append(weight)
+        if package_count > 1 and all(weights):
+            self._weight_edit.setText(f"{sum(weights):.2f}".replace(".", ","))
+
+        return weights
 
     def _print_packing_lists(self) -> None:
         """Print the current multi-parcel packing lists without creating a PLC shipment."""
-        if self._packing_print_worker is not None:
+        if self._has_active_write_worker():
             return
-        if self._package_count.value() < 2:
-            QMessageBox.information(
-                self,
-                "Packliste",
-                "Eine Packliste kann erstellt werden, sobald mindestens zwei Pakete angelegt sind.",
-            )
+        if self._context.blocked:
             return
         product = self._find_product()
         package_type = str(product.get("pakettyp") or "PC").strip() or "PC"
@@ -1955,7 +2066,7 @@ class PlcLabelPrintDialog(QDialog):
             _parcels, packing_contexts = self._build_parcels_and_packing_lists(
                 reference=reference,
                 package_type=package_type,
-                allow_partial=True,
+                allow_partial=True, list_only=True,
             )
             if not self._confirm_allocation_warnings(action="Packliste drucken"):
                 return
@@ -1968,8 +2079,8 @@ class PlcLabelPrintDialog(QDialog):
         self._status.setText("Packlisten-PDF wird erstellt und Druckauftrag eingereiht...")
 
         def job() -> _PackingPrintResult:
-            pdf_path = PackingListService().generate_pdf(packing_contexts, output_dir=output_dir)
-            job_id = queue_packing_lists(self._container, pdf_path, reference)
+            document = documents.version(output_dir, self._summary.id or reference, packing_contexts)
+            job_id = document.queue(lambda path: queue_packing_lists(self._container, path, reference))
             return _PackingPrintResult(len(packing_contexts), job_id)
 
         worker = BackgroundWorker(job)
@@ -1986,7 +2097,7 @@ class PlcLabelPrintDialog(QDialog):
             self._on_packing_lists_print_error(RuntimeError("Ungueltige Packlisten-Druckantwort"))
             return
         self._status.setText(
-            f"{payload.packing_list_count} Packlisten an Drucker übergeben "
+            f"{payload.packing_list_count} Packlisten eingereiht "
             f"(Druckauftrag {payload.job_id[:8]}…)."
         )
 
@@ -1997,17 +2108,19 @@ class PlcLabelPrintDialog(QDialog):
     def _on_packing_lists_print_finished(self, worker: BackgroundWorker) -> None:
         if self._packing_print_worker is worker:
             self._packing_print_worker = None
-        self._packing_print_btn.setEnabled(True)
+        self._packing_print_btn.setEnabled(not self._context.blocked)
+        if self._workspace:
+            self._update_parcel_summaries()
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self._has_active_write_worker():
+        if self._has_active_write_worker() or (self._workspace and self._history._write_worker is not None):
             event.ignore()
             self._status.setText("Der laufende Versand-/Druckauftrag wird noch abgeschlossen.")
             return
         super().closeEvent(event)
 
     def reject(self) -> None:
-        if self._has_active_write_worker():
+        if self._has_active_write_worker() or (self._workspace and self._history._write_worker is not None):
             self._status.setText("Der laufende Versand-/Druckauftrag wird noch abgeschlossen.")
             return
         super().reject()
@@ -2024,6 +2137,15 @@ class PlcLabelPrintDialog(QDialog):
         )
 
     def _send_to_plc(self) -> None:
+        if self._has_active_write_worker():
+            return
+        if self._resume:
+            self._on_send_result(*self._resume)
+            return
+        if not self._manual_entry and not self._customs_only and (
+            self._context.blocked or not self._packing_table.rowCount()
+        ):
+            return
         if self._manual_entry:
             missing_fields = [
                 label
@@ -2099,6 +2221,9 @@ class PlcLabelPrintDialog(QDialog):
         invoice_number = self._summary.invoice_number or self._summary.id or ref
         articles: list[PlcCustomsArticle] = []
         if address_group == "NON_EU":
+            if self._last_allocation_warnings or any(item.bonus for c in packing_contexts for item in c.items):
+                QMessageBox.warning(self, "Zoll", "Zollpositionen für Teilmengen und Gratisstücke prüfen")
+                return
             try:
                 articles = self._build_customs_articles()
             except ValueError as exc:
@@ -2126,7 +2251,7 @@ class PlcLabelPrintDialog(QDialog):
             return
 
         transport = str(self._transport_combo.currentData() or "webservice")
-        self._pending_packing_contexts = () if self._customs_only else packing_contexts
+        self._pending_packing_contexts = () if self._customs_only or self._manual_entry else packing_contexts
         if self._customs_only:
             self._pending_fulfillment_order, self._pending_fulfillment_quantities = "", {}
         else:
@@ -2167,12 +2292,6 @@ class PlcLabelPrintDialog(QDialog):
                 import_dir = DEFAULT_PLC_IMPORT_DIR if shipment.mode == "LIVE" else DEFAULT_TEST_PLC_IMPORT_DIR
             config = PlcConfig(mode=shipment.mode, import_dir=import_dir)
             path = write_import_file(build_polling_lines(config, shipment), import_dir, f"plc_{shipment.reference}")
-            if shipment.mode == "LIVE":
-                try:
-                    invoice_service: InvoiceProcessingService = self._container.resolve(InvoiceProcessingService)
-                    invoice_service.mark_plc_shipping_lane(shipment.invoice_id)
-                except Exception as exc:  # noqa: BLE001 - preserve a successfully written import file.
-                    logger.warning("PLC dispatch plan could not be synchronized: %s", exc)
             return _PlcSendResult(transport="polling", reference=shipment.reference, polling_path=str(path))
 
         self._send_worker = BackgroundWorker(job)
@@ -2193,7 +2312,7 @@ class PlcLabelPrintDialog(QDialog):
             worker is not None and worker.isRunning()
             for worker in (self._send_worker, self._finalize_worker, self._archived_reprint_worker)
         )
-        self._send_btn.setEnabled(not active)
+        self._send_btn.setEnabled(not active and not self._context.blocked)
         self._customs_abandon_check.setEnabled(not active)
 
     def _on_send_result(self, shipment: PlcShipmentDraft, result: object) -> None:
@@ -2224,10 +2343,9 @@ class PlcLabelPrintDialog(QDialog):
             return
         if self._finalize_worker is not None:
             return
+        self._resume = (shipment, result)
         packing_contexts = tuple(self._pending_packing_contexts)
         customs_only = self._customs_only
-        fulfillment_order = self._pending_fulfillment_order
-        fulfillment_quantities = dict(self._pending_fulfillment_quantities)
         self._pending_fulfillment_order = ""
         self._pending_fulfillment_quantities = {}
         self._send_btn.setEnabled(False)
@@ -2256,7 +2374,10 @@ class PlcLabelPrintDialog(QDialog):
 
                 service: PlcShipmentService | None = None
                 if archive_path is not None:
-                    label_job_id = self._queue_webservice_label(archive_path, shipment.reference)
+                    label_job_id = documents.archived_job(
+                        archive_path, shipment.request_fingerprint(),
+                        lambda path: self._queue_webservice_label(path, shipment.reference),
+                    )
                     service = self._container.resolve(PlcShipmentService)
                     service.mark_print_queued(shipment, label_job_id)
                     if shipment.mode == "LIVE":
@@ -2265,49 +2386,29 @@ class PlcLabelPrintDialog(QDialog):
                             invoice_service.mark_plc_shipping_lane(shipment.invoice_id)
                         except Exception as exc:  # noqa: BLE001 - a created carrier label must stay successful.
                             logger.warning("PLC dispatch plan could not be synchronized: %s", exc)
-                    if fulfillment_order and fulfillment_quantities:
-                        try:
-                            partial_fulfillments = self._partial_fulfillments
-                            if partial_fulfillments is None:
-                                try:
-                                    settings_repo = self._container.resolve(SettingKvRepository)
-                                except KeyError:
-                                    settings_repo = None
-                                partial_fulfillments = PartialFulfillmentStore(
-                                    Path(__file__).resolve().parents[4]
-                                    / "state"
-                                    / "plc_partial_fulfillments.json",
-                                    settings_repo,
-                                )
-                            partial_fulfillments.add_dispatched_quantities(
-                                fulfillment_order,
-                                fulfillment_quantities,
-                            )
-                        except Exception:  # noqa: BLE001 - keep the existing warning-only policy.
-                            logger.exception("Could not persist partial PLC fulfillment")
                 if customs_print_path is not None:
-                    customs_job_id = self._queue_customs_document(
-                        customs_print_path,
-                        shipment.reference,
+                    customs_job_id = documents.archived_job(
+                        customs_print_path, shipment.request_fingerprint(),
+                        lambda path: self._queue_customs_document(path, shipment.reference),
                     )
 
-                if (
-                    len(shipment.parcels) >= 2
-                    and packing_contexts
-                    and any(context.items for context in packing_contexts)
-                ):
-                    packing_list_path = PackingListService().generate_pdf(
-                        packing_contexts,
-                        output_dir=self._label_archive.packing_lists_dir,
+                if packing_contexts and any(context.items for context in packing_contexts):
+                    document = documents.existing(
+                        self._label_archive.packing_lists_dir, shipment.invoice_id, packing_contexts
                     )
-                    if service is None:
-                        service = self._container.resolve(PlcShipmentService)
-                    service.record_packing_pdf(shipment, packing_list_path)
-                    packing_list_job_id = queue_packing_lists(
-                        self._container,
-                        packing_list_path,
-                        shipment.reference,
-                    )
+                    if document is None and len(shipment.parcels) >= 2:
+                        document = documents.version(
+                            self._label_archive.packing_lists_dir, shipment.invoice_id, packing_contexts
+                        )
+                    if document is not None:
+                        packing_list_path = document.path
+                        if service is None:
+                            service = self._container.resolve(PlcShipmentService)
+                        service.record_packing_pdf(shipment, packing_list_path)
+                        if len(shipment.parcels) >= 2:
+                            packing_list_job_id = document.queue(
+                                lambda path: queue_packing_lists(self._container, path, shipment.reference)
+                            )
                 tracking = ", ".join(webservice_result.tracking_codes) or "ohne Trackingcode"
                 return _PlcFinalizeOutcome(
                     reference=shipment.reference,
@@ -2350,6 +2451,7 @@ class PlcLabelPrintDialog(QDialog):
             self._on_plc_finalize_error(RuntimeError("Ungültiges PLC-Nachbereitungsergebnis"))
             return
         if payload.error:
+            self._send_btn.setText("Nachbereitung fortsetzen")
             self._status.setText(
                 "Zollerklärung erstellt, Druckauftrag fehlgeschlagen"
                 if self._customs_only
@@ -2410,6 +2512,7 @@ class PlcLabelPrintDialog(QDialog):
             payload.packing_list_path,
             payload.packing_list_job_id,
         )
+        self._resume = None
         self._show_success_overlay(
             "Zollerklärung erstellt"
             if self._customs_only
@@ -2682,9 +2785,7 @@ class PlcLabelPrintDialog(QDialog):
     @staticmethod
     def _append_reference_suffix(value: object, suffix: str) -> str:
         cleaned = clean_reference(value)
-        match = re.search(r"-(\d{1,2})$", cleaned)
-        if match and 2 <= int(match.group(1)) <= 99:
-            cleaned = cleaned[:match.start()]
+
         base = cleaned.strip(" -")
         next_value = f"{base}-{suffix}" if base else suffix
         return clean_reference(next_value)

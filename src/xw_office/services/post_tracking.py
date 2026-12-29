@@ -20,6 +20,7 @@ class PostTrackingEvent:
     event_city: str
     event_country: str
     source_sha256: str
+    source_time: str = ""
 
 
 def parse_post_tracking_xml(raw: bytes) -> tuple[PostTrackingEvent, ...]:
@@ -67,7 +68,7 @@ def parse_post_tracking_xml(raw: bytes) -> tuple[PostTrackingEvent, ...]:
             event_type=event_type.upper(), event_reason=child_text(node, "ParcelEventReasonCode").upper(),
             event_postal_code=child_text(node, "EventPostalCode"),
             event_city=child_text(node, "EventCity"),
-            event_country=child_text(node, "EventCountry"), source_sha256=digest,
+            event_country=child_text(node, "EventCountry"), source_sha256=digest, source_time=timestamp,
         ))
     expected = child_text(header, "EventCount")
     if expected and expected.isdigit() and int(expected) != len(events):

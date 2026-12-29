@@ -5,7 +5,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 import re
-from typing import Any
+from collections.abc import Iterator
+from functools import lru_cache
+import fitz  # type: ignore[import-untyped]
 
 
 @dataclass(frozen=True)
@@ -16,6 +18,12 @@ class PackingListItem:
     name: str
     sku: str = ""
     display_quantity: str = ""
+    source: str = ""
+    order_id: str = ""
+    line_id: str = ""
+    ordered: int = 0
+    base: int = 0
+    bonus: int = 0
 
 
 @dataclass(frozen=True)
@@ -27,7 +35,7 @@ class PackingListContext:
     customer_name: str
     package_number: int
     package_count: int
-    weight_kg: float
+    weight_kg: float | None
     items: tuple[PackingListItem, ...]
 
 
@@ -37,158 +45,95 @@ class PackingListService:
     def generate_pdf(self, contexts: tuple[PackingListContext, ...], *, output_dir: Path) -> Path:
         if not contexts:
             raise ValueError("Mindestens eine Packliste wird benötigt")
-        try:
-            import fitz  # type: ignore[import-untyped]
-        except Exception as exc:  # pragma: no cover - dependency is mandatory in production.
-            raise RuntimeError("PyMuPDF für Packlisten-PDF nicht verfügbar") from exc
-
         output_dir.mkdir(parents=True, exist_ok=True)
         reference = self._safe_part(contexts[0].reference, "unbekannte-bestellung")
         invoice = self._safe_part(contexts[0].invoice_number, "unbekannte-rechnung")
-        # Keep every version beside the PLC archives.  The stable order and
-        # invoice prefix lets the invoice view find it years later, while the
-        # timestamp keeps a deliberate reprint from overwriting its history.
-        target = output_dir / (
-            f"{reference} - {invoice} - Packlisten - {datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.pdf"
-        )
-        root = Path(__file__).resolve().parents[4]
-        logo_path = root / "icons" / "logo NEU.png"
-
-        a5_portrait_width, a5_portrait_height = fitz.paper_size("a5")
-        a6_width = a5_portrait_height / 2
-        a6_height = a5_portrait_width
-        document = fitz.open()
-        for index in range(0, len(contexts), 2):
-            # Use exact A5 geometry. The two half-pages are each A6 portrait.
-            page = document.new_page(width=a5_portrait_height, height=a5_portrait_width)
-            self._draw_slip(page, fitz.Rect(0, 0, a6_width, a6_height), contexts[index], logo_path)
-            if index + 1 < len(contexts):
-                self._draw_slip(
-                    page,
-                    fitz.Rect(a6_width, 0, a6_width * 2, a6_height),
-                    contexts[index + 1],
-                    logo_path,
-                )
-            page.draw_line(
-                (a6_width, 7),
-                (a6_width, a6_height - 7),
-                color=(0.72, 0.72, 0.72),
-                width=0.7,
-                dashes="[2 2] 0",
-            )
-        document.set_metadata({"title": "XeisWorks Packlisten", "producer": "XW-Office PLC PackingList"})
-        document.save(str(target))
-        document.close()
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        target = output_dir / f"{reference} - {invoice} - Packlisten - {stamp}.pdf"
+        width, height = reversed(fitz.paper_size("a5"))
+        with fitz.open() as document:
+            for index, slip in enumerate(self._sections(contexts)):
+                if index % 2 == 0:
+                    page = document.new_page(width=width, height=height)
+                    page.draw_line((width / 2, 7), (width / 2, height - 7), dashes="[2 2] 0")
+                self._draw_slip(page, index % 2 * width / 2, slip)
+            document.set_metadata({"title": "XeisWorks Packlisten", "producer": "XW-Office PLC PackingList"})
+            data = document.tobytes()
+        with target.open("xb") as handle:
+            handle.write(data)
         return target
 
     @staticmethod
-    def _draw_slip(page: Any, rect: Any, context: PackingListContext, logo_path: Path) -> None:
-        import fitz
+    @lru_cache(maxsize=512)
+    def _char_width(char: str) -> float:
+        font = fitz.Font("helv")
+        if not font.has_glyph(ord(char)):
+            raise ValueError(f"Zeichen kann nicht gedruckt werden: {char}")
+        return float(font.text_length(char, fontsize=8))
 
-        area = fitz.Rect(rect)
-        margin = 15
-        left = area.x0 + margin
-        right = area.x1 - margin
-        red = (0.84, 0.09, 0.09)
-        ink = (0.08, 0.08, 0.08)
+    @classmethod
+    def _wrap(cls, value: str, width: float) -> Iterator[str]:
+        for paragraph in value.splitlines():
+            line = ""
+            used = 0.0
+            for char in paragraph:
+                size = cls._char_width(char)
+                if used + size > width:
+                    yield line
+                    line = ""
+                    used = 0.0
+                used += size
+                line += char
+            if line:
+                yield line
 
-        page.draw_rect(area, color=(0.82, 0.82, 0.82), width=0.6)
-        header_left = area.x0 + 9
-        header_right = area.x1 - 8
-        logo_width = 105
-        header_top = area.y0 + 9
-        if logo_path.is_file():
-            page.insert_image(
-                fitz.Rect(header_right - logo_width, header_top, header_right, header_top + 48),
-                filename=str(logo_path),
-                keep_proportion=True,
-            )
-        page.insert_textbox(
-            fitz.Rect(header_left, header_top + 11, header_right - logo_width - 7, header_top + 38),
-            "PACKLISTE",
-            fontsize=14,
-            fontname="hebo",
-            color=ink,
-        )
-        parcel_header_top = area.y0 + 64
-        parcel_header_height = 20
-        parcel_title = f"PAKET {context.package_number} VON {context.package_count}"
-        page.draw_rect(
-            fitz.Rect(left, parcel_header_top, right, parcel_header_top + parcel_header_height),
-            color=red,
-            fill=red,
-        )
-        parcel_title_width = fitz.get_text_length(parcel_title, fontname="hebo", fontsize=12)
-        page.insert_text(
-            (left + (right - left - parcel_title_width) / 2, parcel_header_top + 14),
-            parcel_title,
-            fontsize=12,
-            fontname="hebo",
-            color=(1, 1, 1),
-        )
-        meta = [
-            f"Bestellung: {context.reference or '-'}",
-            f"Rechnung: {context.invoice_number or '-'}",
-            f"Kunde: {context.customer_name or '-'}",
-            f"Paketgewicht: {context.weight_kg:.2f} kg",
-        ]
-        page.insert_textbox(fitz.Rect(left, area.y0 + 93, right, area.y0 + 144), "\n".join(meta), fontsize=7.6, color=(0.18, 0.18, 0.18))
+    @classmethod
+    def _sections(cls, contexts: tuple[PackingListContext, ...]) -> Iterator[
+        tuple[PackingListContext, int, int, list[tuple[str, str]]]
+    ]:
+        for context in contexts:
+            rows: list[tuple[str, str]] = []
+            for item in context.items:
+                quantity = item.display_quantity or str(item.quantity)
+                lines = list(cls._wrap(f"{item.name} · {item.sku}" if item.sku else item.name, 216))
+                if not lines or item.quantity <= 0:
+                    raise ValueError("Ungültige Packlistenposition")
+                rows.extend((quantity if i == 0 else "", line) for i, line in enumerate(lines))
+            if not rows:
+                raise ValueError("Leeres Paket")
+            count = (len(rows) + 22) // 23
+            for index in range(count):
+                yield context, index + 1, count, rows[index * 23:(index + 1) * 23]
 
-        y = area.y0 + 154
-        page.draw_rect(fitz.Rect(left, y, right, y + 18), color=red, fill=red)
-        page.insert_text((left + 6, y + 12), "Menge", fontsize=7.2, fontname="hebo", color=(1, 1, 1))
-        page.insert_text((left + 47, y + 12), "Inhalt", fontsize=7.2, fontname="hebo", color=(1, 1, 1))
-        y += 18
-        items = context.items or (PackingListItem(0, "Keine Artikel zugeordnet"),)
-        footer_y = area.y1 - 34
-        max_printed_items = 16
-        displayed_items = items[:max_printed_items]
-        overflow_count = len(items) - len(displayed_items)
-        rows_bottom = footer_y - (18 if overflow_count else 8)
-        available_height = max(0, rows_bottom - y)
-        row_height = min(22, available_height / max(1, len(displayed_items)))
-        quantity_font_size = min(8.5, max(5.3, row_height * 0.39))
-        product_font_size = min(7.1, max(5.0, row_height * 0.32))
-        for row, item in enumerate(displayed_items):
-            fill = (0.975, 0.975, 0.975) if row % 2 else (1, 1, 1)
-            page.draw_rect(fitz.Rect(left, y, right, y + row_height), color=(0.86, 0.86, 0.86), fill=fill, width=0.3)
-            quantity = item.display_quantity or str(item.quantity)
-            quantity_width = fitz.get_text_length(quantity, fontname="hebo", fontsize=quantity_font_size)
-            page.insert_text(
-                (left + 22 - quantity_width / 2, y + row_height * 0.68),
-                quantity,
-                fontsize=quantity_font_size,
-                fontname="hebo",
-                color=ink,
-            )
-            product = " · ".join(part for part in (item.name, item.sku) if part)[:95]
-            page.insert_textbox(
-                fitz.Rect(left + 47, y + 1, right - 5, y + row_height - 1),
-                product,
-                fontsize=product_font_size,
-                color=ink,
-            )
-            y += row_height
-        if overflow_count:
-            page.insert_textbox(
-                fitz.Rect(left, y + 4, right, y + 16),
-                f"+ {overflow_count} weitere Position(en)",
-                fontsize=6.2,
-                color=(0.35, 0.35, 0.35),
-            )
+    @staticmethod
+    def _draw_slip(
+        page: fitz.Page, x: float, section: tuple[PackingListContext, int, int, list[tuple[str, str]]],
+    ) -> None:
+        context, number, count, rows = section
+        def draw(left: float, top: float, width: float, value: str, size: float = 8, bold: bool = False) -> None:
+            font = "hebo" if bold else "helv"
+            if fitz.get_text_length(value, fontname=font, fontsize=size) > width:
+                raise ValueError(f"Packliste: Text zu breit ({value})")
+            if page.insert_text((x + left, top + size), value, fontsize=size, fontname=font) != 1:
+                raise ValueError(f"Packliste: Text passt nicht in den Druckbereich ({value})")
 
-        page.draw_line((left, footer_y), (right, footer_y), color=(0.72, 0.72, 0.72), width=0.5)
-        page.insert_textbox(
-            fitz.Rect(left, footer_y + 5, right, area.y1 - 7),
-            f"XeisWorks · erstellt {datetime.now().strftime('%d.%m.%Y')}",
-            fontsize=6.7,
-            align=1,
-            color=(0.3, 0.3, 0.3),
-        )
+        draw(15, 14, 260, "PACKLISTE", 14, True)
+        draw(15, 38, 260, f"PAKET {context.package_number} VON {context.package_count}    ·    Blatt {number} von {count}", 12, True)
+        weight = f"{context.weight_kg:.2f} kg" if context.weight_kg else "Gewicht nicht erfasst"
+        for index, value in enumerate((context.reference, context.invoice_number, weight)):
+            draw(15, 62 + index * 13, 266, value)
+        draw(15, 110, 44, "Menge", bold=True)
+        draw(62, 110, 220, "Inhalt", bold=True)
+        for index, (quantity, content) in enumerate(rows):
+            top = 126 + index * 12
+            if quantity:
+                draw(15, top, 44, quantity, bold=True)
+            draw(62, top, 220, content)
+        draw(15, 406, 260, f"XeisWorks · erstellt {datetime.now():%d.%m.%Y}", 7)
 
     @staticmethod
     def _safe_part(value: object, fallback: str) -> str:
         text = str(value or "").strip()
         text = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "-", text)
         text = re.sub(r"\s+", " ", text).strip(" .-")
-        return (text or fallback)[:80]
+        return (text or fallback)[:100]

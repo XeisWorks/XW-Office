@@ -1,0 +1,378 @@
+"""Invoice-local packing and shipment history using the existing PLC editor."""
+from __future__ import annotations
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QHBoxLayout, QInputDialog, QLabel, QMessageBox, QTabWidget, QVBoxLayout, QWidget,
+)
+
+from xw_office.core.worker import BackgroundWorker
+from xw_office.services.plc import allocation, documents
+from xw_office.ui.modules.rechnungen.plc_evidence_dialog import PlcEvidenceDialog
+from xw_office.ui.widgets.actions import ActionButton
+
+if TYPE_CHECKING:
+    from xw_office.ui.modules.rechnungen.plc_label_dialog import PlcLabelPrintDialog
+
+
+def setup_workspace(dialog: PlcLabelPrintDialog) -> None:
+    dialog.setWindowTitle("Pakete & Versand")
+    root = dialog.layout()
+    assert isinstance(root, QVBoxLayout)
+    tabs = dialog._tabs = QTabWidget(dialog)
+    header = QLabel(f"Pakete & Versand    ·    Rechnung {dialog._summary.invoice_number or dialog._summary.id}")
+    header.setStyleSheet("font-size: 18px; font-weight: 700")
+    root.insertWidget(0, header)
+    root.insertWidget(1, tabs, 1)
+    page = QWidget()
+    layout = QVBoxLayout(page)
+    tabs.addTab(page, "Packen")
+    history = dialog._history = PlcEvidenceDialog(
+        dialog._container, invoice_id=dialog._summary.id, invoice_number=dialog._summary.invoice_number,
+        parent=dialog, mode="LIVE", reference=dialog._summary.wix_order_number() or dialog._summary.invoice_number,
+        archive=dialog._label_archive,
+    )
+    history.setWindowFlags(Qt.WindowType.Widget)
+    history._review.clicked.connect(lambda: review(dialog))
+    tabs.addTab(history, "Verlauf")
+    dialog._tab_selected = False
+    tabs.tabBarClicked.connect(lambda _: setattr(dialog, "_tab_selected", True))
+    for widget in (dialog._form_scroll, dialog._customs_print_options):
+        layout.addWidget(widget)
+    layout.addLayout(dialog._print_actions)
+    toolbar = QHBoxLayout()
+    layout.insertLayout(0, toolbar)
+    for widget in (dialog._package_count, dialog._weight_edit, dialog._auto_distribute_btn, dialog._status):
+        row = dialog._plc_form.takeRow(widget)
+        if row.labelItem and widget is not dialog._weight_edit:
+            label = row.labelItem.widget()
+            if label is not None:
+                label.deleteLater()
+    toolbar.addWidget(QLabel("Pakete"))
+    toolbar.addWidget(dialog._package_count)
+    add = ActionButton("+ Paket", "draft")
+    add.clicked.connect(dialog._add_parcel)
+    toolbar.addWidget(add)
+    remove = ActionButton("Paket entfernen", "close")
+    remove.clicked.connect(lambda: dialog._delete_parcel(dialog._package_count.value() - 1))
+    toolbar.addWidget(remove)
+    toolbar.addWidget(dialog._weight_label)
+    dialog._package_count.setFixedWidth(72)
+    dialog._weight_edit.setFixedWidth(85)
+    toolbar.addWidget(dialog._weight_edit)
+    toolbar.addWidget(dialog._auto_distribute_btn)
+    toolbar.addStretch()
+    dialog._totals = QLabel()
+    dialog._totals.setWordWrap(True)
+    layout.insertWidget(1, dialog._totals)
+    dialog._status.setWordWrap(True)
+    layout.insertWidget(3, dialog._status)
+    dialog._retry = ActionButton("Erneut laden", "refresh")
+    dialog._retry.clicked.connect(dialog._load_context)
+    dialog._retry.hide()
+    toolbar.addWidget(dialog._retry)
+    tools = QHBoxLayout()
+    layout.insertLayout(1, tools)
+    tools.addStretch()
+    for title, action in (
+        ("Verschieben", lambda: move(dialog)),
+        ("Rest in Paket 1", lambda: fill(dialog)),
+        ("Vorschau", lambda: output(dialog, True)),
+        ("PDF speichern", lambda: output(dialog, False)),
+    ):
+        button = ActionButton(title, "file")
+        button.clicked.connect(action)
+        tools.addWidget(button)
+    dialog._plc_panel.hide()
+    dialog._weight_label.setText("Brutto kg")
+    dialog._packing_table.horizontalHeader().setFixedHeight(34)
+    dialog._packing_table.setMinimumHeight(170)
+    dialog._packing_table.setAlternatingRowColors(True)
+    dialog._packing_table.cellDoubleClicked.connect(lambda row, col: article(dialog, row, col))
+    dialog._packing_table.itemChanged.connect(lambda _: remember(dialog))
+    dialog._packing_table.itemChanged.connect(lambda _: setattr(dialog, "_tab_selected", True))
+    dialog._undo = []
+    QShortcut(QKeySequence("Ctrl+Z"), dialog, lambda: undo(dialog))
+    dialog._price_label.hide()
+    dialog._parcel_group.setTitle("Diese Sendung")
+    group = dialog._parcel_group.layout()
+    assert group is not None
+    first = group.itemAt(0)
+    assert first is not None
+    hint = first.widget()
+    assert hint is not None
+    hint.hide()
+    dialog._send_btn.hide()
+    dialog._step = ActionButton("Weiter zum PLC-Label", "ship")
+    dialog._step.clicked.connect(lambda: toggle_step(dialog))
+    dialog._print_actions.insertWidget(1, dialog._step)
+    dialog._auto_distribute_btn.setText("Nach Gewicht verteilen")
+    dialog._auto_distribute_btn.show()
+    dialog._packing_print_btn.show()
+    dialog._packing_print_btn.setEnabled(False)
+    dialog._preview_dir = TemporaryDirectory()
+    dialog._packing_table.setTabKeyNavigation(False)
+    dialog._customer_type_b2b.toggled.connect(lambda: update_totals(dialog))
+    tabs.currentChanged.connect(lambda index: set_page(dialog, index))
+    QShortcut(QKeySequence("Ctrl+F"), dialog, lambda: focus_search(dialog))
+    for button in dialog.findChildren(ActionButton):
+        button.setAutoDefault(False)
+        button.setDefault(False)
+
+
+def set_page(dialog: PlcLabelPrintDialog, index: int) -> None:
+    dialog._step.setVisible(index == 0)
+    dialog._send_btn.setVisible(index == 0 and not dialog._packing_only)
+    dialog._packing_print_btn.setVisible(index == 0 and dialog._packing_only)
+
+
+def article(dialog: PlcLabelPrintDialog, row: int, column: int) -> None:
+    if column != 0 or row < 1:
+        return
+    cell = dialog._packing_table.item(row, 0)
+    assert cell is not None
+    item = cell.data(Qt.ItemDataRole.UserRole)
+    available = dialog._packing_open_quantities[row - 1]
+    text = f"{cell.toolTip()}\nBestellt {item.qty} · bisher zugeteilt {item.qty - available} · {dialog._context.source}"
+    box = QMessageBox(dialog)
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.setText(text)
+    change = box.addButton("Stückgewicht ändern", QMessageBox.ButtonRole.ActionRole)
+    box.addButton(QMessageBox.StandardButton.Close)
+    box.exec()
+    if box.clickedButton() is change:
+        value, ok = QInputDialog.getDouble(dialog, "Stückgewicht", "kg", item.unit_weight_kg or 0, 0.001, 50, 3)
+        if ok:
+            item.unit_weight_kg = value
+
+
+def remember(dialog: PlcLabelPrintDialog) -> None:
+    current = dialog._snapshot_parcel_state()
+    if current and (not dialog._undo or dialog._undo[-1] != current):
+        dialog._undo.append(current)
+        del dialog._undo[:-50]
+
+
+def undo(dialog: PlcLabelPrintDialog) -> None:
+    if len(dialog._undo) > 1:
+        dialog._undo.pop()
+        quantities, weights = dialog._undo[-1]
+        dialog._set_package_count(len(quantities[0]), state=([row[:] for row in quantities], weights[:]))
+
+
+def focus_search(dialog: PlcLabelPrintDialog) -> None:
+    dialog._tabs.setCurrentIndex(1)
+    dialog._history._search.setFocus()
+
+
+def show_context(dialog: PlcLabelPrintDialog) -> None:
+    dialog._retry.setVisible(dialog._context.source == "none")
+    dialog._step.setEnabled(dialog._packing_print_btn.isEnabled())
+    dialog._packing_table.setEnabled(not dialog._context.blocked)
+    dialog._auto_distribute_btn.setEnabled(not dialog._context.blocked)
+    dialog._auto_distribute_btn.show()
+    set_page(dialog, dialog._tabs.currentIndex())
+    update_totals(dialog)
+    remember(dialog)
+
+
+def toggle_step(dialog: PlcLabelPrintDialog) -> None:
+    dialog._packing_only = not dialog._packing_only
+    active = not dialog._packing_only
+    dialog._plc_panel.setVisible(active)
+    dialog._price_label.setVisible(active)
+    dialog._send_btn.setVisible(active)
+    dialog._packing_print_btn.setVisible(not active)
+    dialog._step.setText("Zurück zum Packen" if active else "Weiter zum PLC-Label")
+    dialog._update_customs_visibility()
+
+
+def update_totals(dialog: PlcLabelPrintDialog) -> None:
+    if dialog._context.blocked:
+        dialog._totals.setText("Historie lückenhaft · Automatische Restverteilung pausiert")
+        return
+    state = dialog._snapshot_parcel_state()
+    if not state or not state[0]:
+        return
+    try:
+        rows = [[allocation.parse(value) for value in row] for row in state[0]]
+        update_remaining(dialog, rows)
+        rest = allocation.validate(rows, dialog._packing_open_quantities, dialog._is_b2b_packing_order())
+    except ValueError as exc:
+        dialog._totals.setText(str(exc))
+        dialog._packing_print_btn.setEnabled(False)
+        dialog._send_btn.setEnabled(False)
+        dialog._step.setEnabled(not dialog._packing_only)
+        return
+    enabled = not dialog._has_active_write_worker()
+    dialog._packing_print_btn.setEnabled(enabled)
+    dialog._send_btn.setEnabled(enabled)
+    dialog._step.setEnabled(True)
+    physical = sum(cell.physical for row in rows for cell in row)
+    assigned = sum(dialog._packing_open_quantities) - sum(rest)
+    dialog._totals.setText(
+        f"{assigned} von {sum(dialog._packing_open_quantities)} Basisstücken · {physical} physisch"
+        f" · Rest {sum(rest)} · {len(rows[0])} Pakete · mindestens {(len(rows[0]) + 1) // 2} Blatt A5"
+    )
+
+
+def update_remaining(dialog: PlcLabelPrintDialog, rows: list[list[allocation.Allocation]]) -> None:
+    table = dialog._packing_table
+    table.blockSignals(True)
+    try:
+        for index, row in enumerate(rows):
+            remaining = dialog._packing_open_quantities[index] - sum(cell.base for cell in row)
+            field = table.item(index + 1, table.columnCount() - 1)
+            if field is not None:
+                field.setText(str(remaining))
+                field.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    finally:
+        table.blockSignals(False)
+
+
+def fill(dialog: PlcLabelPrintDialog) -> None:
+    state = dialog._snapshot_parcel_state()
+    if not state or dialog._context.blocked:
+        return
+    try:
+        for index, row in enumerate(state[0]):
+            cells = [allocation.parse(value) for value in row]
+            remaining = dialog._packing_open_quantities[index] - sum(cell.base for cell in cells)
+            if remaining > 0:
+                row[0] = str(allocation.Allocation(cells[0].base + remaining, cells[0].bonus))
+    except ValueError as exc:
+        dialog._status.setText(str(exc))
+        return
+    dialog._rebuild_parcel_controls(state=state)
+
+
+def move(dialog: PlcLabelPrintDialog) -> None:
+    table = dialog._packing_table
+    row, col = table.currentRow(), table.currentColumn()
+    count = dialog._package_count.value()
+    if dialog._context.blocked or row < 1 or not 2 <= col < count + 2 or count < 2:
+        dialog._status.setText("Menge in einer Paketspalte auswählen")
+        return
+    try:
+        source_cell = table.item(row, col)
+        assert source_cell is not None
+        source = allocation.parse(source_cell.text())
+        target, ok = QInputDialog.getInt(dialog, "Verschieben", "Zielpaket", 2 if col == 2 else 1, 1, count)
+        if not ok or target + 1 == col:
+            return
+        dest_cell = table.item(row, target + 1)
+        assert dest_cell is not None
+        dest = allocation.parse(dest_cell.text())
+        amount, ok = QInputDialog.getText(dialog, "Verschieben", "Basis + Gratis", text=str(source))
+        if not ok:
+            return
+        value = allocation.parse(amount)
+        if value.base > source.base or value.bonus > source.bonus:
+            raise ValueError("Menge übersteigt Paketinhalt")
+        source_cell.setText(str(allocation.Allocation(source.base - value.base, source.bonus - value.bonus)))
+        dest_cell.setText(str(allocation.Allocation(dest.base + value.base, dest.bonus + value.bonus)))
+    except ValueError as exc:
+        dialog._status.setText(str(exc))
+
+
+def confirm_distribution(dialog: PlcLabelPrintDialog, weights: list[float]) -> bool:
+    text = "\n".join(f"Paket {number} · {weight:.2f} kg Warengewicht" for number, weight in enumerate(weights, 1))
+    box = QMessageBox(dialog)
+    box.setWindowTitle("Verteilung prüfen")
+    box.setText(text)
+    accept = box.addButton("Übernehmen", QMessageBox.ButtonRole.AcceptRole)
+    box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Cancel))
+    box.exec()
+    return box.clickedButton() is accept
+
+
+def output(dialog: PlcLabelPrintDialog, preview: bool) -> None:
+    if dialog._has_active_write_worker() or not dialog._packing_print_btn.isEnabled():
+        return
+    try:
+        _, contexts = dialog._build_parcels_and_packing_lists(
+            reference=dialog._build_reference(), package_type="PC", allow_partial=True, list_only=True
+        )
+        if not dialog._confirm_allocation_warnings(action="Packliste"):
+            return
+    except ValueError as exc:
+        dialog._status.setText(str(exc))
+        return
+
+    def job() -> Path:
+        if preview:
+            path = Path(dialog._preview_dir.name) / "Vorschau.pdf"
+            path.write_bytes(documents.preview(contexts))
+            return path
+        return documents.version(dialog._label_archive.packing_lists_dir, dialog._summary.id, contexts).path
+
+    def display(path: Path) -> None:
+        dialog._status.setText("Vorschau" if preview else f"Gespeichert · {path.name}")
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    worker = BackgroundWorker(job)
+    worker.signals.result.connect(display)
+    worker.signals.error.connect(dialog._on_packing_lists_print_error)
+    worker.signals.finished.connect(lambda: dialog._on_packing_lists_print_finished(worker))
+    dialog._packing_print_worker = worker
+    worker.start()
+
+def review(dialog: PlcLabelPrintDialog) -> None:
+    from xw_office.services.plc.reconciliation import Match, Review, totals
+
+    history = dialog._history
+    index = history._documents.currentIndex()
+    if index < 0:
+        return
+    path = history._files[index][0]
+    items = [item for item in dialog._packing_items if not item.is_digital]
+    ordered = {item.line_item_id: item.qty for item in items}
+    if len(ordered) != len(items) or not all(ordered):
+        dialog._status.setText("Eindeutige Zeilen-IDs fehlen")
+        return
+    store = Review(dialog._label_archive.packing_lists_dir, dialog._summary.id)
+
+    def load() -> tuple[str, list[Match]]:
+        return documents.digest(path), store.read()
+
+    def show(result: object) -> None:
+        if not isinstance(result, tuple):
+            return
+        checksum, entries = result
+        counts = totals(entries, ordered)
+        labels = []
+        for item in items:
+            base, bonus, unknown = counts[item.line_item_id]
+            labels.append(f"{item.sku} · {item.name} · {item.line_item_id} · bestellt {item.qty} · "
+                          f"auf Listen {base} · gratis {bonus} · ohne Zuordnung {unknown}")
+        choice, ok = QInputDialog.getItem(dialog, "Artikelabgleich", "Nur Dokumentation · keine Anrechnung",
+                                          labels, 0, False)
+        if not ok:
+            return
+        line = items[labels.index(choice)].line_item_id
+        text, ok = QInputDialog.getText(dialog, path.name, "Seite, Hälfte, Paket, Basis, Gratis, Korrekturgrund")
+        if not ok:
+            return
+        fields = text.split(",", 5)
+        try:
+            if len(fields) < 5:
+                raise ValueError("Fünf Zahlen erforderlich")
+            page, half, parcel, base, bonus = map(int, fields[:5])
+            match = Match(checksum, page, half, parcel, line, base, bonus, fields[5] if len(fields) > 5 else "")
+        except ValueError as exc:
+            QMessageBox.warning(dialog, "Artikelabgleich", str(exc))
+            return
+        if QMessageBox.question(dialog, "Dokumentstelle bestätigen", f"{choice}\n{text}",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                                QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+            return
+        history._reload_pending = False
+        history._worker = None
+        history._start_worker(lambda: store.append(path, match, ordered), lambda _: None, blocks_close=True)
+
+    history._start_worker(load, show)

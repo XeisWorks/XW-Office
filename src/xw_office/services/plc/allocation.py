@@ -1,0 +1,103 @@
+"""Validate base and bonus quantities independently of the packing widgets."""
+from collections import Counter
+from dataclasses import dataclass
+import re
+from typing import Any
+
+
+@dataclass(frozen=True)
+class Allocation:
+    base: int
+    bonus: int
+
+    @property
+    def physical(self) -> int:
+        return self.base + self.bonus
+
+    def __str__(self) -> str:
+        return f"{self.base}+{self.bonus}" if self.bonus else str(self.base)
+
+
+def parse(value: str) -> Allocation:
+    match = re.fullmatch(r"([0-9]+)(?:\s*\+\s*([0-9]+))?", value.strip())
+    if not match:
+        raise ValueError("Ganze Stückzahl oder B2B-Format 10+1 eingeben")
+    return Allocation(int(match[1]), int(match[2] or 0))
+
+
+def validate(rows: list[list[Allocation]], available: list[int], b2b: bool) -> list[int]:
+    if not rows or len(rows) != len(available):
+        raise ValueError("Paketaufteilung fehlt")
+    if not 1 <= len(rows[0]) <= 20:
+        raise ValueError("Paketanzahl ungültig")
+    _validate_packages(rows, b2b, sum(available))
+    rest = [_remaining(index, row, limit, len(rows[0]))
+            for index, (row, limit) in enumerate(zip(rows, available), 1)]
+    return rest
+
+
+def _validate_packages(rows: list[list[Allocation]], b2b: bool, available: int) -> None:
+    for index, column in enumerate(zip(*rows), 1):
+        if not sum(cell.physical for cell in column):
+            raise ValueError(f"Paket {index} enthält keine Artikel")
+    bonus = sum(cell.bonus for row in rows for cell in row)
+    if bonus and not b2b:
+        raise ValueError("Gratisstücke nur für B2B")
+    if bonus > available // 10:
+        raise ValueError(f"Maximal {available // 10} Gratisstücke erlaubt")
+
+
+
+def _remaining(index: int, row: list[Allocation], limit: int, count: int) -> int:
+    if len(row) != count or any(min(cell.base, cell.bonus) < 0 for cell in row):
+        raise ValueError(f"Position {index}: ungültige Aufteilung")
+    remaining = limit - sum(cell.base for cell in row)
+    if remaining < 0:
+        raise ValueError(f"Position {index}: Übermenge")
+    return remaining
+
+
+def progress(previous: list[tuple[str, list[dict[str, Any]]]]) -> tuple[Counter[str], int]:
+    sent: Counter[str] = Counter()
+    bonus = 0
+    for status, items in previous:
+        if status in {"sending", "unknown"} or not items:
+            raise ValueError("Historie lückenhaft · Versandstand prüfen")
+        if not all(_identified(item) for item in items):
+            raise ValueError("Historische Position ohne eindeutige Zuordnung")
+        for item in items:
+            sent[item["line_id"]] += item["base"]
+            bonus += item["bonus"]
+    return sent, bonus
+
+
+def _identified(item: dict[str, Any]) -> bool:
+    return bool(item.get("line_id") and item.get("ordered") and item.get("order_id"))
+
+
+def _requested(item: dict[str, Any], ordered: dict[str, int]) -> Allocation:
+    if not _identified(item) or not item.get("source") or item["ordered"] <= 0:
+        raise ValueError("Stabile Auftragsposition fehlt")
+    if ordered.setdefault(item["line_id"], item["ordered"]) != item["ordered"]:
+        raise ValueError("Widersprüchliche Bestellmenge")
+    cell = Allocation(item["base"], item["bonus"])
+    if min(cell.base, cell.bonus) < 0 or cell.physical != item["quantity"]:
+        raise ValueError("Ungültige Menge")
+    return cell
+
+
+def check_reservation(packages: list[Any], previous: list[tuple[str, list[dict[str, Any]]]]) -> None:
+    sent, used_bonus = progress(previous)
+    ordered: dict[str, int] = {}
+    requested: Counter[str] = Counter()
+    bonus = 0
+    if not packages or not all(packages):
+        raise ValueError("Leeres Paket")
+    for item in (item for package in packages for item in package):
+        cell = _requested(item, ordered)
+        requested[item["line_id"]] += cell.base
+        bonus += cell.bonus
+    if any(sent[line] + count > ordered[line] for line, count in requested.items()):
+        raise ValueError("Menge bereits reserviert oder angerechnet")
+    if bonus and bonus + used_bonus > sum(ordered.values()) // 10:
+        raise ValueError("Gratisstücke bereits vergeben")

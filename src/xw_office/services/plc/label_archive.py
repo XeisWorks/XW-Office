@@ -60,7 +60,13 @@ class PlcLabelArchive:
         with tempfile.NamedTemporaryFile(dir=target.parent, delete=False, suffix=".tmp") as handle:
             handle.write(pdf_bytes)
             temp_path = Path(handle.name)
-        os.replace(temp_path, target)
+        try:
+            os.link(temp_path, target)
+        except FileExistsError:
+            if target.read_bytes() != pdf_bytes:
+                raise ValueError("Archivversion existiert bereits · Original bleibt erhalten")
+        finally:
+            temp_path.unlink()
         return target
 
     def customs_path_for(self, shipment: PlcShipmentDraft) -> Path:
@@ -77,7 +83,13 @@ class PlcLabelArchive:
         with tempfile.NamedTemporaryFile(dir=target.parent, delete=False, suffix=".tmp") as handle:
             handle.write(pdf_bytes)
             temp_path = Path(handle.name)
-        os.replace(temp_path, target)
+        try:
+            os.link(temp_path, target)
+        except FileExistsError:
+            if target.read_bytes() != pdf_bytes:
+                raise ValueError("Archivversion existiert bereits · Original bleibt erhalten")
+        finally:
+            temp_path.unlink()
         return target
 
     def customs_print_path_for(self, shipment: PlcShipmentDraft) -> Path:
@@ -114,24 +126,13 @@ class PlcLabelArchive:
         if not order or not invoice:
             return None
 
-        candidates: list[Path] = []
-        exact = self._root / "customs" / f"{order} - {invoice} - Zollformular.pdf"
-        if exact.is_file():
-            candidates.append(exact)
         if refresh:
             self.refresh_index()
-        with self._index_lock:
-            indexed = self._customs_index_by_pair.get(
-                (_strip_numeric_suffix(order), _strip_numeric_suffix(invoice))
-            )
-        if indexed is not None and indexed.is_file():
-            candidates.append(indexed)
-
-        if not candidates:
-            return None
-        candidates = list(dict.fromkeys(candidates))
-        candidates.sort(key=_archive_recency_key, reverse=True)
-        return candidates[0]
+        candidates = [
+            self._root / "customs" / f"{order}{suffix} - {invoice}{suffix} - Zollformular.pdf"
+            for suffix in ("", *(f"-{index}" for index in range(2, 100)))
+        ]
+        return max((path for path in candidates if path.is_file()), key=_archive_recency_key, default=None)
 
     def find(self, shipment: PlcShipmentDraft) -> Path | None:
         candidate = self.path_for(shipment)
@@ -150,22 +151,8 @@ class PlcLabelArchive:
         if not order or not invoice:
             return None
 
-        candidates: list[Path] = []
-        exact = self._root / f"{order} - {invoice}.pdf"
-        if exact.is_file():
-            candidates.append(exact)
-
-        if refresh:
-            self.refresh_index()
-        with self._index_lock:
-            indexed = self._index_by_pair.get((_strip_numeric_suffix(order), _strip_numeric_suffix(invoice)))
-        if indexed is not None and indexed.is_file():
-            candidates.append(indexed)
-
-        if not candidates:
-            return None
-        candidates.sort(key=lambda path: path.stat().st_mtime, reverse=True)
-        return candidates[0]
+        candidates = self.find_all_for_invoice(order_reference=order, invoice_number=invoice, refresh=refresh)
+        return max(candidates, key=_archive_recency_key, default=None)
 
     def find_all_for_invoice(
         self,
@@ -219,15 +206,25 @@ class PlcLabelArchive:
         if not root.is_dir():
             return []
 
-        current_prefix = f"{order} - {invoice} - Packlisten - "
-        matches = [path for path in root.glob(f"{current_prefix}*.pdf") if path.is_file()]
+        matches = []
+        pattern = re.compile(
+            rf"{re.escape(order)}(?P<suffix>-(?:[2-9]|[1-9]\d+))? - "
+            rf"{re.escape(invoice)}(?(suffix)(?P=suffix)) - Packlisten - .+\.pdf"
+        )
+        for path in root.glob("*.pdf"):
+            if pattern.fullmatch(path.name) and path.is_file():
+                matches.append(path)
 
         # Prior to the invoice-aware archive names, packlists were stored as
         # ``packlisten_<order>_<timestamp>.pdf``.  Retain discoverability for
         # those documents instead of treating the migration as data loss.
         legacy_order = re.sub(r"[^\w.-]+", "_", str(order_reference or "").strip(), flags=re.UNICODE).strip("._")
         if legacy_order:
-            matches.extend(path for path in root.glob(f"packlisten_{legacy_order}_*.pdf") if path.is_file())
+            matches.extend(
+                path for path in root.glob("packlisten_*.pdf")
+                if re.fullmatch(rf"packlisten_{re.escape(legacy_order)}_\d{{8}}_\d{{6}}(?:_\d{{6}})?\.pdf", path.name)
+                and path.is_file()
+            )
 
         return sorted(dict.fromkeys(matches), key=_archive_recency_key, reverse=True)
 

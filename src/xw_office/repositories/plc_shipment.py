@@ -8,8 +8,10 @@ from decimal import Decimal
 import json
 import uuid
 from collections.abc import Generator
+from collections import Counter
+from sqlalchemy import Select
 
-from sqlalchemy import delete, func, or_, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
@@ -49,6 +51,10 @@ class PlcParcelEvidence:
     confirmed_at: datetime.datetime | None
     packing_pdf_sha256: str
     events: tuple[PostTrackingEvent, ...] = ()
+    responded_at: datetime.datetime | None = None
+    label_sha256: str = ""
+    printed_at: datetime.datetime | None = None
+    mode: str = "LIVE"
 
 
 class PlcShipmentRepository:
@@ -87,6 +93,8 @@ class PlcShipmentRepository:
                     text("SELECT pg_advisory_xact_lock(hashtextextended(:request_key, 0))"),
                     {"request_key": request_key},
                 )
+            if mode == "LIVE" and any(snapshot.get("contents") for snapshot in parcel_snapshots):
+                self._reserve_lines(session, invoice_id, request_key, parcel_snapshots)
             row = session.scalar(select(PlcShipment).where(PlcShipment.request_key == request_key))
             if row is not None:
                 if row.status in {"created", "print_queued", "printed"}:
@@ -119,6 +127,40 @@ class PlcShipmentRepository:
             self._replace_parcel_snapshots(session, row, parcel_snapshots)
             return PlcShipmentReservation("reserved", row)
 
+    def progress(self, invoice_id: str) -> tuple[Counter[str], int]:
+        from xw_office.services.plc.allocation import progress
+
+        with self._scope() as session:
+            rows = session.execute(
+                select(PlcShipment.status, PlcParcelManifest.contents_json)
+                .outerjoin(PlcParcelManifest, PlcParcelManifest.shipment_id == PlcShipment.id)
+                .where(PlcShipment.invoice_id == invoice_id, PlcShipment.mode == "LIVE",
+                       PlcShipment.status != "failed")
+            )
+            return progress([(status, json.loads(raw or "[]")) for status, raw in rows])
+
+    @staticmethod
+    def _reserve_lines(session: Session, invoice_id: str, request_key: str,
+                       snapshots: tuple[dict[str, object], ...]) -> None:
+        from xw_office.services.plc.allocation import check_reservation
+
+        bind = session.get_bind()
+        if bind.dialect.name == "postgresql":
+            session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                            {"key": "plc-invoice:" + invoice_id})
+        elif bind.dialect.name == "sqlite":
+            session.execute(text("UPDATE plc_shipment SET status=status WHERE 1=0"))
+        else:
+            raise ValueError("Keine gemeinsame Mengensperre verfügbar")
+        previous = session.execute(
+            select(PlcShipment.status, PlcParcelManifest.contents_json)
+            .outerjoin(PlcParcelManifest, PlcParcelManifest.shipment_id == PlcShipment.id)
+            .where(PlcShipment.invoice_id == invoice_id, PlcShipment.mode == "LIVE",
+                   PlcShipment.status != "failed", PlcShipment.request_key != request_key)
+        )
+        check_reservation([snapshot["contents"] for snapshot in snapshots],
+                          [(status, json.loads(raw or "[]")) for status, raw in previous])
+
     @staticmethod
     def _replace_parcel_snapshots(
         session: Session, shipment: PlcShipment, snapshots: tuple[dict[str, object], ...]
@@ -146,6 +188,9 @@ class PlcShipmentRepository:
             row = session.scalar(select(PlcShipment).where(PlcShipment.request_key == request_key))
             if row is None:
                 return None
+            if row.status != "sending":
+                return row
+            row.responded_at = datetime.datetime.now(datetime.timezone.utc)
             row.status = "created"
             row.tracking_codes_json = json.dumps(list(tracking_codes))
             row.response_collo_codes_json = json.dumps([list(group) for group in collo_codes])
@@ -162,14 +207,19 @@ class PlcShipmentRepository:
             session.flush()
             return row
 
-    def list_parcel_evidence(self, *, invoice_id: str, invoice_number: str = "") -> list[PlcParcelEvidence]:
-        predicates = [PlcShipment.invoice_id == invoice_id]
-        if invoice_number:
-            predicates.append(PlcShipment.invoice_number == invoice_number)
+    @staticmethod
+    def _selection(invoice_id: str, mode: str) -> Select[tuple[PlcShipment]]:
+        query = select(PlcShipment).where(PlcShipment.invoice_id == invoice_id, PlcShipment.invoice_id != "")
+        if mode:
+            return query.where(PlcShipment.mode == mode)
+        # Compatibility for callers without a mode only when the invoice has one mode.
+        modes = select(PlcShipment.mode).where(PlcShipment.invoice_id == invoice_id).distinct()
+        return query.where(select(func.count()).select_from(modes.subquery()).scalar_subquery() == 1)
+
+    def list_parcel_evidence(self, *, invoice_id: str, invoice_number: str = "", mode: str = "") -> list[PlcParcelEvidence]:
         with self._scope() as session:
             shipments = session.scalars(
-                select(PlcShipment)
-                .where(or_(*predicates))
+                self._selection(invoice_id, mode)
                 .where(PlcShipment.status.in_(("created", "print_queued", "printed")))
                 .order_by(PlcShipment.created_at, PlcShipment.id)
             ).all()
@@ -185,7 +235,7 @@ class PlcShipmentRepository:
                     contents = json.loads(parcel.contents_json or "[]")
                     tracking_events = session.scalars(
                         select(PlcTrackingEvent)
-                        .where(PlcTrackingEvent.tracking_code == parcel.tracking_code)
+                        .where(PlcTrackingEvent.mode == shipment.mode, PlcTrackingEvent.tracking_code == parcel.tracking_code)
                         .order_by(PlcTrackingEvent.occurred_at, PlcTrackingEvent.event_id)
                     ).all() if parcel.tracking_code else []
                     evidence.append(PlcParcelEvidence(
@@ -196,27 +246,30 @@ class PlcShipmentRepository:
                         tracking_code=parcel.tracking_code, available_codes=codes,
                         code_assignment=parcel.code_assignment, confirmed_at=parcel.confirmed_at,
                         packing_pdf_sha256=parcel.packing_pdf_sha256,
+                        responded_at=shipment.responded_at, label_sha256=shipment.label_sha256,
+                        printed_at=shipment.printed_at, mode=shipment.mode,
                         events=tuple(PostTrackingEvent(
                             tracking_code=event.tracking_code, event_id=event.event_id,
                             occurred_at=event.occurred_at, event_type=event.event_type,
                             event_reason=event.event_reason,
                             event_postal_code=event.event_postal_code,
                             event_city=event.event_city, event_country=event.event_country,
-                            source_sha256=event.source_sha256,
+                            source_sha256=event.source_sha256, source_time=event.source_time,
                         ) for event in tracking_events),
                     ))
             return evidence
 
     def import_post_tracking_xml(
-        self, raw: bytes, *, invoice_id: str, invoice_number: str = ""
+        self, raw: bytes, *, invoice_id: str, invoice_number: str = "", mode: str = ""
     ) -> int:
         """Store only events whose code belongs to the selected invoice's PLC response."""
         events = parse_post_tracking_xml(raw)
-        predicates = [PlcShipment.invoice_id == invoice_id]
-        if invoice_number:
-            predicates.append(PlcShipment.invoice_number == invoice_number)
         with self._scope() as session:
-            shipments = session.scalars(select(PlcShipment).where(or_(*predicates))).all()
+            shipments = session.scalars(self._selection(invoice_id, mode)).all()
+            modes = {shipment.mode for shipment in shipments}
+            if len(modes) != 1:
+                return 0
+            active_mode = modes.pop()
             known_codes = {
                 str(code)
                 for shipment in shipments
@@ -227,12 +280,13 @@ class PlcShipmentRepository:
                 if event.tracking_code not in known_codes:
                     continue
                 existing = session.scalar(select(PlcTrackingEvent).where(
+                    PlcTrackingEvent.mode == active_mode,
                     PlcTrackingEvent.tracking_code == event.tracking_code,
                     PlcTrackingEvent.event_id == event.event_id,
                 ))
                 if existing is not None:
                     continue
-                session.add(PlcTrackingEvent(**event.__dict__))
+                session.add(PlcTrackingEvent(mode=active_mode, **event.__dict__))
                 count += 1
             session.flush()
             return count
@@ -244,7 +298,7 @@ class PlcShipmentRepository:
                 shipment_uuid = uuid.UUID(shipment_id)
             except ValueError:
                 return False
-            shipment = session.get(PlcShipment, shipment_uuid)
+            shipment = session.get(PlcShipment, shipment_uuid, with_for_update=True)
             if shipment is None or shipment.status not in {"created", "print_queued", "printed"}:
                 return False
             if code not in json.loads(shipment.tracking_codes_json or "[]"):
@@ -262,6 +316,8 @@ class PlcShipmentRepository:
             ))
             if assigned is not None:
                 return False
+            if parcel.tracking_code:
+                return parcel.tracking_code == code
             parcel.tracking_code = code
             parcel.code_assignment = "operator_confirmed"
             parcel.confirmed_at = datetime.datetime.now(datetime.timezone.utc)

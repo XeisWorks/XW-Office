@@ -563,3 +563,56 @@ Die Versandübersicht unterscheidet Lieferung, Falschlieferung und Nachlieferung
 Die Wix-Kontakt-ID aus `buyerInfo.contactId` entspricht dem sevDesk-Kontaktfeld `wixCustomerId` im Connector `wix-sevdesk-api`. Die erste bestätigte physische Bestellung nach Anlage des Falls wird per Bestell-ID und Bestellnummer gebunden. Bei der Ausgabe werden der sevDesk-Kontakt und die aktuelle Wix-Lieferanschrift erneut geprüft. Bei Abweichungen bleibt der Fall zur Prüfung offen. Der explizite Modus „Mit nächster Bestellung“ hat keine Frist. Die bisherige Frist bleibt als eigene Auswahl verfügbar.
 
 Die Prüfungen umfassen 252 fachliche Tests, 60 Tests für Qt-Dialoge und Versandplanung sowie sechs gezielte Prüfungen der Rechnungsansicht. Ruff und mypy für geänderte Module bestanden. Die START-Liste wurde bei 125 % Skalierung nativ gerendert und als Screenshot kontrolliert. Die Drucktests verwenden synthetische Belege und Druckerattrappen. Sie prüfen insbesondere die abweichende Lieferadresse, widersprüchliche Kundenkennungen, wiederholte Ausführung und die Trennung von Ersatzware und Zusatzrechnung.
+
+
+## RECHNUNGEN · Pakete & Versand (29.12.2026)
+
+Windows, PySide6 und pytest-qt mit synthetischen Daten, SQLite-Testdatenbanken,
+temporären Archiven und Druckattrappen. 117 Fachtests und 215 Qt-Tests in getrennten
+Läufen. Im gemeinsamen Lauf traten zeitweise Timeouts beim Archivtest auf. Der
+Test wartet jetzt auf das Ende des vorigen Ladevorgangs. Die neun Arbeitsplatztests
+wurden separat wiederholt. Ruff und mypy für die geänderten Anwendungsdateien
+bestanden. Die untypisierten Bestandstests sind vom mypy-Lauf ausgenommen.
+
+- T01, T02, T03 und T06 · Einzelpaket ohne PLC, wiederholte Ausgabe, Teilmengen,
+  Basis und Gratis, parallele Reservierung und unklarer Druckausgang. Die
+  Wiederaufnahme der Nachbereitung ist an den geöffneten Dialog gebunden.
+- T04 und T05 · 16 Kombinationen aus Paket- und Positionszahl, A6-Hälften
+  einzeln ausgelesen, lange SKUs, Umlaute, Suffixpaare, fehlende und veränderte
+  Originale. Bei Altdateien ohne gespeicherten Hash ist die Prüfsumme der
+  Archivsuche lediglich ein Vergleichswert ab diesem Zeitpunkt.
+- T07 bis T09 · Codezuordnung, Wiederholung, Fremdcode, Test- und Live-Modus,
+  XML-Deduplizierung, Quellzeit und fehlende Annahme. Migration 042 auf SQLite
+  vorwärts und rückwärts geprüft. Keine produktive Migration.
+- T10 und T15 · Dokumentabgleich und Korrektur mit synthetischen Zeilen.
+  590 bestellt, 280 Basis und 28 Gratis dokumentiert, 310 in sieben Zeilen ohne
+  Zuordnung. Der lokale Cache wurde ausschließlich lesend geprüft. Zwei
+  Einträge derselben ID, 22 Positionen, 590 Stück, Wix erfüllt.
+- T11 bis T13 · 100 Zeilen, 20 Pakete, Zusammenführen inklusive Bonus, ungültiges
+  Gewicht, sevDesk-Produkt und Dienstleistung, bestehende PLC- und Zolltests,
+  Artikelsuche über zwei Sendungen. Kein simulierter Wechsel der Rechnung
+  während einer laufenden Anfrage.
+- T14 · Dark Gold und Light Gold, 960 × 600 und 1180 × 680, gemessene Faktoren
+  1,0, 1,25 und 1,5. Prüfung von Scrollbereich, Paketspalten, Strg+F, nativen
+  Aufnahmen und gerendertem PDF unter .tmp/shipping/. Nach Sichtprüfung
+  ausgeblendete Paketspalten korrigiert. Tastaturabnahme teilweise durchgeführt.
+- Figma-Referenz 23:403 und drei PNG-Entwürfe geprüft. Reine Desktopänderung.
+  Kein Cloudtest, kein Live-Auftrag, kein echter Druck und keine Buchung.
+
+CodeScene prüfte 18 Python-Dateien. Für models/plc_shipment.py lieferte die
+Analyse keinen Score. Die neuen Module für Dokumente und Abgleich erreichten
+10, die Mengenprüfung 8,26 und der Arbeitsplatz 7,68. Die bestehenden Dialoge
+bleiben komplex. Der Labeldialog fiel von 2,05 auf 1,84, der Nachweisdialog
+von 8,46 auf 7,24 und das Repository von 9,09 auf 8,43. Die Rechnungsansicht
+blieb bei 1,21. Die Komplexität der Dialogintegration bleibt ein offener Punkt.
+Der CodeScene-Safeguard meldet Verschlechterungen und gibt die Änderungen
+nicht frei. Die Mengenprüfung, Paketgewichtsermittlung und Kontextaufbereitung
+wurden daraufhin in kleinere Funktionen aufgeteilt und erneut geprüft.
+
+Die Tests decken Teilaspekte aller 15 Fälle ab. Eine vollständige Abnahme
+steht aus. Offene Punkte sind der gemeinsame Dokument- und Druckstatus über
+mehrere PCs, die dauerhafte Wiederaufnahme nach Neustart, der protokollierte
+Codewechsel, die manuelle Versandfreigabe bei Altaufträgen, die Anzeige von
+Plan- und Rechnungsdatum, vollständige Zeit- und Quellenangaben, die
+Tastaturführung sowie die feste Positionierung von Artikel und Rest beim
+horizontalen Scrollen. Kein Nachweis für die Produktivumgebung.

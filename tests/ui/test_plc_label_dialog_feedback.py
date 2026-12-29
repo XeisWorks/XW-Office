@@ -788,19 +788,24 @@ def test_packing_list_pdf_and_queue_run_off_ui_thread_and_ignore_repeat_click(
     dialog._find_product = lambda: {"pakettyp": "PC"}  # type: ignore[method-assign]  # noqa: SLF001
     dialog._build_reference = lambda: "21104"  # type: ignore[method-assign]  # noqa: SLF001
     dialog._build_parcels_and_packing_lists = (  # type: ignore[method-assign]  # noqa: SLF001
-        lambda **_kwargs: ((), (object(), object()))
+        lambda **_kwargs: ((), tuple(
+            PackingListContext("21104", "RE", "", number, 2, 1, (PackingListItem(1, "Beispiel"),))
+            for number in (1, 2)
+        ))
     )
     dialog._confirm_allocation_warnings = lambda **_kwargs: True  # type: ignore[method-assign]  # noqa: SLF001
     started = Event()
     release = Event()
     queued: list[str] = []
     heartbeat: list[bool] = []
-    pdf_path = tmp_path / "packing.pdf"
+    dialog._label_archive = PlcLabelArchive(tmp_path)
+    pdf_path = tmp_path / "packlists" / "packing.pdf"
 
     def generate_pdf(_self: object, _contexts: object, *, output_dir: object) -> Path:
         assert output_dir == dialog._label_archive.packing_lists_dir  # noqa: SLF001
         started.set()
         assert release.wait(2)
+        pdf_path.write_bytes(b"%PDF-1.7")
         return pdf_path
 
     monkeypatch.setattr(PackingListService, "generate_pdf", generate_pdf)
@@ -893,12 +898,12 @@ def test_partial_allocation_can_produce_packlists_and_next_label_shows_open_quan
     dialog._partial_fulfillments = store  # noqa: SLF001
     dialog._primary_order_number.setText("21104")  # noqa: SLF001
     dialog._packing_items = [WixOrderItem(sku="XW-400", name="Alpenmarsch", qty=10)]  # noqa: SLF001
-    dialog._package_count.setValue(2)  # noqa: SLF001
-    dialog._packing_table.item(1, 2).setText("4")  # noqa: SLF001
-    dialog._packing_table.item(1, 3).setText("0")  # noqa: SLF001
-    dialog._parcel_weight_edits[0].setText("1,0")  # noqa: SLF001
-    dialog._parcel_weight_edits[1].setText("1,0")  # noqa: SLF001
-
+    dialog._package_count.setValue(2)
+    dialog._packing_table.item(1, 2).setText("4")
+    with pytest.raises(ValueError, match="Paket 2"):
+        dialog._build_parcels_and_packing_lists(reference="21104", package_type="PC", allow_partial=True)
+    dialog._package_count.setValue(1)
+    dialog._weight_edit.setText("1,0")
     _parcels, packing_lists = dialog._build_parcels_and_packing_lists(  # noqa: SLF001
         reference="21104",
         package_type="PC",
@@ -908,7 +913,7 @@ def test_partial_allocation_can_produce_packlists_and_next_label_shows_open_quan
     store.add_dispatched_quantities(order_key, sent_quantities)
 
     assert [item.quantity for item in packing_lists[0].items] == [4]
-    assert not packing_lists[1].items
+    assert len(packing_lists) == 1
     assert "offen 10" in dialog._last_allocation_warnings[0]  # noqa: SLF001
 
     next_dialog = PlcLabelPrintDialog(_container(), None)
@@ -969,12 +974,15 @@ def test_packlist_print_button_uses_current_parcel_contexts(
     dialog._packing_table.item(1, 3).setText("1")  # noqa: SLF001
     dialog._parcel_weight_edits[0].setText("11,69")  # noqa: SLF001
     dialog._parcel_weight_edits[1].setText("10,21")  # noqa: SLF001
+    dialog._label_archive = PlcLabelArchive(tmp_path)
     printed_contexts: list[object] = []
 
     def generate_pdf(_self: object, contexts: object, *, output_dir: Path) -> Path:
         printed_contexts.extend(contexts)
         assert output_dir.name == "packlists"
-        return tmp_path / "packlists.pdf"
+        path = output_dir / "packlists.pdf"
+        path.write_bytes(b"%PDF-1.7")
+        return path
 
     monkeypatch.setattr(PackingListService, "generate_pdf", generate_pdf)
     monkeypatch.setattr(plc_dialog_module, "queue_packing_lists", lambda *_args: "print-job-123")
@@ -1097,14 +1105,14 @@ def test_b2b_bonus_quantity_is_printed_but_not_counted_as_ordered(qtbot: object)
 def test_allocation_warning_rows_are_compact_and_operator_readable(qtbot: object) -> None:
     dialog = PlcLabelPrintDialog(_container(), None)
     qtbot.addWidget(dialog)
-    dialog._last_allocation_warnings = (  # noqa: SLF001
-        "'Alpenmarsch': aufgeteilt 4, offen 10 (bestellt 10).",
-        "Paket 2 enthält keine zugeordneten Artikel.",
-    )
+    dialog._packing_items = [WixOrderItem(sku="XW-400", name="Alpenmarsch", qty=10)]
+    dialog._rebuild_parcel_controls()
+    dialog._packing_table.item(1, 2).setText("4")
+    dialog._weight_edit.setText("1")
+    dialog._build_parcels_and_packing_lists(reference="DEMO", package_type="PC", allow_partial=True)
 
     assert dialog._allocation_warning_rows() == [  # noqa: SLF001
         ("Alpenmarsch", "4", "10"),
-        ("Paket 2 enthält keine zugeordneten Artikel", "–", "leer"),
     ]
 
 

@@ -1392,6 +1392,7 @@ def test_archived_packing_lists_appear_in_view_and_print_menus(
     tmp_path: Path,
 ) -> None:
     container, invoice_service = _build_rechnungen_test_container()
+    monkeypatch.setattr(RechnungenView, "_prime_plc_archive_index", lambda *_: None)
     view = RechnungenView(container)
     qtbot.addWidget(view)
     summary = invoice_service._draft  # noqa: SLF001
@@ -1584,12 +1585,13 @@ def test_packing_list_menu_timestamp_does_not_stat_archive_file(monkeypatch: obj
     assert label.endswith("erstellt 13.10.2026 09:00")
 
 
-def test_multi_shipment_button_opens_all_labels_and_packing_lists(
+def test_multi_shipment_button_visible_for_single_and_multiple_labels(
     qtbot: object,
     monkeypatch: object,
     tmp_path: Path,
 ) -> None:
     container, invoice_service = _build_rechnungen_test_container()
+    monkeypatch.setattr(RechnungenView, "_prime_plc_archive_index", lambda *_: None)
     view = RechnungenView(container)
     qtbot.addWidget(view)
     summary = invoice_service._draft  # noqa: SLF001
@@ -1614,13 +1616,14 @@ def test_multi_shipment_button_opens_all_labels_and_packing_lists(
         timeout=2000,
     )
 
-    assert view._btn_multi_shipments.isHidden()  # noqa: SLF001
+    assert not view._btn_multi_shipments.isHidden()  # noqa: SLF001
 
+    qtbot.waitUntil(lambda: view._plc_archive_lookup_handle is None)
     second.write_bytes(b"%PDF-1.7\nsecond")
     archive.refresh_index()
     view._plc_archive_lookup_cache.clear()  # noqa: SLF001
     view._update_plc_controls()  # noqa: SLF001
-    qtbot.waitUntil(lambda: not view._btn_multi_shipments.isHidden(), timeout=2000)  # type: ignore[attr-defined]  # noqa: SLF001
+    qtbot.waitUntil(lambda: len(view._selected_plc_label_paths) == 2, timeout=5000)  # type: ignore[attr-defined]  # noqa: SLF001
 
     assert not view._btn_multi_shipments.isHidden()  # noqa: SLF001
     view._populate_multi_shipment_menu()  # noqa: SLF001

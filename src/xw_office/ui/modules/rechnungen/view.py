@@ -116,7 +116,7 @@ from xw_office.services.inventory import InventoryService
 from xw_office.services.product_hub.inventory import InventoryV2Service
 from xw_office.services.mailing.outlook_compose import open_classic_outlook_draft
 from xw_office.services.plc.label_archive import PlcLabelArchive
-from xw_office.ui.modules.rechnungen.plc_evidence_dialog import PlcEvidenceDialog
+from xw_office.services.plc import documents
 from xw_office.services.printer_status.service import PrinterStatusService
 from xw_office.services.products.catalog import (
     ProductCatalogService,
@@ -225,6 +225,7 @@ class _PlcArchiveLookup:
     label_paths: tuple[str, ...]
     customs_path: str
     packing_list_paths: tuple[str, ...]
+    packing_hashes: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1497,6 +1498,7 @@ class RechnungenView(QWidget):
         self._selected_plc_label_paths: list[str] = []
         self._selected_plc_customs_path = ""
         self._selected_packing_list_paths: list[str] = []
+        self._packing_hashes: dict[str, str] = {}
         self._plc_archive_lookup_cache: dict[tuple[str, str], _PlcArchiveLookup] = {}
         self._invoice_preview_tempdir = TemporaryDirectory(prefix="xw-office-invoice-preview-")
         self._printer_status_initialized = False
@@ -2166,10 +2168,9 @@ class RechnungenView(QWidget):
         self._multi_shipment_menu.addMenu(self._multi_shipment_packing_menu)
         self._multi_shipment_menu.aboutToShow.connect(self._populate_multi_shipment_menu)
         self._btn_multi_shipments = QToolButton()
-        self._btn_multi_shipments.setText("Sendungen & Packlisten")
-        self._btn_multi_shipments.setToolTip("Alle PLC-Labels und Packlisten dieser Bestellung öffnen")
-        self._btn_multi_shipments.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self._btn_multi_shipments.setMenu(self._multi_shipment_menu)
+        self._btn_multi_shipments.setText("Pakete & Versand")
+        self._btn_multi_shipments.setToolTip("Packen, Packlisten, Paketinhalt und Tracking")
+        self._btn_multi_shipments.clicked.connect(self._open_plc_evidence)
         configure_button(self._btn_multi_shipments, "ship")
         self._btn_multi_shipments.setVisible(False)
         actions_layout.addWidget(self._btn_multi_shipments, 2, 0, 1, 4)
@@ -6916,8 +6917,8 @@ class RechnungenView(QWidget):
 
     @staticmethod
     def _plc_archive_key(summary: InvoiceSummary) -> tuple[str, str] | None:
-        order_ref = str(summary.order_reference or "").strip()
         invoice_no = str(summary.invoice_number or summary.id or "").strip()
+        order_ref = str(summary.order_reference or invoice_no).strip()
         return (order_ref, invoice_no) if order_ref and invoice_no else None
 
     def _start_plc_archive_lookup(self, key: tuple[str, str]) -> None:
@@ -6927,6 +6928,8 @@ class RechnungenView(QWidget):
                 return
         order_ref, invoice_no = key
         generation = self._plc_archive_generation
+        summary = self._selected_summary()
+        invoice_id = summary.id if summary is not None else ""
 
         def job(token: CancelToken) -> _PlcArchiveLookup:
             token.raise_if_cancelled()
@@ -6953,8 +6956,10 @@ class RechnungenView(QWidget):
                 invoice_number=invoice_no,
             )
             token.raise_if_cancelled()
+            versions = documents.checksums(self._plc_label_archive.packing_lists_dir, invoice_id)
+            hashes = tuple((os.fspath(path), versions.get(path.name) or documents.digest(path)) for path in packing_lists)
             return _PlcArchiveLookup(
-                key=key,
+                key=key, packing_hashes=hashes,
                 generation=generation,
                 label_path=os.fspath(label) if label is not None else "",
                 label_paths=tuple(os.fspath(path) for path in labels),
@@ -7023,7 +7028,8 @@ class RechnungenView(QWidget):
         self._selected_plc_label_paths = list(lookup.label_paths)
         self._selected_plc_customs_path = lookup.customs_path
         self._selected_packing_list_paths = list(lookup.packing_list_paths)
-        self._btn_multi_shipments.setVisible(len(lookup.label_paths) > 1)
+        self._packing_hashes = dict(lookup.packing_hashes)
+        self._btn_multi_shipments.setVisible(self._selected_summary() is not None)
         self._view_plc_action.setEnabled(bool(lookup.label_path))
         self._view_customs_action.setEnabled(bool(lookup.customs_path))
         has_packing_lists = bool(lookup.packing_list_paths)
@@ -7033,7 +7039,7 @@ class RechnungenView(QWidget):
     @staticmethod
     def _packing_list_menu_label(path: str, position: int) -> str:
         try:
-            timestamp = re.search(r"(\d{8}_\d{6})(?=\.pdf$)", Path(path).name)
+            timestamp = re.search(r"(\d{8}_\d{6})(?:_\d{6})?(?=\.pdf$)", Path(path).name)
             if timestamp is None:
                 raise ValueError("Packlistenname enthaelt keinen Erstellungszeitpunkt")
             created = datetime.strptime(timestamp.group(1), "%Y%m%d_%H%M%S").strftime("%d.%m.%Y %H:%M")
@@ -7084,11 +7090,15 @@ class RechnungenView(QWidget):
         if summary is None:
             return
         try:
-            dialog = PlcEvidenceDialog(
-                self._container, invoice_id=str(summary.id or ""),
-                invoice_number=str(summary.invoice_number or ""), parent=self,
-            )
+            dialog = PlcLabelPrintDialog(self._container, summary, parent=self, workspace=True)
+            dialog._label_archive = self._plc_label_archive
+            if self.sender() is self._view_plc_evidence_action:
+                dialog._tabs.setCurrentIndex(1)
+            elif self._selected_plc_label_paths or self._selected_packing_list_paths:
+                dialog._tabs.setCurrentIndex(1)
             dialog.exec()
+            self._plc_archive_lookup_cache.clear()
+            self._update_plc_controls()
         except Exception as exc:  # noqa: BLE001 - DB problems must not break invoice selection.
             logger.exception("PLC parcel evidence could not be opened")
             QMessageBox.warning(self, "PLC-Nachweis", f"Der Paketnachweis konnte nicht geladen werden: {exc}")
@@ -7101,7 +7111,10 @@ class RechnungenView(QWidget):
         if self._archived_packing_list_worker is not None:
             return
 
+        expected = self._packing_hashes.get(path, "")
+
         def job() -> str:
+            documents.verify(Path(path), expected)
             return queue_packing_lists(self._container, path, reference)
 
         worker = BackgroundWorker(job)
@@ -8246,12 +8259,13 @@ class RechnungenView(QWidget):
         self._selected_plc_label_paths = []
         self._selected_plc_customs_path = ""
         self._selected_packing_list_paths = []
+        self._packing_hashes.clear()
         archive_key = self._plc_archive_key(selected) if selected is not None else None
         archive_lookup = self._plc_archive_lookup_cache.get(archive_key) if archive_key is not None else None
         if archive_lookup is not None:
             self._apply_plc_archive_lookup(archive_lookup)
         else:
-            self._btn_multi_shipments.setVisible(False)
+            self._btn_multi_shipments.setVisible(self._selected_summary() is not None)
             self._view_plc_action.setEnabled(False)
             self._view_customs_action.setEnabled(False)
             self._view_packing_lists_menu.setEnabled(False)
