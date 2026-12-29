@@ -359,7 +359,6 @@ class PlcShipmentRepository:
             tracking_events = session.scalars(
                 select(PlcTrackingEvent)
                 .where(PlcTrackingEvent.tenant == self.tenant, PlcTrackingEvent.mode == shipment.mode, PlcTrackingEvent.tracking_code == parcel.tracking_code)
-                .order_by(PlcTrackingEvent.occurred_at, PlcTrackingEvent.event_id)
             ).all() if parcel.tracking_code in unique_codes else []
             evidence.append(PlcParcelEvidence(
                 shipment_id=str(shipment.id), reference=shipment.reference,
@@ -372,14 +371,14 @@ class PlcShipmentRepository:
                 packing_pdf_sha256=parcel.packing_pdf_sha256,
                 responded_at=shipment.responded_at, label_sha256=shipment.label_sha256,
                 printed_at=shipment.printed_at, mode=shipment.mode,
-                events=tuple(PostTrackingEvent(
+                events=tuple(sorted((PostTrackingEvent(
                     tracking_code=event.tracking_code, event_id=event.event_id,
                     occurred_at=event.occurred_at, event_type=event.event_type,
                     event_reason=event.event_reason,
                     event_postal_code=event.event_postal_code,
                     event_city=event.event_city, event_country=event.event_country,
                     source_sha256=event.source_sha256, source_time=event.source_time,
-                ) for event in tracking_events),
+                ) for event in tracking_events), key=PostTrackingEvent.chronological_key)),
             ))
         return evidence
 

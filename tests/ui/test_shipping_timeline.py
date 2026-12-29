@@ -355,10 +355,30 @@ def test_t09_mixed_time_sources_and_later_exception(qtbot, monkeypatch, tmp_path
     assert "09.11.2026 10:00 · ohne Zeitzone" in detail
     assert "09.11.2026 11:00 · Wien" in detail
     assert "XYZ / R1 · Wien" in detail
+    assert detail.index("Mit Zeitzone") < detail.index("2026-11-09T10:00:00Z")
+    assert detail.index("XYZ / R1") < detail.index("Ohne Zeitzone") < detail.rindex("2026-11-09T10:00:00")
     assert "2026-11-09T10:00:00Z" in detail
     assert "2026-11-09T10:00:00" in detail
     history._list.setCurrentRow(0)
     assert "XYZ" not in history._details.toPlainText()
+
+
+def test_t09_dst_fallback_in_history(qtbot, monkeypatch, tmp_path):
+    dialog, repo = timeline(qtbot, monkeypatch, tmp_path)
+    xml = tmp_path / "events.xml"
+    xml_feed(xml)
+    raw = xml.read_bytes().replace(b"2026-11-10T08:00:00Z", b"2026-10-25T02:55:00+02:00")
+    raw = raw.replace(b"2026-11-12T13:00:00", b"2026-10-25T02:05:00+01:00")
+    repo.import_tracking_counts(raw, invoice_id="demo", mode="LIVE")
+    history = dialog._history
+    history._reload()
+    qtbot.waitUntil(lambda: history._worker is None)
+    history._search.setText("BK-01")
+    history._list.setCurrentRow(1)
+    detail = history._details.toPlainText()
+    assert "Post-Annahme: 25.10.2026 02:55 · Wien (CEST)" in detail
+    assert "Zustellung: 25.10.2026 02:05 · Wien (CET)" in detail
+    assert detail.index("02:55:00+02:00") < detail.index("02:05:00+01:00")
 
 
 def test_t13_invoice_button_uses_selected_archive(qtbot, monkeypatch, tmp_path):

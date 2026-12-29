@@ -1,23 +1,19 @@
 """Render one package, retaining post source times and the carrier event codes."""
 import html
 from datetime import datetime
+from itertools import groupby
 from zoneinfo import ZoneInfo
 from urllib.parse import quote
 
 from xw_office.repositories.plc_shipment import PlcParcelEvidence
+from xw_office.services.post_tracking import PostTrackingEvent
 
 
 def parcel_html(entry: PlcParcelEvidence) -> str:
     title = f"Paket {entry.package_number}/{entry.package_count}" if entry.package_number else "Keine Paketzuordnung"
     if entry.weight_kg is not None:
         title += f" · {entry.weight_kg} kg"
-    contents = "".join(
-        "<li>" + html.escape(str(item.get("display_quantity") or item.get("quantity") or "?"))
-        + " × " + html.escape(str(item.get("name") or "Unbekannt"))
-        + (f" ({html.escape(str(item.get('sku')))})" if item.get("sku") else "")
-        + "</li>"
-        for item in entry.contents
-    ) or "<li>Kein Produktinhalt erfasst</li>"
+    contents = _contents(entry)
     tracking = tracking_link(entry)
     pdf_note = "Packlisten-Prüfsumme hinterlegt" if entry.packing_pdf_sha256 else "Kein Packlisten-PDF nachgewiesen"
     accepted = event_time(entry, "ANA")
@@ -33,30 +29,51 @@ def parcel_html(entry: PlcParcelEvidence) -> str:
         "Zustellung: " + delivered
         if delivered else "Zustellung: nicht aus importierten Ereignissen belegt"
     )
-    events = "".join(
-        "<li>" + html.escape(event.source_time or event.occurred_at.isoformat())
-        + " · " + html.escape(
-            "Elektronisch angekündigt (AVI)" if event.event_type == "AVI"
-            else "Post-Annahme (ANA)" if event.event_type == "ANA"
-            else "Annahme im Ausland (ANI)" if event.event_type == "ANI"
-            else "Zustellung (ZUS)" if event.event_type == "ZUS"
-            else event.event_type
-        )
-        + (" / " + html.escape(event.event_reason) if event.event_reason else "")
-        + (" · " + html.escape(event.event_city or event.event_postal_code)
-           if event.event_city or event.event_postal_code else "")
-        + " · XML-SHA-256 " + html.escape(event.source_sha256) + "</li>"
-        for event in entry.events
-    )
-    event_note = (
-        "<p>Post-Ereignisse (Zeit laut Originaldatei):</p><ul>" + events + "</ul>"
-        if events else "<p>Keine Post-Ereignisse importiert</p>"
-    )
     return (
         f"<h4>{html.escape(title)}</h4><ul>{contents}</ul>"
         f"<p>Tracking: {tracking}<br>{pdf_note}<br>{acceptance_note}<br>{delivery_note}<br>"
         + ("Offizielle Details über den Tracking-Link prüfen." if entry.tracking_code else "")
-        + "</p>" + event_note
+        + "</p>" + event_notes(entry)
+    )
+
+
+def _contents(entry: PlcParcelEvidence) -> str:
+    return "".join(
+        "<li>" + html.escape(str(item.get("display_quantity") or item.get("quantity") or "?"))
+        + " × " + html.escape(str(item.get("name") or "Unbekannt"))
+        + (f" ({html.escape(str(item.get('sku')))})" if item.get("sku") else "")
+        + "</li>"
+        for item in entry.contents
+    ) or "<li>Kein Produktinhalt erfasst</li>"
+
+
+def event_notes(entry: PlcParcelEvidence) -> str:
+    if not entry.events:
+        return "<p>Keine Post-Ereignisse importiert</p>"
+    parts = ["<p>Post-Ereignisse (Zeit laut Originaldatei)</p>"]
+    for has_zone, events in groupby(entry.events, key=lambda event: event.source_datetime.tzinfo is not None):
+        heading = "Mit Zeitzone" if has_zone else "Ohne Zeitzone"
+        parts.append(f"<b>{heading}</b><ul>{_event_rows(tuple(events))}</ul>")
+    return "".join(parts)
+
+
+_EVENT_NAMES = {
+    "AVI": "Elektronisch angekündigt (AVI)",
+    "ANA": "Post-Annahme (ANA)",
+    "ANI": "Annahme im Ausland (ANI)",
+    "ZUS": "Zustellung (ZUS)",
+}
+
+
+def _event_rows(events: tuple[PostTrackingEvent, ...]) -> str:
+    return "".join(
+        "<li>" + html.escape(event.source_time or event.occurred_at.isoformat())
+        + " · " + html.escape(_EVENT_NAMES.get(event.event_type, event.event_type))
+        + (" / " + html.escape(event.event_reason) if event.event_reason else "")
+        + (" · " + html.escape(event.event_city or event.event_postal_code)
+           if event.event_city or event.event_postal_code else "")
+        + " · XML-SHA-256 " + html.escape(event.source_sha256) + "</li>"
+        for event in events
     )
 
 
@@ -66,13 +83,18 @@ def event_time(entry: PlcParcelEvidence, kind: str) -> str:
     for event in entry.events:
         if event.event_type != kind:
             continue
-        try:
-            source = datetime.fromisoformat(event.source_time)
-        except ValueError:
-            source = event.occurred_at
+        source = event.source_datetime
         groups.setdefault(source.tzinfo is not None, []).append(source)
     choose = max if kind == "ZUS" else min
     return " / ".join(local_time(choose(times)) for times in groups.values())
+
+
+def _assignment(entry: PlcParcelEvidence) -> str:
+    if entry.confirmed_at:
+        return " (vom Bediener bestätigt am " + html.escape(local_time(entry.confirmed_at)) + ")"
+    if entry.code_assignment == "single_parcel":
+        return " (eindeutig: ein Paket)"
+    return " (bestätigt)"
 
 
 def tracking_link(entry: PlcParcelEvidence) -> str:
@@ -81,12 +103,7 @@ def tracking_link(entry: PlcParcelEvidence) -> str:
     if entry.tracking_code:
         code = html.escape(entry.tracking_code)
         url = "https://www.post.at/v2/tnt/sendungssuche?snr=" + quote(entry.tracking_code)
-        confirmed_at = entry.confirmed_at
-        assignment = (
-            " (vom Bediener bestätigt am "
-            + html.escape(local_time(confirmed_at)) + ")"
-            if confirmed_at else " (eindeutig: ein Paket)" if entry.code_assignment == "single_parcel" else " (bestätigt)"
-        )
+        assignment = _assignment(entry)
         tracking = f'<a href="{html.escape(url, quote=True)}">{code}</a>{assignment}'
     else:
         tracking = "Noch nicht zugeordnet"
@@ -100,7 +117,7 @@ def tracking_link(entry: PlcParcelEvidence) -> str:
 def local_time(value: datetime) -> str:
     if value.tzinfo is None:
         return value.strftime("%d.%m.%Y %H:%M") + " · ohne Zeitzone"
-    return value.astimezone(ZoneInfo("Europe/Vienna")).strftime("%d.%m.%Y %H:%M · Wien")
+    return value.astimezone(ZoneInfo("Europe/Vienna")).strftime("%d.%m.%Y %H:%M · Wien (%Z)")
 
 
 def correction_notes(changes: list[dict[str, object]]) -> dict[tuple[str, int], str]:

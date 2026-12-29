@@ -1721,3 +1721,41 @@ Ruff und gezieltes mypy bestanden. CodeScene erfasste evidence_search,
 plc_evidence_dialog und test_shipping_timeline. Nach Korrektur der neuen
 Komplexitätsbefunde wieder die Ausgangswerte 10, 9.05 und 10.
 Safeguard für alle drei bestanden. Die Bedienbeobachtung bleibt offen.
+
+
+### T09 · Zeitumstellung und getrennte XML-Zeitbezüge
+
+test_t09_dst_fallback_preserves_xml_order reproduzierte zunächst die
+falsche Reihenfolge ZUS vor ANA. Die XML-Annahme am 25.10.2026 um
+02:55:00+02:00 liegt zehn Minuten vor der Zustellung um 02:05:00+01:00.
+Nach der Korrektur stehen beide Ereignisse in zeitlicher Reihenfolge
+mit unveränderten Quellwerten. test_t09_dst_fallback_in_history prüft
+die Kennzeichnung CEST und CET. Bei gemischten Quellen prüft
+test_t09_mixed_time_sources_and_later_exception die getrennten Gruppen
+mit und ohne Zeitzone. T09 bestanden.
+
+250 Fachtests einschließlich PostgreSQL 16 und 322 Qt-Tests bestanden.
+Testcontainer entfernt. Nach Anpassung der Gruppenüberschriften
+27 betroffene Qt-Tests und je 13 Wiederholungen bei 100, 125 und
+150 Prozent bestanden. Windows mit 125 Prozent Basisskalierung.
+Sichtprüfung .tmp/shipping/timeline-dark_gold-960-1.5.png und
+timeline-light_gold-1180-1.0.png mit Gruppen, Zeitangaben und Quellen.
+
+```powershell
+$env:XW_SHIPPING_TEST_PORT="$testPort"
+.venv/Scripts/python -m pytest -q (rg --files tests/unit | rg 'test_(plc|packing_list|repositories|inventory_start_workflow|start_run_history|shipping_evidence|post_tracking)') --tb=short tests/unit/test_shipping_releases.py tests/unit/test_shipping_postgres.py tests/unit/test_shipping_print.py tests/unit/test_shipping_adjustments.py tests/unit/test_shipping_plan.py tests/unit/test_shipping_countries.py
+.venv/Scripts/python -m pytest -q tests/ui/test_rechnungen_view_smoke.py tests/ui/test_plc_label_dialog_feedback.py tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_workspace.py tests/ui/test_tagesgeschaeft_lieferkorrektur_badges.py tests/ui/test_shipping_dispatch.py --tb=short tests/ui/test_shipping_timeline.py tests/ui/test_shipping_keyboard.py tests/ui/test_packing_actions.py tests/ui/test_shipping_review.py -x
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_workspace.py -k 't09 or t07 or t13 or t14_history_keyboard or t14_scanner or evidence_dialog' --tb=short -x
+$env:QT_SCALE_FACTOR="0.8"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py -k 't09 or t14_history_keyboard or t13_rest_after_sku' --tb=short -x
+$env:QT_SCALE_FACTOR="1"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py -k 't09 or t14_history_keyboard or t13_rest_after_sku' --tb=short -x
+$env:QT_SCALE_FACTOR="1.2"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py -k 't09 or t14_history_keyboard or t13_rest_after_sku' --tb=short -x
+```
+
+Ruff und gezieltes mypy bestanden. CodeScene erfasste post_tracking,
+plc_shipment, parcel_details, test_shipping_evidence und
+test_shipping_timeline. Nach Aufteilung der Paketdetails stieg deren
+Bewertung von 9.66 auf 10. Übrige Werte unverändert. Safeguard für alle
+fünf bestanden. Die Beobachtung durch eine Testperson bleibt offen.

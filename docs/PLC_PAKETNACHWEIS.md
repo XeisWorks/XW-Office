@@ -102,6 +102,11 @@ geänderte Zuordnung sperrt den Vorgang.
 Der Verlauf zeigt die XML-Quellzeit zusätzlich zur Zusammenfassung. Zeiten
 mit Offset werden in der Zusammenfassung auf Wien umgerechnet. Fehlt die
 Zeitzone, bleibt die Uhrzeit erhalten und wird entsprechend gekennzeichnet.
+Die Wiener Zeit trägt die Kennzeichnung CET oder CEST. Der Verlauf sortiert
+die Ereignisse mit Zeitzone nach dem tatsächlichen Zeitpunkt. Beim Wechsel
+zur Winterzeit kann die angezeigte Uhrzeit dabei zurückspringen. Ereignisse
+ohne Zeitzone stehen in einer eigenen Gruppe in der Reihenfolge ihrer
+übermittelten Uhrzeiten.
 Ein mehrfach verwendeter Trackingcode im selben Mandanten und Betriebsmodus
 sperrt die automatische Zuordnung der Postereignisse.
 

@@ -303,6 +303,24 @@ def test_t09_times(tmp_path):
     assert entry.responded_at is not None
 
 
+def test_t09_dst_fallback_preserves_xml_order(tmp_path):
+    repo = repository(tmp_path)
+    reserve(repo, "one", item())
+    repo.mark_created("one", tracking_codes=("A",), label_sha256="hash")
+    raw = b"""<TrackingData><TrackingEvents><Header><TrackingVersion>2</TrackingVersion></Header>
+    <Event><ParcelEventId>2</ParcelEventId><IdentCode>A</IdentCode>
+    <EventTimestamp>2026-10-25T02:05:00+01:00</EventTimestamp><ParcelEventTypeCode>ZUS</ParcelEventTypeCode></Event>
+    <Event><ParcelEventId>1</ParcelEventId><IdentCode>A</IdentCode>
+    <EventTimestamp>2026-10-25T02:55:00+02:00</EventTimestamp><ParcelEventTypeCode>ANA</ParcelEventTypeCode></Event>
+    </TrackingEvents></TrackingData>"""
+    assert repo.import_tracking_counts(raw, invoice_id="demo", mode="LIVE") == (2, 0, 0)
+    entry, = repo.list_parcel_evidence(invoice_id="demo", mode="LIVE")
+    assert [event.event_type for event in entry.events] == ["ANA", "ZUS"]
+    assert [event.source_time for event in entry.events] == [
+        "2026-10-25T02:55:00+02:00", "2026-10-25T02:05:00+01:00"
+    ]
+
+
 def test_t08_tenant_isolation(tmp_path):
     first = repository(tmp_path)
     second = repository(tmp_path)

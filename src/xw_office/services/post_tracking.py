@@ -22,6 +22,18 @@ class PostTrackingEvent:
     source_sha256: str
     source_time: str = ""
 
+    @property
+    def source_datetime(self) -> datetime:
+        try:
+            return datetime.fromisoformat(self.source_time)
+        except ValueError:
+            return self.occurred_at
+
+    def chronological_key(self) -> tuple[bool, datetime, str]:
+        """Keep offset-free times separate. Compare aware timestamps by instant, including DST folds."""
+        stamp = self.source_datetime
+        return stamp.tzinfo is None, stamp, self.event_id
+
 
 def parse_post_tracking_xml(raw: bytes) -> tuple[PostTrackingEvent, ...]:
     """Parse the documented feed; timestamps without offset stay as supplied by Post."""
