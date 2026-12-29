@@ -19,6 +19,8 @@ def make_delivery(repo, archive, key, codes):
     contents = [PackingListItem(3, "Bergklang", "BK-01", "3", "wix", "DEMO", "line-0", 4, 3), PackingListItem(2, "Alpenmarsch", "AM-02", "2", "wix", "DEMO", "line-1", 2, 2)]
     if suffix:
         contents = [PackingListItem(1, "Bergklang", "BK-01", "1", "wix", "DEMO", "line-0", 4, 1)]
+    if key == "partial":
+        contents[0] = replace(contents[0], ordered=10, base=4, quantity=4, display_quantity="4")
     if key == "long":
         contents[0] = replace(contents[0], name="Bergklang " * 150)
     snapshots = tuple({"contents": [asdict(item)]} for item in contents)
@@ -446,3 +448,91 @@ def test_t09_legacy_record_without_response_time(qtbot, monkeypatch, tmp_path):
     assert "Anlage des Datensatzes" in text
     assert "Reservierung" not in text
     assert "PLC-Antwort" not in text
+
+
+def test_t13_rest_after_sku_search(qtbot, monkeypatch, tmp_path, display):
+    from PySide6.QtWidgets import QApplication, QLineEdit
+    from tests.ui.test_shipping_keyboard import capture, focus
+
+    from types import SimpleNamespace
+    from xw_office.services.wix.client import WixOrderItem
+
+    meta = {"wix_order_id": "DEMO", "wix_order_number": "42", "wix_fulfillment_status": "NOT_FULFILLED"}
+    items = [WixOrderItem(sku="BK-01", line_item_id="line-0", name="Bergklang", qty=10, unit_weight_kg=0.1),
+             WixOrderItem(sku="AM-02", line_item_id="line-1", name="Alpenmarsch", qty=2, unit_weight_kg=0.1)]
+    client = SimpleNamespace(has_credentials=lambda: True, get_cached_plc_order_context=lambda _: {
+        "meta": meta, "items": items
+    })
+    dialog = workspace(qtbot, monkeypatch, tmp_path, client=client)
+    dialog.resize(*display[1])
+    dialog.activateWindow()
+    qtbot.waitUntil(dialog.isActiveWindow)
+    history = dialog._history
+    qtbot.waitUntil(lambda: history._worker is None)
+    repo = dialog._container.resolve(PlcShipmentRepository)
+    make_delivery(repo, dialog._label_archive, "partial", ("B", "A"))
+    first = repo.list_parcel_evidence(invoice_id="demo")[0]
+    assert repo.confirm_parcel_code(shipment_id=first.shipment_id, package_number=1, tracking_code="A")
+    assert repo.confirm_parcel_code(shipment_id=first.shipment_id, package_number=2, tracking_code="B")
+    xml = tmp_path / "events.xml"
+    xml_feed(xml)
+    repo.import_tracking_counts(xml.read_bytes(), invoice_id="demo", mode="LIVE")
+    history._reload()
+    qtbot.waitUntil(lambda: history._worker is None)
+    qtbot.keyClick(dialog, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+    qtbot.keyClicks(history._search, "BK-01")
+    assert history._list.count() == 1
+    assert "Paket 1/2" in history._list.item(0).text()
+    assert "Post-Annahme: 10.11.2026 09:00 · Wien" in history._details.toPlainText()
+    assert "2026-11-10T08:00:00Z" in history._details.toPlainText()
+    rest = dialog._rest
+    focus(qtbot, rest)
+    qtbot.keyClick(rest, Qt.Key.Key_Space)
+    qtbot.waitUntil(lambda: dialog._packing_open_quantities == [6, 0])
+    assert dialog._tabs.currentIndex() == 0
+    assert dialog._build_reference() == "42-2"
+    table = dialog._packing_table
+    assert "BK-01" in table.item(1, 0).text()
+    assert table.hasFocus()
+    assert table.currentColumn() == 2
+    qtbot.keyClick(table, Qt.Key.Key_F2)
+    editor = QApplication.focusWidget()
+    assert isinstance(editor, QLineEdit)
+    editor.selectAll()
+    qtbot.keyClicks(editor, "4")
+    qtbot.keyClick(editor, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: table.item(1, 4).text() == "2")
+    assert repo.progress("demo")[0] == {"line-0": 4, "line-1": 2}
+    assert len(repo.ledger.jobs(repo.scope("demo"))) == 2
+    capture(dialog, display, "partial-followup")
+    qtbot.keyClick(dialog, Qt.Key.Key_Escape)
+
+
+def test_t13_failed_remainder_refresh_blocks_stale_draft(qtbot, monkeypatch, tmp_path):
+    from xw_office.ui.modules.rechnungen import plc_label_dialog
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
+    qtbot.waitUntil(lambda: dialog._history._worker is None)
+    dialog._tabs.setCurrentIndex(1)
+    monkeypatch.setattr(plc_label_dialog, "load_context", lambda *_: (_ for _ in ()).throw(OSError("offline")))
+    dialog._rest.click()
+    assert not dialog._packing_print_btn.isEnabled()
+    qtbot.waitUntil(dialog._retry.isVisible)
+    assert not dialog._packing_table.isEnabled()
+    assert not dialog._send_btn.isEnabled() and not dialog._step.isEnabled()
+    assert not any(dialog._packing_open_quantities)
+    assert not dialog._rest.isEnabled()
+    assert "offline" in dialog._status.text()
+    assert not list(tmp_path.rglob("*.pdf"))
+
+
+def test_t13_reopen_fully_shipped_invoice_has_no_remainder(qtbot, monkeypatch, tmp_path):
+    dialog, _ = timeline(qtbot, monkeypatch, tmp_path)
+    dialog.reject()
+    reopened = workspace(qtbot, monkeypatch, tmp_path, size=2, quantities=[4, 2])
+    qtbot.waitUntil(lambda: reopened._history._worker is None)
+    assert reopened._tabs.currentIndex() == 1
+    assert not reopened._rest.isEnabled()
+    assert not any(reopened._packing_open_quantities)
+    assert not reopened._send_btn.isEnabled()
+    assert not reopened._packing_print_btn.isEnabled()

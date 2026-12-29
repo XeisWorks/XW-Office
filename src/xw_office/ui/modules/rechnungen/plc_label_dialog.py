@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QTabWidget
 from xw_office.ui.modules.rechnungen.plc_evidence_dialog import PlcEvidenceDialog
 from xw_office.services.plc.archived_reprint import verified_pair
 from xw_office.services.plc import allocation, documents, shipment_documents
-from xw_office.ui.modules.rechnungen import packing_distribution, packing_draft, shipping_release
+from xw_office.ui.modules.rechnungen import packing_distribution, packing_draft, shipping_release, shipping_remainder
 from xw_office.repositories.plc_shipment import PlcShipmentRepository
 
 from xw_office.ui.widgets.semantic_text import set_text_role
@@ -288,6 +288,8 @@ class PlcLabelPrintDialog(QDialog):
     _history: PlcEvidenceDialog
     _totals: QLabel
     _retry: ActionButton
+    _rest: ActionButton
+    _packing_page: QWidget
     _step: ActionButton
     _preview_dir: TemporaryDirectory[str]
     _undo: list[tuple[list[list[str]], list[str]]]
@@ -661,6 +663,11 @@ class PlcLabelPrintDialog(QDialog):
         self._set_multi_parcel_tools_visible(False)
 
     def _load_context(self) -> None:
+        if self._load_worker is not None and self._load_worker.isRunning():
+            return
+        if self._workspace:
+            shipping_remainder.loading(self)
+
         def job() -> _PlcDialogContext:
             return self._finish_context(load_context(self._container, self._summary))
 
@@ -777,9 +784,9 @@ class PlcLabelPrintDialog(QDialog):
         logger.warning("PLC context load failed: %s", exc)
         self._sync_product_options()
         self._update_customs_visibility()
-        self._status.setText(f"Laden fehlgeschlagen · {exc}")
         if self._workspace:
-            self._retry.show()
+            shipping_remainder.failed(self)
+        self._status.setText(f"Laden fehlgeschlagen · {exc}")
 
     def _on_product_selected(self, _value: str) -> None:
         self._product_user_set = True

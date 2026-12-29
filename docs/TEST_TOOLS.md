@@ -1377,3 +1377,51 @@ Der zusätzliche CodeScene-Review dieser 41 Dateien lieferte 39 Scores.
 models/plc_shipment.py und models/shipping_ledger.py ohne Score.
 Ersatzprüfung durch Ruff, mypy und die Datenbanktests. Die bestehenden
 Komplexitätsbefunde in view.py und plc_label_dialog.py bleiben sichtbar.
+
+
+### T13 und T14 · Von der SKU-Suche zur Teilmenge
+
+test_t13_rest_after_sku_search reproduzierte eine veraltete Vorbelegung
+nach einer während des geöffneten Dialogs erfassten Sendung. Der Wechsel
+über Rest packen zeigte zunächst zehn Stück. Nach der Korrektur lädt der
+Arbeitsplatz den Stand erneut. Strg+F und BK-01 ergaben genau einen Treffer
+in Paket 1 von 2. Die Post-Annahme am 10.11.2026 um 09:00 Uhr in Wien war
+mit XML-Quellzeit 08:00 UTC belegt. Nach Tab und Leertaste zeigte der
+Entwurf zur Referenz 42-2 sechs offene Stücke. F2, 4 und Enter ergaben
+zwei Stück Rest. Die zweite Zeile blieb bei null. Keine weitere Anrechnung
+oder Ausgabe. test_t13_failed_remainder_refresh_blocks_stale_draft prüfte
+den Ladefehler mit deaktivierten Aktionen und Erneut laden.
+test_t13_reopen_fully_shipped_invoice_has_no_remainder bestätigte die
+Sperre bei vollständig dokumentierter Lieferung. test_t08_mode_switch_and_xml
+prüfte die ausgeblendete Aktion im TEST-Verlauf. Alle bestanden.
+
+310 Qt-Tests und zusätzlich 81 Prüfungen mit 27 Fällen pro Skalierung.
+Windows mit 125 Prozent Basisskalierung und QT_SCALE_FACTOR 0.8, 1 und 1.2.
+Native Sichtprüfung .tmp/shipping/partial-followup-dark_gold-1180-1.0.png,
+.tmp/shipping/partial-followup-light_gold-960-1.25.png und
+.tmp/shipping/partial-followup-light_gold-960-1.5.png. Tabellenkopf,
+Artikel, Mengen, Fokus und Aktionen sichtbar.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/ui/test_rechnungen_view_smoke.py tests/ui/test_plc_label_dialog_feedback.py tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_workspace.py tests/ui/test_tagesgeschaeft_lieferkorrektur_badges.py tests/ui/test_shipping_dispatch.py --tb=short tests/ui/test_shipping_timeline.py tests/ui/test_shipping_keyboard.py tests/ui/test_packing_actions.py tests/ui/test_shipping_review.py -x
+$env:QT_SCALE_FACTOR="0.8"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_review.py -k 't14 or rest_after_sku' --tb=short -x
+$env:QT_SCALE_FACTOR="1"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_review.py -k 't14 or rest_after_sku' --tb=short -x
+$env:QT_SCALE_FACTOR="1.2"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_review.py -k 't14 or rest_after_sku' --tb=short -x
+```
+
+Ruff, gezieltes mypy und CodeScene-Safeguard bestanden. Review und
+Safeguard erfassten alle fünf Dateien shipping_remainder, shipping_workspace,
+plc_label_dialog, test_shipping_timeline und test_shipping_dispatch.
+Die neue komplexe Bedingung wurde vereinfacht. Bestehende Befunde des
+Labeldialogs bleiben sichtbar.
+
+Für die noch offene Beobachtung durch Testpersonen steht der synthetische
+Ablauf in test_t13_rest_after_sku_search bereit. Die Aufgabe lautet,
+BK-01 zu suchen, Paket und Post-Annahme einschließlich Quelle zu nennen
+und vier Stück für die nächste Sendung vorzubereiten. Erwartet werden
+Paket 1, 09:00 Uhr in Wien aus der XML-Datei und zwei Stück Rest. Die
+automatisierte Prüfung belegt den Ablauf und ersetzt keine Beobachtung
+durch eine Person. Es wurden keine Bedienzeiten gemessen.

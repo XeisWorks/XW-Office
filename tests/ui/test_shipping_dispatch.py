@@ -216,6 +216,7 @@ def test_t08_mode_switch_and_xml(qtbot, monkeypatch, tmp_path):
     assert not history._files
     assert [entry.tracking_code for entry in history._entries] == ["A"]
     assert not history._review.isVisible()
+    assert not dialog._rest.isVisible()
     for _ in range(2):
         history._import_button.click()
         qtbot.waitUntil(lambda: history._worker is None)

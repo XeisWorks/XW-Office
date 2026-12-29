@@ -15,7 +15,7 @@ from xw_office.core.worker import BackgroundWorker
 from xw_office.services.plc import allocation, documents, shipment_documents
 from xw_office.repositories.plc_shipment import PlcShipmentRepository
 from xw_office.ui.modules.rechnungen.plc_evidence_dialog import PlcEvidenceDialog
-from xw_office.ui.modules.rechnungen import packing_actions
+from xw_office.ui.modules.rechnungen import packing_actions, shipping_remainder
 from xw_office.ui.modules.rechnungen.packing_actions import article
 from xw_office.ui.modules.rechnungen.packing_draft import remember, undo
 from xw_office.ui.widgets.actions import ActionButton
@@ -33,7 +33,7 @@ def setup_workspace(dialog: PlcLabelPrintDialog) -> None:
     header.setStyleSheet("font-size: 18px; font-weight: 700")
     root.insertWidget(0, header)
     root.insertWidget(1, tabs, 1)
-    page = QWidget()
+    page = dialog._packing_page = QWidget()
     layout = QVBoxLayout(page)
     tabs.addTab(page, "Packen")
     history = dialog._history = PlcEvidenceDialog(
@@ -44,14 +44,11 @@ def setup_workspace(dialog: PlcLabelPrintDialog) -> None:
     history.setWindowFlags(Qt.WindowType.Widget)
     history._review.clicked.connect(lambda: review(dialog))
     history._resume.clicked.connect(dialog._resume_pending)
-    rest = ActionButton("Rest packen", "draft")
-    rest.clicked.connect(lambda: tabs.setCurrentIndex(0))
+    dialog._rest = shipping_remainder.action(dialog)
     history.allocation_changed.connect(lambda: tabs.setTabEnabled(0, False))
-    history.allocation_changed.connect(lambda: rest.setText("Rechnung neu öffnen · Versandmengen geändert"))
-    history.allocation_changed.connect(lambda: rest.setEnabled(False))
     history_layout = history.layout()
     assert history_layout is not None
-    history_layout.addWidget(rest)
+    history_layout.addWidget(dialog._rest)
     tabs.addTab(history, "Verlauf")
     dialog._tab_selected = False
     tabs.tabBarClicked.connect(lambda _: setattr(dialog, "_tab_selected", True))
@@ -206,6 +203,8 @@ def show_context(dialog: PlcLabelPrintDialog) -> None:
         if history._worker is None:
             history._reload_pending = False
             history._reload()
+    dialog._packing_page.setEnabled(True)
+    shipping_remainder.update(dialog)
     dialog._retry.setVisible(dialog._context.source == "none")
     dialog._step.setEnabled(dialog._packing_print_btn.isEnabled())
     dialog._packing_table.setEnabled(not dialog._context.blocked)

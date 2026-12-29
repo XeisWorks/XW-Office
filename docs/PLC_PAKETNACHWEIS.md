@@ -269,3 +269,12 @@ eine begründete Ersatzlieferung sein. Die Freigabe gilt für den geprüften
 Versandstand. Bei zwischenzeitlichen Änderungen die Rechnung neu öffnen
 und die Belege prüfen. Frühere Freigaben ohne gesicherten Versandstand
 müssen vor der Verwendung erneut erteilt werden.
+
+
+**Verlauf → Rest packen** lädt den aktuellen Auftrags- und Versandstand
+erneut. Währenddessen sind die Packaktionen gesperrt. Bei einem Ladefehler
+zeigt **Erneut laden** den Weg zurück zur Prüfung. Ohne offene Stücke
+bleibt die Aktion deaktiviert. Im TEST-Verlauf ist sie ausgeblendet.
+Bei unverändertem Stand bleibt der Entwurf erhalten. Nach dem Wechsel
+steht der Fokus in der ersten Mengenspalte. Mit F2 bearbeiten und mit
+Enter übernehmen.
