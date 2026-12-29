@@ -841,3 +841,31 @@ packing_list, packing_pdf, plc_label_dialog, view, test_rechnungen_view_smoke,
 test_shipping_dispatch, test_plc_label_archive und test_shipping_evidence.
 Der Safeguard bestand nach Auslagerung der PDF-Prüfung. Die vollständige
 Tastaturprüfung der übrigen Dialoge und die Gesamtfreigabe bleiben offen.
+
+
+### Pakete & Versand · Tastatur und Versandvarianten
+
+| Fall | Beobachtung | Stand |
+| --- | --- | --- |
+| T12 | Simulierte Schweizer Teillieferung mit 4 Stück, Label und CN23-Druckfassung. Original unverändert, zwei Druckjobs. Polling erzeugt eine Importdatei ohne Anrechnung. Manuelles Label ohne Rechnungsbezug erzeugt nur einen Labeljob. Downloadbestellung sperrt Ausgabe | Vier neue Dialogprüfungen bestanden. sevDesk, Dienstleistung, Zollabweichung und NON_EU-Mehrpaketsperre separat geprüft |
+| T14 | Tab, Pfeiltasten, F2, Enter, Leertaste, Strg+Z, Bild ab und Escape in Packen, PLC-Schritt und Artikelabgleich. 1, 2, 6 und 20 Pakete. Keine unbeabsichtigte Ausgabe bei Enter. Zusätzlich Scanner und Verlauf in den vorstehenden Läufen | 36 neue Tastaturprüfungen bestanden |
+
+Je 12 Tests mit QT_SCALE_FACTOR 0.8, 1 und 1.2 unter Windows bei
+125 % Basisskalierung. Dark Gold und Light Gold bei 960 × 600 und
+1180 × 680 logischen Pixeln. Lokale Aufnahmen unter .tmp/shipping mit
+den Präfixen pack-keyboard, review-keyboard und dispatch-keyboard.
+Beim Wechsel zum PLC-Schritt war Paket 1 im schmalen Dialog teilweise
+verdeckt. Die Anordnung wurde angepasst und die Spaltenbreite erneut
+geprüft. Tab verlässt jetzt auch den Artikelabgleich und die Adressfelder.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_keyboard.py -k t14
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_dispatch.py -k t12
+```
+
+Ruff für alle vier Python-Dateien, mypy für die beiden Produktivmodule
+und CodeScene-Safeguard bestanden. Erfasst wurden article_review,
+shipping_workspace, test_shipping_dispatch und test_shipping_keyboard.
+Die Datenbankprüfung mit PostgreSQL wurde in diesem Durchlauf ausgelassen.
+
+Im abschließenden Lauf bestanden 137 Fachtests und 258 Qt-Tests.

@@ -50,6 +50,7 @@ class ArticleReview(QDialog):
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setTabKeyNavigation(False)
         layout.addWidget(self.table, 1)
         self.status = QLabel("Belege werden geladen …")
         self.status.setWordWrap(True)

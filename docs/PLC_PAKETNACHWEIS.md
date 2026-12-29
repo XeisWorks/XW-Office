@@ -112,3 +112,10 @@ Die neueste Version steht zuerst. Für den Nachdruck braucht die Datei eine
 gültige hinterlegte Prüfsumme. Die Packliste hält Artikel zusammen, soweit
 sie auf eine Hälfte passen. Bei längeren Artikeln kennzeichnet Forts. die
 Fortsetzung. Die Ausgabe prüft den Text jeder Hälfte vor dem Speichern.
+
+
+Mit Tab zwischen den Feldern, Tabellen und Aktionen wechseln. Innerhalb
+der Tabelle mit Pfeiltasten navigieren, mit F2 die Menge bearbeiten und
+mit Enter übernehmen. Escape verwirft die laufende Bearbeitung. Eine
+fokussierte Aktion mit der Leertaste auslösen. Im schmalen PLC-Schritt
+stehen Adressdaten und Paketinhalt untereinander. Die Ansicht ist scrollbar.

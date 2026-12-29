@@ -5,10 +5,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QEvent, QObject, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QHBoxLayout, QInputDialog, QLabel, QMessageBox, QTabWidget, QVBoxLayout, QWidget,
+    QBoxLayout, QHBoxLayout, QInputDialog, QLabel, QMessageBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from xw_office.core.worker import BackgroundWorker
@@ -53,6 +53,7 @@ def setup_workspace(dialog: PlcLabelPrintDialog) -> None:
         layout.addWidget(widget)
     root.removeItem(dialog._print_actions)
     layout.addLayout(dialog._print_actions)
+    dialog._form_scroll.viewport().installEventFilter(ShippingColumns(dialog))
     _setup_toolbar(dialog, layout)
     _setup_tools(dialog, layout)
     dialog._plc_panel.hide()
@@ -83,13 +84,37 @@ def setup_workspace(dialog: PlcLabelPrintDialog) -> None:
     dialog._packing_print_btn.show()
     dialog._packing_print_btn.setEnabled(False)
     dialog._preview_dir = TemporaryDirectory()
-    dialog._packing_table.setTabKeyNavigation(False)
+    _configure_keyboard(dialog)
     dialog._customer_type_b2b.toggled.connect(lambda: update_totals(dialog))
     tabs.currentChanged.connect(lambda index: set_page(dialog, index))
+
+
+def _configure_keyboard(dialog: PlcLabelPrintDialog) -> None:
     QShortcut(QKeySequence("Ctrl+F"), dialog, lambda: focus_search(dialog))
     for button in dialog.findChildren(ActionButton):
         button.setAutoDefault(False)
         button.setDefault(False)
+    dialog._packing_table.setTabKeyNavigation(False)
+    dialog._address_edit.setTabChangesFocus(True)
+    dialog._customs_edit.setTabChangesFocus(True)
+    dialog._customs_table.setTabKeyNavigation(False)
+
+
+class ShippingColumns(QObject):
+    def __init__(self, dialog: PlcLabelPrintDialog) -> None:
+        super().__init__(dialog)
+        self.dialog = dialog
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Resize:
+            self.arrange()
+        return super().eventFilter(watched, event)
+
+    def arrange(self) -> None:
+        narrow = self.dialog._form_scroll.viewport().width() < 1040
+        direction = QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight
+        self.dialog._main_columns.setDirection(direction)
+        self.dialog._plc_panel.setMaximumWidth(16777215 if narrow else 530)
 
 
 def _setup_toolbar(dialog: PlcLabelPrintDialog, layout: QVBoxLayout) -> None:
@@ -131,7 +156,12 @@ def _setup_tools(dialog: PlcLabelPrintDialog, layout: QVBoxLayout) -> None:
     layout.insertLayout(1, tools)
     customer_type = dialog._customer_type_b2b.parentWidget()
     assert customer_type is not None
-    dialog._plc_form.takeRow(customer_type)
+    row = dialog._plc_form.takeRow(customer_type)
+    assert row.labelItem is not None
+    label = row.labelItem.widget()
+    assert label is not None
+    label.hide()
+    label.deleteLater()
     tools.addWidget(customer_type)
     tools.addStretch()
     for title, action in (
@@ -213,6 +243,7 @@ def toggle_step(dialog: PlcLabelPrintDialog) -> None:
     dialog._packing_only = not dialog._packing_only
     active = not dialog._packing_only
     dialog._plc_panel.setVisible(active)
+    dialog._form_scroll.verticalScrollBar().setValue(0)
     dialog._price_label.setVisible(active)
     dialog._send_btn.setVisible(active)
     dialog._packing_print_btn.setVisible(not active)
@@ -279,9 +310,10 @@ def show_totals(dialog: PlcLabelPrintDialog, rows: list[list[allocation.Allocati
     items = [item for item in dialog._packing_items if not item.is_digital]
     net = sum(cell.physical * float(item.unit_weight_kg or 0) for item, row in zip(items, rows) for cell in row)
     weight = f"{net:.3f} kg Ware" if all(item.unit_weight_kg for item in items) else "Stückgewicht fehlt"
+    packages = "Paket" if len(rows[0]) == 1 else "Pakete"
     dialog._totals.setText(
         f"{assigned} von {sum(dialog._packing_open_quantities)} Basisstücken · {physical} physisch"
-        f" · {weight} · Rest {sum(rest)} · {len(rows[0])} Pakete · mindestens {(len(rows[0]) + 1) // 2} Blatt A5"
+        f" · {weight} · Rest {sum(rest)} · {len(rows[0])} {packages} · mindestens {(len(rows[0]) + 1) // 2} Blatt A5"
     )
 
 

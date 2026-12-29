@@ -10,7 +10,8 @@ from xw_office.repositories.plc_shipment import PlcShipmentRepository
 from xw_office.ui.modules.rechnungen import plc_label_dialog
 
 
-def simulated_dispatch(dialog, monkeypatch, calls, jobs):
+def simulated_dispatch(dialog, monkeypatch, output, *, customs=b""):
+    calls, jobs = output
     from PySide6.QtWidgets import QMessageBox
     from xw_office.services.plc.webservice import PlcWebserviceResult
     from xw_office.ui.modules.rechnungen import shipping_workspace
@@ -18,7 +19,7 @@ def simulated_dispatch(dialog, monkeypatch, calls, jobs):
     repo = dialog._container.resolve(PlcShipmentRepository)
     def submit(settings, shipment):
         calls.append(shipment)
-        return PlcWebserviceResult(b"%PDF-1.7 demo " + shipment.reference.encode(), (f"CODE-{len(calls)}",))
+        return PlcWebserviceResult(b"%PDF-1.7 demo " + shipment.reference.encode(), (f"CODE-{len(calls)}",), customs)
 
     def queue(kind, path, reference):
         jobs.append((kind, Path(path), reference))
@@ -33,11 +34,19 @@ def simulated_dispatch(dialog, monkeypatch, calls, jobs):
     monkeypatch.setattr(plc_label_dialog, "webservice_settings_from_secrets", lambda *_, mode: SimpleNamespace(mode=mode))
     monkeypatch.setattr(plc_label_dialog, "queue_packing_lists", lambda _, path, ref: queue("list", path, ref))
     monkeypatch.setattr(dialog, "_queue_webservice_label", lambda path, ref: queue("label", path, ref))
+    monkeypatch.setattr(dialog, "_queue_customs_document", lambda path, ref: queue("customs", path, ref))
+    monkeypatch.setattr(plc_label_dialog, "load_customs_signature", lambda: None)
     monkeypatch.setattr(shipping_workspace, "QDesktopServices", SimpleNamespace(openUrl=lambda *_: True))
     monkeypatch.setattr(dialog, "_show_success_overlay", lambda *_: None)
     for method in ("warning", "critical", "information"):
         monkeypatch.setattr(QMessageBox, method, lambda *args: pytest.fail(str(args[2])))
-    dialog._address_edit.setPlainText("Beispiel\nTeststraße 1\n1010 Wien\nÖsterreich")
+    if dialog._manual_entry:
+        dialog._name_edit.setText("Beispiel")
+        dialog._street_edit.setText("Teststraße 1")
+        dialog._postal_city_edit.setText("1010 Wien")
+        dialog._country_combo.setEditText("Österreich")
+    else:
+        dialog._address_edit.setPlainText("Beispiel\nTeststraße 1\n1010 Wien\nÖsterreich")
     dialog._recipient_email.setText("demo@example.invalid")
     dialog._weight_edit.setText("1,2")
     return repo
@@ -60,7 +69,7 @@ def test_t02_partial_live_workflow(qtbot, monkeypatch, tmp_path):
 
     calls, jobs, accepted = [], [], []
     dialog = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
-    repo = simulated_dispatch(dialog, monkeypatch, calls, jobs)
+    repo = simulated_dispatch(dialog, monkeypatch, (calls, jobs))
     dialog._packing_table.item(1, 2).setText("4")
     monkeypatch.setattr(QDialog, "exec", lambda box: accepted.append(box.windowTitle()) or QDialog.DialogCode.Accepted)
     shipping_workspace.output(dialog, False)
@@ -76,7 +85,7 @@ def test_t02_partial_live_workflow(qtbot, monkeypatch, tmp_path):
     assert [job[0] for job in jobs] == ["list", "label"]
     dialog.reject()
     followup = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
-    simulated_dispatch(followup, monkeypatch, calls, jobs)
+    simulated_dispatch(followup, monkeypatch, (calls, jobs))
     assert followup._packing_table.item(1, 2).text() == "6"
     assert followup._package_count.value() == 1
     send_label(qtbot, followup)
@@ -90,7 +99,7 @@ def test_t03_b2b_live_manifest(qtbot, monkeypatch, tmp_path):
 
     calls, jobs = [], []
     dialog = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
-    repo = simulated_dispatch(dialog, monkeypatch, calls, jobs)
+    repo = simulated_dispatch(dialog, monkeypatch, (calls, jobs))
     dialog._packing_table.item(1, 2).setText("10+1")
     dialog._packing_print_btn.click()
     qtbot.waitUntil(lambda: dialog._packing_print_worker is None)
@@ -139,7 +148,7 @@ def test_t02_confirmation_per_draft(qtbot, monkeypatch, tmp_path):
 
     dialog = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
     calls, jobs = [], []
-    repo = simulated_dispatch(dialog, monkeypatch, calls, jobs)
+    repo = simulated_dispatch(dialog, monkeypatch, (calls, jobs))
     dialog._packing_table.item(1, 2).setText("4")
 
     def enter():
@@ -235,3 +244,69 @@ def test_t08_mode_change_while_loading(qtbot, monkeypatch, tmp_path):
     qtbot.waitUntil(lambda: history._worker is None)
     assert history._mode == "TEST"
     assert not history._review.isEnabled()
+
+
+
+def test_t12_live_customs_partial(qtbot, monkeypatch, tmp_path, synthetic_plc_customs_pdf_bytes):
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
+    calls, jobs = [], []
+    repo = simulated_dispatch(dialog, monkeypatch, (calls, jobs), customs=synthetic_plc_customs_pdf_bytes)
+    dialog._address_edit.setPlainText("Beispiel\nTeststraße 1\n8000 Zürich\nSchweiz")
+    dialog._packing_table.item(1, 2).setText("4")
+    dialog._customs_table.item(0, 4).setText("20")
+    dialog._customs_table.item(0, 2).setText("4")
+    monkeypatch.setattr(dialog, "_confirm_allocation_warnings", lambda **kwargs: True)
+    send_label(qtbot, dialog)
+    assert len(calls) == 1
+    assert calls[0].country_group == "NON_EU"
+    assert [job[0] for job in jobs] == ["label", "customs"]
+    assert repo.progress("demo")[0]["line-0"] == 4
+    archive = dialog._label_archive
+    assert archive.customs_path_for(calls[0]).read_bytes() == synthetic_plc_customs_pdf_bytes
+    assert jobs[1][1] == archive.customs_print_path_for(calls[0])
+    assert jobs[1][1].is_file()
+    assert not repo.pending("demo")
+
+
+def test_t12_polling_import_only(qtbot, monkeypatch, tmp_path):
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=1)
+    calls, jobs = [], []
+    repo = simulated_dispatch(dialog, monkeypatch, (calls, jobs))
+    (tmp_path / "import").mkdir()
+    monkeypatch.setenv("PLC_IMPORT_DIR", str(tmp_path / "import"))
+    dialog._step.click()
+    dialog._transport_combo.setCurrentIndex(1)
+    dialog._send_btn.click()
+    qtbot.waitUntil(lambda: not dialog._has_active_write_worker())
+    assert "Importdatei abgelegt" in dialog._status.text()
+    assert len(list((tmp_path / "import").iterdir())) == 1
+    assert not calls and not jobs
+    assert not repo.progress("demo")[0]
+    assert not repo.ledger.originals(repo.scope("demo"))
+    assert not list(tmp_path.rglob("*.pdf"))
+
+
+def test_t12_download_only(qtbot, monkeypatch, tmp_path):
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=0)
+    assert not dialog._step.isEnabled()
+    assert not dialog._packing_print_btn.isEnabled()
+    assert not dialog._send_btn.isEnabled()
+    assert not list(tmp_path.rglob("*.pdf"))
+
+
+def test_t12_manual_label_without_invoice(qtbot, monkeypatch, tmp_path):
+    owner = workspace(qtbot, monkeypatch, tmp_path)
+    qtbot.waitUntil(lambda: owner._history._worker is None)
+    dialog = plc_label_dialog.PlcLabelPrintDialog(owner._container, None)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    calls, jobs = [], []
+    repo = simulated_dispatch(dialog, monkeypatch, (calls, jobs))
+    dialog._primary_order_number.setText("DEMO-MANUAL")
+    dialog._send_btn.click()
+    qtbot.waitUntil(lambda: not dialog._has_active_write_worker())
+    assert len(calls) == 1
+    assert [job[0] for job in jobs] == ["label"]
+    assert not repo.progress("demo")[0]
+    assert not repo.ledger.originals(repo.scope("demo"))
+    assert not list(tmp_path.rglob("*Packlisten*.pdf"))
