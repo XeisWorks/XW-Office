@@ -60,19 +60,23 @@ def parcel_html(entry: PlcParcelEvidence) -> str:
 
 
 def event_time(entry: PlcParcelEvidence, kind: str) -> str:
-    events = [event for event in entry.events if event.event_type == kind]
-    if not events:
-        return ""
+    """Compare only within a common time basis. Never infer an offset for naive XML."""
+    groups: dict[bool, list[datetime]] = {}
+    for event in entry.events:
+        if event.event_type != kind:
+            continue
+        try:
+            source = datetime.fromisoformat(event.source_time)
+        except ValueError:
+            source = event.occurred_at
+        groups.setdefault(source.tzinfo is not None, []).append(source)
     choose = max if kind == "ZUS" else min
-    event = choose(events, key=lambda value: value.occurred_at)
-    try:
-        source = datetime.fromisoformat(event.source_time)
-    except ValueError:
-        source = event.occurred_at
-    return local_time(source)
+    return " / ".join(local_time(choose(times)) for times in groups.values())
 
 
 def tracking_link(entry: PlcParcelEvidence) -> str:
+    if entry.code_conflict and not entry.tracking_code:
+        return "Code mehrfach vergeben · Zuordnung prüfen"
     if entry.tracking_code:
         code = html.escape(entry.tracking_code)
         url = "https://www.post.at/v2/tnt/sendungssuche?snr=" + quote(entry.tracking_code)

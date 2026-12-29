@@ -111,7 +111,9 @@ def test_t09_t13_combined_timeline(qtbot, monkeypatch, tmp_path, qapp):
     assert not repo.list_parcel_evidence(invoice_id="another")
     history._search.clear()
     history._filter.setCurrentIndex(2)
-    assert history._list.count() == 1
+    assert history._list.count() == 0
+    history._filter.setCurrentIndex(3)
+    assert history._list.count() == 2
     assert history._current_entry().tracking_code == "C"
     history._filter.setCurrentIndex(0)
     history._search.setText("Bergklang")
@@ -311,3 +313,30 @@ def test_t06_reconcile_print_from_history(qtbot, monkeypatch, tmp_path):
     jobs = repo.ledger.jobs(scope)[original.id]
     assert len(jobs) == 2
     assert jobs[-1].job_id == "job-17" and jobs[-1].confirmed is None
+
+
+def test_t09_mixed_time_sources_and_later_exception(qtbot, monkeypatch, tmp_path):
+    dialog, repo = timeline(qtbot, monkeypatch, tmp_path)
+    history = dialog._history
+    raw = """<TrackingData><TrackingEvents><Header><TrackingVersion>2</TrackingVersion></Header>
+    <Event><ParcelEventId>1</ParcelEventId><IdentCode>A</IdentCode>
+    <EventTimestamp>2026-11-09T10:00:00</EventTimestamp><ParcelEventTypeCode>ANA</ParcelEventTypeCode></Event>
+    <Event><ParcelEventId>2</ParcelEventId><IdentCode>A</IdentCode>
+    <EventTimestamp>2026-11-09T10:00:00Z</EventTimestamp><ParcelEventTypeCode>ANA</ParcelEventTypeCode></Event>
+    <Event><ParcelEventId>3</ParcelEventId><IdentCode>A</IdentCode>
+    <EventTimestamp>2026-11-11T12:00:00Z</EventTimestamp><ParcelEventTypeCode>XYZ</ParcelEventTypeCode>
+    <ParcelEventReasonCode>R1</ParcelEventReasonCode><EventCity>Wien</EventCity></Event>
+    </TrackingEvents></TrackingData>""".encode()
+    assert repo.import_tracking_counts(raw, invoice_id="demo", mode="LIVE") == (3, 0, 0)
+    history._reload()
+    qtbot.waitUntil(lambda: history._worker is None)
+    history._search.setText("BK-01")
+    history._list.setCurrentRow(1)
+    detail = history._details.toPlainText()
+    assert "09.11.2026 10:00 · ohne Zeitzone" in detail
+    assert "09.11.2026 11:00 · Wien" in detail
+    assert "XYZ / R1 · Wien" in detail
+    assert "2026-11-09T10:00:00Z" in detail
+    assert "2026-11-09T10:00:00" in detail
+    history._list.setCurrentRow(0)
+    assert "XYZ" not in history._details.toPlainText()

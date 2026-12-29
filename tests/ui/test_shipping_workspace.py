@@ -224,7 +224,9 @@ def test_t14_scanner_reopen(qtbot, monkeypatch, tmp_path):
                  reference="42", mode="LIVE", transport="webservice", product_code="10", country_iso2="AT",
                  parcel_snapshots=({"contents": []}, {"contents": []}))
     repo.mark_created("demo", tracking_codes=("B", "A"), label_sha256="hash")
-    shipment = repo.list_parcel_evidence(invoice_id="demo", mode="LIVE")[0].shipment_id
+    initial = repo.list_parcel_evidence(invoice_id="demo", mode="LIVE")
+    assert [entry.tracking_code for entry in initial] == ["", ""]
+    shipment = initial[0].shipment_id
     repo.confirm_parcel_code(shipment_id=shipment, package_number=1, tracking_code="A")
     history = PlcEvidenceDialog(repo, invoice_id="demo", invoice_number="RE-DEMO-42",
                                 mode="LIVE", archive=dialog._label_archive, reference="42")
@@ -239,7 +241,13 @@ def test_t14_scanner_reopen(qtbot, monkeypatch, tmp_path):
         history._code.setText(code)
         qtbot.keyClick(history._code, Qt.Key.Key_Return)
         qtbot.waitUntil(lambda: history._worker is None)
+        if code != "B":
+            assigned = repo.list_parcel_evidence(invoice_id="demo", mode="LIVE")
+            assert [entry.tracking_code for entry in assigned] == ["A", ""]
     assert len(errors) == 2
+    before = repo.list_parcel_evidence(invoice_id="demo", mode="LIVE")
+    assert repo.confirm_parcel_code(shipment_id=shipment, package_number=2, tracking_code="B")
+    assert repo.list_parcel_evidence(invoice_id="demo", mode="LIVE") == before
     assert history._package.count() == 0
     assert [entry.tracking_code for entry in repo.list_parcel_evidence(invoice_id="demo")] == ["A", "B"]
     assert not list(tmp_path.rglob("*.pdf"))

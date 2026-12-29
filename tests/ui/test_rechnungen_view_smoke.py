@@ -1634,7 +1634,11 @@ def test_packing_list_menu_timestamp_does_not_stat_archive_file(monkeypatch: obj
         1,
     )
 
-    assert label.endswith("erstellt 13.10.2026 09:00")
+    assert label.endswith("erstellt 13.10.2026 09:00:00")
+    suffix = RechnungenView._packing_list_menu_label(
+        "C:/archive/DEMO-2-2 - RE-2-2 - Packlisten - 20261013_090000_000001.pdf", 2
+    )
+    assert suffix.endswith("erstellt 13.10.2026 09:00:00,000001")
 
 
 def test_multi_shipment_button_visible_for_single_and_multiple_labels(

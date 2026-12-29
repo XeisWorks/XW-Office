@@ -277,7 +277,12 @@ def test_t09_same_code_on_different_invoices(tmp_path):
     <EventTimestamp>2026-11-09T12:00:00</EventTimestamp><ParcelEventTypeCode>ANA</ParcelEventTypeCode></Event>
     </TrackingEvents></TrackingData>"""
     assert repo.import_tracking_counts(raw, invoice_id="first", mode="LIVE") == (0, 0, 1)
-    assert not repo.list_parcel_evidence(invoice_id="second", mode="LIVE")[0].events
+    for invoice in ("first", "second"):
+        entry, = repo.list_parcel_evidence(invoice_id=invoice, mode="LIVE")
+        assert not entry.events
+        assert not entry.tracking_code
+        assert not entry.available_codes
+        assert not repo.confirm_parcel_code(shipment_id=entry.shipment_id, package_number=1, tracking_code="A")
 
 
 def test_t09_times(tmp_path):

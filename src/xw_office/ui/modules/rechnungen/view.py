@@ -7046,7 +7046,9 @@ class RechnungenView(QWidget):
     @staticmethod
     def _packing_list_menu_label(path: str, position: int) -> str:
         timestamp = packing_list_created(Path(path))
-        created = timestamp.strftime("%d.%m.%Y %H:%M") if timestamp != datetime.min else "unbekanntes Datum"
+        created = timestamp.strftime("%d.%m.%Y %H:%M:%S") if timestamp != datetime.min else "unbekanntes Datum"
+        if timestamp.microsecond:
+            created += f",{timestamp.microsecond:06d}"
         return f"Packliste {position} – erstellt {created}"
 
     def _populate_packing_list_menus(self) -> None:

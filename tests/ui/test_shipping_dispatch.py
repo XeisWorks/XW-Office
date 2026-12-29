@@ -196,9 +196,15 @@ def test_t08_mode_switch_and_xml(qtbot, monkeypatch, tmp_path):
         root = dialog._label_archive.for_mode(mode).packing_lists_dir.parent
         root.mkdir(exist_ok=True)
         (root / "42 - RE-DEMO-42.pdf").write_bytes(mode.encode())
+    repo.reserve(request_key="foreign", invoice_id="foreign", invoice_number="RE-DEMO-42",
+                 reference="42", mode="TEST", transport="webservice", product_code="10", country_iso2="AT",
+                 parcel_snapshots=({"contents": []},))
+    repo.mark_created("foreign", tracking_codes=("B",), label_sha256="hash")
     xml = tmp_path / "events.xml"
     xml.write_text("""<TrackingData><TrackingEvents><Header><TrackingVersion>2</TrackingVersion></Header>
     <Event><ParcelEventId>1</ParcelEventId><IdentCode>A</IdentCode>
+    <EventTimestamp>2026-11-09T12:00:00</EventTimestamp><ParcelEventTypeCode>ANA</ParcelEventTypeCode></Event>
+    <Event><ParcelEventId>2</ParcelEventId><IdentCode>B</IdentCode>
     <EventTimestamp>2026-11-09T12:00:00</EventTimestamp><ParcelEventTypeCode>ANA</ParcelEventTypeCode></Event>
     </TrackingEvents></TrackingData>""", encoding="utf8")
     messages = []
@@ -207,13 +213,16 @@ def test_t08_mode_switch_and_xml(qtbot, monkeypatch, tmp_path):
     dialog._tabs.setCurrentIndex(1)
     history._mode_picker.setCurrentText("TEST")
     qtbot.waitUntil(lambda: history._worker is None)
-    assert history._files[0][0].read_bytes() == b"TEST"
+    assert not history._files
+    assert [entry.tracking_code for entry in history._entries] == ["A"]
     assert not history._review.isVisible()
     for _ in range(2):
         history._import_button.click()
         qtbot.waitUntil(lambda: history._worker is None)
     assert len(history._entries[0].events) == 1
-    assert messages[0].startswith("1 neu") and messages[1].startswith("0 neu")
+    assert messages == ["1 neu · 0 bereits bekannt · 1 nicht zugehörig",
+                        "0 neu · 1 bereits bekannt · 1 nicht zugehörig"]
+    assert not repo.list_parcel_evidence(invoice_id="foreign", mode="TEST")[0].events
     history._mode_picker.setCurrentText("LIVE")
     qtbot.waitUntil(lambda: history._worker is None)
     assert history._files[0][0].read_bytes() == b"LIVE"

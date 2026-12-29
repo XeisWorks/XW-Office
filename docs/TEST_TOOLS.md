@@ -1074,3 +1074,26 @@ test_rechnungen_view_smoke, test_shipping_dispatch, test_shipping_workspace
 und test_packing_list. Nach Auslagerung der Positionsprüfung und
 Gewichtsberechnung bestand der Safeguard. Die Bestätigung der Teillieferung
 bleibt eine lange Methode im PLC-Dialog.
+
+
+### Abgleich der YAML-Kriterien T05 bis T09
+
+| Fall | Nachweis | Ergebnis |
+| --- | --- | --- |
+| T05 | test_t05_sort_versions_by_document_time, test_packing_list_menu_timestamp_does_not_stat_archive_file, test_t05_original_menu_reprint, test_t05_same_filename_on_two_workstations und test_t05_missing_original_reissue | Altname, Sekunden, Mikrosekunden, natürliche Endung -2 und Doppelsuffix geprüft. Fremde Paare fehlen. Menü ohne Stat, Zeit jetzt einschließlich Sekunden und Mikrosekunden. Nachdruck bei fehlender oder veränderter Datei gesperrt. Auf zweitem PC gleicher Name mit fremdem Inhalt abgewiesen, identische Kopie mit derselben Dokument-ID gedruckt. Bestanden. |
+| T06 | test_t06_competing_plc_requests, test_t06_accepted_timeout_and_rejection, test_t06_lost_commit_confirmation, test_t06_cn23_restart, test_t06_reopen_reconcile_and_resume | Zwei gleichzeitige Anfragen mit verschiedenen Schlüsseln ergaben einen PLC-Aufruf und einmal zehn angerechnete Stück. Ablehnung gab frei. Timeout und verlorene Commit-Antwort führten zu keiner automatischen Wiederholung. Nach Wiederöffnung wurden fehlende Dokument- und Druckschritte fortgesetzt. Bestanden. |
+| T07 | test_t14_scanner_reopen, test_t07_assignment und test_t07_correct_assigned_pair | B und A zunächst unzugeordnet. Nach Bestätigung von A für P1 war P2 vorausgewählt. Fremdcode und A änderten nichts. B per Scanner-Enter gespeichert. Wiederholung unverändert. Tausch mit zwei protokollierten Änderungen. Bestanden. |
+| T08 | test_t08_mode_switch_and_xml, test_t08_identical_tracking_in_two_modes, test_t08_tenant_isolation und test_t09_same_code_on_different_invoices | Nur eindeutiges Einzelpaket automatisch zugeordnet. TEST und LIVE getrennt. Fremde Rechnungs-ID und kollidierender Archivname ausgeschlossen. Zweiter Import null neue Ereignisse. Doppelt vergebener Code jetzt ohne Trackinglink und ohne Scanfreigabe. Bestanden. |
+| T09 | test_t09_timeline_sources, test_t09_t13_combined_timeline und test_t09_mixed_time_sources_and_later_exception | Planung und manuelles Datum am Rechnungskopf. PLC, Druck, AVI, ANI, ANA und ZUS mit Quellen. Unbekannter Code ausgeschlossen. Spätere Ausnahme mit Grund und Ort sichtbar. Zeitwerte ohne Offset und UTC getrennt. Zustellung ohne ANA bleibt zugestellt, Annahmezeit unbekannt. Bestanden. |
+
+161 Fachtests einschließlich neun PostgreSQL-Tests und 277 Qt-Tests bestanden.
+Lokaler PostgreSQL-16-Testcontainer entfernt. Zusätzlich zwölf T14-Verlaufstests
+bei 100, 125 und 150 Prozent in Dark Gold und Light Gold, 960 × 600 und
+1180 × 680. Sichtprüfung .tmp/shipping/timeline-dark_gold-1180-1.5.png und
+.tmp/shipping/timeline-light_gold-960-1.5.png. Ruff und gezieltes mypy bestanden.
+
+CodeScene-Review und Safeguard erfassten alle zwölf Python-Dateien plc_shipment,
+evidence_archive, parcel_details, parcel_heading, plc_evidence_dialog, view,
+test_rechnungen_view_smoke, test_shipping_dispatch, test_shipping_timeline,
+test_shipping_workspace, test_shipping_evidence und test_shipping_postgres.
+Safeguard bestanden. Bestehende Komplexitätsbefunde bleiben sichtbar.

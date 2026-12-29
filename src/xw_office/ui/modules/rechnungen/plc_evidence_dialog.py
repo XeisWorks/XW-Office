@@ -470,7 +470,7 @@ class PlcEvidenceDialog(QDialog):
     @staticmethod
     def _matches_filter(entry: PlcParcelEvidence, mode: int) -> bool:
         types = {event.event_type for event in entry.events}
-        return (True, not entry.tracking_code, not types.intersection({"ANA", "ANI"}), "ZUS" in types, False)[mode]
+        return (True, not entry.tracking_code, not types.intersection({"ANA", "ANI", "ZUS"}), "ZUS" in types, False)[mode]
 
     @staticmethod
     def _matches_text(entry: PlcParcelEvidence, search: str, contents: str) -> bool:

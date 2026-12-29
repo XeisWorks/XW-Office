@@ -42,7 +42,7 @@ class EvidenceArchive:
 
     def _candidates(self, repo: PlcShipmentRepository, scope: Scope) -> list[Path]:
         try:
-            repo.check_identity(scope.invoice_id, self.invoice, self.reference)
+            repo.check_identity(scope.invoice_id, self.invoice, self.reference, mode=scope.mode)
         except ValueError:
             if not repo.legacy_archive_candidate(scope, self.invoice, self.reference):
                 return []

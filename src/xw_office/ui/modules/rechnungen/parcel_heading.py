@@ -2,7 +2,7 @@
 import html
 
 from xw_office.repositories.plc_shipment import PlcParcelEvidence
-from xw_office.ui.modules.rechnungen.parcel_details import local_time
+from xw_office.ui.modules.rechnungen.parcel_details import local_time, event_time
 
 
 def heading(entry: PlcParcelEvidence, prints: dict[str, str], corrections: dict[tuple[str, int], str]) -> str:
@@ -20,11 +20,14 @@ def heading(entry: PlcParcelEvidence, prints: dict[str, str], corrections: dict[
 def status_text(entry: PlcParcelEvidence) -> str:
     types = {event.event_type for event in entry.events}
     if "ZUS" in types:
-        return "Zugestellt · XML" if "ANA" in types else "Zugestellt · XML · Annahmezeit unbekannt"
+        delivery = f"Zugestellt · XML · {event_time(entry, 'ZUS')}"
+        return delivery if "ANA" in types else delivery + " · Annahmezeit unbekannt"
     if "ANA" in types:
-        return "Post-Annahme · XML"
+        return f"Post-Annahme · XML · {event_time(entry, 'ANA')}"
     if "ANI" in types:
-        return "Annahme im Ausland · XML"
+        return f"Annahme im Ausland · XML · {event_time(entry, 'ANI')}"
     if "AVI" in types:
         return "Angekündigt · Übergabe nicht belegt"
+    if entry.code_conflict:
+        return "Codekonflikt · Zuordnung prüfen"
     return "Keine Postdaten · Annahme offen"

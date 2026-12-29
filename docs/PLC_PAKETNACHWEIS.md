@@ -191,3 +191,13 @@ Das vorgeschlagene Bruttogewicht erscheint als Platzhalter. Für das Label
 die tatsächlichen Paketgewichte eingeben. Eine Liste ohne Wiegung trägt den
 Hinweis „Gewicht nicht erfasst“. Geänderte Stückgewichte erfordern bei
 Teillieferungen eine erneute Bestätigung.
+
+
+Im **Verlauf** erscheinen mehrfach vergebene Codes als Konflikt.
+Solche Codes sind für Scan, Korrektur und XML-Zuordnung gesperrt.
+Der Abgleich gilt je Mandant und Betriebsmodus. Die Annahme- und
+Zustellzeiten aus der XML bleiben getrennt nach Zeitbezug sichtbar.
+Der Filter „Annahme offen“ schließt zugestellte Pakete aus, auch wenn
+für sie die Annahmezeit unbekannt ist. Das Packlistenmenü zeigt die
+Zeit aus dem Dateinamen einschließlich Sekunden und, sofern vorhanden,
+Mikrosekunden.

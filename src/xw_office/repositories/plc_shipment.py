@@ -64,6 +64,7 @@ class PlcParcelEvidence:
     label_sha256: str = ""
     printed_at: datetime.datetime | None = None
     mode: str = "LIVE"
+    code_conflict: bool = False
 
 
 class PlcShipmentRepository:
@@ -108,7 +109,7 @@ class PlcShipmentRepository:
                     {"request_key": request_key},
                 )
             if mode == "LIVE" and any(snapshot.get("contents") for snapshot in parcel_snapshots):
-                self._check_identity(session, invoice_id, invoice_number, reference)
+                self._check_identity(session, self.scope(invoice_id), invoice_number, reference)
                 self._reserve_lines(session, invoice_id, request_key, parcel_snapshots)
             row = self._request(session, request_key)
             if row is not None:
@@ -153,20 +154,21 @@ class PlcShipmentRepository:
             | (PlcShipment.invoice_id == scope.invoice_id),
         )
 
-    def _check_identity(self, session: Session, invoice_id: str, number: str, reference: str) -> None:
+    def _check_identity(self, session: Session, scope: Scope, number: str, reference: str) -> None:
+        invoice_id = scope.invoice_id
         if not invoice_id:
             raise ValueError("Rechnungs-ID fehlt")
         lock(session, f"plc-reference:{self.tenant}:{reference}")
         lock(session, f"plc-number:{self.tenant}:{number}")
-        query = self._identity_rows(self.scope(invoice_id), number, reference).where(
+        query = self._identity_rows(scope, number, reference).where(
             (PlcShipment.invoice_id != invoice_id) | (PlcShipment.tenant != self.tenant),
         )
         if session.scalar(query.with_only_columns(PlcShipment.id).limit(1)) is not None:
             raise ValueError("Rechnung oder Referenz kollidiert · Belege prüfen")
 
-    def check_identity(self, invoice_id: str, number: str, reference: str) -> None:
+    def check_identity(self, invoice_id: str, number: str, reference: str, *, mode: str = "LIVE") -> None:
         with self._scope() as session:
-            self._check_identity(session, invoice_id, number, reference)
+            self._check_identity(session, self.scope(invoice_id, mode), number, reference)
 
     def legacy_archive_candidate(self, scope: Scope, number: str, reference: str) -> bool:
         """Permit an exact filename hint only for one unambiguous legacy record."""
@@ -275,7 +277,7 @@ class PlcShipmentRepository:
     def _unique_codes(self, session: Session, shipments: list[PlcShipment]) -> set[str]:
         if not shipments:
             return set()
-        codes = set(_response_codes(row.tracking_codes_json for row in shipments))
+        codes = set(_response_codes(row.tracking_codes_json for row in shipments)) - {""}
         if not codes:
             return set()
         matches = [PlcShipment.tracking_codes_json.contains(json.dumps(code), autoescape=True) for code in codes]
@@ -301,7 +303,8 @@ class PlcShipmentRepository:
                     .where(PlcParcelManifest.shipment_id == shipment.id)
                     .order_by(PlcParcelManifest.package_number)
                 ).all()
-                codes = tuple(str(code) for code in json.loads(shipment.tracking_codes_json or "[]"))
+                response = json.loads(shipment.tracking_codes_json or "[]")
+                codes = tuple(code for code in response if code in unique_codes)
                 for parcel in parcels:
                     contents = json.loads(parcel.contents_json or "[]")
                     tracking_events = session.scalars(
@@ -314,7 +317,8 @@ class PlcShipmentRepository:
                         status=shipment.status, created_at=shipment.created_at,
                         package_number=parcel.package_number, package_count=len(parcels),
                         weight_kg=parcel.weight_kg, contents=tuple(contents),
-                        tracking_code=parcel.tracking_code, available_codes=codes,
+                        tracking_code=parcel.tracking_code if parcel.tracking_code in unique_codes else "",
+                        available_codes=codes, code_conflict=len(codes) != len(response),
                         code_assignment=parcel.code_assignment, confirmed_at=parcel.confirmed_at,
                         packing_pdf_sha256=parcel.packing_pdf_sha256,
                         responded_at=shipment.responded_at, label_sha256=shipment.label_sha256,
@@ -382,7 +386,7 @@ class PlcShipmentRepository:
             shipment = session.scalar(self._selection(invoice_id, mode).where(
                 PlcShipment.id == uuid.UUID(shipment_id)
             ).with_for_update())
-            if shipment is None or code not in json.loads(shipment.tracking_codes_json):
+            if shipment is None or code not in self._unique_codes(session, [shipment]):
                 raise ValueError("Code gehört nicht zur Sendung")
             parcels = session.scalars(select(PlcParcelManifest).where(
                 PlcParcelManifest.shipment_id == shipment.id
@@ -429,7 +433,7 @@ class PlcShipmentRepository:
             shipment = session.get(PlcShipment, shipment_uuid, with_for_update=True)
             if shipment is None or shipment.tenant != self.tenant or shipment.status not in {"created", "print_queued", "printed"}:
                 return False
-            if code not in json.loads(shipment.tracking_codes_json or "[]"):
+            if code not in self._unique_codes(session, [shipment]):
                 return False
             parcel = session.scalar(select(PlcParcelManifest).where(
                 PlcParcelManifest.shipment_id == shipment.id,

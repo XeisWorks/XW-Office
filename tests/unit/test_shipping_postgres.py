@@ -222,3 +222,55 @@ def test_t06_reconcile_ambiguous_job(workstations, tmp_path):
     job, = first.ledger.jobs(scope)[original.id]
     assert job.queued is None and job.confirmed is None
     assert first.ledger.changes(scope, "print_review")[0]["source"] == "Warteschlange 17"
+
+
+def test_t06_competing_plc_requests(workstations, tmp_path):
+    from threading import Barrier
+
+    gate = Barrier(2)
+    calls = []
+
+    def submit(settings, draft):
+        calls.append(draft)
+        return PlcWebserviceResult(b"%PDF-1.7 synthetic", ("CODE-1",))
+
+    def request(pair):
+        repo, suffix = pair
+        draft = PlcShipmentDraft("DEMO", "demo", "RE", "LIVE", "10",
+                                 ShipmentAddress(name1="Demo", country_iso2="AT", street="Test",
+                                                 house_no=suffix, zip="1010", city="Wien"),
+                                 (PlcParcel(weight_kg=0.5, reference="DEMO"),))
+        contexts = (replace(context(item(10)), weight_kg=0.5),)
+        service = PlcShipmentService(SimpleNamespace(submit=submit), repo)
+        gate.wait(timeout=5)
+        try:
+            service.submit_webservice(SimpleNamespace(mode="LIVE"), draft, packing_contexts=contexts,
+                                      archive=PlcLabelArchive(tmp_path))
+        except ValueError:
+            return "blocked"
+        return "accepted"
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(request, zip(workstations, ("1", "2"))))
+    assert sorted(results) == ["accepted", "blocked"]
+    assert len(calls) == 1
+    assert workstations[1].progress("demo") == ({"line": 10}, 0)
+    assert workstations[0].shipment_count("demo") == 1
+
+
+def test_t05_same_filename_on_two_workstations(workstations, tmp_path):
+    first, second = workstations
+    scope = first.scope("demo")
+    original = shipment_documents.packing(first.ledger, scope, tmp_path / "one", (context(item()),))
+    local = tmp_path / "two" / original.path.name
+    local.parent.mkdir()
+    local.write_bytes(b"%PDF-1.7 different")
+    with pytest.raises(ValueError):
+        shipment_documents.original_for_print(second.ledger, scope, local)
+    local.write_bytes(original.path.read_bytes())
+    copy = shipment_documents.original_for_print(second.ledger, scope, local)
+    assert copy.id == original.id and copy.path == local
+    jobs = []
+    second.ledger.queue(copy, lambda path: jobs.append(path) or "job", reprint=True)
+    assert jobs == [local]
+    assert len(first.ledger.originals(scope)) == 1
