@@ -1890,3 +1890,28 @@ shipping_context, shipping_release, test_packing_actions und
 test_shipping_review. Nach Auslagerung der Testvorbereitung wieder die
 Ausgangswerte 10, 9.09, 10, 10 und 10. Safeguard für alle fünf bestanden.
 Die Bedienbeobachtung durch eine Testperson bleibt offen.
+
+
+### T05 und T06 · Dokumentidentität in der Druckwarteschlange
+
+test_t05_queue_rejects_mixed_document_identity reproduzierte für
+Erst- und Nachdruck die Annahme einer fremden PDF mit passender
+Dateiprüfsumme und falscher Dokument-ID. Der gemeinsame Datensatz
+wird jetzt vor der Auftragserstellung und vor der Wiederverwendung
+einer vorhandenen Job-ID geprüft. Fremde PDF, falsche Version und
+abweichender Archivname wurden abgewiesen. Keine Druckanforderung
+und keine neue Sperre. Das gültige Original ließ sich einreihen.
+Die identische Kopie am gleichen relativen Pfad auf dem zweiten
+Arbeitsplatz blieb im PostgreSQL-Test verwendbar.
+
+252 Fachtests einschließlich PostgreSQL 16 und 68 gezielte Qt-Tests
+bestanden. Testcontainer entfernt. Ruff und gezieltes mypy bestanden.
+CodeScene erfasste shipping_ledger und test_shipping_print. Baseline
+und Review 9.38 und 10. Safeguard für beide bestanden.
+Die Bedienbeobachtung durch eine Testperson bleibt offen.
+
+```powershell
+$env:XW_SHIPPING_TEST_PORT="$testPort"
+.venv/Scripts/python -m pytest -q (rg --files tests/unit | rg 'test_(plc|packing_list|repositories|inventory_start_workflow|start_run_history|shipping_evidence|post_tracking)') --tb=short tests/unit/test_shipping_releases.py tests/unit/test_shipping_postgres.py tests/unit/test_shipping_print.py tests/unit/test_shipping_adjustments.py tests/unit/test_shipping_plan.py tests/unit/test_shipping_countries.py
+.venv/Scripts/python -m pytest -q tests/ui/test_rechnungen_view_smoke.py tests/ui/test_plc_label_dialog_feedback.py tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_workspace.py tests/ui/test_tagesgeschaeft_lieferkorrektur_badges.py tests/ui/test_shipping_dispatch.py --tb=short tests/ui/test_shipping_timeline.py tests/ui/test_shipping_keyboard.py tests/ui/test_packing_actions.py tests/ui/test_shipping_review.py -k 't01 or t02 or t03 or t05 or t06 or t08 or t10 or t12 or reprint or packlist or packing_list or archived or packing_lists' -x
+```

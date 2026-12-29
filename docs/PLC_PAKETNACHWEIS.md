@@ -47,7 +47,9 @@ Prüfsummen, Drucksperren, Auftragskennungen und Änderungen. Die PDFs bleiben
 im jeweiligen Archiv. Bei einem anderen Arbeitsplatz muss das Original am
 gleichen relativen Archivpfad verfügbar sein. Altdateien ohne verbindlichen
 Hash sind Kandidaten für den Abgleich. Der Nachdruck aus dem Rechnungsmenü
-verlangt eine hinterlegte Prüfsumme. Ein unklarer Druckstatus sperrt weitere
+verlangt eine hinterlegte Prüfsumme. Vor der Ausgabe prüft die Warteschlange
+Dokument-ID, Version, Archivschlüssel und Hash im gemeinsamen Speicher.
+Ein unklarer Druckstatus sperrt weitere
 Aufträge bis zur Klärung.
 
 **Verlauf → Nachbereitung fortsetzen** verwendet die gespeicherte PLC-Antwort

@@ -95,6 +95,26 @@ def test_t05_shared_hash_and_stale_version(tmp_path):
     assert not repo.ledger.originals(repo.scope("demo", "TEST"))
 
 
+@pytest.mark.parametrize("reprint", [False, True])
+def test_t05_queue_rejects_mixed_document_identity(tmp_path, reprint):
+    repo = repository(tmp_path)
+    scope = repo.scope("demo")
+    original = shipment_documents.packing(repo.ledger, scope, tmp_path, (context(item()),))
+    other = shipment_documents.packing(repo.ledger, repo.scope("other"), tmp_path, (context(item(3)),))
+    calls = []
+    copy = tmp_path / "copy.pdf"
+    copy.write_bytes(original.path.read_bytes())
+    for invalid in (replace(other, id=original.id), replace(original, version=original.version + 1),
+                    replace(original, path=copy)):
+        with pytest.raises(ValueError, match="Dokument"):
+            repo.ledger.queue(invalid, lambda path: calls.append(path) or "job", reprint=reprint)
+    assert not calls and not repo.ledger.jobs(scope)
+    assert not repo.ledger.jobs(repo.scope("other"))
+    assert repo.ledger.queue(original, lambda _: "valid") == "valid"
+    with pytest.raises(ValueError, match="Dokument"):
+        repo.ledger.queue(replace(other, id=original.id), lambda _: "wrong", reprint=reprint)
+
+
 def test_t05_legacy_and_verified_reprint(tmp_path):
     repo = repository(tmp_path)
     archive = PlcLabelArchive(tmp_path)

@@ -133,18 +133,28 @@ class ShippingLedger:
     def queue(self, document: Stored, submit: Callable[[Path], str], *, reprint: bool = False) -> str:
         verify(document.path, document.sha256)
         with self.transaction(document.id) as session:
+            original = self._print_original(session, document)
             previous = self._previous_print(session, document.id)
             if previous and not reprint:
                 return previous
-            original = session.get(ShippingDocument, document.id)
-            if original is None:
-                raise ValueError("Dokument fehlt im gemeinsamen Speicher")
             shipping_print.check_print_state(session, original.scope)
             if reprint:
                 shipping_print.check_reprint(session, original)
             claim = fingerprint(document.id, str(uuid4()) if previous else "initial")
             session.add(ShippingPrint(claim=claim, document_id=document.id))
         return shipping_print.submit_claim(self, document, claim, submit)
+
+    @staticmethod
+    def _print_original(session: Session, document: Stored) -> ShippingDocument:
+        row = session.get(ShippingDocument, document.id)
+        if row is None:
+            raise ValueError("Dokument fehlt im gemeinsamen Speicher")
+        key = Path(row.archive_key)
+        if (row.sha256, row.version, key.parts) != (
+            document.sha256, document.version, document.path.parts[-len(key.parts):]
+        ):
+            raise ValueError("Dokument stimmt nicht mit dem gemeinsamen Archivstand überein")
+        return row
 
     @staticmethod
     def _previous_print(session: Session, document_id: str) -> str:
