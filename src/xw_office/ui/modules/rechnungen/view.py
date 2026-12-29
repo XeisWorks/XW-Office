@@ -115,7 +115,7 @@ from xw_office.services.digital_licenses import DigitalLicenseCase, DigitalLicen
 from xw_office.services.inventory import InventoryService
 from xw_office.services.product_hub.inventory import InventoryV2Service
 from xw_office.services.mailing.outlook_compose import open_classic_outlook_draft
-from xw_office.services.plc.label_archive import PlcLabelArchive
+from xw_office.services.plc.label_archive import PlcLabelArchive, packing_list_created
 from xw_office.services.plc import documents, shipment_documents
 from xw_office.repositories.plc_shipment import PlcShipmentRepository
 from xw_office.services.printer_status.service import PrinterStatusService
@@ -7044,13 +7044,8 @@ class RechnungenView(QWidget):
 
     @staticmethod
     def _packing_list_menu_label(path: str, position: int) -> str:
-        try:
-            timestamp = re.search(r"(\d{8}_\d{6})(?:_\d{6})?(?=\.pdf$)", Path(path).name)
-            if timestamp is None:
-                raise ValueError("Packlistenname enthaelt keinen Erstellungszeitpunkt")
-            created = datetime.strptime(timestamp.group(1), "%Y%m%d_%H%M%S").strftime("%d.%m.%Y %H:%M")
-        except ValueError:
-            created = "unbekanntes Datum"
+        timestamp = packing_list_created(Path(path))
+        created = timestamp.strftime("%d.%m.%Y %H:%M") if timestamp != datetime.min else "unbekanntes Datum"
         return f"Packliste {position} – erstellt {created}"
 
     def _populate_packing_list_menus(self) -> None:

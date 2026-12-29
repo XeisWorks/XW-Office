@@ -815,3 +815,29 @@ Ruff für alle fünf Python-Dateien, gezieltes mypy und CodeScene-Safeguard
 bestanden. CodeScene erfasste plc_shipment, parcel_details, plc_evidence_dialog,
 test_shipping_timeline und test_shipping_evidence. Die PostgreSQL-Prüfungen
 wurden in diesem Durchlauf nicht wiederholt. Die Gesamtfreigabe bleibt offen.
+
+
+### Pakete & Versand · PDF- und Archivabnahme
+
+| Fall | Beobachtung | Stand |
+| --- | --- | --- |
+| T04 | 1, 2, 3 und 20 Pakete mit jeweils 16, 17, 18 und 40 Positionen. Vollständiger Textvergleich jeder Hälfte einschließlich Mengen, Umlauten, Titeln, SKU und Blattnummer. Die 260 gerenderten A5-Seiten liegen innerhalb der geprüften Druckränder. Überlange Einzelpositionen tragen Forts. auf Folgehälften. Zwei simulierte Platzierungsfehler verhindern die Ausgabe | Alle 19 Prüfungen bestanden |
+| T05 | Datum aus Dateinamen mit und ohne Mikrosekunden bestimmt die Reihenfolge trotz umgekehrter Dateizeit. Altname, natürliche Endung -2 und Doppelsuffix geprüft. Originalnachdruck im Rechnungsmenü einmal eingereiht. Geänderte und fehlende Datei blockieren Öffnen und Nachdruck. Hashkonflikt zwischen zwei lokalen Archivpfaden separat geprüft | Menü- und Archivprüfungen bestanden |
+| T02 | Beim wiederholten Folgeversand trat eine Verzögerung zwischen Threadende und Ergebnisverarbeitung auf. Der Dialog bleibt bis zur Verarbeitung gesperrt. Schließen direkt nach dem Klick getestet | Nach Korrektur 35 PLC-Dialog- und Versandtests bestanden |
+
+Die 137 Fachtests und 242 Qt-Tests bestanden. Für die PDF-Sichtprüfung wurden pro Variante
+eine erste oder letzte Seite kontrolliert, zusammengefasst in pdf-1.png,
+pdf-2.png, pdf-3.png und pdf-20.png unter .tmp/shipping. Alle Seiten wurden
+zusätzlich maschinell auf ihren Inhalt und die Bildränder geprüft.
+
+```powershell
+$env:XW_SHIPPING_PDF_SCREENSHOTS = ".tmp/shipping/t04"
+.venv/Scripts/python -m pytest -q tests/unit/test_shipping_evidence.py -k t04
+```
+
+Ruff für neun Python-Dateien und mypy für fünf Produktivmodule mit
+--follow-imports=silent bestanden. CodeScene erfasste label_archive,
+packing_list, packing_pdf, plc_label_dialog, view, test_rechnungen_view_smoke,
+test_shipping_dispatch, test_plc_label_archive und test_shipping_evidence.
+Der Safeguard bestand nach Auslagerung der PDF-Prüfung. Die vollständige
+Tastaturprüfung der übrigen Dialoge und die Gesamtfreigabe bleiben offen.

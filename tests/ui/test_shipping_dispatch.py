@@ -47,6 +47,9 @@ def send_label(qtbot, dialog):
     dialog._step.click()
     assert dialog._send_btn.isEnabled()
     dialog._send_btn.click()
+    assert dialog._has_active_write_worker()
+    dialog.reject()
+    assert dialog.isVisible()
     qtbot.waitUntil(lambda: not dialog._has_active_write_worker(), timeout=5000)
     assert "archiviert" in dialog._status.text(), dialog._status.text()
 

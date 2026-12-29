@@ -88,16 +88,74 @@ def test_t04_full_pdf(tmp_path, count, rows):
     )
     path = PackingListService().generate_pdf(contexts, output_dir=tmp_path)
     with fitz.open(path) as pdf:
-        extracted = "".join(
-            page.get_text(clip=fitz.Rect(x, 123, x + page.rect.width / 2, 402))
-            for page in pdf for x in (0, page.rect.width / 2)
-        ).replace("\n", "")
-        for parcel in contexts:
-            for content in parcel.items:
-                assert extracted.count(content.sku) == 1
-        assert extracted.count("ÄÖÜ") == rows * count
-        assert "weitere" not in extracted
-        assert all(page.rect.contains(fitz.Rect(word[:4])) for page in pdf for word in page.get_text("words"))
+        verify_halves(pdf, contexts)
+        export_rendered_pages(pdf, count, rows)
+
+
+def verify_halves(pdf, contexts):
+    from collections import defaultdict
+
+    seen = defaultdict(list)
+    for page in pdf:
+        collect_halves(page, seen)
+    assert list(seen) == list(range(1, len(contexts) + 1))
+    for parcel in contexts:
+        halves = seen[parcel.package_number]
+        for index, lines in enumerate(halves, 1):
+            assert lines[1] == f"PAKET {parcel.package_number} VON {len(contexts)}    ·    Blatt {index} von {len(halves)}"
+        content = "".join("".join(lines[7:-1]) for lines in halves)
+        assert content == "".join(f"{row.quantity}{row.name} · {row.sku}" for row in parcel.items)
+
+
+def collect_halves(page, seen):
+    for x in (0, page.rect.width / 2):
+        box = fitz.Rect(x, 0, x + page.rect.width / 2, page.rect.height)
+        lines = page.get_text(clip=box).splitlines()
+        if not lines:
+            continue
+        assert lines[0] == "PACKLISTE"
+        assert lines[7] == "1"
+        number = int(lines[1].split()[1])
+        seen[number].append(lines)
+        assert all(box.contains(fitz.Rect(word[:4])) for word in page.get_text("words", clip=box))
+
+
+def export_rendered_pages(pdf, count, rows):
+    import os
+
+    output = os.environ.get("XW_SHIPPING_PDF_SCREENSHOTS")
+    if not output:
+        return
+    root = Path(output)
+    root.mkdir(exist_ok=True, parents=True)
+    for number, page in enumerate(pdf, 1):
+        page.get_pixmap().save(root / f"T04-{count:02}-{rows:02}-{number:03}.png")
+
+
+def test_t04_oversized_position(tmp_path):
+    product = PackingListItem(3, "ÄÖÜ" * 800, "SKU-" + "0" * 100)
+    path = PackingListService().generate_pdf((context(product),), output_dir=tmp_path)
+    with fitz.open(path) as pdf:
+        lines = [page.get_text(clip=fitz.Rect(x, 123, x + page.rect.width / 2, 402)).splitlines()
+                 for page in pdf for x in (0, page.rect.width / 2)]
+        sections = [section for section in lines if section]
+        assert len(sections) > 1
+        assert sections[0][0] == "3"
+        assert all(section[0] == "Forts." for section in sections[1:])
+        assert "".join("".join(section[1:]) for section in sections) == f"{product.name} · {product.sku}"
+
+
+def test_t04_reject_silent_text_loss(tmp_path, monkeypatch):
+    original = fitz.Page.insert_text
+    def missing(page, point, text, *args, **kwargs):
+        if text.startswith("Bergklang"):
+            return 1
+        return original(page, point, text, *args, **kwargs)
+
+    monkeypatch.setattr(fitz.Page, "insert_text", missing)
+    with pytest.raises(ValueError, match="Druckbereich"):
+        PackingListService().generate_pdf((context(item()),), output_dir=tmp_path)
+    assert not list(tmp_path.glob("*.pdf"))
 
 
 def test_t05_archive(tmp_path):

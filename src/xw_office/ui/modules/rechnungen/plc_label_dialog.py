@@ -2054,7 +2054,7 @@ class PlcLabelPrintDialog(QDialog):
 
     def _has_active_write_worker(self) -> bool:
         return any(
-            worker is not None and worker.isRunning()
+            worker is not None
             for worker in (
                 self._send_worker,
                 self._finalize_worker,
@@ -2257,7 +2257,7 @@ class PlcLabelPrintDialog(QDialog):
 
     def _update_send_button_state(self) -> None:
         active = any(
-            worker is not None and worker.isRunning()
+            worker is not None
             for worker in (self._send_worker, self._finalize_worker, self._archived_reprint_worker)
         )
         self._send_btn.setEnabled(not active and not self._context.blocked)

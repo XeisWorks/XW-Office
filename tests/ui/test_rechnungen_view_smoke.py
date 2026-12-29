@@ -1459,11 +1459,7 @@ def test_archived_packing_lists_appear_in_view_and_print_menus(
 
     view._populate_packing_list_menus()  # noqa: SLF001
 
-    assert view._view_packing_lists_menu.isEnabled()  # noqa: SLF001
-    assert view._print_packing_lists_menu.isEnabled()  # noqa: SLF001
-    assert view._view_packing_lists_menu.actions()[0].text().startswith("Packliste 1 – erstellt ")  # noqa: SLF001
-    assert view._print_packing_lists_menu.actions()[0].text().startswith("Packliste 1 – erstellt ")  # noqa: SLF001
-
+    assert_archive_menus(view)
     view._print_packing_lists_menu.actions()[0].trigger()  # noqa: SLF001
     qtbot.waitUntil(started.is_set)  # type: ignore[attr-defined]
     QTimer.singleShot(0, lambda: heartbeat.append(True))
@@ -1473,6 +1469,32 @@ def test_archived_packing_lists_appear_in_view_and_print_menus(
     release.set()
     qtbot.waitUntil(lambda: view._archived_packing_list_worker is None)  # type: ignore[attr-defined]  # noqa: SLF001
     assert queued == [(container, str(packlist), "20844")]
+    assert_t05_invalid_original_blocked(view, qtbot, monkeypatch, packlist)
+    assert len(queued) == 1
+
+
+def assert_archive_menus(view):
+    assert view._view_packing_lists_menu.isEnabled()  # noqa: SLF001
+    assert view._print_packing_lists_menu.isEnabled()  # noqa: SLF001
+    assert view._view_packing_lists_menu.actions()[0].text().startswith("Packliste 1 – erstellt ")  # noqa: SLF001
+    assert view._print_packing_lists_menu.actions()[0].text().startswith("Packliste 1 – erstellt ")  # noqa: SLF001
+
+
+def assert_t05_invalid_original_blocked(view, qtbot, monkeypatch, packlist):
+    warnings = []
+    opened = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    monkeypatch.setattr("xw_office.ui.modules.rechnungen.view.QDesktopServices.openUrl", lambda url: opened.append(url))
+    for action in (view._view_packing_lists_menu, view._print_packing_lists_menu):
+        packlist.write_bytes(b"changed")
+        action.actions()[0].trigger()
+        qtbot.waitUntil(lambda: len(warnings) == 1)
+        warnings.clear()
+        packlist.unlink()
+        action.actions()[0].trigger()
+        qtbot.waitUntil(lambda: len(warnings) == 1)
+        warnings.clear()
+    assert not opened
 
 
 def test_archived_plc_reprint_runs_off_ui_thread_and_ignores_duplicate(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime
 from pathlib import Path
 import re
 import tempfile
@@ -205,7 +206,7 @@ class PlcLabelArchive:
                 and path.is_file()
             )
 
-        return sorted(dict.fromkeys(matches), key=_archive_recency_key, reverse=True)
+        return sorted(dict.fromkeys(matches), key=packing_list_created, reverse=True)
 
     @property
     def index_ready(self) -> bool:
@@ -254,6 +255,16 @@ def _safe_filename_part(value: object, *, fallback: str) -> str:
 
 def _strip_numeric_suffix(value: str) -> str:
     return re.sub(r"-\d{1,2}$", "", str(value or "").strip())
+
+
+def packing_list_created(path: Path) -> datetime:
+    match = re.search(r"(\d{8}_\d{6})(?:_(\d{6}))?\.pdf$", path.name)
+    if not match:
+        return datetime.min
+    try:
+        return datetime.strptime(match[1] + (match[2] or "000000"), "%Y%m%d_%H%M%S%f")
+    except ValueError:
+        return datetime.min
 
 
 def _archive_recency_key(path: Path) -> tuple[int, int]:

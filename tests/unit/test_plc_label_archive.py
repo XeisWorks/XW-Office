@@ -277,3 +277,24 @@ def test_customs_document_queue_uses_af_pdf_on_dedicated_100_percent_queue(
     assert queued[0].scale_mode == "fit"
     assert queued[0].scale_percent == pytest.approx(100.0)
     assert queued[0].alignment == "top_left"
+
+
+def test_t05_sort_versions_by_document_time(tmp_path):
+    import os
+
+    archive = PlcLabelArchive(tmp_path)
+    root = archive.packing_lists_dir
+    root.mkdir()
+    names = [
+        "packlisten_DEMO-2_20261013_090000.pdf",
+        "DEMO-2 - RE-2 - Packlisten - 20261013_100000.pdf",
+        "DEMO-2-2 - RE-2-2 - Packlisten - 20261013_100000_000001.pdf",
+        "DEMO-2-3 - RE-2-4 - Packlisten - 20261013_110000.pdf",
+        "DEMO - RE - Packlisten - 20261013_120000.pdf",
+    ]
+    for index, name in enumerate(names):
+        path = root / name
+        path.write_bytes(b"%PDF-1.7 synthetic")
+        os.utime(path, (1000 - index, 1000 - index))
+    paths = archive.find_packing_lists_for_invoice(order_reference="DEMO-2", invoice_number="RE-2")
+    assert [path.name for path in paths] == names[2::-1]

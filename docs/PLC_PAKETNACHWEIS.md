@@ -104,3 +104,11 @@ mit Offset werden in der Zusammenfassung auf Wien umgerechnet. Fehlt die
 Zeitzone, bleibt die Uhrzeit erhalten und wird entsprechend gekennzeichnet.
 Ein mehrfach verwendeter Trackingcode im selben Mandanten und Betriebsmodus
 sperrt die automatische Zuordnung der Postereignisse.
+
+
+Bei **RECHNUNGEN → PDF → Pfeil → Archivierte Packlisten** und **Drucken →
+Archivierte Packlisten** bestimmt der Zeitstempel im Namen die Reihenfolge.
+Die neueste Version steht zuerst. Für den Nachdruck braucht die Datei eine
+gültige hinterlegte Prüfsumme. Die Packliste hält Artikel zusammen, soweit
+sie auf eine Hälfte passen. Bei längeren Artikeln kennzeichnet Forts. die
+Fortsetzung. Die Ausgabe prüft den Text jeder Hälfte vor dem Speichern.
