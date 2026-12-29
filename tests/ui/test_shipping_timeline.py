@@ -523,6 +523,7 @@ def partial_delivery_workspace(
 def test_t13_rest_after_sku_search(qtbot, monkeypatch, tmp_path, display):
     from PySide6.QtWidgets import QApplication, QLineEdit
     from tests.ui.test_shipping_keyboard import capture, focus
+    from tests.ui.shipping_practice import observe_search
 
     dialog, repo = partial_delivery_workspace(qtbot, monkeypatch, tmp_path, display[1])
     history = dialog._history
@@ -532,9 +533,11 @@ def test_t13_rest_after_sku_search(qtbot, monkeypatch, tmp_path, display):
     assert "Paket 1/2" in history._list.item(0).text()
     assert "Post-Annahme: 10.11.2026 09:00 · Wien" in history._details.toPlainText()
     assert "2026-11-10T08:00:00Z" in history._details.toPlainText()
+    observed = observe_search(dialog)
     rest = dialog._rest
     focus(qtbot, rest)
     qtbot.keyClick(rest, Qt.Key.Key_Space)
+    assert observed == [("BK-01", 1, 1, True, True)]
     qtbot.waitUntil(lambda: dialog._packing_open_quantities == [6, 0])
     assert dialog._tabs.currentIndex() == 0
     assert dialog._build_reference() == "42-2"
