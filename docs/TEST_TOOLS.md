@@ -1859,3 +1859,34 @@ shipping_workspace und test_shipping_workspace mit unveränderten
 Bewertungen 2.02, 9.24 und 9.68. Safeguard bestanden. Die bestehenden
 Komplexitätsbefunde im PLC-Dialog bleiben sichtbar. Die Beobachtung
 durch eine Testperson bleibt offen.
+
+
+### T02 und T10 · Geänderte Bestellposition bei gleicher Zeilen-ID
+
+test_t02_changed_position_needs_new_draft reproduzierte eine weiterhin
+gültige Teilmengenbestätigung nach Änderung der SKU. Der gemeinsame
+Positionsvergleich berücksichtigt jetzt auch Titel und Sondertitel.
+Die drei Varianten setzen Bestätigung und Rückgängig-Verlauf zurück.
+Die neue Aufteilung verwendet die erneut geladene Bestellmenge.
+test_late_context_preserves_existing_draft bestätigt die Übernahme bei
+unveränderter Bestellung.
+
+test_changed_history_cannot_submit_stale_draft zeigte bei einer geänderten
+Cache-Position zunächst eine gemeinsam genutzte Artikelliste. Mit einer
+eigenen Arbeitskopie erkennt die Ausgabeprüfung die Änderung zuverlässig.
+Bei verändertem Titel wurden Speichern, Druck und PLC-Einreichung gesperrt.
+Keine Dokumentversion, kein Druckauftrag und keine Sendung.
+
+337 Qt-Tests bestanden. Nach Anpassung des Fehlertexts erneut neun
+gezielte Prüfungen bestanden.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/ui/test_rechnungen_view_smoke.py tests/ui/test_plc_label_dialog_feedback.py tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_workspace.py tests/ui/test_tagesgeschaeft_lieferkorrektur_badges.py tests/ui/test_shipping_dispatch.py --tb=short tests/ui/test_shipping_timeline.py tests/ui/test_shipping_keyboard.py tests/ui/test_packing_actions.py tests/ui/test_shipping_review.py -x
+.venv/Scripts/python -m pytest -q tests/ui/test_packing_actions.py tests/ui/test_shipping_review.py -k 'changed_position or changed_history or late_context' --tb=short -x
+```
+
+Ruff und gezieltes mypy bestanden. CodeScene erfasste packing_draft,
+shipping_context, shipping_release, test_packing_actions und
+test_shipping_review. Nach Auslagerung der Testvorbereitung wieder die
+Ausgangswerte 10, 9.09, 10, 10 und 10. Safeguard für alle fünf bestanden.
+Die Bedienbeobachtung durch eine Testperson bleibt offen.

@@ -1,4 +1,7 @@
 """Invoice-local actions and the accessibility data for an editable packing draft."""
+from dataclasses import replace
+
+import pytest
 from PySide6.QtCore import Qt
 
 from tests.ui.test_shipping_workspace import workspace
@@ -26,6 +29,29 @@ def test_late_context_preserves_existing_draft(qtbot, monkeypatch, tmp_path):
     assert table.item(1, 4).text() == "6"
     assert dialog._weight_edit.text() == "0,8"
     assert dialog._packing_print_btn.isEnabled()
+
+
+@pytest.mark.parametrize("changes", [{"sku": "OTHER"}, {"name": "Alpenmarsch"}, {"custom_piece_titles": ["Titel"]}])
+def test_t02_changed_position_needs_new_draft(qtbot, monkeypatch, tmp_path, changes):
+    from PySide6.QtWidgets import QDialog
+    from xw_office.ui.modules.rechnungen import shipping_workspace
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
+    table = dialog._packing_table
+    table.item(1, 2).setText("4")
+    monkeypatch.setattr(QDialog, "exec", lambda *_: QDialog.DialogCode.Accepted)
+    monkeypatch.setattr(shipping_workspace.QDesktopServices, "openUrl", lambda *_: True)
+    shipping_workspace.output(dialog, True)
+    qtbot.waitUntil(lambda: dialog._packing_print_worker is None)
+    assert dialog._confirmed_split
+    context = dialog._context
+    updated = context.items[0].model_copy(update=changes)
+    dialog._on_context_loaded(replace(context, items=[updated, *context.items[1:]]))
+    assert dialog._confirmed_split is None
+    assert table.item(1, 2).text() == "10"
+    shipping_workspace.undo(dialog)
+    assert table.item(1, 2).text() == "10"
+    assert not list(tmp_path.rglob("*.pdf"))
 
 
 def test_explicit_bonus_proposal(qtbot, monkeypatch, tmp_path):

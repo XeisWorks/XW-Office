@@ -28,6 +28,13 @@ class DialogContext:
     bonus_limit: int | None = None
     partial_fulfillment_store: PartialFulfillmentStore | None = None
 
+    def order_identity(self) -> tuple[str, str, str, list[tuple[str, int, str, str, tuple[str, ...]]]]:
+        source = "wix" if self.source == "cache" else self.source
+        lines = [
+            (item.line_item_id, item.qty, item.sku, item.name, tuple(item.custom_piece_titles))
+            for item in self.items if not item.is_digital
+        ]
+        return source, self.order_id, self.order_number, lines
 
 
 def load_context(container: Container, summary: InvoiceSummary) -> DialogContext:
@@ -84,7 +91,8 @@ def _wix_result(meta: dict[str, Any], shipping: dict[str, Any], items: list[WixO
         can_release = False
     address = str(meta.get("wix_shipping_address") or "")
     return DialogContext(
-        number, [line.strip() for line in address.splitlines() if line.strip()], 0, items,
+        number, [line.strip() for line in address.splitlines() if line.strip()], 0,
+        [item.model_copy(deep=True) for item in items],
         email=str(shipping.get("email") or "").strip(), source=source, blocked=blocked, order_id=order_id,
         can_release=can_release and bool(number and order_id),
     )

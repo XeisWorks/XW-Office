@@ -223,10 +223,8 @@ def _add_conflict(dialog, repo, monkeypatch, conflict):
     raw = '{"orders":{"42":{"line-0":4}}}'
     if conflict in {"local", "shared"}:
         _progress_conflict(store, monkeypatch, conflict, raw)
-    elif conflict == "order":
-        client = dialog._container.resolve(WixOrdersClient)
-        cached = client.get_cached_plc_order_context("42")
-        cached["meta"]["wix_order_id"] = "FOREIGN"
+    elif conflict in {"order", "title"}:
+        _change_source(dialog, conflict)
     elif conflict == "archive":
         (dialog._label_archive.packing_lists_dir.parent / "42 - RE-DEMO-42.pdf").write_bytes(b"%PDF-1.7 old")
     else:
@@ -237,6 +235,15 @@ def _add_conflict(dialog, repo, monkeypatch, conflict):
             repo.mark_unknown("old", error_message="Timeout")
         if conflict == "pending":
             repo.mark_created("old", tracking_codes=("A",), label_sha256="hash", recovery_json="{}")
+
+
+def _change_source(dialog, conflict):
+    client = dialog._container.resolve(WixOrdersClient)
+    cached = client.get_cached_plc_order_context("42")
+    if conflict == "title":
+        cached["items"][0] = cached["items"][0].model_copy(update={"name": "Alpenmarsch"})
+    else:
+        cached["meta"]["wix_order_id"] = "FOREIGN"
 
 
 def _progress_conflict(store, monkeypatch, conflict, raw):
@@ -265,7 +272,7 @@ def test_t10_changed_after_release_blocks_print_and_label(qtbot, monkeypatch, tm
     verify_conflict(qtbot, dialog, monkeypatch, conflict)
 
 
-@pytest.mark.parametrize("source", ["local", "shared", "archive", "order"])
+@pytest.mark.parametrize("source", ["local", "shared", "archive", "order", "title"])
 def test_changed_history_cannot_submit_stale_draft(qtbot, monkeypatch, tmp_path, source):
     dialog = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
     repo = verify_conflict(qtbot, dialog, monkeypatch, source)

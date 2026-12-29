@@ -12,16 +12,10 @@ if TYPE_CHECKING:
     from xw_office.ui.modules.rechnungen.plc_label_dialog import PlcLabelPrintDialog
 
 
-def _identity(context: DialogContext) -> tuple[str, str, list[tuple[str, int, str]]]:
-    return context.order_id, context.order_number, [
-        (item.line_item_id, item.qty, item.sku) for item in context.items if not item.is_digital
-    ]
-
-
 def current_source(dialog: "PlcLabelPrintDialog") -> DialogContext:
     current = load_context(dialog._container, dialog._summary)
-    if _identity(current) != _identity(dialog._context):
-        raise ValueError("Auftragsherkunft oder Bestellmenge geändert · Rechnung neu öffnen")
+    if current.order_identity() != dialog._context.order_identity():
+        raise ValueError("Auftragsherkunft oder Bestellposition geändert · Rechnung neu öffnen")
     return current
 
 

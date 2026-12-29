@@ -236,8 +236,10 @@ Abbrechen ist vorausgewählt. Mit Strg+I oder Doppelklick auf den Artikel
 Zeilen-ID durchblättern. Bestellmenge, zugeteilte Menge und Quelle bleiben
 sichtbar. „Stückgewicht ändern“ öffnet die lokale Gewichtskorrektur.
 Bei gleicher Auftragsgrundlage bleibt ein bearbeiteter Entwurf beim
-erneuten Laden erhalten. Bei geänderten Mengen oder unklarer Herkunft
-wird die Rückgängig-Liste zurückgesetzt. Unter **Verlauf → Nur Archiv**
+erneuten Laden erhalten. Bei geänderten Mengen, SKUs, Titeln oder
+Sondertiteln werden die Rückgängig-Liste und die Teilmengenbestätigung
+zurückgesetzt. Ändert sich eine Bestellposition vor der Ausgabe, die
+Rechnung neu öffnen. Unter **Verlauf → Nur Archiv**
 ist das gewählte Original direkt erreichbar.
 
 

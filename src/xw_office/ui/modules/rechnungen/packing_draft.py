@@ -23,11 +23,11 @@ def preserve_draft(dialog: PlcLabelPrintDialog, result: DialogContext) -> tuple[
 def _same_order(original: DialogContext, result: DialogContext) -> bool:
     if any((original.blocked, result.blocked)):
         return False
-    if (original.order_id, original.order_number, original.open_quantities, original.delivery_index) != (
-        result.order_id, result.order_number, result.open_quantities, result.delivery_index
-    ):
-        return False
-    return [row.line_item_id for row in original.items] == [row.line_item_id for row in result.items]
+    return (
+        original.order_identity() == result.order_identity()
+        and original.open_quantities == result.open_quantities
+        and original.delivery_index == result.delivery_index
+    )
 
 
 def remember(dialog: PlcLabelPrintDialog) -> None:
