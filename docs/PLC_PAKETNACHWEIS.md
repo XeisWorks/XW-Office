@@ -209,3 +209,11 @@ mit unverändertem Abschnitt lässt sich für dieselbe Auftragszeile nicht
 als zweite Lieferung erfassen. Bei abweichender Bestellreferenz im Cache
 bleibt der Entwurf gesperrt. Der Rechnungseinstieg übergibt das ausgewählte
 Archiv vor dem Laden an Packen und Verlauf.
+
+
+Vor dem Versand eines regulären Entwurfs prüft XW-Office die lokalen und
+gemeinsamen Fortschrittsdaten, die bekannten Sendungen und das Archiv
+erneut. Bei zwischenzeitlichen Änderungen die Rechnung neu öffnen und die
+Belege prüfen. Für eine separat freigegebene Ersatzlieferung gilt die
+gebundene Freigabe. Bereits verwendete Referenzpaare sind für neue
+archivierte Aufträge gesperrt. Eine Folgesendung erhält ein eigenes Paar.

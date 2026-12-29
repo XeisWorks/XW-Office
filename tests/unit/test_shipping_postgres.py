@@ -224,7 +224,8 @@ def test_t06_reconcile_ambiguous_job(workstations, tmp_path):
     assert first.ledger.changes(scope, "print_review")[0]["source"] == "Warteschlange 17"
 
 
-def test_t06_competing_plc_requests(workstations, tmp_path):
+@pytest.mark.parametrize("quantity", [10, 4])
+def test_t06_competing_plc_requests(workstations, tmp_path, quantity):
     from threading import Barrier
 
     gate = Barrier(2)
@@ -240,7 +241,7 @@ def test_t06_competing_plc_requests(workstations, tmp_path):
                                  ShipmentAddress(name1="Demo", country_iso2="AT", street="Test",
                                                  house_no=suffix, zip="1010", city="Wien"),
                                  (PlcParcel(weight_kg=0.5, reference="DEMO"),))
-        contexts = (replace(context(item(10)), weight_kg=0.5),)
+        contexts = (replace(context(item(quantity)), weight_kg=0.5),)
         service = PlcShipmentService(SimpleNamespace(submit=submit), repo)
         gate.wait(timeout=5)
         try:
@@ -254,8 +255,20 @@ def test_t06_competing_plc_requests(workstations, tmp_path):
         results = list(pool.map(request, zip(workstations, ("1", "2"))))
     assert sorted(results) == ["accepted", "blocked"]
     assert len(calls) == 1
-    assert workstations[1].progress("demo") == ({"line": 10}, 0)
+    assert workstations[1].progress("demo") == ({"line": quantity}, 0)
     assert workstations[0].shipment_count("demo") == 1
+    if quantity == 4:
+        first, second = workstations
+        plan = Recovery(**json.loads(first.pending("demo")[0]))
+        resume(first, PlcLabelArchive(tmp_path), plan, lambda *_: "job")
+        changed = replace(calls[0], product_id="11")
+        context_rows = (replace(context(item(4)), weight_kg=0.5),)
+        service = PlcShipmentService(SimpleNamespace(submit=submit), second)
+        with pytest.raises(ValueError):
+            service.submit_webservice(SimpleNamespace(mode="LIVE"), changed,
+                                      packing_contexts=context_rows, archive=PlcLabelArchive(tmp_path))
+        assert len(calls) == 1
+        assert second.progress("demo")[0]["line"] == 4
 
 
 def test_t05_same_filename_on_two_workstations(workstations, tmp_path):

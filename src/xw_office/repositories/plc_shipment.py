@@ -12,7 +12,7 @@ from typing import Any
 from collections import Counter
 from sqlalchemy import Select
 
-from sqlalchemy import delete, func, or_, select, text
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from xw_office.core.database import session_scope
@@ -99,15 +99,14 @@ class PlcShipmentRepository:
         country_iso2: str,
         weight_kg: Decimal | None = None,
         price_eur: Decimal | None = None,
-        parcel_snapshots: tuple[dict[str, object], ...] = (),
+        parcel_snapshots: tuple[dict[str, object], ...] | None = None,
+        archived: bool = False,
     ) -> PlcShipmentReservation:
         with self._scope() as session:
-            bind = session.get_bind()
-            if bind is not None and bind.dialect.name == "postgresql":
-                session.execute(
-                    text("SELECT pg_advisory_xact_lock(hashtextextended(:request_key, 0))"),
-                    {"request_key": request_key},
-                )
+            # Legacy audit callers omit snapshots entirely. Do not invent a package.
+            self._lock_request(session, request_key, None if parcel_snapshots is None else len(parcel_snapshots))
+            parcel_snapshots = parcel_snapshots or ()
+            self._guard_archive(session, request_key, self.scope(invoice_id, mode), invoice_number, reference, archived)
             if mode == "LIVE" and any(snapshot.get("contents") for snapshot in parcel_snapshots):
                 self._check_identity(session, self.scope(invoice_id), invoice_number, reference)
                 self._reserve_lines(session, invoice_id, request_key, parcel_snapshots)
@@ -145,6 +144,25 @@ class PlcShipmentRepository:
             session.flush()
             self._replace_parcel_snapshots(session, row, parcel_snapshots)
             return PlcShipmentReservation("reserved", row)
+
+    @staticmethod
+    def _lock_request(session: Session, request_key: str, count: int | None) -> None:
+        if count is not None and not 1 <= count <= 20:
+            raise ValueError("Eine Sendung benötigt 1 bis 20 Pakete")
+        if session.get_bind().dialect.name == "postgresql":
+            lock(session, request_key)
+
+    def _guard_archive(self, session: Session, key: str, scope: Scope, number: str,
+                       reference: str, archived: bool) -> None:
+        if not archived:
+            return
+        lock(session, f"plc-reference:{scope.tenant}:{reference}")
+        query = self._identity_rows(scope, number, reference).where(
+            PlcShipment.request_key != key, PlcShipment.reference == reference,
+            PlcShipment.invoice_number == number,
+        )
+        if session.scalar(query.with_only_columns(PlcShipment.id).limit(1)) is not None:
+            raise ValueError("Referenz bereits verwendet · neue Lieferung separat anlegen")
 
     def _identity_rows(self, scope: Scope, number: str, reference: str) -> Select[tuple[PlcShipment]]:
         return select(PlcShipment).where(

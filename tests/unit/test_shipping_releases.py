@@ -71,3 +71,27 @@ def test_t10_revised_same_delivery_is_not_a_second_assignment(tmp_path):
     with pytest.raises(ValueError):
         review.append(copy, revised, {"line": 10})
     assert totals(review.read(), {"line": 10}) == {"line": (4, 0, 6)}
+
+
+def test_duplicate_line_in_single_package_is_ambiguous(tmp_path):
+    from dataclasses import asdict
+
+    repo = repository(tmp_path)
+    with pytest.raises(ValueError):
+        repo.reserve(request_key="one", invoice_id="demo", invoice_number="RE", reference="DEMO",
+                     mode="LIVE", transport="webservice", country_iso2="AT", product_code="10",
+                     parcel_snapshots=({"contents": [asdict(item()), asdict(item())]},))
+    assert not repo.shipment_count("demo")
+
+
+@pytest.mark.parametrize("count", [0, 21])
+def test_invalid_package_count_is_rejected_before_reservation(tmp_path, count):
+    from dataclasses import asdict
+
+    repo = repository(tmp_path)
+    with pytest.raises(ValueError):
+        repo.reserve(request_key="one", invoice_id="demo", invoice_number="RE", reference="DEMO",
+                     mode="LIVE", transport="webservice", country_iso2="AT", product_code="10",
+                     parcel_snapshots=tuple({"contents": [asdict(replace(item(), line_id=str(i)))]}
+                                            for i in range(count)))
+    assert not repo.shipment_count("demo")

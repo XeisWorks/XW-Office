@@ -68,7 +68,7 @@ class PlcShipmentService:
         _check_mode(settings, shipment)
         target = ShipmentArchive(archive, None) if isinstance(archive, PlcLabelArchive) else archive
         self._check_documents(shipment, packing_contexts, target)
-        self._reserve(request_key, shipment, packing_contexts)
+        self._reserve(request_key, shipment, packing_contexts, archived=target is not None)
         try:
             result = self._webservice_client.submit(settings, shipment)
         except PlcWebserviceRejectedError as exc:
@@ -181,6 +181,7 @@ class PlcShipmentService:
     def _reserve(
         self, request_key: str, shipment: PlcShipmentDraft,
         packing_contexts: tuple[PackingListContext, ...] = (),
+        *, archived: bool = False,
     ) -> None:
         if self._audit_repository is not None:
             parcel_snapshots = self._parcel_snapshots(shipment, packing_contexts)
@@ -201,7 +202,7 @@ class PlcShipmentService:
                 country_iso2=shipment.country_iso2,
                 weight_kg=weight_kg,
                 price_eur=quote.price_eur if quote is not None else None,
-                parcel_snapshots=parcel_snapshots,
+                parcel_snapshots=parcel_snapshots, archived=archived,
             )
             if reservation.state == "already_created":
                 raise PlcDuplicateShipmentError(
@@ -218,7 +219,7 @@ class PlcShipmentService:
                         error_code="CLIENT_SERIALIZATION",
                         error_message=reservation.shipment.error_message,
                     )
-                    self._reserve(request_key, shipment, packing_contexts)
+                    self._reserve(request_key, shipment, packing_contexts, archived=archived)
                     return
                 raise PlcSubmissionBlockedError(
                     "Der vorherige PLC-Aufruf hat einen unklaren Status. "

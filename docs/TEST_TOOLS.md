@@ -1127,3 +1127,34 @@ test_shipping_workspace und test_shipping_releases. Review und Safeguard
 bestanden. Bestehende Komplexitätsbefunde in den großen Dialogen bleiben
 sichtbar. Die 15 YAML-Fälle sind damit einzeln dokumentiert. Die Prüfung
 der übergreifenden Anforderungen bleibt separat offen.
+
+
+### Übergreifende Prüfung · Fortschritt und Reservierung
+
+A und C wurden mit zusätzlichen Konfliktfällen geprüft.
+test_changed_history_cannot_submit_stale_draft reproduzierte nachträgliche
+Änderungen in SettingsKV, lokalem Fortschritt und Archiv. Der erneute
+Abgleich vor der Einreichung sperrte alle drei Fälle vor der Reservierung.
+test_unreadable_progress_blocks_packing prüfte defektes JSON, negative
+Mengen und fehlende Positionsdaten. test_duplicate_line_in_single_package_is_ambiguous
+und test_invalid_package_count_is_rejected_before_reservation prüften
+doppelte Zeilen und die Grenzen 0 und 21. Der Bestandstest für ältere
+Aufrufer ohne Paketdaten bestand nach separater Behandlung fehlender
+Snapshots. Solche Datensätze bleiben inhaltlich unbekannt.
+
+test_t06_competing_plc_requests prüfte mit zwei unabhängigen PostgreSQL-
+Verbindungen den vollen Rest und vier von zehn Stück. Nach abgeschlossener
+Nachbereitung konnte zunächst ein geändertes Produkt mit derselben Referenz
+erneut eingereicht werden. Die Reservierung sperrt jetzt das bereits
+verwendete Archivpaar. Genau ein PLC-Aufruf, vier Stück angerechnet.
+Keine produktiven Aufträge oder Drucke.
+
+166 Fachtests einschließlich zehn PostgreSQL-Tests und 286 Qt-Tests bestanden.
+Die lokale PostgreSQL-16-Testinstanz wurde entfernt. Der Vergleich mit
+f6e48b54 zeigte ausschließlich 042 und 043 im Migrationsverzeichnis.
+Migration 037 blieb unverändert. Ruff, gezieltes mypy und CodeScene-Safeguard
+bestanden. Review und Safeguard erfassten zehn von zehn Dateien plc_shipment,
+allocation, legacy_progress, partial_fulfillment, service, plc_label_dialog,
+test_shipping_dispatch, test_shipping_workspace, test_shipping_postgres
+und test_shipping_releases. Bestehende Komplexitätsbefunde bleiben sichtbar.
+Die DPI-Matrix wurde in diesem Durchlauf nicht wiederholt.

@@ -110,16 +110,28 @@ def _requested(item: dict[str, Any], ordered: dict[str, int]) -> Allocation:
     return cell
 
 
-def check_reservation(packages: list[Any], previous: list[tuple[str, list[dict[str, Any]]]]) -> None:
-    ordered: dict[str, int] = {}
+def _check_lines(package: list[dict[str, Any]]) -> None:
+    if len({item.get("line_id") for item in package}) != len(package):
+        raise ValueError("Position im selben Paket doppelt zugeordnet")
+
+
+def _requested_quantities(packages: list[Any], ordered: dict[str, int]) -> tuple[Counter[str], int]:
     requested: Counter[str] = Counter()
     bonus = 0
-    if not packages or not all(packages):
+    if not all(packages):
         raise ValueError("Leeres Paket")
+    for package in packages:
+        _check_lines(package)
     for item in (item for package in packages for item in package):
         cell = _requested(item, ordered)
         requested[item["line_id"]] += cell.base
         bonus += cell.bonus
+    return requested, bonus
+
+
+def check_reservation(packages: list[Any], previous: list[tuple[str, list[dict[str, Any]]]]) -> None:
+    ordered: dict[str, int] = {}
+    requested, bonus = _requested_quantities(packages, ordered)
     sent, used_bonus = progress(previous)
     for _, items in previous:
         for item in items:

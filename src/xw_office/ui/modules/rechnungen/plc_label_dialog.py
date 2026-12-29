@@ -697,8 +697,7 @@ class PlcLabelPrintDialog(QDialog):
         lines = [item.line_item_id for item in items if not item.is_digital]
         if not all(lines) or len(set(lines)) != len(lines):
             raise ValueError("Zeilen-ID fehlt oder ist doppelt")
-        if store.fulfilled_quantities(order) or store._decode(store._read_local()).get(order):
-            raise ValueError("Historischer Fortschritt muss abgeglichen werden")
+        store.check_history(order, context.order_id)
         repo = self._container.resolve(PlcShipmentRepository)
         repo.check_identity(self._summary.id, self._summary.invoice_number, order)
         source = "sevdesk" if context.source == "sevdesk" else "wix"
@@ -2211,6 +2210,15 @@ class PlcLabelPrintDialog(QDialog):
             self._pending_fulfillment_order, self._pending_fulfillment_quantities = self._capture_pending_fulfillment()
         self._start_send(shipment, transport)
 
+    def _verify_current_draft(self) -> None:
+        store = self._partial_fulfillments
+        if store is None:
+            raise ValueError("Versandstand fehlt")
+        current, _ = self._safe_quantities(self._context, store)
+        physical = [count for item, count in zip(self._context.items, current) if not item.is_digital]
+        if physical != self._packing_open_quantities:
+            raise ValueError("Versandstand geändert · Rechnung neu öffnen")
+
     def _start_send(self, shipment: PlcShipmentDraft, transport: str) -> None:
         self._pending_packing_contexts = tuple(
             replace(context, reference=shipment.reference, invoice_number=shipment.invoice_number)
@@ -2223,6 +2231,8 @@ class PlcLabelPrintDialog(QDialog):
         self._status.setText("Sende an PLC-Webservice..." if transport == "webservice" else "Erzeuge PLC-Importdatei...")
 
         def job() -> _PlcSendResult:
+            if packing_contexts and not self._release_id:
+                self._verify_current_draft()
             if transport == "webservice":
                 details = None
                 if shipment.country_group == "NON_EU":

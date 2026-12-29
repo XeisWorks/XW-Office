@@ -656,3 +656,15 @@ def test_t11_full_edit_cycle(qtbot, monkeypatch, tmp_path):
     assert not dialog._weight_edit.text()
     assert len({item.line_item_id for item in dialog._packing_items[:-1]}) == 100
     assert not list(tmp_path.rglob("*.pdf"))
+
+
+@pytest.mark.parametrize("raw", ["{", '{"orders":{"42":{"line:line-0":-1}}}', '{"orders":{"42":null}}'])
+def test_unreadable_progress_blocks_packing(qtbot, monkeypatch, tmp_path, raw):
+    from xw_office.services.plc.partial_fulfillment import PartialFulfillmentStore
+
+    monkeypatch.setattr(PartialFulfillmentStore, "_read_local", lambda _: raw)
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=1, quantity=10)
+    assert not any(dialog._packing_open_quantities)
+    assert not dialog._packing_print_btn.isEnabled()
+    assert not dialog._step.isEnabled()
+    assert not dialog._send_btn.isEnabled()

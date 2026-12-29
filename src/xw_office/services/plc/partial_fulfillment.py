@@ -7,6 +7,8 @@ from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING
 
+from xw_office.services.plc.legacy_progress import check_snapshot, decode
+
 if TYPE_CHECKING:
     from xw_office.repositories.settings_kv import SettingKvRepository
 
@@ -27,31 +29,7 @@ class PartialFulfillmentStore:
         self._settings_repo = settings_repo
         self._lock = Lock()
 
-    @staticmethod
-    def _decode(raw: str | None) -> dict[str, dict[str, int]]:
-        if not raw:
-            return {}
-        try:
-            payload = json.loads(raw)
-        except json.JSONDecodeError:
-            return {}
-        if not isinstance(payload, dict):
-            return {}
-        orders = payload.get("orders", payload)
-        if not isinstance(orders, dict):
-            return {}
-        decoded: dict[str, dict[str, int]] = {}
-        for order, items in orders.items():
-            if not isinstance(items, dict):
-                continue
-            quantities: dict[str, int] = {}
-            for item_key, quantity in items.items():
-                try:
-                    quantities[str(item_key)] = max(0, int(quantity))
-                except (TypeError, ValueError):
-                    continue
-            decoded[str(order)] = quantities
-        return decoded
+    _decode = staticmethod(decode)
 
     @staticmethod
     def _encode(orders: dict[str, dict[str, int]]) -> str:
@@ -59,10 +37,18 @@ class PartialFulfillmentStore:
 
     def _read_local(self) -> str | None:
         try:
-            return self._path.read_text(encoding="utf-8") if self._path.is_file() else None
-        except OSError as exc:
-            logger.warning("Partial PLC fulfillment state unreadable %s: %s", self._path, exc)
+            return self._path.read_text(encoding="utf-8")
+        except FileNotFoundError:
             return None
+        except OSError as exc:
+            raise ValueError("Lokaler Versandstand nicht lesbar") from exc
+
+    def check_history(self, reference: str, order_id: str) -> None:
+        """Read both sources independently and reject ambiguous historical progress."""
+        with self._lock:
+            shared = self._settings_repo.get_value_json(_SETTINGS_KEY) if self._settings_repo else None
+            for raw in (shared, self._read_local()):
+                check_snapshot(raw, reference, order_id)
 
     def fulfilled_quantities(self, order_reference: str) -> dict[str, int]:
         key = str(order_reference or "").strip()
