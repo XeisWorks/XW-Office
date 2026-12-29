@@ -240,3 +240,20 @@ Die Vorschau übernimmt erst nach Bestätigung die eingegebenen Mengen.
 registrierte Original. Nach der Hashprüfung erhält die PDF-Anwendung den
 Seitenhinweis zur ersten Seite des gewählten Pakets. Ob sie direkt dorthin
 springt, hängt vom installierten PDF-Programm ab.
+
+
+**RECHNUNGEN → Pakete & Versand → Verlauf → Belege prüfen**. Artikelzeile
+und Packliste auswählen. Unter **Dokumentstelle erfassen** Seite, Hälfte
+(1 links, 2 rechts), Paket, Basis und Gratis angeben. Bei einer Korrektur
+den Grund ergänzen. Bei mehreren PDF-Versionen derselben Lieferung die
+gleiche Lieferungs-ID verwenden.
+
+Die Vorschau zeigt den Text der gewählten Hälfte, die Auftragszeile,
+Dateiname und SHA-256. Die Paketnummer im Kopf muss zur Eingabe passen.
+Die Artikelnummer, Mengen und die richtige Auftragszeile vor der
+Bestätigung vergleichen. Bei fehlender eindeutiger Paketüberschrift bleibt
+die Zuordnung gesperrt. Escape bricht ab. Beim Speichern wird die Datei
+erneut geprüft. Der Tooltip der Spalte **Auf Listen** zeigt den Verlauf
+mit Dokumentstelle, Mengen und Gründen. Neue Einträge enthalten auch
+Dateiname und Erfassungszeit. Eine gekennzeichnete Neuausgabe desselben
+Abschnitts zählt für dieselbe Auftragszeile nur einmal.

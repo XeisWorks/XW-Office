@@ -1265,3 +1265,53 @@ shipment_documents, parcel_heading, test_shipping_timeline,
 test_shipping_evidence, test_shipping_postgres und test_shipping_print.
 Die neuen Befunde zu Komplexität und Kohäsion wurden behoben.
 Migration 037 ist gegenüber b1b2a1e9 unverändert.
+
+
+### Abgleich E · Dokumentstelle und Korrekturverlauf
+
+T10. test_t10_wrong_package_and_empty_half_are_rejected und
+test_t10_reissue_is_not_another_delivery reproduzierten zwei Fehler.
+Paket 2 auf der Hälfte von Paket 1 und eine Neuausgabe mit identischem
+Inhalt wurden zunächst akzeptiert. Nach der Korrektur sind beide gesperrt.
+Die passende Hälfte ist zulässig. Eine leere Hälfte oder ein Austausch
+der PDF-Datei vor dem Speichern verhindert die Zuordnung. Der historisch
+gespeicherte Abschnitt bleibt erhalten. Der neue Eintrag enthält auch
+Dateiname und UTC-Erfassungszeit.
+
+T15. test_t15_review_from_history über Belege prüfen mit echter
+Bestätigung der Dokumentstelle. Die Vorschau zeigte SKU-line-0 auf der
+ersten Hälfte. 590 bestellt, 280 Basis und 28 Gratis auf Listen, 310 in
+sieben Zeilen ohne Zuordnung. Auch nach Kopie und Wiederöffnung keine
+Freigabe, keine Druckaufträge und keine automatische Vorbelegung.
+T14. test_t14_review_confirmation_escape prüfte lange Titel, Scrollen,
+Enter und Escape. Alle genannten Prüfungen bestanden. Die nativen
+Artikelabgleichtests stehen jetzt in tests/ui/test_shipping_review.py.
+
+239 Fachtests einschließlich lokalem PostgreSQL 16, 295 Qt-Tests und
+69 Wiederholungen für T14 bestanden. Die Qt-Tests liefen mit isoliertem
+Archiv und Attrappen. Der Datenbankcontainer wurde entfernt. Bei
+125 Prozent Windows-Basisskalierung je 23 T14-Tests für QT_SCALE_FACTOR
+0.8, 1 und 1.2. Sichtprüfung .tmp/shipping/document-section.png,
+.tmp/shipping/altfall.png und .tmp/shipping/review-keyboard-light_gold-960-1.5.png.
+Der Bestätigungsdialog zeigt den Ausschnitt als scrollbar lesbaren Text.
+Belege ohne eindeutige Paketüberschrift bleiben zur separaten Sichtprüfung
+verfügbar. Die automatische Prüfung der Paketnummer erfordert eine
+erkennbare Überschrift. Die Auswahl der Artikelzeile bleibt manuell.
+
+```powershell
+$env:XW_SHIPPING_TEST_PORT="$testPort"
+.venv/Scripts/python -m pytest -q (rg --files tests/unit | rg 'test_(plc|packing_list|repositories|inventory_start_workflow|start_run_history|shipping_evidence|post_tracking)') --tb=short tests/unit/test_shipping_releases.py tests/unit/test_shipping_postgres.py tests/unit/test_shipping_print.py tests/unit/test_shipping_adjustments.py tests/unit/test_shipping_countries.py
+.venv/Scripts/python -m pytest -q tests/ui/test_rechnungen_view_smoke.py tests/ui/test_plc_label_dialog_feedback.py tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_workspace.py tests/ui/test_tagesgeschaeft_lieferkorrektur_badges.py tests/ui/test_shipping_dispatch.py --tb=short tests/ui/test_shipping_timeline.py tests/ui/test_shipping_keyboard.py tests/ui/test_packing_actions.py tests/ui/test_shipping_review.py -x
+$env:QT_SCALE_FACTOR="0.8"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_review.py -k t14 --tb=short -x
+$env:QT_SCALE_FACTOR="1"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_review.py -k t14 --tb=short -x
+$env:QT_SCALE_FACTOR="1.2"
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_review.py -k t14 --tb=short -x
+```
+
+Ruff, gezieltes mypy und CodeScene-Safeguard bestanden. Review und
+Safeguard erfassten alle sieben Dateien reconciliation, review_section,
+article_review, review_confirmation, test_shipping_workspace,
+test_shipping_review und test_shipping_releases. Neue Befunde zu
+Funktionskomplexität und Dateigröße durch Auslagerung behoben.

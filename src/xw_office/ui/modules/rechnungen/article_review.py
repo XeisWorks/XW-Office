@@ -2,17 +2,19 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
-    QMessageBox, QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
 from xw_office.repositories.plc_shipment import PlcShipmentRepository
 from xw_office.services.plc import documents
-from xw_office.services.plc.reconciliation import Match, Review, totals
+from xw_office.services.plc.reconciliation import Match, Review, section_text, totals
+from xw_office.ui.modules.rechnungen.review_confirmation import ReviewConfirmation
 from xw_office.ui.widgets.actions import ActionButton
 
 if TYPE_CHECKING:
@@ -135,7 +137,8 @@ class ArticleReview(QDialog):
 
     def _show_history(self) -> None:
         for row, item in enumerate(self.items):
-            notes = [f"Seite {entry.page} · Hälfte {entry.half} · Paket {entry.parcel} · "
+            notes = [f"{entry.recorded_at or 'Zeit unbekannt'} · {entry.filename or entry.document}\n"
+                     f"Seite {entry.page} · Hälfte {entry.half} · Paket {entry.parcel} · "
                      f"{entry.base}+{entry.bonus} · {entry.reason or 'Erfassung'}"
                      for entry in self.entries if entry.line_id == item.line_item_id]
             evidence = self.table.item(row, 2)
@@ -163,18 +166,25 @@ class ArticleReview(QDialog):
             return
         reason = fields[5] if len(fields) > 5 else ""
         delivery = fields[6].strip() if len(fields) > 6 else ""
-        if QMessageBox.question(self, "Dokumentstelle bestätigen", f"{path.name}\nSHA-256 {expected}\n{item.sku} · {text}",
-                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                                QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+        match = Match(expected, page, half, parcel, item.line_item_id, base, bonus, reason, delivery)
+        assignment = f"{item.sku} · {item.name} · {item.line_item_id}\nSeite {page} · Hälfte {half} · Paket {parcel} · {base} Basis · {bonus} Gratis"
+        if reason or delivery:
+            assignment += f"\n{reason} · {delivery}"
+        if not self._confirm(path, match, assignment):
             return
         store = self.store
 
         def job() -> list[Match]:
-            match = Match(expected, page, half, parcel, item.line_item_id, base, bonus, reason, delivery)
             store.append(path, match, self.ordered)
             return store.read()
 
         self.owner._history._start_worker(job, self.show_entries, blocks_close=True)
+
+    def _confirm(self, path: Path, match: Match, assignment: str) -> bool:
+        preview = ReviewConfirmation(self, path, match.document, assignment)
+        history = self.owner._history
+        history._start_worker(lambda: "\n".join(section_text(path, match)), preview.show_section)
+        return preview.exec() == QDialog.DialogCode.Accepted and preview.confirm.isEnabled()
 
     def approve(self) -> None:
         if self.store is None:

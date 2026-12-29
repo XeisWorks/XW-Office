@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from xw_office.services.plc.documents import verify
+from xw_office.services.plc.review_section import check_parcel, content_lines, read_section
 from xw_office.repositories.shipping_ledger import Scope, ShippingLedger, fingerprint
 from xw_office.models.shipping_ledger import ShippingChange
 from sqlalchemy import select
@@ -27,6 +27,8 @@ class Match:
     reason: str = ""
     delivery: str = ""
     section: str = ""
+    filename: str = ""
+    recorded_at: str = ""
 
     @property
     def location(self) -> tuple[str, int, int, str]:
@@ -44,26 +46,20 @@ def totals(entries: list[Match], ordered: dict[str, int]) -> dict[str, tuple[int
     return result
 
 
-def _document_section(path: Path, match: Match, ordered: dict[str, int]) -> Match:
-    import fitz  # type: ignore[import-untyped]
+def section_text(path: Path, match: Match) -> list[str]:
+    lines = read_section(path, match.document, match.page, match.half)
+    check_parcel(lines, match.parcel)
+    return lines
 
-    if match.half not in (1, 2) or not 1 <= match.parcel <= 20 or match.line_id not in ordered:
+
+def _document_section(path: Path, match: Match, ordered: dict[str, int]) -> Match:
+    if not 1 <= match.parcel <= 20 or match.line_id not in ordered:
         raise ValueError("Dokumentstelle oder Position ungültig")
     if min(match.base, match.bonus) < 0:
         raise ValueError("Ungültige Menge")
-    verify(path, match.document)
-    with fitz.open(path) as pdf:
-        if not 1 <= match.page <= len(pdf):
-            raise ValueError("Seite fehlt")
-        page = pdf[match.page - 1]
-        half = page.rect.width / 2
-        box = fitz.Rect((match.half - 1) * half, 0, match.half * half, page.rect.height)
-        content = page.get_text(clip=box).strip()
-        if not content:
-            raise ValueError("Leerer Dokumentabschnitt")
-        # A PDF saved again may have different metadata or a new print date.
-        lines = [line for line in content.splitlines() if not line.startswith("XeisWorks · erstellt ")]
-        return replace(match, section=fingerprint(lines))
+    lines = section_text(path, match)
+    return replace(match, section=fingerprint(content_lines(lines)), filename=path.name,
+                   recorded_at=datetime.now(timezone.utc).isoformat())
 
 
 class Review:

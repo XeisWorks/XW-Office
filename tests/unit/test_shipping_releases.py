@@ -95,3 +95,39 @@ def test_invalid_package_count_is_rejected_before_reservation(tmp_path, count):
                      parcel_snapshots=tuple({"contents": [asdict(replace(item(), line_id=str(i)))]}
                                             for i in range(count)))
     assert not repo.shipment_count("demo")
+
+
+def test_t10_wrong_package_and_empty_half_are_rejected(tmp_path):
+    store = Review(tmp_path, "demo")
+    first = replace(context(item()), package_count=2)
+    second = replace(first, package_number=2)
+    pdf = PackingListService().generate_pdf((first, second), output_dir=tmp_path)
+    match = Match(documents.digest(pdf), 1, 1, 2, "line", 4, 0)
+    with pytest.raises(ValueError, match="Paket"):
+        store.append(pdf, match, {"line": 10})
+    assert not store.read()
+    store.append(pdf, replace(match, half=2), {"line": 10})
+    assert totals(store.read(), {"line": 10}) == {"line": (4, 0, 6)}
+    single = PackingListService().generate_pdf((context(item()),), output_dir=tmp_path)
+    with pytest.raises(ValueError, match="Dokumentabschnitt"):
+        store.append(single, replace(match, document=documents.digest(single), half=2), {"line": 10})
+    assert len(store.read()) == 1
+    assert store.read()[0].filename == pdf.name
+    assert store.read()[0].recorded_at.endswith("+00:00")
+    pdf.write_bytes(single.read_bytes())
+    with pytest.raises(ValueError, match="Datei geändert"):
+        store.append(pdf, replace(match, half=2, reason="Korrektur"), {"line": 10})
+    assert len(store.read()) == 1
+
+
+def test_t10_reissue_is_not_another_delivery(tmp_path):
+    store = Review(tmp_path, "demo")
+    service = PackingListService()
+    contexts = (context(item()),)
+    pdf = service.generate_pdf(contexts, output_dir=tmp_path)
+    match = Match(documents.digest(pdf), 1, 1, 1, "line", 4, 0)
+    store.append(pdf, match, {"line": 10})
+    reissue = service.generate_pdf(contexts, output_dir=tmp_path, reissue_of=1)
+    with pytest.raises(ValueError, match="Dokumentabschnitt"):
+        store.append(reissue, replace(match, document=documents.digest(reissue)), {"line": 10})
+    assert len(store.read()) == 1
