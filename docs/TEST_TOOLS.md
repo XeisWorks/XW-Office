@@ -1622,3 +1622,14 @@ Für die letzte Wiederholung mit -k 't15_review_from_history or t07_unassigned'
 filtern. Ruff, gezieltes mypy und CodeScene-Safeguard bestanden. Baseline,
 Review und Safeguard erfassten plc_shipment, evidence_search, parcel_details,
 parcel_heading, plc_evidence_dialog, shipping_history und test_shipping_review.
+
+
+### Praxistest mit Testperson · offen
+
+Der lokale Versuch mit .tmp/shipping/test_manual.py::test_manual öffnete
+den nativen Demo-Dialog bei 1180 × 680 in Dark Gold mit temporärer SQLite
+und Attrappen für Versand und Druck. Nach 300 Sekunden lief die Wartezeit
+auf das Schließen des Fensters ab. Die abschließenden Prüfungen dieser
+Sitzung wurden deshalb nicht erreicht. Die Rückmeldung einer Testperson
+zu Paket, Zeitpunkt, Quelle und Teilmenge fehlt. Als Ersatzprüfung liegt
+der grüne automatisierte Tastaturablauf test_t13_rest_after_sku_search vor.
