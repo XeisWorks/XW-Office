@@ -304,6 +304,7 @@ class PlcLabelPrintDialog(QDialog):
         recipient_email: str = "",
         customs_only: bool = False,
         workspace: bool = False,
+        archive: PlcLabelArchive | None = None,
     ) -> None:
         super().__init__(parent)
         self._container = container
@@ -331,7 +332,7 @@ class PlcLabelPrintDialog(QDialog):
         self._pending_fulfillment_order = ""
         self._pending_fulfillment_quantities: dict[str, int] = {}
         self._last_allocation_warnings: tuple[str, ...] = ()
-        self._label_archive = PlcLabelArchive()
+        self._label_archive = archive or PlcLabelArchive()
         self._partial_fulfillments: PartialFulfillmentStore | None = None
         self._product_catalog = self._load_products()
         self._product_user_set = False

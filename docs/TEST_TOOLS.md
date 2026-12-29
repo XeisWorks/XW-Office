@@ -1097,3 +1097,33 @@ evidence_archive, parcel_details, parcel_heading, plc_evidence_dialog, view,
 test_rechnungen_view_smoke, test_shipping_dispatch, test_shipping_timeline,
 test_shipping_workspace, test_shipping_evidence und test_shipping_postgres.
 Safeguard bestanden. Bestehende Komplexitätsbefunde bleiben sichtbar.
+
+
+### Abgleich der YAML-Kriterien T10 bis T15
+
+| Fall | Nachweis | Ergebnis |
+| --- | --- | --- |
+| T10 | test_t10_demo_91_conflicting_progress, test_t10_demo_91_shared_review, test_t10_revised_same_delivery_is_not_a_second_assignment und test_t10_review_separate_approval | DEMO-91 mit frühem Label ohne Manifest, zwei Listen und Kopien. 100 bestellt, 50 Basis, 5 Gratis, 50 ohne Zuordnung. Widersprüchliche lokale 90 Stück sperren die Vorbelegung. Abgleich ohne Versand, Druck oder Anrechnung. Auch eine neu gespeicherte Version mit geänderten PDF-Metadaten wird nicht doppelt gezählt. Bestanden. |
+| T11 | test_t11_full_edit_cycle, test_t11_long_names_and_missing_weight, test_t11_move_undo sowie test_t03_distribution_preserves_partial_and_bonus | 100 Zeilen, 20 Pakete, doppelte SKU mit separaten IDs. Verschieben, Löschen, Rückgängig und Reduktion auf ein Paket erhielten alle Mengen einschließlich Bonus. Fehlendes Stückgewicht lokal korrigiert. Übermenge, leeres Paket, NaN und 12,01 kg gesperrt. Bestanden. |
+| T12 | test_t12_sevdesk, test_t12_non_eu_partial_checks, test_t12_live_customs_partial, test_t12_polling_import_only, test_t12_manual_label_without_invoice und test_t12_download_only | sevDesk-Liste mit physischem Artikel ohne Dienstleistung. Digitale Bestellung gesperrt. Manuelles Label ohne Rechnungspositionen. Polling nur Importdatei. Schweizer Teillieferung mit passendem Zollinhalt und CN23-Druckfassung. Abweichung und NON_EU-Mehrpaket gesperrt. Bestanden. |
+| T13 | test_t13_invoice_button_uses_selected_archive, test_t09_t13_combined_timeline, test_t13_switch_while_loading und test_t13_switch_invoice_during_archive_lookup | Ein Klick öffnet den Verlauf mit zwei Sendungen und drei Paketen. Zwei Bergklang-Treffer mit Mengen, Codes und Zeitquellen. Beim Wechsel während der Abfrage keine alten Dateien oder Nachdrucke. Die erste Prüfung fand ein abweichendes Archiv im Verlauf. Das gewählte Archiv wird jetzt vor der ersten Abfrage übergeben. Bestanden. |
+| T14 | tests/ui/test_shipping_keyboard.py, test_t14_native, test_t14_scanner_reopen, test_t14_keyboard_edit und test_t14_history_keyboard | Beide Themen und Größen, 100, 125 und 150 Prozent. Tab, Pfeiltasten, F2, Escape, Enter, Scanner, Strg+F, Strg+Z, Leertaste und Bild ab. 1, 2, 6 und 20 Pakete. Feste Artikel- und Restspalten. Keine unbeabsichtigte Ausgabe. Bestanden. |
+| T15 | test_t15_three_lists_and_six_labels, test_t15_review_from_history und test_t15_foreign_cache_reference_stays_blocked | 22 Zeilen, zwei Cache-Referenzen derselben ID, sechs Vorgänge, ein sichtbares Label und drei Listen mit 2/2/4 Abschnitten. 590 bestellt, 280 Basis und 28 Gratis belegt, 310 in sieben Zeilen ohne Zuordnung. Kopie und Rechnung erneut geladen. Kein Versandvorschlag, keine Freigabe und keine behauptete Übergabe. Fremde Bestellreferenz sperrt den Entwurf. Bestanden. |
+
+162 Fachtests einschließlich neun PostgreSQL-Tests und 280 Qt-Tests bestanden.
+Lokaler PostgreSQL-16-Testcontainer entfernt. Zusätzlich je 22 T14-Prüfungen
+unter Windows bei 125 Prozent Basisskalierung mit QT_SCALE_FACTOR 0.8, 1
+und 1.2. Die Aufnahmen zeigen die gemessenen Faktoren 1.0, 1.25 und 1.5.
+Sichtprüfung .tmp/shipping/pack-two-dark_gold-960-1.5.png,
+.tmp/shipping/review-keyboard-light_gold-960-1.5.png und
+.tmp/shipping/altfall.png. Weitere Aufnahmen mit den Präfixen pack-keyboard,
+dispatch-keyboard und timeline. Die Tests verwenden ausschließlich
+synthetische Daten und Druck- und PLC-Attrappen.
+
+Ruff und gezieltes mypy bestanden. CodeScene erfasste neun von neun
+Python-Dateien reconciliation, plc_label_dialog, shipping_context, view,
+shipping_history, test_shipping_keyboard, test_shipping_timeline,
+test_shipping_workspace und test_shipping_releases. Review und Safeguard
+bestanden. Bestehende Komplexitätsbefunde in den großen Dialogen bleiben
+sichtbar. Die 15 YAML-Fälle sind damit einzeln dokumentiert. Die Prüfung
+der übergreifenden Anforderungen bleibt separat offen.

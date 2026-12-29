@@ -39,6 +39,11 @@ def load_context(container: Container, summary: InvoiceSummary) -> DialogContext
     )
     ref = summary.order_reference.strip()
     context = wix_context(container.resolve(WixOrdersClient), ref) if ref else sevdesk_context(container, summary)
+    if ref and context.source in {"cache", "wix"}:
+        expected = summary.wix_order_number() or ref
+        if expected not in (context.order_number, context.order_id):
+            context = DialogContext(ref, [], 0, [], source=context.source,
+                                    blocked="Bestellreferenz stimmt nicht überein · Belege prüfen")
     context.partial_fulfillment_store = store
     return context
 

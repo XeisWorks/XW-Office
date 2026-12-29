@@ -201,3 +201,11 @@ Der Filter „Annahme offen“ schließt zugestellte Pakete aus, auch wenn
 für sie die Annahmezeit unbekannt ist. Das Packlistenmenü zeigt die
 Zeit aus dem Dateinamen einschließlich Sekunden und, sofern vorhanden,
 Mikrosekunden.
+
+
+Beim **Artikelabgleich** prüft XW-Office die ausgewählte Dokumentstelle
+zusätzlich anhand ihres Textinhalts. Eine erneut gespeicherte PDF-Version
+mit unverändertem Abschnitt lässt sich für dieselbe Auftragszeile nicht
+als zweite Lieferung erfassen. Bei abweichender Bestellreferenz im Cache
+bleibt der Entwurf gesperrt. Der Rechnungseinstieg übergibt das ausgewählte
+Archiv vor dem Laden an Packen und Verlauf.

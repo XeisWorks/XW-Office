@@ -163,6 +163,15 @@ def test_t12_sevdesk(qtbot, tmp_path, monkeypatch):
     _, contexts = dialog._build_parcels_and_packing_lists(reference="RE-DEMO", package_type="PC", list_only=True)
     assert [item.name for item in contexts[0].items] == ["Bergklang"]
     assert contexts[0].weight_kg is None
+    import fitz
+    jobs = []
+    monkeypatch.setattr(plc_label_dialog, "queue_packing_lists", lambda *args: jobs.append(args) or "job")
+    dialog._packing_print_btn.click()
+    qtbot.waitUntil(lambda: dialog._packing_print_worker is None)
+    with fitz.open(jobs[0][1]) as pdf:
+        text = pdf[0].get_text()
+        assert "3\nBergklang · A-01" in text
+        assert "Service" not in text
     with pytest.raises(ValueError):
         dialog._build_parcels_and_packing_lists(reference="RE-DEMO", package_type="PC")
 
@@ -520,6 +529,18 @@ def test_t15_review_from_history(qtbot, monkeypatch, tmp_path, qapp):
     assert store.read() == before
     assert not repo.ledger.jobs(repo.scope("demo"))
     assert not dialog._release_id
+    dialog.reject()
+    reopened = workspace(qtbot, monkeypatch, tmp_path, client=client)
+    qtbot.waitUntil(lambda: reopened._history._worker is None)
+    assert len(reopened._history._entries) == 6
+    assert len(reopened._history._files) == 5
+    assert not any(reopened._packing_open_quantities)
+    assert not reopened._packing_print_btn.isEnabled()
+    assert not reopened._send_btn.isEnabled()
+    assert not reopened._step.isEnabled()
+    assert not reopened._release_id
+    assert store.read() == before
+    assert not repo.ledger.jobs(repo.scope("demo"))
 
 
 @pytest.mark.parametrize("legacy", [None, '{"orders":{"42":{"line-0":90}}}'])
@@ -577,3 +598,61 @@ def test_t03_distribution_preserves_partial_and_bonus(qtbot, monkeypatch, tmp_pa
     _, contexts = dialog._build_parcels_and_packing_lists(reference="42", package_type="PC", allow_partial=True)
     assert [context.items[0].quantity for context in contexts] == [10, 5]
     assert contexts[1].items[0].bonus == 1
+
+
+def test_t15_foreign_cache_reference_stays_blocked(qtbot, monkeypatch, tmp_path):
+    client = SimpleNamespace(
+        has_credentials=lambda: True,
+        get_cached_plc_order_context=lambda _: {
+            "meta": {"wix_order_number": "OTHER", "wix_order_id": "foreign", "wix_fulfillment_status": "NOT_FULFILLED"},
+            "items": [WixOrderItem(sku="A-01", line_item_id="one", name="Bergklang", qty=10)],
+        },
+    )
+    dialog = workspace(qtbot, monkeypatch, tmp_path, client=client)
+    assert not any(dialog._packing_open_quantities)
+    assert not dialog._packing_print_btn.isEnabled()
+    assert not dialog._step.isEnabled()
+    assert not dialog._send_btn.isEnabled()
+    assert not dialog._release_id
+
+
+def test_t11_full_edit_cycle(qtbot, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QInputDialog
+    from xw_office.ui.modules.rechnungen import shipping_workspace
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path, size=100, quantity=10)
+    table = dialog._packing_table
+    for index, row in enumerate(dialog._packing_items[:-1]):
+        row.sku = f"SKU-{index // 2}"
+        row.unit_weight_kg = 0.1
+    dialog._packing_items[0].name = "ÄÖÜ · Langer Titel " * 18
+    dialog._rebuild_parcel_controls()
+    dialog._package_count.setValue(20)
+    assert not dialog._packing_print_btn.isEnabled()
+    for row in range(1, 101):
+        table.item(row, 2).setText("0")
+        table.item(row, 2 + (row - 1) // 5).setText("10")
+    table.item(1, 2).setText("10+1")
+    assert dialog._packing_print_btn.isEnabled()
+    table.setCurrentCell(1, 2)
+    monkeypatch.setattr(QInputDialog, "getInt", lambda *args: (20, True))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *args, **kwargs: ("4+1", True))
+    shipping_workspace.move(dialog)
+    assert table.item(1, 21).text() == "4+1"
+    dialog._delete_parcel(19)
+    assert dialog._package_count.value() == 19
+    assert table.item(1, 2).text() == "10+1"
+    shipping_workspace.undo(dialog)
+    assert dialog._package_count.value() == 20
+    assert table.item(1, 21).text() == "4+1"
+    for edit in dialog._parcel_weight_edits:
+        edit.setText("6")
+    dialog._parcel_weight_edits[-1].setText("12,01")
+    with pytest.raises(ValueError, match="12-kg"):
+        dialog._build_parcels_and_packing_lists(reference="42", package_type="PC")
+    dialog._package_count.setValue(1)
+    assert table.item(1, 2).text() == "10+1"
+    assert all(table.item(row, 2).text() == "10" for row in range(2, 101))
+    assert not dialog._weight_edit.text()
+    assert len({item.line_item_id for item in dialog._packing_items[:-1]}) == 100
+    assert not list(tmp_path.rglob("*.pdf"))

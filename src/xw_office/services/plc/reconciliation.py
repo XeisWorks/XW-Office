@@ -1,5 +1,5 @@
 """Confirmed document locations, kept separate from shipping progress."""
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -26,6 +26,7 @@ class Match:
     bonus: int
     reason: str = ""
     delivery: str = ""
+    section: str = ""
 
     @property
     def location(self) -> tuple[str, int, int, str]:
@@ -41,6 +42,28 @@ def totals(entries: list[Match], ordered: dict[str, int]) -> dict[str, tuple[int
         bonus = sum(entry.bonus for entry in matches)
         result[line] = base, bonus, count - base
     return result
+
+
+def _document_section(path: Path, match: Match, ordered: dict[str, int]) -> Match:
+    import fitz  # type: ignore[import-untyped]
+
+    if match.half not in (1, 2) or not 1 <= match.parcel <= 20 or match.line_id not in ordered:
+        raise ValueError("Dokumentstelle oder Position ungültig")
+    if min(match.base, match.bonus) < 0:
+        raise ValueError("Ungültige Menge")
+    verify(path, match.document)
+    with fitz.open(path) as pdf:
+        if not 1 <= match.page <= len(pdf):
+            raise ValueError("Seite fehlt")
+        page = pdf[match.page - 1]
+        half = page.rect.width / 2
+        box = fitz.Rect((match.half - 1) * half, 0, match.half * half, page.rect.height)
+        content = page.get_text(clip=box).strip()
+        if not content:
+            raise ValueError("Leerer Dokumentabschnitt")
+        # A PDF saved again may have different metadata or a new print date.
+        lines = [line for line in content.splitlines() if not line.startswith("XeisWorks · erstellt ")]
+        return replace(match, section=fingerprint(lines))
 
 
 class Review:
@@ -60,21 +83,7 @@ class Review:
         return entries
 
     def append(self, path: Path, match: Match, ordered: dict[str, int]) -> None:
-        import fitz  # type: ignore[import-untyped]
-
-        verify(path, match.document)
-        with fitz.open(path) as pdf:
-            if not 1 <= match.page <= len(pdf):
-                raise ValueError("Seite fehlt")
-            page = pdf[match.page - 1]
-            half = page.rect.width / 2
-            box = fitz.Rect((match.half - 1) * half, 0, match.half * half, page.rect.height)
-            if not page.get_text(clip=box).strip():
-                raise ValueError("Leerer Dokumentabschnitt")
-        if match.half not in (1, 2) or not 1 <= match.parcel <= 20 or match.line_id not in ordered:
-            raise ValueError("Dokumentstelle oder Position ungültig")
-        if min(match.base, match.bonus) < 0:
-            raise ValueError("Ungültige Menge")
+        match = _document_section(path, match, ordered)
         if self.ledger and self.scope:
             with self.ledger.transaction(self.scope.key) as session:
                 records = session.scalars(select(ShippingChange.payload).where(
@@ -97,6 +106,9 @@ class Review:
 
     @staticmethod
     def _validate(entries: list[Match], match: Match, ordered: dict[str, int]) -> None:
+        if any(previous.section == match.section and previous.line_id == match.line_id
+               and previous.location != match.location for previous in entries):
+            raise ValueError("Gleicher Dokumentabschnitt · vorhandene Zuordnung prüfen")
         if any(previous.document == match.document and previous.page == match.page
                and previous.half == match.half and previous.line_id == match.line_id
                and previous.delivery != match.delivery for previous in entries):

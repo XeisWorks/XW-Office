@@ -49,9 +49,11 @@ def historical_case(tmp_path, repo, identifiers=("DEMO", "RE"), *, defer_first=F
         matches = []
         for number, base in enumerate(listing["basis_je_paket"], 1):
             contents = pack_section(outstanding, base, number, matches)
+            assert sum(item.quantity for item in contents) == base + listing["bonus_je_paket"][number - 1]
             contexts.append(PackingListContext(reference, invoice, "", number, len(listing["basis_je_paket"]),
                                                None, tuple(contents)))
         path = PackingListService().generate_pdf(tuple(contexts), output_dir=archive.packing_lists_dir)
+        check_sections(path, len(contexts))
         if defer_first:
             matches.pop(0)
             defer_first = False
@@ -62,13 +64,21 @@ def historical_case(tmp_path, repo, identifiers=("DEMO", "RE"), *, defer_first=F
     return review, ordered
 
 
+def check_sections(path, expected):
+    import fitz
+
+    with fitz.open(path) as pdf:
+        assert sum(page.get_text().count("PACKLISTE") for page in pdf) == expected
+
+
 def pack_section(outstanding, base, number, matches):
     contents = []
     remaining = base
     while remaining:
         line, quantity = outstanding.pop(0)
         amount = min(quantity, remaining)
-        contents.append(PackingListItem(amount + amount // 10, f"Artikel {line}", f"SKU-{line}"))
+        contents.append(PackingListItem(amount + amount // 10, f"Artikel {line}", f"SKU-{line}",
+                                        f"{amount}+{amount // 10}"))
         matches.append((number, line, amount))
         remaining -= amount
         if amount < quantity:

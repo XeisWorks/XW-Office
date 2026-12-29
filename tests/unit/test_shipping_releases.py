@@ -3,8 +3,11 @@ from dataclasses import replace
 
 import pytest
 
-from tests.unit.test_shipping_evidence import item, repository, reserve
-from xw_office.services.plc.reconciliation import Review
+from tests.unit.test_shipping_evidence import context, item, repository, reserve
+from xw_office.services.plc.reconciliation import Review, Match, totals
+from xw_office.services.plc import documents
+from xw_office.services.plc.packing_list import PackingListService
+import fitz
 
 
 @pytest.mark.parametrize("state", ["created", "sending", "unknown", "pending"])
@@ -52,3 +55,19 @@ def test_t10_approval_is_single_use(tmp_path):
     repo.mark_created("one", tracking_codes=("A",), label_sha256="hash")
     with pytest.raises(ValueError):
         reserve(repo, "two", replace(item(), release_id=key))
+
+
+def test_t10_revised_same_delivery_is_not_a_second_assignment(tmp_path):
+    review = Review(tmp_path, "demo")
+    pdf = PackingListService().generate_pdf((context(item()),), output_dir=tmp_path)
+    match = Match(documents.digest(pdf), 1, 1, 1, "line", 4, 0)
+    review.append(pdf, match, {"line": 10})
+    copy = tmp_path / "revision.pdf"
+    with fitz.open(pdf) as original:
+        original.set_metadata({"title": "Version 2"})
+        original.save(copy)
+    revised = replace(match, document=documents.digest(copy))
+    assert revised.document != match.document
+    with pytest.raises(ValueError):
+        review.append(copy, revised, {"line": 10})
+    assert totals(review.read(), {"line": 10}) == {"line": (4, 0, 6)}

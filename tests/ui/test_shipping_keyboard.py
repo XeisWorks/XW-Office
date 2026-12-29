@@ -32,6 +32,7 @@ def focus(qtbot, target):
 def capture(dialog, display, name):
     theme, size = display
     assert (dialog.width(), dialog.height()) == size
+    assert dialog.devicePixelRatioF() in (1, 1.25, 1.5)
     root = Path(".tmp/shipping")
     root.mkdir(exist_ok=True, parents=True)
     dialog.grab().save(str(root / f"{name}-{theme}-{size[0]}-{dialog.devicePixelRatioF()}.png"))
@@ -48,6 +49,7 @@ def test_t14_pack_keyboard(qtbot, monkeypatch, tmp_path, display):
     item.name = "ÄÖÜ · Langer Artikelname " * 12
     dialog._rebuild_parcel_controls()
     assert item.name.strip() in table.item(1, 0).toolTip()
+    assert "Paket 1" in table.item(1, 2).data(Qt.ItemDataRole.AccessibleTextRole)
     focus(qtbot, dialog._package_count)
     for count in (2, 6, 20):
         qtbot.keyClick(dialog._package_count, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
@@ -55,6 +57,9 @@ def test_t14_pack_keyboard(qtbot, monkeypatch, tmp_path, display):
         qtbot.keyClick(dialog._package_count, Qt.Key.Key_Return)
         assert dialog._package_count.value() == count
         assert dialog.isVisible()
+        if count == 2:
+            assert table.columnViewportPosition(3) + table.columnWidth(3) <= table.viewport().width()
+            capture(dialog, display, "pack-two")
     focus(qtbot, table)
     assert table.currentRow() == 1
     assert table.currentColumn() == 3
@@ -76,6 +81,12 @@ def test_t14_pack_keyboard(qtbot, monkeypatch, tmp_path, display):
     qtbot.keyClick(table, Qt.Key.Key_PageDown)
     assert table.verticalScrollBar().value() > 0
     capture(dialog, display, "pack-keyboard")
+    focus(qtbot, dialog._package_count)
+    qtbot.keyClick(dialog._package_count, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    qtbot.keyClicks(dialog._package_count, "1")
+    qtbot.keyClick(dialog._package_count, Qt.Key.Key_Return)
+    assert dialog._package_count.value() == 1
+    assert table.item(1, 2).text() == "3"
     qtbot.keyClick(dialog, Qt.Key.Key_Escape)
     assert not dialog.isVisible()
     assert not list(tmp_path.rglob("*.pdf"))

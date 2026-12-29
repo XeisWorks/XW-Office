@@ -6254,6 +6254,7 @@ class RechnungenView(QWidget):
             summary,
             self,
             address_override_lines=address_lines,
+            archive=self._plc_label_archive,
         )
         dlg.exec()
         self._refresh_history_shipping_dates()
@@ -6281,6 +6282,7 @@ class RechnungenView(QWidget):
             summary,
             self,
             address_override_lines=address_lines,
+            archive=self._plc_label_archive,
             customs_only=True,
         )
         dlg.exec()
@@ -7097,8 +7099,8 @@ class RechnungenView(QWidget):
         if summary is None:
             return
         try:
-            dialog = PlcLabelPrintDialog(self._container, summary, parent=self, workspace=True)
-            dialog._label_archive = self._plc_label_archive
+            dialog = PlcLabelPrintDialog(self._container, summary, parent=self, workspace=True,
+                                         archive=self._plc_label_archive)
             dates = self._shipping_dates_cache.get(summary.id, {})
             dialog._history.set_invoice_dates(dates.get("planned_date", ""), dates.get("shipped_date", ""))
             if self.sender() is self._view_plc_evidence_action:

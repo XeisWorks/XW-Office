@@ -38,16 +38,20 @@ def make_delivery(repo, archive, key, codes):
     repo.mark_printed_by_job_id(doc.id)
 
 
+def seed_deliveries(repo, archive):
+    make_delivery(repo, archive, "one", ("B", "A"))
+    first = repo.list_parcel_evidence(invoice_id="demo")[0]
+    for index, code in enumerate(("A", "B"), 1):
+        assert repo.confirm_parcel_code(shipment_id=first.shipment_id, package_number=index, tracking_code=code)
+    make_delivery(repo, archive, "two", ("C",))
+
+
 def timeline(qtbot, monkeypatch, tmp_path):
     dialog = workspace(qtbot, monkeypatch, tmp_path, size=2, quantities=[4, 2])
     history = dialog._history
     qtbot.waitUntil(lambda: history._worker is None)
     repo = dialog._container.resolve(PlcShipmentRepository)
-    make_delivery(repo, dialog._label_archive, "one", ("B", "A"))
-    first = repo.list_parcel_evidence(invoice_id="demo")[0]
-    for index, code in enumerate(("A", "B"), 1):
-        assert repo.confirm_parcel_code(shipment_id=first.shipment_id, package_number=index, tracking_code=code)
-    make_delivery(repo, dialog._label_archive, "two", ("C",))
+    seed_deliveries(repo, dialog._label_archive)
     history.set_invoice_dates("2026-11-08", "2026-11-09")
     history._reload()
     qtbot.waitUntil(lambda: history._worker is None)
@@ -340,3 +344,52 @@ def test_t09_mixed_time_sources_and_later_exception(qtbot, monkeypatch, tmp_path
     assert "2026-11-09T10:00:00" in detail
     history._list.setCurrentRow(0)
     assert "XYZ" not in history._details.toPlainText()
+
+
+def test_t13_invoice_button_uses_selected_archive(qtbot, monkeypatch, tmp_path):
+    from tests.ui.test_rechnungen_view_smoke import RechnungenView, _build_rechnungen_test_container
+    from types import SimpleNamespace
+    from xw_office.services.wix.client import WixOrdersClient, WixOrderItem
+    from tests.unit.test_shipping_evidence import repository
+    from xw_office.services.plc.label_archive import PlcLabelArchive
+    from xw_office.services.sevdesk.invoice_client import InvoiceSummary
+    from xw_office.ui.modules.rechnungen.plc_label_dialog import PlcLabelPrintDialog
+
+    container, _ = _build_rechnungen_test_container()
+    cache = {"meta": {"wix_order_id": "DEMO", "wix_order_number": "42", "wix_fulfillment_status": "NOT_FULFILLED"},
+             "items": [WixOrderItem(sku="BK-01", line_item_id="line-0", name="Bergklang", qty=4),
+                       WixOrderItem(sku="AM-02", line_item_id="line-1", name="Alpenmarsch", qty=2)]}
+    container.register(WixOrdersClient, lambda _: SimpleNamespace(
+        has_credentials=lambda: True, get_cached_plc_order_context=lambda _: cache))
+    repo = repository(tmp_path)
+    container.register(PlcShipmentRepository, lambda _: repo)
+    monkeypatch.setenv("PLC_LABEL_ARCHIVE_DIR", str(tmp_path / "other"))
+    monkeypatch.setattr(RechnungenView, "_prime_plc_archive_index", lambda *_: None)
+    view = RechnungenView(container)
+    qtbot.addWidget(view)
+    archive = view._plc_label_archive = PlcLabelArchive(tmp_path)
+    seed_deliveries(repo, archive)
+    summary = InvoiceSummary(id="demo", invoiceNumber="RE-DEMO-42", order_reference="42")
+    view._summaries = [summary]
+    view._table.set_data([summary.as_table_row()])
+    view._table.select_source_row(0)
+    view._update_plc_controls()
+    observed = []
+
+    def inspect(dialog):
+        dialog.show()
+        history = dialog._history
+        qtbot.waitUntil(lambda: history._worker is None and dialog._load_worker is not None)
+        qtbot.waitUntil(lambda: not dialog._load_worker.isRunning())
+        history._search.setText("Bergklang")
+        observed.append((dialog._tabs.currentIndex(), [path for path, _ in history._files],
+                         [history._list.item(i).text() for i in range(history._list.count())]))
+        dialog.reject()
+
+    monkeypatch.setattr(PlcLabelPrintDialog, "exec", inspect)
+    view._btn_multi_shipments.click()
+    tab, files, hits = observed[0]
+    assert tab == 1
+    assert len(files) == 4
+    assert all(map(Path.is_file, files))
+    assert len(hits) == 2 and "C ·" in hits[0] and "A ·" in hits[1]
