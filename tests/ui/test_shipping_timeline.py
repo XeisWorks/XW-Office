@@ -1,8 +1,10 @@
 """Combined shipment, document and XML evidence for the synthetic DEMO-42 invoice."""
 from dataclasses import asdict, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+from pytestqt.qtbot import QtBot
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog, QMessageBox, QInputDialog
 
@@ -11,6 +13,10 @@ from xw_office.repositories.plc_shipment import PlcShipmentRepository
 from xw_office.services.plc import shipment_documents
 from xw_office.services.plc.packing_list import PackingListContext, PackingListItem
 from xw_office.ui.theme import apply_app_theme
+
+
+if TYPE_CHECKING:
+    from xw_office.ui.modules.rechnungen.plc_label_dialog import PlcLabelPrintDialog
 
 
 def make_delivery(repo, archive, key, codes):
@@ -454,10 +460,9 @@ def test_t09_legacy_record_without_response_time(qtbot, monkeypatch, tmp_path):
     assert "PLC-Antwort" not in text
 
 
-def test_t13_rest_after_sku_search(qtbot, monkeypatch, tmp_path, display):
-    from PySide6.QtWidgets import QApplication, QLineEdit
-    from tests.ui.test_shipping_keyboard import capture, focus
-
+def partial_delivery_workspace(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, size: tuple[int, int]
+) -> tuple["PlcLabelPrintDialog", PlcShipmentRepository]:
     from types import SimpleNamespace
     from xw_office.services.wix.client import WixOrderItem
 
@@ -468,7 +473,7 @@ def test_t13_rest_after_sku_search(qtbot, monkeypatch, tmp_path, display):
         "meta": meta, "items": items
     })
     dialog = workspace(qtbot, monkeypatch, tmp_path, client=client)
-    dialog.resize(*display[1])
+    dialog.resize(*size)
     dialog.activateWindow()
     qtbot.waitUntil(dialog.isActiveWindow)
     history = dialog._history
@@ -483,6 +488,15 @@ def test_t13_rest_after_sku_search(qtbot, monkeypatch, tmp_path, display):
     repo.import_tracking_counts(xml.read_bytes(), invoice_id="demo", mode="LIVE")
     history._reload()
     qtbot.waitUntil(lambda: history._worker is None)
+    return dialog, repo
+
+
+def test_t13_rest_after_sku_search(qtbot, monkeypatch, tmp_path, display):
+    from PySide6.QtWidgets import QApplication, QLineEdit
+    from tests.ui.test_shipping_keyboard import capture, focus
+
+    dialog, repo = partial_delivery_workspace(qtbot, monkeypatch, tmp_path, display[1])
+    history = dialog._history
     qtbot.keyClick(dialog, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
     qtbot.keyClicks(history._search, "BK-01")
     assert history._list.count() == 1

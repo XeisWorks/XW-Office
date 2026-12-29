@@ -1633,3 +1633,28 @@ auf das Schließen des Fensters ab. Die abschließenden Prüfungen dieser
 Sitzung wurden deshalb nicht erreicht. Die Rückmeldung einer Testperson
 zu Paket, Zeitpunkt, Quelle und Teilmenge fehlt. Als Ersatzprüfung liegt
 der grüne automatisierte Tastaturablauf test_t13_rest_after_sku_search vor.
+
+
+### Reproduzierbare Beobachtung am Windows-PC
+
+Den Praxistest im Repository ausdrücklich starten. Er läuft außerhalb
+der regulären Testsuite mit einer temporären Datenbank, einem temporären
+Archiv und Attrappen für Versand und Druck.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/ui/shipping_practice.py --tb=short
+```
+
+Die Testperson sucht im Verlauf BK-01 und nennt Paket, Post-Annahme
+und Quelle. Anschließend über „Rest packen“ vier Stück eintragen und
+mit Esc schließen. Die Beobachtung und das Ergebnis festhalten.
+Nach spätestens fünf Minuten endet die Sitzung. Der Test prüft beim
+Schließen zwei Stück Rest, unveränderten Versandstand und keine
+Druck- oder Versandversuche. Die mündliche Zuordnung separat prüfen.
+
+24 Verlaufstests und ein automatisierter Probelauf mit den T13-Tasten
+bis zum Schließen bestanden. Die Beobachtung durch eine Person bleibt
+offen. Ruff und gezieltes mypy für plc_label_dialog und shipping_practice
+bestanden. CodeScene-Baseline für test_shipping_timeline, Review und
+Safeguard für test_shipping_timeline und shipping_practice bestanden.
+Beide Dateien erhielten im Review den Wert 10.
