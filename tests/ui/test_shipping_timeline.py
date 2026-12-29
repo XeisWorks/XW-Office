@@ -289,13 +289,17 @@ def test_switch_package_clears_foreign_document(qtbot, monkeypatch, tmp_path):
     assert history._label.isHidden()
 
 
+def prepare_reversal(monkeypatch):
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *args: (args[3][0], True))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *args: ("Beleg 17", True))
+
+
 def test_reverse_allocation_from_history(qtbot, monkeypatch, tmp_path):
     dialog, repo = timeline(qtbot, monkeypatch, tmp_path)
     history = dialog._history
     history._list.setCurrentRow(0)
     assert history._reverse.isVisible()
-    monkeypatch.setattr(QInputDialog, "getItem", lambda *args: (args[3][0], True))
-    monkeypatch.setattr(QInputDialog, "getText", lambda *args: ("Beleg 17", True))
+    prepare_reversal(monkeypatch)
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Cancel)
     history._reverse.click()
     assert repo.progress("demo")[0]["line-0"] == 4

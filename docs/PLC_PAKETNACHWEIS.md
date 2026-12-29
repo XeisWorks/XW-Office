@@ -181,7 +181,9 @@ ist vorausgewählt. Nach Bestätigung erscheint je Position eine Gegenbuchung
 mit Zeit, Zeilen-ID, Basis, Gratisstücken, Beleg und Begründung im Verlauf.
 Das ursprüngliche Manifest bleibt erhalten. Die Korrektur betrifft nur
 die Versandmengen in XW-Office. Sie löst weder PLC-Storno noch Druck,
-Lagerbuchung oder Wix-Änderung aus. Danach die Rechnung neu öffnen.
+Lagerbuchung oder Wix-Änderung aus. Während der Speicherung zeigt der
+Kopf „Änderung wird gespeichert …“. Die Reiter sind vorübergehend
+gesperrt. Danach die Rechnung neu öffnen.
 Der alte Packentwurf ist gesperrt. Unbekannte Inhalte, ausstehende
 Nachbereitung und doppelte Gegenbuchungen bleiben gesperrt.
 

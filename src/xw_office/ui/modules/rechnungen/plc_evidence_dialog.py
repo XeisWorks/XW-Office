@@ -30,6 +30,7 @@ from xw_office.core.worker import BackgroundWorker
 
 class PlcEvidenceDialog(QDialog):
     allocation_changed = Signal()
+    write_state_changed = Signal(bool)
     print_reconciled = Signal()
     _next_open = ""
     def __init__(
@@ -544,6 +545,7 @@ class PlcEvidenceDialog(QDialog):
             self._worker = None
         if self._write_worker is worker:
             self._write_worker = None
+            self.write_state_changed.emit(False)
         if self._reload_pending and not self._closing:
             self._reload_pending = False
             self._reload()
@@ -567,6 +569,7 @@ class PlcEvidenceDialog(QDialog):
         self._worker = worker
         if blocks_close:
             self._write_worker = worker
+            self.write_state_changed.emit(True)
         worker.signals.result.connect(on_result)
         worker.signals.error.connect(self._show_error)
         worker.signals.finished.connect(lambda current=worker: self._worker_finished(current))
@@ -636,7 +639,7 @@ class PlcEvidenceDialog(QDialog):
             return
 
         other = self._swap_target(entry, code.strip())
-        if other and not self._confirm_swap(entry, other):
+        if other and not allocation_correction.confirm_swap(self, entry, other):
             return
 
         def job() -> None:
@@ -651,13 +654,6 @@ class PlcEvidenceDialog(QDialog):
     def _swap_target(self, entry: PlcParcelEvidence, code: str) -> PlcParcelEvidence | None:
         return next((e for e in self._entries if e.shipment_id == entry.shipment_id
                      and e.tracking_code == code and e.package_number != entry.package_number), None)
-
-    def _confirm_swap(self, entry: PlcParcelEvidence, other: PlcParcelEvidence) -> bool:
-        return QMessageBox.question(
-            self, "Codes tauschen",
-            f"Paket {entry.package_number} · {entry.tracking_code} ↔ Paket {other.package_number} · {other.tracking_code}",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel,
-        ) == QMessageBox.StandardButton.Yes
 
     def _confirm_code(self) -> None:
         selection = self._package.currentData()

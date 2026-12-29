@@ -56,3 +56,11 @@ def choose(parent: QWidget, entry: PlcParcelEvidence) -> Reversal | None:
                             QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
         return None
     return Reversal(entry.shipment_id, entry.package_number, lines, proof, reason)
+
+
+def confirm_swap(parent: QWidget, entry: PlcParcelEvidence, other: PlcParcelEvidence) -> bool:
+    return QMessageBox.question(
+        parent, "Codes tauschen",
+        f"Paket {entry.package_number} · {entry.tracking_code} ↔ Paket {other.package_number} · {other.tracking_code}",
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel,
+    ) == QMessageBox.StandardButton.Yes

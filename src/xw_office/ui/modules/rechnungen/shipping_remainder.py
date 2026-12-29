@@ -12,6 +12,7 @@ def action(dialog: "PlcLabelPrintDialog") -> ActionButton:
     history = dialog._history
     button = ActionButton("Rest packen", "draft")
     button.setEnabled(False)
+    history.write_state_changed.connect(lambda busy: dialog._tabs.setEnabled(not busy))
     button.clicked.connect(lambda: _open(dialog))
     history._mode_picker.currentTextChanged.connect(lambda mode: button.setVisible(mode == "LIVE"))
     history.allocation_changed.connect(lambda: button.setText("Rechnung neu öffnen · Versandmengen geändert"))

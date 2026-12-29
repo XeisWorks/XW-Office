@@ -29,10 +29,6 @@ def setup_workspace(dialog: PlcLabelPrintDialog) -> None:
     root = dialog.layout()
     assert isinstance(root, QVBoxLayout)
     tabs = dialog._tabs = QTabWidget(dialog)
-    header = QLabel(f"Pakete & Versand    ·    Rechnung {dialog._summary.invoice_number or dialog._summary.id}")
-    header.setStyleSheet("font-size: 18px; font-weight: 700")
-    root.insertWidget(0, header)
-    root.insertWidget(1, tabs, 1)
     page = dialog._packing_page = QWidget()
     layout = QVBoxLayout(page)
     tabs.addTab(page, "Packen")
@@ -42,6 +38,8 @@ def setup_workspace(dialog: PlcLabelPrintDialog) -> None:
         archive=dialog._label_archive,
     )
     history.setWindowFlags(Qt.WindowType.Widget)
+    _setup_header(dialog, root)
+    root.insertWidget(1, tabs, 1)
     history._review.clicked.connect(lambda: review(dialog))
     history._resume.clicked.connect(dialog._resume_pending)
     history.print_reconciled.connect(dialog._load_context)
@@ -94,6 +92,17 @@ def setup_workspace(dialog: PlcLabelPrintDialog) -> None:
     dialog._customer_type_b2b.toggled.connect(lambda: update_totals(dialog))
     tabs.currentChanged.connect(lambda index: set_page(dialog, index))
     tabs.currentChanged.connect(lambda index: shipping_remainder.enter(dialog, index))
+
+
+def _setup_header(dialog: PlcLabelPrintDialog, root: QVBoxLayout) -> None:
+    title = f"Pakete & Versand    ·    Rechnung {dialog._summary.invoice_number or dialog._summary.id}"
+    header = QLabel(title)
+    header.setObjectName("shippingHeader")
+    header.setStyleSheet("font-size: 18px; font-weight: 700")
+    root.insertWidget(0, header)
+    dialog._history.write_state_changed.connect(
+        lambda busy: header.setText(f"{title}    ·    Änderung wird gespeichert …" if busy else title)
+    )
 
 
 def _configure_keyboard(dialog: PlcLabelPrintDialog) -> None:

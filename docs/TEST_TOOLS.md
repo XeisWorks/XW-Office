@@ -1939,3 +1939,34 @@ $env:XW_SHIPPING_TEST_PORT="$testPort"
 .venv/Scripts/python -m pytest -q (rg --files tests/unit | rg 'test_(plc|packing_list|repositories|inventory_start_workflow|start_run_history|shipping_evidence|post_tracking)') --tb=short tests/unit/test_shipping_releases.py tests/unit/test_shipping_postgres.py tests/unit/test_shipping_print.py tests/unit/test_shipping_adjustments.py tests/unit/test_shipping_plan.py tests/unit/test_shipping_countries.py
 .venv/Scripts/python -m pytest -q tests/ui/test_shipping_timeline.py tests/ui/test_shipping_dispatch.py tests/ui/test_plc_label_dialog_feedback.py tests/ui/test_shipping_workspace.py -k 't06 or t08 or t09 or t13 or print' --tb=short -x
 ```
+
+
+### T13 · Reiterwechsel während einer Korrektur
+
+test_t13_reversal_blocks_rest_entry reproduzierte den Wechsel zum
+Packen während einer noch laufenden Gegenbuchung. Bei verzögerter
+Antwort bleiben jetzt „Rest packen“, der Reiterwechsel und die Ausgabe
+gesperrt. Nach Abschluss ist die Gegenbuchung sichtbar. Der Packreiter
+bleibt bis zum erneuten Öffnen der Rechnung gesperrt. Die zwei bereits
+vorhandenen synthetischen Druckaufträge blieben unverändert.
+
+106 Qt-Tests und nach Auslagerung der Codetausch-Bestätigung und
+gemeinsamen Testvorbereitung weitere 32 gezielte Prüfungen bestanden.
+Nach Ergänzung des Speicherhinweises erneut zwölf Kombinationen mit
+der lokalen Screenshot-Erweiterung .tmp/shipping/test_reversal_screen.py.
+Windows 125 Prozent Basisskalierung, Qt 1.0, 1.25 und 1.5, beide Themen,
+960 × 600 und 1180 × 680. Sichtprüfung unter .tmp/shipping für
+correction-busy-light_gold-960-1.5.png und
+correction-complete-dark_gold-1180-1.0.png. Der Hinweis erscheint im
+Kopf und verschwindet nach Abschluss.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_timeline.py tests/ui/test_shipping_review.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_dispatch.py --tb=short -x
+.venv/Scripts/python -m pytest -q tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_timeline.py tests/ui/test_shipping_review.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_dispatch.py -k 't13_reversal or t07 or t10 or t15 or t06_reopen or t06_reconcile or t14_scanner or reverse_allocation or t09_t13 or rest_after_sku' --tb=short -x
+```
+
+Ruff und gezieltes mypy bestanden. CodeScene erfasste plc_evidence_dialog,
+shipping_remainder, shipping_workspace, allocation_correction,
+test_shipping_review und test_shipping_timeline. Nach den Auslagerungen
+wieder die Ausgangswerte 9.05, 10, 9.24, 10, 10 und 10.
+Safeguard für alle sechs bestanden. Die Bedienbeobachtung bleibt offen.

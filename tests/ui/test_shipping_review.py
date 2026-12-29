@@ -339,6 +339,40 @@ def test_t06_undecided_first_delivery_blocks_remainder(qtbot, monkeypatch, tmp_p
         _resolve_print(qtbot, monkeypatch, reopened, document.path)
 
 
+def test_t13_reversal_blocks_rest_entry(qtbot, monkeypatch, tmp_path):
+    from tests.ui.test_shipping_timeline import partial_delivery_workspace, prepare_reversal
+    from tests.ui.test_shipping_workspace import pause_first_call
+    from PySide6.QtWidgets import QLabel, QMessageBox
+
+    dialog, repo = partial_delivery_workspace(qtbot, monkeypatch, tmp_path, (960, 600))
+    history = dialog._history
+    header = dialog.findChild(QLabel, "shippingHeader")
+    title = header.text()
+    assert dialog._rest.isEnabled()
+    history._list.setCurrentRow(0)
+    prepare_reversal(monkeypatch)
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    started, release = pause_first_call(monkeypatch, repo, "reverse_allocation")
+    history._reverse.click()
+    qtbot.waitUntil(started.is_set)
+    try:
+        assert "Änderung wird gespeichert" in header.text()
+        dialog._rest.click()
+        tabs = dialog._tabs.tabBar()
+        qtbot.mouseClick(tabs, Qt.MouseButton.LeftButton, pos=tabs.tabRect(0).center())
+        assert dialog._tabs.currentIndex() == 1
+        assert not dialog._rest.isEnabled()
+        assert not dialog._packing_print_btn.isEnabled()
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert header.text() == title
+    assert not dialog._tabs.isTabEnabled(0)
+    assert not dialog._rest.isEnabled()
+    assert "Gegenbuchung" in history._details.toPlainText()
+    assert len(repo.ledger.jobs(repo.scope("demo"))) == 2
+
+
 def _resolve_print(qtbot, monkeypatch, dialog, path):
     from PySide6.QtWidgets import QInputDialog, QMessageBox
 
