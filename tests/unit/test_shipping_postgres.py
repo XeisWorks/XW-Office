@@ -1,0 +1,149 @@
+"""Opt-in integration tests for an isolated local PostgreSQL test container."""
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+import importlib
+import json
+import os
+from types import SimpleNamespace
+from uuid import uuid4
+
+from alembic.operations import Operations
+from alembic.runtime.migration import MigrationContext
+import pytest
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.orm import sessionmaker
+
+from tests.unit.test_shipping_evidence import context, item, reserve
+from xw_office.models.base import Base
+from xw_office.repositories.plc_shipment import PlcShipmentRepository
+from xw_office.services.plc import shipment_documents
+from xw_office.services.plc.label_archive import PlcLabelArchive
+from xw_office.services.plc.models import PlcParcel, PlcShipmentDraft
+from xw_office.services.plc.polling import ShipmentAddress
+from xw_office.services.plc.recovery import Recovery, resume
+from xw_office.services.plc.service import PlcDuplicateShipmentError, PlcShipmentService, PlcSubmissionBlockedError
+from xw_office.services.plc.webservice import PlcWebserviceResult
+
+
+@pytest.fixture
+def postgres():
+    port = os.environ.get("XW_SHIPPING_TEST_PORT")
+    if not port:
+        pytest.skip("Set XW_SHIPPING_TEST_PORT to the disposable local PostgreSQL port")
+    url = f"postgresql+psycopg://postgres@127.0.0.1:{int(port)}/shipping_test"
+    schema = f"shipping_{uuid4().hex}"
+    control = create_engine(url)
+    with control.begin() as conn:
+        conn.execute(text(f"CREATE SCHEMA {schema}"))
+    engines = [create_engine(url, connect_args={"options": f"-csearch_path={schema}"}) for _ in range(2)]
+    try:
+        yield engines
+    finally:
+        for engine in engines:
+            engine.dispose()
+        with control.begin() as conn:
+            conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+        control.dispose()
+
+
+@pytest.fixture
+def workstations(postgres):
+    tables = [table for table in Base.metadata.sorted_tables if table.name.startswith(("plc_", "shipping_"))]
+    Base.metadata.create_all(postgres[0], tables=tables)
+    return [PlcShipmentRepository(sessionmaker(engine, expire_on_commit=False)) for engine in postgres]
+
+
+def test_t06_concurrent_workstations(workstations, tmp_path):
+    first, second = workstations
+
+    def request(pair):
+        repo, key = pair
+        try:
+            return reserve(repo, key, item(10)).state
+        except ValueError:
+            return "blocked"
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(request, [(first, "one"), (second, "two")])) == ["blocked", "reserved"]
+    with pytest.raises(ValueError):
+        second.progress("demo")
+    scope = first.scope("demo")
+    original = shipment_documents.packing(first.ledger, scope, tmp_path, (context(item()),))
+    calls = []
+
+    def queue(path):
+        calls.append(path)
+        raise TimeoutError("Spooler response lost")
+
+    with pytest.raises(TimeoutError):
+        first.ledger.queue(original, queue)
+    with pytest.raises(ValueError, match="Druckausgang"):
+        second.ledger.queue(original, queue, reprint=True)
+    assert len(calls) == 1
+    assert second.ledger.jobs(scope)[original.id][0].job_id is None
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_t06_lost_commit_confirmation(workstations, tmp_path, monkeypatch, committed):
+    first, second = workstations
+    archive = PlcLabelArchive(tmp_path)
+    draft = PlcShipmentDraft("DEMO", "demo", "RE", "LIVE", "10",
+                             ShipmentAddress(name1="Demo", country_iso2="AT", street="Test",
+                                             house_no="1", zip="1010", city="Wien"),
+                             (PlcParcel(weight_kg=0.5, reference="DEMO"),))
+    contexts = (replace(context(item()), weight_kg=0.5),)
+    calls = []
+
+    def submit(*args):
+        calls.append(args)
+        monkeypatch.setattr(session_type, "commit", lost_confirmation)
+        return PlcWebserviceResult(b"%PDF-1.7 synthetic", ("CODE-1",))
+
+    session_type = first._session_or_factory.class_
+    commit = session_type.commit
+
+    def lost_confirmation(session):
+        if committed:
+            commit(session)
+        monkeypatch.setattr(session_type, "commit", commit)
+        raise ConnectionError("Commit confirmation lost")
+
+    client = SimpleNamespace(submit=submit)
+    settings = SimpleNamespace(mode="LIVE")
+    service = PlcShipmentService(client, first)
+    with pytest.raises(ConnectionError):
+        service.submit_webservice(settings, draft, packing_contexts=contexts, archive=archive)
+    assert len(calls) == 1
+    if not committed:
+        with pytest.raises(ValueError):
+            second.progress("demo")
+        with pytest.raises(PlcSubmissionBlockedError):
+            PlcShipmentService(client, second).submit_webservice(settings, draft, packing_contexts=contexts, archive=archive)
+        assert not second.pending("demo")
+        assert len(calls) == 1
+        return
+    assert second.progress("demo")[0]["line"] == 4
+    with pytest.raises(PlcDuplicateShipmentError):
+        PlcShipmentService(client, second).submit_webservice(settings, draft, packing_contexts=contexts, archive=archive)
+    assert len(calls) == 1
+    plan = Recovery(**json.loads(second.pending("demo")[0]))
+    jobs = []
+    resume(second, archive, plan, lambda *args: jobs.append(args) or "job")
+    assert len(jobs) == 1
+    assert not first.pending("demo")
+    assert first.progress("demo")[0]["line"] == 4
+
+
+def test_shipping_migration_postgres(postgres, monkeypatch):
+    with postgres[0].begin() as conn:
+        conn.execute(text("CREATE TABLE plc_shipment (id UUID PRIMARY KEY)"))
+        conn.execute(text("INSERT INTO plc_shipment VALUES (:id)"), {"id": uuid4()})
+        for revision in ["037_plc_parcel_evidence", "042_shipping_evidence", "043_shipping_ledger"]:
+            migration = importlib.import_module("xw_office.migrations.versions." + revision)
+            monkeypatch.setattr(migration, "op", Operations(MigrationContext.configure(conn)))
+            migration.upgrade()
+        assert "shipping_document" in inspect(conn).get_table_names()
+        assert conn.scalar(text("SELECT tenant FROM plc_shipment")) == ""
+        migration.downgrade()
+        assert "shipping_document" not in inspect(conn).get_table_names()
+        assert conn.scalar(text("SELECT response_collo_codes_json FROM plc_shipment")) == "[]"

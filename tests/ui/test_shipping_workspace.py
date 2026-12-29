@@ -17,7 +17,7 @@ from xw_office.ui.modules.rechnungen import plc_label_dialog
 from xw_office.ui.theme import apply_app_theme
 
 
-def workspace(qtbot, monkeypatch, tmp_path, status="NOT_FULFILLED", size=3, quantity=3, *, order_id="DEMO", quantities=None):
+def workspace(qtbot, monkeypatch, tmp_path, status="NOT_FULFILLED", size=3, quantity=3, *, order_id="DEMO", quantities=None, client=None):
     monkeypatch.setenv("PLC_LABEL_ARCHIVE_DIR", str(tmp_path))
     container = Container(AppConfig())
     engine = create_engine(f"sqlite:///{tmp_path}/demo.sqlite")
@@ -35,7 +35,7 @@ def workspace(qtbot, monkeypatch, tmp_path, status="NOT_FULFILLED", size=3, quan
     items.append(WixOrderItem(sku="DIG", name="Download", qty=1, is_digital=True))
     cache = {"meta": {"wix_order_id": order_id, "wix_order_number": "42", "wix_fulfillment_status": status},
              "items": items}
-    container.register(WixOrdersClient, lambda _: SimpleNamespace(
+    container.register(WixOrdersClient, lambda _: client or SimpleNamespace(
         has_credentials=lambda: True, get_cached_plc_order_context=lambda ref: cache))
     summary = InvoiceSummary(id="demo", invoiceNumber="RE-DEMO-42", order_reference="42")
     dialog = plc_label_dialog.PlcLabelPrintDialog(container, summary, workspace=True)
@@ -442,20 +442,50 @@ def test_t11_long_names_and_missing_weight(qtbot, monkeypatch, tmp_path):
     assert table.currentRow() == 1
 
 
-def test_t15_review_from_history(qtbot, monkeypatch, tmp_path, qapp):
-    from PySide6.QtCore import QTimer
-    from PySide6.QtWidgets import QApplication
-    from tests.shipping_history import historical_case
+def capture_review(qtbot, monkeypatch, history):
+    from PySide6.QtWidgets import QInputDialog, QMessageBox
     from xw_office.ui.modules.rechnungen.article_review import ArticleReview
+
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_: ("1,1,1,10,1", True))
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
+    results = []
+
+    def inspect_review(review):
+        review.show()
+        qtbot.waitUntil(lambda: review.table.rowCount() == 22)
+        assert review.table.item(0, 4).text() == "10"
+        review.source.setCurrentIndex(review.source.count() - 1)
+        review.match.click()
+        qtbot.waitUntil(lambda: history._worker is None)
+        observed = [[int(review.table.item(row, col).text()) for col in range(1, 5)]
+                    for row in range(review.table.rowCount())]
+        results.append((observed, review.source.currentText()))
+        Path(".tmp/shipping").mkdir(parents=True, exist_ok=True)
+        review.grab().save(".tmp/shipping/altfall.png")
+        review.reject()
+
+    monkeypatch.setattr(ArticleReview, "exec", inspect_review)
+    history._review.click()
+    return results[0]
+
+
+def test_t15_review_from_history(qtbot, monkeypatch, tmp_path, qapp):
+    from xw_office.services.wix.order_cache import WixOrderCache
+    from tests.shipping_history import historical_case
 
     apply_app_theme(qapp, "dark_gold")
     first = workspace(qtbot, monkeypatch, tmp_path, status="FULFILLED")
     repo = first._container.resolve(PlcShipmentRepository)
     qtbot.waitUntil(lambda: first._history._worker is None)
     first.reject()
-    store, ordered = historical_case(tmp_path, repo, "42", "RE-DEMO-42")
-    dialog = workspace(qtbot, monkeypatch, tmp_path, status="FULFILLED", size=22,
-                       quantities=list(ordered.values()))
+    store, ordered = historical_case(tmp_path, repo, ("42", "RE-DEMO-42"), defer_first=True)
+    client = WixOrdersClient(order_cache=WixOrderCache(tmp_path / "cache.sqlite"))
+    monkeypatch.setattr(client, "has_credentials", lambda: True)
+    monkeypatch.setattr(client, "_cache_scope", lambda: ("demo", "demo"))
+    monkeypatch.setattr(client, "resolve_order_summary", lambda *_: pytest.fail("Unexpected network lookup"))
+    dialog = workspace(qtbot, monkeypatch, tmp_path, client=client)
+    assert dialog._context.order_id == "DEMO-15"
+    assert [item.qty for item in dialog._packing_items] == list(ordered.values())
     history = dialog._history
     qtbot.waitUntil(lambda: history._worker is None)
     assert len(history._entries) == 6
@@ -463,37 +493,16 @@ def test_t15_review_from_history(qtbot, monkeypatch, tmp_path, qapp):
     assert not any(dialog._packing_open_quantities)
     assert not dialog._step.isEnabled() and not dialog._packing_print_btn.isEnabled()
     dialog._tabs.setCurrentIndex(1)
-    observed = []
-    observed_source = []
-
-    def inspect_review():
-        review = QApplication.activeModalWidget()
-        if not isinstance(review, ArticleReview):
-            return
-        if not review.table.rowCount():
-            QTimer.singleShot(20, inspect_review)
-            return
-        observed.extend([[int(review.table.item(row, col).text()) for col in range(1, 5)]
-                         for row in range(review.table.rowCount())])
-        observed_source.append(review.source.currentText())
-        review.grab().save(".tmp/shipping/altfall.png")
-        review.reject()
-
-    Path(".tmp/shipping").mkdir(parents=True, exist_ok=True)
-    timeout = QTimer(dialog)
-    timeout.setSingleShot(True)
-    timeout.timeout.connect(lambda: QApplication.activeModalWidget().reject()
-                            if QApplication.activeModalWidget() else None)
-    timeout.start(5000)
-    QTimer.singleShot(20, inspect_review)
-    history._review.click()
-    timeout.stop()
-    assert "Packlisten" in observed_source[0]
+    observed, source = capture_review(qtbot, monkeypatch, history)
     assert len(observed) == 22
     assert [sum(col) for col in zip(*observed)] == [590, 280, 28, 310]
     assert sum(row[-1] > 0 for row in observed) == 7
     before = store.read()
-    path = next(dialog._label_archive.packing_lists_dir.glob("*.pdf"))
+    path = dialog._label_archive.packing_lists_dir / source
+    import fitz
+    with fitz.open(path) as pdf:
+        assert "SKU-line-0" in pdf[0].get_text()
+    assert before[-1].line_id == "line-0"
     copy = path.with_name(path.stem + "-Kopie.pdf")
     copy.write_bytes(path.read_bytes())
     history._reload()
@@ -502,3 +511,34 @@ def test_t15_review_from_history(qtbot, monkeypatch, tmp_path, qapp):
     assert store.read() == before
     assert not repo.ledger.jobs(repo.scope("demo"))
     assert not dialog._release_id
+
+
+@pytest.mark.parametrize("legacy", [None, '{"orders":{"42":{"line-0":90}}}'])
+def test_t10_demo_91_conflicting_progress(qtbot, monkeypatch, tmp_path, legacy):
+    from tests.shipping_history import demo_91
+    from xw_office.services.plc.partial_fulfillment import PartialFulfillmentStore
+    from xw_office.ui.modules.rechnungen.article_review import ArticleReview
+
+    first = workspace(qtbot, monkeypatch, tmp_path, status="FULFILLED")
+    repo = first._container.resolve(PlcShipmentRepository)
+    qtbot.waitUntil(lambda: first._history._worker is None)
+    first.reject()
+    store, ordered = demo_91(first._label_archive.packing_lists_dir, repo, "42", "RE-DEMO-42")
+    (tmp_path / "42 - RE-DEMO-42.pdf").write_bytes(b"synthetic early label")
+    monkeypatch.setattr(PartialFulfillmentStore, "_read_local", lambda _: legacy)
+    dialog = workspace(qtbot, monkeypatch, tmp_path, status="FULFILLED", size=4, quantities=list(ordered.values()))
+    qtbot.waitUntil(lambda: dialog._history._worker is None)
+    assert len(dialog._history._files) == 5
+    assert not any(dialog._packing_open_quantities)
+    assert not dialog._step.isEnabled() and not dialog._packing_print_btn.isEnabled()
+    review = ArticleReview(dialog)
+    qtbot.addWidget(review)
+    review.show()
+    qtbot.waitUntil(lambda: review.table.rowCount() == 4)
+    assert "100 bestellt · 50 Basis und 5 Gratis auf Listen · 50 ohne Zuordnung" in review.status.text()
+    assert review.source.count() == 4
+    assert len(store.read()) == 3
+    assert not repo.progress("demo")[0]
+    assert not repo.ledger.jobs(repo.scope("demo"))
+    assert not dialog._release_id
+    assert dialog._partial_fulfillments._read_local() == legacy

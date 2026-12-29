@@ -489,20 +489,9 @@ def test_t08_identical_tracking_in_two_modes(tmp_path):
 
 def test_t10_demo_91_shared_review(tmp_path):
     repo = repository(tmp_path)
-    store = Review(tmp_path, "demo", ledger=repo.ledger, scope=repo.scope("demo"))
-    ordered = {"A": 40, "B": 20, "C": 30, "D": 10}
-    for ref, lines in (("DEMO-91", {"B": 10, "C": 30}), ("DEMO-91-2", {"D": 10})):
-        contents = tuple(PackingListItem(qty + qty // 10, line, line, f"{qty}+{qty // 10}")
-                         for line, qty in lines.items())
-        path = PackingListService().generate_pdf((replace(context(item()), reference=ref, items=contents),),
-                                                output_dir=tmp_path)
-        for line, qty in lines.items():
-            match = Match(documents.digest(path), 1, 1, 1, line, qty, qty // 10, delivery=ref)
-            store.append(path, match, ordered)
-        copy = tmp_path / f"{ref}-copy.pdf"
-        copy.write_bytes(path.read_bytes())
-        with pytest.raises(ValueError):
-            store.append(copy, match, ordered)
+    from tests.shipping_history import demo_91
+
+    store, ordered = demo_91(tmp_path, repo)
     assert [sum(col) for col in zip(*totals(store.read(), ordered).values())] == [50, 5, 50]
     assert not repo.progress("demo")[0]
     assert not repo.ledger.jobs(repo.scope("demo"))

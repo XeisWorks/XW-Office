@@ -81,14 +81,24 @@ class ArticleReview(QDialog):
             button.setAutoDefault(False)
 
     def reload(self) -> None:
-        def load() -> list[Match]:
+        def load() -> tuple[list[Match], list[str]]:
             repo = self.owner._container.resolve(PlcShipmentRepository)
             scope = repo.scope(self.owner._summary.id)
             self.store = Review(self.owner._label_archive.packing_lists_dir, scope.invoice_id,
                                 ledger=repo.ledger, scope=scope)
-            return self.store.read()
+            hashes = [checksum or documents.digest(path) if path.is_file() else "" for path, checksum in self.files]
+            return self.store.read(), hashes
 
-        self.owner._history._start_worker(load, self.show_entries)
+        self.owner._history._start_worker(load, self._loaded)
+
+    def _loaded(self, result: object) -> None:
+        if not isinstance(result, tuple):
+            return
+        entries, hashes = result
+        self.files = [(path, digest) for (path, _), digest in zip(self.files, hashes)]
+        for index, (_, checksum) in enumerate(self.files):
+            self.source.setItemData(index, checksum or "Datei fehlt", Qt.ItemDataRole.ToolTipRole)
+        self.show_entries(entries)
 
     def show_entries(self, result: object) -> None:
         if not isinstance(result, list):
@@ -109,8 +119,11 @@ class ArticleReview(QDialog):
         self.table.selectRow(0)
         self._show_totals(counts)
         valid = len(self.items) == len(self.ordered) and all(self.ordered)
-        self.match.setEnabled(valid and bool(self.files))
+        self.match.setEnabled(valid and self._has_source())
         self.release.setEnabled(valid and bool(self.owner._context.order_id))
+
+    def _has_source(self) -> bool:
+        return any(digest for _, digest in self.files)
 
     def _show_totals(self, counts: dict[str, tuple[int, int, int]]) -> None:
         base, bonus, remaining = map(sum, zip(*counts.values())) if counts else (0, 0, 0)
@@ -134,6 +147,9 @@ class ArticleReview(QDialog):
         if index < 0 or row < 0 or self.store is None:
             return
         path, expected = self.files[index]
+        if not expected:
+            self.status.setText("Datei fehlt · Belege neu laden")
+            return
         item = self.items[row]
         text, ok = QInputDialog.getText(self, item.name, "Seite, Hälfte, Paket, Basis, Gratis, Grund, Lieferungs-ID (optional)")
         if not ok:
@@ -146,14 +162,14 @@ class ArticleReview(QDialog):
             return
         reason = fields[5] if len(fields) > 5 else ""
         delivery = fields[6].strip() if len(fields) > 6 else ""
-        if QMessageBox.question(self, "Dokumentstelle bestätigen", f"{path.name}\n{item.sku} · {text}",
+        if QMessageBox.question(self, "Dokumentstelle bestätigen", f"{path.name}\nSHA-256 {expected}\n{item.sku} · {text}",
                                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                                 QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
             return
         store = self.store
 
         def job() -> list[Match]:
-            match = Match(expected or documents.digest(path), page, half, parcel, item.line_item_id, base, bonus, reason, delivery)
+            match = Match(expected, page, half, parcel, item.line_item_id, base, bonus, reason, delivery)
             store.append(path, match, self.ordered)
             return store.read()
 

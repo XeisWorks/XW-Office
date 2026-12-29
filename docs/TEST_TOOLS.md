@@ -724,3 +724,39 @@ Lokale Sichtprüfung von .tmp/shipping/altfall.png mit Dark Gold bei 125 %.
 Die Auswahl zeigt eine Packliste und die Summen sind vollständig lesbar.
 Die Oberfläche verwendet die geladene Bestellnummer auch für kurze Referenzen.
 Die übrigen offenen Kriterien der vorstehenden Tabelle gelten weiterhin.
+
+
+### Pakete & Versand · PostgreSQL und manueller Abgleich
+
+137 Fachtests einschließlich vier PostgreSQL-Integrationsprüfungen und 228
+Qt-Tests bestanden. Nach Ergänzung der beiden DEMO-91-Varianten und Anpassung
+des Testaufbaus liefen zehn Prüfungen für T10 und T15 erneut erfolgreich.
+Ruff für die fünf geänderten Python-Dateien und mypy für article_review.py
+mit --follow-imports=silent bestanden. CodeScene erfasste alle fünf Dateien
+(article_review.py, shipping_history.py, test_shipping_workspace.py,
+test_shipping_evidence.py, test_shipping_postgres.py). Der Safeguard bestand
+nach Auslagerung der Testdaten und Dialogsteuerung.
+
+| Fall | Beobachtung | Stand |
+| --- | --- | --- |
+| T06 | Zwei unabhängige PostgreSQL-Verbindungen, verschiedenes Request-Key-Paar, genau eine Reservierung. Verlorene Druckantwort sperrt auch Nachdruck. Simulierter Verbindungsfehler vor Commit hält den Auftrag gesperrt, nach Commit ist die Nachbereitung einmalig möglich | Datenbankprüfung bestanden. Fehler am Session-Rand simuliert, keine physische Netzunterbrechung |
+| T10 | DEMO-91 mit frühem Label, zwei Listen und zwei Kopien. Mit und ohne widersprüchlichen lokalen Fortschritt 50 Basis, 5 Gratis und 50 ohne Zuordnung. Kein Versand, keine Anrechnung oder Druckanforderung | Beide Dialogvarianten bestanden |
+| T15 | WixOrdersClient lädt aus lokalem Testcache. Manuelle Erfassung von 10 Basis und 1 Gratis auf der ausgewählten ersten PDF-Seite. Danach 590 bestellt, 280 Basis und 28 Gratis belegt, 310 in sieben Zeilen ohne Zuordnung. Kopie erneut geladen, keine Änderung | Cache und Abgleich bestanden. Die sechs simulierten Vorgänge besitzen keine automatischen Paketzuordnungen |
+
+PostgreSQL 16 im kurzlebigen lokalen Docker-Container mit Datenbank
+shipping_test. Migrationen 037, 042 und 043 auf einer minimalen Alttabelle
+mit einem Datensatz ausgeführt, 043 zurückgenommen und Altwert geprüft.
+Pro Test ein eigenes Schema. Der Container wurde nach dem Test entfernt.
+Für die Wiederholung ausschließlich einen isolierten Testcontainer verwenden.
+
+```powershell
+docker run --rm -d --name xw-shipping-test -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=shipping_test -p 127.0.0.1::5432 postgres:16-alpine
+docker port xw-shipping-test 5432
+$env:XW_SHIPPING_TEST_PORT = (docker port xw-shipping-test 5432).Split(':')[-1]
+.venv/Scripts/python -m pytest -q tests/unit/test_shipping_postgres.py
+docker stop xw-shipping-test
+```
+
+Der lokale Screenshot .tmp/shipping/altfall.png zeigt den manuellen Abgleich
+in Dark Gold. Die übrigen offenen Kriterien der vorstehenden Tabellen bleiben
+für die Gesamtfreigabe maßgeblich.

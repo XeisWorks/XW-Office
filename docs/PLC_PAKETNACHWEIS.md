@@ -77,3 +77,10 @@ gemacht werden. Die Nachbereitung verwendet die bestehende Antwort.
 Mengen. Die Dokumentauswahl enthält Packlisten. Bei geänderter Auftrags-ID
 oder Bestellmenge hält die Vorbelegung an. Für eine lokale Gewichtskorrektur
 im Packbereich den Artikel doppelt anklicken und Stückgewicht ändern wählen.
+
+
+Beim Öffnen des Artikelabgleichs ermittelt die Anwendung für Archivkandidaten
+die Prüfsumme im Hintergrund. Vor dem Speichern der Dokumentstelle zeigt sie
+den Dateinamen und SHA-256 zur Bestätigung an. Wird die Datei zwischenzeitlich
+ersetzt, schlägt die Prüfung fehl. Den Abgleich dann neu öffnen und die
+Dokumentstelle erneut prüfen.
