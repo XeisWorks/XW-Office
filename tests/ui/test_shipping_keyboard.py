@@ -151,3 +151,27 @@ def test_t14_dispatch_keyboard(qtbot, monkeypatch, tmp_path, display):
     qtbot.keyClick(dialog, Qt.Key.Key_Escape)
     assert not dialog.isVisible()
     assert not list(tmp_path.rglob("*.pdf"))
+
+
+def test_t13_highlights_each_matching_article(qtbot, monkeypatch, tmp_path, display):
+    from dataclasses import replace
+    from tests.ui.test_shipping_timeline import partial_delivery_workspace
+
+    dialog, _ = partial_delivery_workspace(qtbot, monkeypatch, tmp_path, display[1])
+    history = dialog._history
+    entry = history._entries[0]
+    article = entry.contents[0]
+    second = {**article, "name": "Bergklang · zweite Zeile", "line_item_id": "line-2"}
+    history._render(([replace(entry, contents=(article, second))], []))
+    qtbot.keyClick(dialog, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+    qtbot.keyClicks(history._search, "BK-01")
+    details = history._details
+    assert "Zugestellt · XML" in details.toPlainText()
+    assert details.verticalScrollBar().value() == 0
+    assert [mark.cursor.selectedText() for mark in details.extraSelections()] == ["BK-01", "BK-01"]
+    assert history._search.hasFocus()
+    capture(dialog, display, "sku-matches")
+    history._search.setText("zweite Zeile")
+    assert [mark.cursor.selectedText() for mark in details.extraSelections()] == ["zweite Zeile"]
+    history._search.clear()
+    assert not details.extraSelections()

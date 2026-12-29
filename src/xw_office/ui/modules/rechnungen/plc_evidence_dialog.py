@@ -10,6 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from xw_office.ui.modules.rechnungen.parcel_details import parcel_html, correction_notes
 from xw_office.ui.modules.rechnungen.parcel_heading import heading
+from xw_office.ui.modules.rechnungen.parcel_highlights import highlight_articles
 from xw_office.ui.modules.rechnungen.parcel_scanner import scanner_choices
 from typing import Any
 
@@ -509,8 +510,7 @@ class PlcEvidenceDialog(QDialog):
         self._label.setText("Sammellabel" if not entry.tracking_code else "Label ansehen")
         title = heading(entry, self._print_history, self._corrections)
         self._details.setHtml(title + self._parcel_html(entry))
-        if self._search.text():
-            self._details.find(self._search.text())
+        highlight_articles(self._details, self._search.text(), len(entry.contents))
         target = (entry.shipment_id, entry.package_number)
         selection = self._scanner_rows.get(target, -1)
         if selection >= 0:

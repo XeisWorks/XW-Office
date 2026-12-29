@@ -2075,3 +2075,29 @@ Scannerauswahl und Testschritte erreichten plc_evidence_dialog,
 test_shipping_workspace und test_plc_evidence_dialog wieder 9.05,
 9.68 und 10. Das neue parcel_scanner erreichte 10. Safeguard 4/4
 bestanden. Die Bedienbeobachtung durch eine Testperson bleibt offen.
+
+### T13 und T14 · Artikelsuche bei gleicher SKU
+
+test_t13_highlights_each_matching_article zeigte zunächst nur die
+erste Fundstelle im Paket. Zwei getrennte Zeilen mit BK-01 sind jetzt
+gleichzeitig markiert. Die Suche nach dem zweiten Titel markiert nur
+dessen Treffer. Leeren entfernt die Markierungen. Fokus und sichtbarer
+Zeitnachweis bleiben erhalten. Die Suche nach BK-01 mit anschließendem
+Packen von vier Stück und die Tastaturbedienung des Verlaufs liefen mit.
+
+```powershell
+foreach ($scale in "0.8", "1", "1.2") {
+    $env:QT_SCALE_FACTOR = $scale
+    .venv/Scripts/python -m pytest -q tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_timeline.py -k 'highlights_each or rest_after_sku or t14_history_keyboard' --tb=short -x
+}
+```
+
+Je 12 bestanden bei gemessenen 100, 125 und 150 Prozent auf Windows
+mit 125 Prozent Basisskalierung. Dark Gold und Light Gold bei 960 × 600
+und 1180 × 680. Sichtprüfung unter .tmp/shipping für
+sku-matches-light_gold-1180-1.0.png, sku-matches-dark_gold-960-1.25.png
+und sku-matches-dark_gold-960-1.5.png. Zwei markierte SKUs, Code und
+XML-Zeit sichtbar. Ruff und gezieltes mypy bestanden. CodeScene erfasste
+plc_evidence_dialog (9.05), test_shipping_keyboard (10) und das neue
+parcel_highlights (10). Safeguard 3/3 bestanden. Die Beobachtung durch
+eine Testperson bleibt offen.
