@@ -173,6 +173,50 @@ def test_t10_demo_91_conflicting_progress(qtbot, monkeypatch, tmp_path, legacy):
     assert dialog._partial_fulfillments._read_local() == legacy
 
 
+def test_t10_save_correction_keeps_selected_line(qtbot, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QInputDialog
+    from tests.shipping_history import demo_91
+    from tests.ui.test_shipping_workspace import pause_first_call
+    from xw_office.ui.modules.rechnungen.article_review import ArticleReview
+
+    dialog = workspace(qtbot, monkeypatch, tmp_path, status="FULFILLED", size=4, quantities=[40, 20, 30, 10])
+    history = dialog._history
+    qtbot.waitUntil(lambda: history._worker is None)
+    repo = dialog._container.resolve(PlcShipmentRepository)
+    store, _ = demo_91(dialog._label_archive.packing_lists_dir, repo, "42", "RE-DEMO-42")
+    history._reload()
+    qtbot.waitUntil(lambda: history._worker is None)
+    review = ArticleReview(dialog)
+    qtbot.addWidget(review)
+    review.show()
+    qtbot.waitUntil(lambda: history._worker is None and review.match.isEnabled())
+    entry = next(item for item in store.read() if item.line_id == "line-2")
+    review.source.setCurrentIndex(next(i for i, (path, _) in enumerate(review.files) if path.name == entry.filename))
+    review.table.selectRow(2)
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_: ("1,1,1,30,3,Beleg korrigiert,42", True))
+    monkeypatch.setattr(review, "_confirm", lambda *_: True)
+    started, release = pause_first_call(monkeypatch, review.store, "append")
+    review.match.click()
+    qtbot.waitUntil(started.is_set)
+    try:
+        assert not review.match.isEnabled() and not review.release.isEnabled()
+        assert not review.source.isEnabled() and not review.table.isEnabled()
+        assert not review.close_action.isEnabled()
+        assert "Änderung wird gespeichert" in review.status.text()
+        qtbot.keyClick(review, Qt.Key.Key_Escape)
+        assert review.isVisible()
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: history._worker is None)
+    assert review.table.currentRow() == 2
+    assert "Beleg korrigiert" in review.table.item(2, 2).toolTip()
+    assert review.match.isEnabled() and review.release.isEnabled()
+    assert review.close_action.isEnabled()
+    assert "50 Basis und 5 Gratis" in review.status.text()
+    assert not repo.progress("demo")[0] and not repo.ledger.jobs(repo.scope("demo"))
+    assert not dialog._release_id
+
+
 def test_t14_review_confirmation_escape(qtbot, tmp_path, qapp):
 
     apply_app_theme(qapp, "light_gold")

@@ -35,6 +35,7 @@ class ArticleReview(QDialog):
         self.store: Review | None = None
         self.entries: list[Match] = []
         self._layout()
+        owner._history.write_state_changed.connect(self._set_writing)
         self.reload()
 
     def _layout(self) -> None:
@@ -72,9 +73,9 @@ class ArticleReview(QDialog):
         self.release = ActionButton("Weitere Lieferung freigeben", "ship")
         self.release.clicked.connect(self.approve)
         self.release.setVisible(bool(self.owner._context.blocked))
-        close = ActionButton("Schließen", "close")
-        close.clicked.connect(self.reject)
-        actions.addWidget(close)
+        self.close_action = ActionButton("Schließen", "close")
+        self.close_action.clicked.connect(self.reject)
+        actions.addWidget(self.close_action)
         actions.addStretch()
         actions.addWidget(self.release)
         actions.addWidget(self.match)
@@ -83,6 +84,16 @@ class ArticleReview(QDialog):
         self.release.setEnabled(False)
         for button in self.findChildren(ActionButton):
             button.setAutoDefault(False)
+
+    def _set_writing(self, busy: bool) -> None:
+        self.table.setEnabled(not busy)
+        self.source.setEnabled(not busy)
+        self.close_action.setEnabled(not busy)
+        self._update_actions(busy)
+        if busy:
+            self.status.setText("Änderung wird gespeichert …\nBitte warten.")
+        else:
+            self._show_totals(totals(self.entries, self.ordered))
 
     def reload(self) -> None:
         def load() -> tuple[list[Match], list[str]]:
@@ -103,6 +114,8 @@ class ArticleReview(QDialog):
         for index, (_, checksum) in enumerate(self.files):
             self.source.setItemData(index, checksum or "Datei fehlt", Qt.ItemDataRole.ToolTipRole)
         self.show_entries(entries)
+        if self.table.currentRow() < 0:
+            self.table.selectRow(0)
 
     def show_entries(self, result: object) -> None:
         if not isinstance(result, list):
@@ -120,9 +133,11 @@ class ArticleReview(QDialog):
                     cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 self.table.setItem(index, column, cell)
         self._show_history()
-        self.table.selectRow(0)
         self._show_totals(counts)
-        valid = len(self.items) == len(self.ordered) and all(self.ordered)
+        self._update_actions(self.owner._history._write_worker is not None)
+
+    def _update_actions(self, busy: bool) -> None:
+        valid = not busy and len(self.items) == len(self.ordered) and all(self.ordered)
         self.match.setEnabled(valid and self._has_source())
         self.release.setEnabled(valid and self.owner._context.can_release)
 

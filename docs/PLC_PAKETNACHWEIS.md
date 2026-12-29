@@ -87,7 +87,9 @@ Beim Öffnen des Artikelabgleichs ermittelt die Anwendung für Archivkandidaten
 die Prüfsumme im Hintergrund. Vor dem Speichern der Dokumentstelle zeigt sie
 den Dateinamen und SHA-256 zur Bestätigung an. Wird die Datei zwischenzeitlich
 ersetzt, schlägt die Prüfung fehl. Den Abgleich dann neu öffnen und die
-Dokumentstelle erneut prüfen.
+Dokumentstelle erneut prüfen. Während des Speicherns sind die Eingaben
+und das Schließen gesperrt. Anschließend bleibt die korrigierte Zeile
+ausgewählt.
 
 
 Im Tab **Packen** steht B2B oder B2C neben den Werkzeugen. Die Anzahl

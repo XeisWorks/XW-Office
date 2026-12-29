@@ -1970,3 +1970,33 @@ shipping_remainder, shipping_workspace, allocation_correction,
 test_shipping_review und test_shipping_timeline. Nach den Auslagerungen
 wieder die Ausgangswerte 9.05, 10, 9.24, 10, 10 und 10.
 Safeguard für alle sechs bestanden. Die Bedienbeobachtung bleibt offen.
+
+
+### T10 · Artikelabgleich während der Speicherung
+
+test_t10_save_correction_keeps_selected_line reproduzierte aktive
+Eingaben bei verzögertem Speichern und den Sprung von Zeile 3 auf
+Zeile 1. Der Dialog sperrt jetzt Tabelle, Dateiauswahl, Aktionen
+und Schließen bis zum Abschluss. Die korrigierte Zeile bleibt
+ausgewählt. Der Grund steht im Verlauf der Dokumentstelle. DEMO-91
+zeigt weiterhin 100 bestellt, 50 Basis, 5 Gratis und 50 ohne Zuordnung.
+Keine Freigabe, Anrechnung oder Druckausgabe.
+
+Die erste Prüfung des Altfalls zeigte eine zu niedrige Summenanzeige
+nach dem einzeiligen Speicherhinweis. Beide Zustände verwenden jetzt
+zwei Zeilen. 116 Qt-Tests und je neun Darstellungsprüfungen bei 100,
+125 und 150 Prozent bestanden. Nach Anpassung von „Schließen“ erneut
+25 Qt-Tests und zwölf Darstellungsprüfungen bestanden. Windows mit
+125 Prozent Basisskalierung. Lokale Screenshot-Erweiterung
+.tmp/shipping/test_review_save.py. Sichtprüfung unter .tmp/shipping für
+review-saving-light_gold-960-1.5.png und review-corrected-light_gold-960-1.5.png.
+
+```powershell
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_review.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_dispatch.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_timeline.py --tb=short -x
+.venv/Scripts/python -m pytest -q tests/ui/test_shipping_review.py tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_dispatch.py -k 't10 or t15 or t14_review' --tb=short -x
+```
+
+Ruff und gezieltes mypy bestanden. CodeScene erfasste article_review
+und test_shipping_review. Nach Auslagerung der Aktionsfreigabe wieder
+die Ausgangswerte 8.81 und 10. Safeguard für beide bestanden.
+Die Bedienbeobachtung durch eine Testperson bleibt offen.
