@@ -49,6 +49,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    # SQLAlchemy 2.1 changes Select[tuple[T]] to Select[T]. Keep the type checker on the 2.0 API.
+    "sqlalchemy>=2.0,<2.1",
     "pytest>=8.0",
     "pytest-qt>=4.3",
     "mypy>=1.8",
