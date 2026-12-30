@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import re
 import secrets
 import uuid
+from hashlib import sha256
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
@@ -42,6 +43,7 @@ class CaseReadRequest(BaseModel):
     kind: Literal["order", "invoice"]
     number: str = Field(min_length=3, max_length=40)
     shipping: bool = False
+    invoice_pdf_sha256: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
 
 
 class CaseArticle(BaseModel):
@@ -106,6 +108,7 @@ class CaseResult(BaseModel):
     packages: list[CasePackage] = Field(default_factory=list)
     fulfillment_data_available: bool = False
     invoice: CaseInvoice | None = None
+    invoice_attachment_verified: bool = False
     redelivery_address: list[str] = Field(default_factory=list)
     digital_license_state: str | None = None
 
@@ -236,9 +239,44 @@ def _articles(order: dict[str, Any], fulfillments: list[dict[str, Any]] | None) 
     return result
 
 
+def _order_quantities(order: dict[str, Any]) -> dict[str, int]:
+    ordered: dict[str, int] = {}
+    for line in order.get("lineItems") or []:
+        if not isinstance(line, dict) or not line.get("id"):
+            raise ValueError("Invalid Wix order line")
+        identity = str(line["id"])
+        quantity = line.get("quantity")
+        if type(quantity) is not int or quantity < 1:
+            raise ValueError("Invalid Wix order quantity")
+        if identity in ordered:
+            raise ValueError("Invalid or duplicated Wix order line")
+        ordered[identity] = quantity
+    return ordered
+
+
+def _assign_handovers(
+    packages: list[CasePackage], fulfillments: list[dict[str, Any]], articles: list[CaseArticle]
+) -> None:
+    tracking = [package.tracking_number for package in packages if package.handed_over_at]
+    if len(tracking) != len(set(tracking)):
+        for package in packages:
+            package.handed_over_at = None
+        return
+    accepted: dict[str, int] = {}
+    for package, fulfillment in zip(packages, fulfillments, strict=True):
+        if not package.handed_over_at:
+            continue
+        for line in fulfillment["lineItems"]:
+            identity = str(line["id"])
+            accepted[identity] = accepted.get(identity, 0) + line["quantity"]
+    for article in articles:
+        quantity = accepted.get(article.id)
+        if quantity and article.fulfilled_quantity and quantity <= article.fulfilled_quantity:
+            article.handed_over_quantity = quantity
+
+
 def _validate_fulfillments(order: dict[str, Any], fulfillments: list[dict[str, Any]]) -> None:
-    ordered = {str(line["id"]): line["quantity"] for line in order.get("lineItems") or []
-               if isinstance(line, dict) and line.get("id") and type(line.get("quantity")) is int}
+    ordered = _order_quantities(order)
     seen: set[str] = set()
     quantities: dict[str, int] = {}
     for fulfillment in fulfillments:
@@ -257,6 +295,30 @@ def _validate_fulfillments(order: dict[str, Any], fulfillments: list[dict[str, A
             quantities[line_id] = quantities.get(line_id, 0) + quantity
             if quantities[line_id] > ordered[line_id]:
                 raise ValueError("Wix fulfillment quantity exceeds order quantity")
+
+
+def _invoice_attachment_verified(
+    invoices: InvoiceClient, invoice: InvoiceSummary | None, order: dict[str, Any], payload: CaseReadRequest,
+) -> bool:
+    if not invoice or not payload.invoice_pdf_sha256:
+        return False
+    try:
+        raw = invoices.fetch_invoice_by_id(invoice.id)
+        current = InvoiceSummary.from_api_object(raw)
+        if current.id != invoice.id or current.invoice_number != invoice.invoice_number:
+            return False
+        if current.status_code not in {200, 300, 1000}:
+            return False
+        if extract_wix_order_number(current.order_reference or current.sevdesk_reference) != str(order["number"]):
+            return False
+        contact = str(_object(raw.get("contact")).get("id") or "")
+        if not contact or invoices.contact_has_email(contact, payload.sender) is not True:
+            return False
+        pdf = invoices.get_invoice_pdf(invoice.id)
+        return bool(pdf.startswith(b"%PDF-") and len(pdf) <= 10 * 1024 * 1024
+                    and secrets.compare_digest(sha256(pdf).hexdigest(), payload.invoice_pdf_sha256))
+    except (httpx.HTTPError, ValueError, RuntimeError, SevdeskApiError):
+        return False
 
 
 def _shipment_facts(
@@ -295,6 +357,12 @@ def _shipment_facts(
     return facts
 
 
+def _valid_order(order: dict[str, Any], number: str) -> bool:
+    if any(order.get(key) for key in ("demo", "test", "isTest", "testOrder", "isDemo")):
+        return False
+    return str(order.get("number")) == number and bool(order.get("id"))
+
+
 def build_copilot_case_router(
     wix: WixOrdersClient, invoices: InvoiceClient, repo: OrderMailRepository | None,
     *, token: str, mailbox: str, invoice_base_url: str,
@@ -331,7 +399,7 @@ def build_copilot_case_router(
                     positions = invoices.fetch_invoice_positions(invoice.id)
                     lines = OffeneSendungenService._invoice_product_lines(positions)
                     return CaseResult(
-                        state="matched", shipment=standalone,
+                        state="matched", shipment=standalone, retrieved_at=datetime.now(timezone.utc),
                         articles=[CaseArticle(id=str(i), title=line.name, sku=line.sku, variant=line.note,
                                               quantity=int(line.quantity), digital=False)
                                   for i, line in enumerate(lines) if line.quantity.isdigit() and int(line.quantity) > 0],
@@ -344,7 +412,7 @@ def build_copilot_case_router(
             if len(orders) != 1:
                 return CaseResult(state="conflict" if orders else "missing")
             order = orders[0]
-            if str(order.get("number")) != order_number or not order.get("id"):
+            if not _valid_order(order, order_number):
                 return CaseResult(state="conflict")
             buyer_email = str(_object(order.get("buyerInfo")).get("email") or "").strip().casefold()
             if not buyer_email or buyer_email != payload.sender.strip().casefold():
@@ -370,18 +438,7 @@ def build_copilot_case_router(
                 with session_factory() as session:
                     for package in packages:
                         package.handed_over_at = _read_post_acceptance(session, package, order.get("createdDate"))
-                    accepted_items: dict[str, int] = {}
-                    for package, fulfillment in zip(packages, fulfillments or [], strict=True):
-                        if package.handed_over_at:
-                            for line in fulfillment.get("lineItems") or []:
-                                if isinstance(line, dict) and type(line.get("quantity")) is int and line["quantity"] > 0:
-                                    identity = str(line.get("id") or "")
-                                    accepted_items[identity] = accepted_items.get(identity, 0) + line["quantity"]
-                    for article in articles:
-                        accepted = accepted_items.get(article.id)
-                        if (not article.digital and accepted is not None and article.fulfilled_quantity is not None
-                                and accepted <= article.fulfilled_quantity):
-                            article.handed_over_quantity = accepted
+                    _assign_handovers(packages, fulfillments or [], articles)
                     if any(item.digital for item in articles):
                         query = select(DigitalLicenseFulfillment.state).where(
                             DigitalLicenseFulfillment.invoice_id == invoice.id if invoice else
@@ -400,6 +457,7 @@ def build_copilot_case_router(
                 facts = _shipment_facts(invoices, None, order, sender=payload.sender)
         return CaseResult(
             state="matched", order_id=order_id, order_number=order_number, shipment=facts,
+            invoice_attachment_verified=_invoice_attachment_verified(invoices, invoice, order, payload),
             order_created_at=_local_time(order.get("createdDate")),
             order_url=wix.verified_order_dashboard_url(order_id), retrieved_at=datetime.now(timezone.utc),
             payment_status=order.get("paymentStatus"), fulfillment_status=order.get("fulfillmentStatus"),

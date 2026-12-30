@@ -443,3 +443,26 @@ def test_shipping_documents_use_exact_invoice_and_render_delivery_without_intern
         text = doc[0].get_text()
     assert "Bier-Polka" in text and "Lieferweg 3" in text and "RE-123456" in text
     assert "Interne Notiz" not in text
+
+
+def test_invoice_attachment_requires_exact_file_contact_and_order():
+    from hashlib import sha256
+
+    client, _, invoices, _, _ = fixture()
+    raw = {"id": "123", "invoiceNumber": "RE-4711", "status": 200,
+           "customerInternalNote": "00123", "contact": {"id": "42"}}
+    invoices.search_by_invoice_number.return_value = [InvoiceSummary.from_api_object(raw)]
+    invoices.fetch_invoice_by_id.return_value = raw
+    invoices.contact_has_email.return_value = True
+    pdf = b"%PDF-1.7 synthetic invoice"
+    invoices.get_invoice_pdf.return_value = pdf
+    request = dict(REQUEST, kind="invoice", number="RE-4711", invoice_pdf_sha256=sha256(pdf).hexdigest())
+    assert read(client, request).json()["invoice_attachment_verified"]
+    invoices.contact_has_email.assert_called_with("42", REQUEST["sender"])
+    assert not read(client, dict(request, invoice_pdf_sha256="0" * 64)).json()["invoice_attachment_verified"]
+    invoices.contact_has_email.return_value = False
+    assert not read(client, request).json()["invoice_attachment_verified"]
+    invoices.contact_has_email.return_value = True
+    invoices.get_invoice_pdf.side_effect = RuntimeError("offline")
+    partial = read(client, request).json()
+    assert partial["payment_status"] == "PAID" and not partial["invoice_attachment_verified"]
