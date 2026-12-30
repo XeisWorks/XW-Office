@@ -63,6 +63,10 @@ class WixSection:
     site_id: str = ""
     account_id: str = ""
 
+    @property
+    def shipping_tenant(self) -> str:
+        return ":".join(filter(None, (self.account_id, self.site_id)))
+
 
 @dataclass(frozen=True)
 class FlowApiSection:

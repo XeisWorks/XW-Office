@@ -3,10 +3,17 @@ from PySide6.QtCore import Qt, QModelIndex, QPersistentModelIndex
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import QAbstractItemView, QFrame, QTableView, QTableWidget
 
+from xw_office.ui.design_tokens import ACCENT, CANVAS
+
 
 class PackingTable(QTableWidget):
     def __init__(self) -> None:
         super().__init__(0, 0)
+        self.setStyleSheet(
+            "QTableView::item:selected:focus {"
+            f" background-color: {ACCENT}; color: {CANVAS}; selection-color: {CANVAS};"
+            " }"
+        )
         self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.left = self._fixed_view()

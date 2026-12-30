@@ -180,7 +180,7 @@ def _package(raw: dict[str, Any]) -> CasePackage:
     )
 
 
-def _read_post_acceptance(session: Session, package: CasePackage, order_created: object) -> str | None:
+def _read_post_acceptance(session: Session, package: CasePackage, order_created: object, *, tenant: str = "") -> str | None:
     # Post master data EventReasonList, ANA = acceptance, specific physical acceptance reasons.
     # AVI (pre-advice) and later scans do not establish the original handover time.
     if not package.tracking_url or not package.tracking_number:
@@ -190,6 +190,8 @@ def _read_post_acceptance(session: Session, package: CasePackage, order_created:
         return None
     local_created = datetime.fromisoformat(created).replace(tzinfo=None)
     event_time = session.scalar(select(PlcTrackingEvent.occurred_at).where(
+        PlcTrackingEvent.mode == "LIVE",
+        PlcTrackingEvent.tenant == tenant,
         PlcTrackingEvent.tracking_code == package.tracking_number,
         PlcTrackingEvent.event_type == "ANA",
         PlcTrackingEvent.event_reason.in_(("AAO", "AAQ", "AO", "AP", "AQS", "LA", "PT")),
@@ -255,13 +257,24 @@ def _order_quantities(order: dict[str, Any]) -> dict[str, int]:
 
 
 def _assign_handovers(
-    packages: list[CasePackage], fulfillments: list[dict[str, Any]], articles: list[CaseArticle]
+    session: Session, packages: list[CasePackage], fulfillments: list[dict[str, Any]], articles: list[CaseArticle],
+    *, order_created: object, tenant: str,
 ) -> None:
+    for package in packages:
+        package.handed_over_at = _read_post_acceptance(session, package, order_created, tenant=tenant)
     tracking = [package.tracking_number for package in packages if package.handed_over_at]
     if len(tracking) != len(set(tracking)):
         for package in packages:
             package.handed_over_at = None
         return
+    accepted = _accepted_quantities(packages, fulfillments)
+    for article in articles:
+        quantity = accepted.get(article.id)
+        if quantity and article.fulfilled_quantity and quantity <= article.fulfilled_quantity:
+            article.handed_over_quantity = quantity
+
+
+def _accepted_quantities(packages: list[CasePackage], fulfillments: list[dict[str, Any]]) -> dict[str, int]:
     accepted: dict[str, int] = {}
     for package, fulfillment in zip(packages, fulfillments, strict=True):
         if not package.handed_over_at:
@@ -269,10 +282,7 @@ def _assign_handovers(
         for line in fulfillment["lineItems"]:
             identity = str(line["id"])
             accepted[identity] = accepted.get(identity, 0) + line["quantity"]
-    for article in articles:
-        quantity = accepted.get(article.id)
-        if quantity and article.fulfilled_quantity and quantity <= article.fulfilled_quantity:
-            article.handed_over_quantity = quantity
+    return accepted
 
 
 def _validate_fulfillments(order: dict[str, Any], fulfillments: list[dict[str, Any]]) -> None:
@@ -368,7 +378,7 @@ def build_copilot_case_router(
     *, token: str, mailbox: str, invoice_base_url: str,
     aftercare: CustomerAftercareRepository | None = None, redelivery_token: str = "",
     session_factory: sessionmaker[Session] | None = None,
-    products: ProductHubRepository | None = None, site_id: str = "",
+    products: ProductHubRepository | None = None, site_id: str = "", shipping_tenant: str = "",
     read_storefront: Callable[[str], dict[str, Any] | None] | None = None,
     search_storefront: Callable[[str], list[dict[str, Any]]] | None = None,
 ) -> APIRouter:
@@ -436,9 +446,8 @@ def build_copilot_case_router(
         if session_factory is not None:
             try:
                 with session_factory() as session:
-                    for package in packages:
-                        package.handed_over_at = _read_post_acceptance(session, package, order.get("createdDate"))
-                    _assign_handovers(packages, fulfillments or [], articles)
+                    _assign_handovers(session, packages, fulfillments or [], articles,
+                                      order_created=order.get("createdDate"), tenant=shipping_tenant)
                     if any(item.digital for item in articles):
                         query = select(DigitalLicenseFulfillment.state).where(
                             DigitalLicenseFulfillment.invoice_id == invoice.id if invoice else

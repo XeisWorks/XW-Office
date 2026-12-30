@@ -2301,3 +2301,96 @@ zugeteilt, zwei Rest. Ruff und gezieltes mypy bestanden. CodeScene
 erfasste parcel_details, shipping_practice, test_shipping_timeline
 und test_plc_evidence_dialog mit je 10. Safeguard 4/4 bestanden.
 Die Bedienbeobachtung bleibt offen.
+
+### Abnahme am 30.12.2026 · Pakete & Versand
+
+Ausgangspunkt war main mit 1da047f2. Die erneute technische Abnahme
+erfolgte auf ausdrücklichen Wunsch durch den Assistenten. Die früheren
+Vermerke zur ausstehenden Testperson beschreiben den damaligen Stand.
+Die Bedienfolge wurde mit Qt-Tastatur- und Mausereignissen durchgeführt
+und anhand der gerenderten Fenster beurteilt. Es gab keine zusätzliche
+menschliche Bedienbeobachtung.
+
+**Bedienfolge.** In RE-DEMO-42 führte Strg+F zur Suche nach BK-01.
+Ein Treffer in Sendung 42, Paket 1 von 2, vier Stück Bergklang, Code A.
+Die Post-Annahme war am 10.11.2026 um 09:00 Uhr Wien (CET) belegt.
+Die XML-Quellzeit 08:00 UTC und die Prüfsumme waren im Detail sichtbar.
+Die Zustellung am 12.11. um 13:00 Uhr war ohne Zeitzone gekennzeichnet.
+Nach Klick auf Rest packen, F2, Eingabe 4 und Enter zeigte die Folgesendung
+42-2 sechs Stück offen, vier zugeteilt und zwei Rest. Esc schloss den
+Dialog. Unveränderte Anrechnung, zwei vorhandene Testjobs, kein neuer
+Versand- oder Druckversuch. Der aktive Mengenwert war zunächst weiß auf
+Messing und ist nach der Korrektur in Graphit lesbar.
+
+**Quick-Fix.** Geprüft wurden 7ea03051 (CoPilot, Rechnungsanhänge und
+Übergabemengen) und 1da047f2 (SQLAlchemy 2.0 für die Typprüfung).
+test_case_distinguishes_handed_over_quantity_and_digital_workflow zeigte
+bei gleichem Trackingcode zunächst eine falsche Annahme am 01.07. statt
+02.07. Der CoPilot berücksichtigt jetzt ausschließlich LIVE im selben
+Wix-Konto und derselben Website wie der Desktop. Bei fehlendem passendem
+Nachweis bleiben Zeitpunkt und Übergabemenge leer. Ein bestätigtes Stück
+bei zwei erfüllten Stücken bleibt genau ein übergebenes Stück.
+
+**Historie.** Der lokale Cache wurde im SQLite-Lesemodus und mit query_only
+geprüft. Zwei Einträge derselben ID, erfüllt, 22 Zeilen mit 590 Basisstücken.
+Drei lokale PDFs mit acht Abschnitten und 18 Artikelzeilen wurden je Hälfte
+über vollständige SKU und vertikale Position der Mengen abgeglichen.
+15 zugeordnete SKUs ergeben 280 Basis und 28 Gratis. Sieben Zeilen mit
+310 Stück bleiben ohne Zuordnung. Der synthetische T15 blockierte die
+Vorbelegung. Keine produktiven Versand-, Buchungs-, Migrations- oder
+Druckvorgänge. Migration 037 unverändert, nur 043 im Vergleich zu b1b2a1e9.
+
+**Nachweise.** Die Einzelbefunde und Abnahmestatus T01 bis T15 stehen in
+den drei Abschnitten zum YAML-Abgleich. Die nachfolgenden Ergänzungen
+dokumentieren die Fehlerkorrekturen. Die Referenz 23:403 und die drei
+Entwürfe waren Grundlage des UI-Abgleichs. Die native Prüfung umfasst
+Dark Gold und Light Gold, 960 × 600 und 1180 × 680 logische Pixel, 1, 2,
+6 und 20 Pakete. Windows-Basisskalierung 125 Prozent. Je 40 Prüfungen
+bei gemessenen 100, 125 und 150 Prozent. Nach der Kontrastkorrektur je
+12 Wiederholungen für Packen, Tastatur und Teilmenge. Lokale Aufnahmen
+unter .tmp/shipping, darunter acceptance-search-dark_gold-1180-1.25.png,
+acceptance-pack-dark_gold-1180-1.25.png, partial-followup-light_gold-960-1.5.png,
+pack-two-dark_gold-1180-1.0.png, scanner-open-dark_gold-960-1.0.png
+und altfall-light_gold-960-1.0.png. Die lokalen Hilfsskripte für die
+zusätzlichen Aufnahmen sind außerhalb des Git-Bestands. Die regulären Tests
+enthalten die fachlichen Prüfungen.
+
+T04 erzeugte 260 gerenderte Seiten unter .tmp/shipping/acceptance-pdf.
+Visuell geprüft wurden T04-01-16-002.png, T04-03-17-001.png und
+T04-20-40-080.png mit Fortsetzungen, langen SKUs und Schnittlinie.
+Die Extraktion prüfte alle Hälften einschließlich Mengen und Blattfolge.
+
+```powershell
+$env:XW_SHIPPING_TEST_PORT="$testPort"
+$env:XW_SHIPPING_PDF_SCREENSHOTS=".tmp/shipping/acceptance-pdf"
+.venv/Scripts/python -m pytest -q (rg --files tests/unit | rg 'test_(plc|packing_list|repositories|inventory_start_workflow|start_run_history|shipping_evidence|post_tracking)') --tb=short tests/unit/test_shipping_releases.py tests/unit/test_shipping_postgres.py tests/unit/test_shipping_print.py tests/unit/test_shipping_adjustments.py tests/unit/test_shipping_plan.py tests/unit/test_shipping_countries.py -x tests/unit/test_wix_order_cache.py tests/unit/test_wix_orders_client.py tests/unit/test_copilot_case_router.py tests/unit/test_copilot_case_verification.py
+.venv/Scripts/python -m pytest -q tests/ui/test_rechnungen_view_smoke.py tests/ui/test_plc_label_dialog_feedback.py tests/ui/test_plc_evidence_dialog.py tests/ui/test_shipping_workspace.py tests/ui/test_tagesgeschaeft_lieferkorrektur_badges.py tests/ui/test_shipping_dispatch.py --tb=short tests/ui/test_shipping_timeline.py tests/ui/test_shipping_keyboard.py tests/ui/test_packing_actions.py tests/ui/test_shipping_review.py -x -o faulthandler_timeout=45
+.venv/Scripts/python -m pytest -q tests/unit/test_invoice_processing_count.py tests/unit/test_invoice_processing_fullflow.py tests/unit/test_invoice_processing_service.py tests/unit/test_print_queue.py tests/unit/test_rechnungen_product_print.py tests/ui/test_plc_statistics_dialog.py tests/ui/test_rechnungen_download_links.py tests/ui/test_rechnungen_search.py tests/integration/test_rechnungen_rapid_switch.py --tb=short -x
+foreach ($scale in "0.8","1","1.2") {
+  $env:QT_SCALE_FACTOR=$scale
+  .venv/Scripts/python -m pytest -q tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py tests/ui/test_shipping_review.py .tmp/shipping/test_scanner_screen.py -k 't14 or t15_review_from_history or rest_after_sku' --tb=short -x -o faulthandler_timeout=45
+  if ($LASTEXITCODE) { exit $LASTEXITCODE }
+}
+foreach ($scale in "0.8","1","1.2") {
+  $env:QT_SCALE_FACTOR=$scale
+  .venv/Scripts/python -m pytest -q tests/ui/test_shipping_keyboard.py tests/ui/test_shipping_timeline.py tests/ui/test_shipping_workspace.py -k 't14_pack_keyboard or t14_native or rest_after_sku' --tb=short -x -o faulthandler_timeout=45
+  if ($LASTEXITCODE) { exit $LASTEXITCODE }
+}
+$env:QT_SCALE_FACTOR="1"
+.venv/Scripts/python -m pytest -q .tmp/shipping/test_self_acceptance.py --tb=short -x
+```
+
+Ruff und gezieltes mypy bestanden. CodeScene erfasste config (8.24),
+bootstrap (6.71), web/app (6.58), copilot_case (3.24),
+test_copilot_case_router (9.44) und packing_table (10). Die Ausgangswerte
+wurden erhalten. Nach Aufteilung der Übergabeprüfung und Anpassung des
+Router-Aufrufs bestand der Safeguard für alle sechs Dateien. Die früher
+dokumentierte fehlende Bewertung der zwei ORM-Modelle bleibt bestehen.
+
+**Ergebnis.** T01 bis T15 in der selbst durchgeführten technischen
+Abnahme bestanden. Abschlusslauf nach beiden Korrekturen mit 331
+Fachtests einschließlich PostgreSQL 16, Wix und CoPilot, 356 Qt-Tests
+und 185 weiteren Regressionstests. Der lokale Testcontainer wurde
+entfernt. Die Warnung zu Starlette TestClient und httpx blieb bestehen.
+Der frühere Windows-Zugriffsfehler trat im Abschlusslauf nicht auf.
+Seine Ursache bleibt ungeklärt.

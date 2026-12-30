@@ -364,3 +364,11 @@ Paket übereinstimmt. Geprüft werden PDF-Prüfsumme, Paketnummer, Zeilen-ID,
 Basis und Gratisstücke. Bei Abweichungen **Belege prüfen** und eine tatsächlich
 erforderliche Lieferung separat freigeben. Die Zuordnung verändert den
 Versandstand allein durch das Erfassen nicht.
+
+### Übergaben im CoPilot
+
+Der CoPilot wertet die Post-Annahme nur für LIVE im selben Wix-Konto
+und auf derselben Website wie der Versandarbeitsplatz aus. Bei fehlendem
+passendem Ereignis bleiben Übergabezeit und übergebene Stückzahl leer.
+Der CoPilot zählt nur die Auftragszeilen der belegten Pakete. Ein
+erfüllter Wix-Auftrag allein belegt keine Übergabe an die Post.

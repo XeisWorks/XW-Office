@@ -719,7 +719,7 @@ def register_default_services(container: Container) -> None:
         container.register(
             PlcShipmentRepository,
             lambda c: PlcShipmentRepository(
-                c.resolve(SessionMaker), tenant=":".join(filter(None, (c.config.wix.account_id, c.config.wix.site_id)))
+                c.resolve(SessionMaker), tenant=c.config.wix.shipping_tenant
             ),
         )
         container.register(

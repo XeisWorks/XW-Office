@@ -852,7 +852,7 @@ def _register_customer_services(app: FastAPI, resolved: ContentWebSettings, serv
             redelivery_token=resolved.copilot_redelivery_token,
             session_factory=session_factory,
             products=ProductHubRepository(session_factory) if session_factory is not None else None,
-            site_id=os.getenv("WIX_SITE_ID", ""),
+            site_id=runtime_config.wix.site_id, shipping_tenant=runtime_config.wix.shipping_tenant,
             read_storefront=lambda external_id: wix_client.get_product_raw(external_id),
             search_storefront=wix_client.search_catalog_products,
         ))

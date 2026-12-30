@@ -25,7 +25,7 @@ REQUEST = {
 }
 
 
-def fixture(session_factory=None):
+def fixture(session_factory=None, *, shipping_tenant=""):
     wix, invoices, repo = Mock(), Mock(), Mock()
     order = {
         "id": "order-1", "number": "00123", "buyerInfo": {"email": "customer@example.test"},
@@ -48,7 +48,7 @@ def fixture(session_factory=None):
     app = FastAPI()
     app.include_router(build_copilot_case_router(wix, invoices, repo, token=TOKEN,
                                                mailbox=REQUEST["mailbox"], invoice_base_url="https://my.sevdesk.de/api/v1",
-                                               session_factory=session_factory))
+                                               session_factory=session_factory, shipping_tenant=shipping_tenant))
     return TestClient(app), wix, invoices, repo, order
 
 
@@ -372,16 +372,27 @@ def test_case_distinguishes_handed_over_quantity_and_digital_workflow():
     DigitalLicenseFulfillment.__table__.create(engine)
     factory = sessionmaker(bind=engine)
     with factory.begin() as session:
-        session.add(PlcTrackingEvent(tracking_code="TEST1", event_id="1", event_type="ANA", event_reason="AO",
+        for mode, tenant in (("TEST", "demo:site"), ("LIVE", "foreign:site"), ("LEGACY", "demo:site")):
+            session.add(PlcTrackingEvent(tracking_code="TEST1", event_id="1", event_type="ANA", event_reason="AO",
+                                         mode=mode, tenant=tenant, occurred_at=datetime(2026, 7, 1, 10),
+                                         source_sha256="b" * 64))
+        session.add(PlcTrackingEvent(tenant="demo:site", tracking_code="TEST1", event_id="1", event_type="ANA", event_reason="AO",
                                      occurred_at=datetime(2026, 7, 2, 10), source_sha256="a" * 64))
         session.add(DigitalLicenseFulfillment(invoice_id="demo", order_reference="00123", state="DRAFT_READY"))
-    client, _, _, _, order = fixture(factory)
+    client, _, _, _, order = fixture(factory, shipping_tenant="demo:site")
     order["createdDate"] = "2026-07-01T06:00:00Z"
     result = read(client).json()
+    assert result["packages"][0]["handed_over_at"] == "2026-07-02T10:00:00+02:00"
     assert result["articles"][0]["fulfilled_quantity"] == 2
     assert result["articles"][0]["handed_over_quantity"] == 1
     assert result["articles"][1]["handed_over_quantity"] is None
     assert result["digital_license_state"] == "DRAFT_READY"
+
+    other, _, _, _, other_order = fixture(factory, shipping_tenant="other:site")
+    other_order["createdDate"] = order["createdDate"]
+    result = read(other).json()
+    assert result["packages"][0]["handed_over_at"] is None
+    assert result["articles"][0]["handed_over_quantity"] is None
 
 
 def test_shipping_projects_distinct_addresses_and_standalone_invoice_only_for_verified_contact():
