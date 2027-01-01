@@ -45,7 +45,9 @@ def test_history_audit_reports_missing_sku() -> None:
 def test_history_provider_adapter_groups_months_and_deduplicates_ids() -> None:
     class Monthly:
         def load_invoices(self, year: int, month: int):
-            return [{"id": "inv-1", "month": month, "status": 200, "invoiceDate": f"{year}-01-01"}] if month in {1, 2} else []
+            if year != 2026 or month not in {1, 2}:
+                return []
+            return [{"id": "inv-1", "month": month, "status": 200, "invoiceDate": f"{year}-01-01"}]
 
         def load_credit_notes(self, year: int, month: int):
             return [{"id": "credit-1", "month": month}] if month in {3, 4} else []
