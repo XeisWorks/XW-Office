@@ -41,8 +41,8 @@ def capture_review(qtbot, monkeypatch, history, display):
     results = []
 
     def inspect_review(review):
-        review.resize(*display[1])
         review.show()
+        review.resize(*display[1])
         qtbot.waitUntil(lambda: review.table.rowCount() == 22)
         assert review.table.item(0, 4).text() == "10"
         review.source.setCurrentIndex(review.source.count() - 1)
