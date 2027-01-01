@@ -97,8 +97,9 @@ def test_t14_review_keyboard(qtbot, monkeypatch, tmp_path, display):
     qtbot.waitUntil(lambda: dialog._history._worker is None)
     review = ArticleReview(dialog)
     qtbot.addWidget(review)
+    # Keep logical test dimensions independent of the Windows desktop resolution.
+    review.setFixedSize(*display[1])
     review.show()
-    review.resize(*display[1])
     review.activateWindow()
     qtbot.waitUntil(review.isActiveWindow)
     qtbot.waitUntil(lambda: review.table.rowCount() == 22)
