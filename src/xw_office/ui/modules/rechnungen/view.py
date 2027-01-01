@@ -1761,8 +1761,8 @@ class RechnungenView(QWidget):
         open_products_header.addWidget(self._btn_print_run_invoices)
         open_products_header.addWidget(self._btn_print_run_labels)
         open_products_header.addWidget(self._btn_print_all_products, alignment=Qt.AlignmentFlag.AlignRight)
-        for button in (self._btn_print_run_invoices, self._btn_print_run_labels, self._btn_print_all_products):
-            button.setStyleSheet(button.styleSheet() + "QPushButton { padding: 3px 4px; }")
+        for print_button in (self._btn_print_run_invoices, self._btn_print_run_labels, self._btn_print_all_products):
+            print_button.setStyleSheet(print_button.styleSheet() + "QPushButton { padding: 3px 4px; }")
         open_products_layout.addLayout(open_products_header)
         self._open_products_spinner = QProgressBar()
         self._open_products_spinner.setRange(0, 0)
