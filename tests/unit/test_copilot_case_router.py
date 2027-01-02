@@ -72,6 +72,44 @@ def test_case_projects_positions_and_two_packages_without_claiming_dispatch():
     assert "shipped_at" not in result["packages"][0]
 
 
+def test_case_preserves_catalog_and_variant_identity_separately_from_sku():
+    client, _, _, _, order = fixture()
+    order["lineItems"][0]["catalogReference"] = {
+        "catalogItemId": "catalog-1", "options": {"variantId": "variant-1"},
+    }
+    order["lineItems"][1]["catalogReference"] = {
+        "catalogItemId": "catalog-2", "catalogItemOptions": {"variantId": "variant-2", "sku": "DEMO-2"},
+    }
+    first, second = read(client).json()["articles"]
+    assert (first["product_id"], first["variant_id"], first["sku"]) == ("catalog-1", "variant-1", "DEMO-1")
+    assert (second["product_id"], second["variant_id"], second["sku"]) == ("catalog-2", "variant-2", "DEMO-2")
+
+
+def test_case_does_not_infer_catalog_identity_from_the_sku_or_position():
+    client, _, _, _, order = fixture()
+    order["lineItems"][0]["catalogReference"] = {
+        "catalogItemId": {"id": "invalid"}, "options": {"variantId": ["bad"]},
+    }
+    first, second = read(client).json()["articles"]
+    for item in (first, second):
+        assert item["product_id"] == item["variant_id"] == ""
+    assert first["sku"] == "DEMO-1"
+
+
+def test_case_suppresses_conflicting_identifiers_without_losing_the_order():
+    client, _, _, _, order = fixture()
+    order["lineItems"][0]["catalogReference"] = {
+        "catalogItemId": "catalog-1", "catalogProductId": "catalog-2",
+        "options": {"variantId": "variant-1"},
+        "catalogItemOptions": {"variantId": "variant-2", "sku": "OTHER"},
+    }
+    result = read(client).json()
+    assert result["payment_status"] == "PAID"
+    first = result["articles"][0]
+    assert first["product_id"] == first["variant_id"] == first["sku"] == ""
+    assert first["quantity"] == 3 and first["fulfilled_quantity"] == 2
+
+
 def test_invalid_mailbox_ambiguous_order_customer_and_start_conflict_disclose_no_case():
     client, wix, _, repo, order = fixture()
     assert read(client, token="wrong").status_code == 401

@@ -7,7 +7,7 @@ import secrets
 import uuid
 from hashlib import sha256
 from collections.abc import Callable
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypedDict
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -51,6 +51,8 @@ class CaseArticle(BaseModel):
     title: str
     sku: str
     variant: str
+    product_id: str = ""
+    variant_id: str = ""
     quantity: int
     digital: bool
     fulfilled_quantity: int | None = None
@@ -206,6 +208,36 @@ def _read_post_acceptance(session: Session, package: CasePackage, order_created:
     return local.isoformat()
 
 
+def _catalog_identifier(value: object) -> str:
+    return value.strip() if isinstance(value, str) and len(value) <= 128 else ""
+
+
+def _unique_identifier(*values: object) -> str:
+    candidates = {_catalog_identifier(value) for value in values} - {""}
+    return next(iter(candidates)) if len(candidates) == 1 else ""
+
+
+class _ArticleIdentity(TypedDict):
+    product_id: str
+    variant_id: str
+    sku: str
+
+
+def _article_identity(raw: dict[str, Any]) -> _ArticleIdentity:
+    reference = _object(raw.get("catalogReference"))
+    options = _object(reference.get("options"))
+    legacy = _object(reference.get("catalogItemOptions"))
+    return {
+        "product_id": _unique_identifier(
+            reference.get("catalogItemId"), reference.get("catalogProductId"), reference.get("productId"),
+        ),
+        "variant_id": _unique_identifier(options.get("variantId"), legacy.get("variantId")),
+        "sku": _unique_identifier(
+            _object(raw.get("physicalProperties")).get("sku"), legacy.get("sku"), raw.get("sku"),
+        ),
+    }
+
+
 def _articles(order: dict[str, Any], fulfillments: list[dict[str, Any]] | None) -> list[CaseArticle]:
     quantities: dict[str, int] = {}
     if fulfillments is not None:
@@ -232,7 +264,7 @@ def _articles(order: dict[str, Any], fulfillments: list[dict[str, Any]] | None) 
             fulfilled = None
         result.append(CaseArticle(
             id=identity, title=str(_object(raw.get("productName")).get("original") or "Artikel"),
-            sku=str(_object(raw.get("physicalProperties")).get("sku") or raw.get("sku") or ""),
+            **_article_identity(raw),
             variant=" · ".join(str(_object(line.get("plainText")).get("original") or "")
                                for line in raw.get("descriptionLines") or [] if isinstance(line, dict)).strip(" ·"),
             quantity=quantity, digital=digital, fulfilled_quantity=fulfilled,
