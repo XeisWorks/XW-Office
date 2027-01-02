@@ -130,6 +130,60 @@ $fail='timeout'
 Reject { & $runtime @opts -Action Resume } 1
 $fail=''
 & $runtime @opts -Action Pause -InactiveConfirmed | Out-Null
+$windowPath = Join-Path $env:LOCALAPPDATA 'XeisWorks\RailwayTestWindows\TravelCalc-E2E.json'
+Reset-Fixture
+Set-MockState $nodes[1] $false
+Reject { & $runtime @opts -Action Resume }
+if (Test-Path $windowPath) { throw 'Unexpected journal for inconsistent state.' }
+
+Reset-Fixture
+& $runtime @opts -Action Resume | Out-Null
+$opts.UntilUtc = [DateTimeOffset]::UtcNow.AddHours(3).ToString('yyyy-MM-ddTHH:mm:ssZ')
+$initialJournal = Get-Content -Raw -LiteralPath $windowPath
+$deployment = $nodes[1].latestDeployment.id
+$nodes[1].latestDeployment.id = [guid]::NewGuid().ToString()
+$notices = @()
+& $runtime @opts -Action Check -WarningVariable notices -WarningAction SilentlyContinue | Out-Null
+if (-not $notices.Count) { throw 'Missing deployment warning.' }
+Reject { & $runtime @opts -Action Extend } 2
+Reject { & $runtime @opts -Action Pause -InactiveConfirmed } 2
+if ((Get-Content -Raw -LiteralPath $windowPath) -cne $initialJournal) { throw 'Journal changed.' }
+$nodes[1].latestDeployment.id = $deployment
+
+foreach ($case in 'unknown','duplicate','missing','foreign','unowned') {
+    $record = $initialJournal | ConvertFrom-Json
+    switch ($case) {
+        'unknown' { $record.Baseline[0].State = 'Unknown' }
+        'duplicate' { $record.Baseline[1] = $record.Baseline[0] }
+        'missing' { $record.Baseline = @($record.Baseline[0]) }
+        'foreign' { $record.Started += 'foreign' }
+        'unowned' { $record.Started = @('reisekosten-postgres') }
+    }
+    [IO.File]::WriteAllText($windowPath, ($record | ConvertTo-Json -Depth 6))
+    Reject { & $runtime @opts -Action Pause -InactiveConfirmed } 2
+}
+[IO.File]::WriteAllText($windowPath, $initialJournal)
+$lock = [IO.File]::Open("$windowPath.lock", 'Open', 'ReadWrite', 'None')
+try { Reject { & $runtime @opts -Action Extend } 2 } finally { $lock.Dispose() }
+& $runtime @opts -Action Pause -InactiveConfirmed | Out-Null
+Assert-Order 'reisekosten-postgres,TravelCalc,TravelCalc,reisekosten-postgres'
+
+Reset-Fixture
+$fail = 'TravelCalc'
+Reject { & $runtime @opts -Action Resume } 2
+$fail = ''
+& $runtime @opts -Action Pause -InactiveConfirmed | Out-Null
+Assert-Order 'reisekosten-postgres,TravelCalc,reisekosten-postgres'
+if (Test-Path $windowPath) { throw 'Incomplete cleanup after partial start.' }
+
+Reset-Fixture
+$opts.ReadinessProbe = { $false }
+Reject { & $runtime @opts -Action Resume } 1
+Assert-Order 'reisekosten-postgres'
+$opts.ReadinessProbe = { $true }
+& $runtime @opts -Action Pause -InactiveConfirmed | Out-Null
+Assert-Order 'reisekosten-postgres,reisekosten-postgres'
+
 Reset-Fixture
 $fail='race'
 Reject { & $runtime @opts -Action Resume }

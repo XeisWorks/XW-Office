@@ -66,7 +66,10 @@ unterbrochenen Schritt wiederholen. Bereits laufende Dienste bleiben bei
 Fensterende aktiv. `Pause -AdoptRunning -InactiveConfirmed` ist für die
 ausdrücklich bestätigte Übernahme eines bereits laufenden, ungenutzten
 Testbereichs mit neuer Fenster-ID vorgesehen. Bei einem neuen Deployment zuerst
-den Zustand manuell klären. Nach Ablauf oder Rechnerausfall gibt es eine Warnung.
+den Zustand manuell klären. `Check` warnt bei geänderter Generation, fremden
+Zustandswechseln oder einem ungültigen Journal. `Extend` prüft die aktuelle
+Generation erneut. Ein bereits laufender Client bei gestoppter Datenbank
+sperrt den regulären Start. Nach Ablauf oder Rechnerausfall gibt es eine Warnung.
 Eine automatische Abschaltung erfordert einen verlässlichen Nutzungsnachweis
 und eine gemeinsame Sperre über alle Rechner hinweg.
 

@@ -200,6 +200,61 @@ function Assert-Snapshot($Expected, $Actual) {
     }
 }
 
+function Assert-WindowEntry($Entry, $Window) {
+    $baseline = @($Window.Baseline | Where-Object Service -CEQ $Entry.Service)
+    if ($baseline.Count -ne 1) { throw 'Missing or duplicate service in window.' }
+    $original = $baseline[0]
+    if ($original.State -notin 'Running','Stopped') { throw 'Invalid window baseline.' }
+    if ($original.Deployment -cne $Entry.Deployment -or $original.ServiceId -cne $Entry.ServiceId) {
+        throw "Window generation changed: $($Entry.Service)"
+    }
+    if ($original.State -eq 'Running' -and $Entry.Service -in $Window.Started) {
+        throw 'Unexpected ownership of a previously running service.'
+    }
+}
+
+function Assert-WindowGeneration($Window, $Snapshot) {
+    if (@($Window.Baseline).Count -ne $Snapshot.Count) { throw 'Window service count changed.' }
+    foreach ($name in $Window.Started) {
+        if ($name -cnotin $Snapshot.Service) { throw 'Unexpected started service.' }
+    }
+    foreach ($entry in $Snapshot) { Assert-WindowEntry $entry $Window }
+}
+
+function Assert-DependencyState($Snapshot) {
+    $databases = @($Snapshot | Where-Object Service -in @(
+        'Postgres','reisekosten-postgres','MySQL','staging-postgres','staging-redis',
+        'staging-idp-mysql','staging-commerce-mysql'
+    ))
+    $consumers = @($Snapshot | Where-Object Service -notin $databases.Service)
+    $consumers = @($consumers | Where-Object Service -ne 'staging-admin-gateway')
+    if (-not $consumers.Count) { return }
+    if ($consumers.State -contains 'Running' -and $databases.State -contains 'Stopped') {
+        throw 'A consumer is running while a dependency is stopped.'
+    }
+}
+
+function Assert-WindowOwnership($Window, $Snapshot) {
+    foreach ($entry in $Snapshot) {
+        $baseline = $Window.Baseline | Where-Object Service -CEQ $entry.Service
+        if ($entry.State -eq $baseline.State) { continue }
+        if ($entry.Service -notin $Window.Started) {
+            throw "Unexpected state change outside this window: $($entry.Service)"
+        }
+    }
+}
+
+function Test-WindowStatus($Window, $Snapshot) {
+    try {
+        Assert-WindowGeneration $Window $Snapshot
+        Assert-DependencyState $Snapshot
+        Assert-WindowOwnership $Window $Snapshot
+    } catch {
+        Write-Warning "Window state changed in $Scope. Recheck before any action."
+        return
+    }
+}
+
 function Get-Expiry([string]$Value) {
     if ($Value -cnotmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$') { throw 'Use YYYY-MM-DDTHH:mm:ssZ.' }
     $instant = [DateTimeOffset]::ParseExact($Value, 'yyyy-MM-ddTHH:mm:ssZ',
@@ -255,6 +310,7 @@ if ($Action -eq 'Check') {
     $initial
     if (Test-Path -LiteralPath $windowPath) {
         $window = Get-Content -Raw -LiteralPath $windowPath | ConvertFrom-Json
+        Test-WindowStatus $window $initial
         if ([DateTimeOffset]::Parse($window.UntilUtc) -le [DateTimeOffset]::UtcNow) {
             Write-Warning "Expired window in $Scope. Confirm inactivity before Pause."
         }
@@ -270,7 +326,15 @@ $lock = [IO.File]::Open("$windowPath.lock", 'OpenOrCreate', 'ReadWrite', 'None')
 try {
     $window = if ([IO.File]::Exists($windowPath)) { Get-Content -LiteralPath $windowPath -Raw | ConvertFrom-Json }
     if ($window -and ($window.Id -cne $WindowId -or $window.Owner -cne $Owner)) { throw 'Another window owns this scope.' }
+    if ($window) {
+        Assert-WindowGeneration $window $initial
+        Assert-DependencyState $window.Baseline
+        Assert-WindowOwnership $window $initial
+    }
+    if ($Action -eq 'Resume') { Assert-DependencyState $initial }
     if ($Action -eq 'Extend') {
+        Assert-Snapshot $initial @(Get-Snapshot $policy)
+        Assert-DependencyState $initial
         if (-not $window -or [DateTimeOffset]::Parse($window.UntilUtc) -le [DateTimeOffset]::UtcNow -or
             (Get-Expiry $UntilUtc) -le [DateTimeOffset]::Parse($window.UntilUtc)) { throw 'Expected an active window and later expiry.' }
         $window.UntilUtc = $UntilUtc
@@ -301,23 +365,16 @@ try {
     if (-not $window) { throw 'No matching window.' }
     $expected = @(Get-Snapshot $policy)
     Assert-Snapshot $initial $expected
-    foreach ($entry in $expected) {
-        $baseline = $window.Baseline | Where-Object Service -CEQ $entry.Service
-        if ($baseline.Deployment -cne $entry.Deployment -or $baseline.ServiceId -cne $entry.ServiceId) {
-            throw "Window generation changed: $($entry.Service)"
-        }
-    }
+    Assert-WindowGeneration $window $expected
     $order = @($expected)
     if ($Action -eq 'Pause') { [Array]::Reverse($order) }
+    if ($Action -eq 'Pause' -and -not $AdoptRunning) { Assert-DependencyState $expected }
+    Assert-WindowOwnership $window $expected
     foreach ($entry in $order) {
         $baseline = $window.Baseline | Where-Object Service -CEQ $entry.Service
         if ($baseline.State -eq 'Running') {
-            if ($entry.State -ne 'Running') { throw "Previously running service changed: $($entry.Service)" }
             if ($Action -eq 'Resume') { Invoke-Readiness $entry }
             continue
-        }
-        if ($entry.State -eq 'Running' -and $entry.Service -notin $window.Started) {
-            throw "Unexpected start outside this window: $($entry.Service)"
         }
         $desired = if ($Action -eq 'Pause') { 'Stopped' } else { 'Running' }
         if ($entry.State -ne $desired) {
